@@ -1883,8 +1883,10 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         onQuit={canQuit ? el => openLeave("match", el) : undefined}
         webcamOnly={webcamOnly} onView={setWebcamOnly} />
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
-      <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
-        onOpenPile={zone => { cancelRead(); setPile({seat:mySeat, zone}); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin===true && feedbackPref.collectionEnabled} />
+      <div className={s.departureSlot}>
+        <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
+          onOpenPile={zone => { cancelRead(); setPile({seat:mySeat, zone}); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin===true && feedbackPref.collectionEnabled} />
+      </div>
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
         <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />
         {room.status === "ended" || (state.ended && !state.match) ? <div className={s.ended} role="status" data-testid="table-ended">
