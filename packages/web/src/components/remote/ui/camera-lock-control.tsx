@@ -45,7 +45,7 @@ export function CameraSettingsMore({ lock }: { lock?: ReturnType<typeof useCamer
   return <>
     <button type="button" ref={trigger} className={s.more} popoverTarget={id} aria-label="Camera settings" data-testid="camera-settings">Settings</button>
     <div id={id} ref={panel} popover="auto" className={s.menu} onToggle={event => { setOpen(event.newState === 'open'); if (event.newState === 'open') place(); }}>
-      <CardDetectionSetting />
+      <details data-testid="camera-detection-advanced" onToggle={place}><summary>Advanced</summary><CardDetectionSetting /></details>
       <RecognitionSetting />
       <VideoRateSetting />
       <SetCardSettings />
