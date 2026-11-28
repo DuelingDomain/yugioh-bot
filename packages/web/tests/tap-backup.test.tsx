@@ -789,7 +789,12 @@ describe('remote table Tap reads', () => {
     if (scenario === 'covered at deadline') flipPaper();
     if (scenario === 'hand at deadline') coverWithHand();
     if (scenario === 'stale frame') freezeVideo();
-    if (scenario === 'camera off') act(turnOffCamera);
+    if (scenario === 'camera off') {
+      vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+        matches: query === '(max-width: 900px)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      })));
+      act(turnOffCamera);
+    }
     if (scenario === 'detection mode changed') {
       const key = 'dd-remote-tap-offer:v1:1', previous = localStorage.getItem(key);
       try {
@@ -816,6 +821,36 @@ describe('remote table Tap reads', () => {
       expect(moves()).toHaveLength(0);
       expect(screen.getByTestId('field-departures')).toBeInTheDocument();
       expect(chips).not.toHaveTextContent(/in \d s/);
+    }
+    if (scenario === 'camera off') {
+      const table = screen.getByTestId('remote-table');
+      let scrollTop = 0;
+      vi.spyOn(table, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 844));
+      vi.spyOn(chips.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 50, 370, 0));
+      vi.spyOn(screen.getByTestId('rail'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 724, 390, 120));
+      vi.spyOn(screen.getByTestId('lp-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 40 - scrollTop, 370, 52));
+      vi.spyOn(screen.getByTestId('phase-track-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 240 - scrollTop, 370, 34));
+      vi.spyOn(screen.getByTestId('fwrap-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 290 - scrollTop, 370, 215));
+      fireEvent.scroll(table);
+      expect(chips.style.getPropertyValue('--departure-top')).toBe('46px');
+      expect(chips.style.getPropertyValue('--departure-room')).toBe('140px');
+      scrollTop = 200;
+      fireEvent.scroll(table);
+      expect(chips.style.getPropertyValue('--departure-top')).toBe('259px');
+
+      const summary = within(chips).getByRole('button', {name:'1 card left - choose'});
+      expect(summary).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(summary);
+      expect(summary).toHaveAttribute('aria-expanded', 'true');
+      expect(chips.style.getPropertyValue('--departure-top')).toBe('28px');
+      expect(chips.style.getPropertyValue('--departure-room')).toBe('642px');
+      fireEvent.click(summary);
+      expect(summary).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(summary);
+      fireEvent.click(within(chips).getByRole('button', {name:'Hand'}));
+      await advance(20);
+      expect(moves()).toEqual([[expect.objectContaining({zone:'hand', confirmed:true}), expect.any(String)]]);
+      expect(screen.queryByTestId('field-departures')).toBeNull();
     }
   });
 

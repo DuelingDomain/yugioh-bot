@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteActionProposal, TwinCard } from '@yugidraft/shared/remote';
 import { fieldCameraStamp, playerStamp } from '@/lib/remote/field-timing';
 import type { ClearMatSince } from './tap-preread';
@@ -180,32 +180,75 @@ function FieldDepartureChip({ item, choose, destination }: { item: DepartureRow;
   </div>;
 }
 
-export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartureDefault(item.arrival) }: { queue: DepartureQueue; defaultChoice?: (item: PendingFieldDeparture) => FieldDepartureChoice | undefined }) {
+export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartureDefault(item.arrival), compactOnPhone = false }: {
+  queue: DepartureQueue;
+  defaultChoice?: (item: PendingFieldDeparture) => FieldDepartureChoice | undefined;
+  compactOnPhone?: boolean;
+}) {
   const list = useRef<HTMLDivElement>(null);
-  const hasRows = queue.rows.length > 0;
+  const rowsId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const count = queue.rows.length;
+  const hasRows = count > 0;
+  const collapsed = compactOnPhone && !expanded;
+  useEffect(() => {
+    if (!hasRows || !compactOnPhone) setExpanded(false);
+  }, [hasRows, compactOnPhone]);
+
   useLayoutEffect(() => {
     const choices = list.current;
     const slot = choices?.parentElement;
     const shell = slot?.parentElement;
-    if (!choices || !slot?.classList.contains(s.departureSlot) || !shell) return;
-    // The phone layout shows seat 1 first in a one-on-one duel.
-    const firstSeat = slot.closest(`.${s.app}`)?.getAttribute('data-mode') === '1v1' ? s.s1 : s.s0;
-    const camera = shell.querySelector(`.${s.stage} > .${firstSeat} .${s.cams}`);
-    if (!camera) return;
+    const app = slot?.closest(`.${s.app}`);
+    const mobile = window.matchMedia?.('(max-width: 900px)');
+    if (!choices || !slot?.classList.contains(s.departureSlot) || !shell || !app || !mobile) return;
+    const bar = shell.querySelector(`.${s.bar}`);
+    const ownSeat = `.${s.seat}.${s.mine}`;
+    const controls = shell.querySelectorAll(`.${s.lpstrip}, .${s.seat} .${s.sh}, ${ownSeat} .${s.lp}, ${ownSeat} .${s.ptrack}${collapsed ? `, ${ownSeat} .${s.fwrap}` : ''}`);
+    const minRoom = collapsed ? 40 : compactOnPhone ? 104 : 72;
     const measure = () => {
-      const bounds = camera.getBoundingClientRect();
-      choices.style.setProperty('--departure-camera-top', `${bounds.top - slot.getBoundingClientRect().top}px`);
-      choices.style.setProperty('--departure-camera-height', `${bounds.height}px`);
+      if (!mobile.matches) return;
+      const anchor = slot.getBoundingClientRect().top;
+      const start = anchor + 4;
+      const end = Math.min(app.getBoundingClientRect().bottom, bar?.getBoundingClientRect().top ?? Infinity) - 4;
+      const occupied = [...controls].map(control => control.getBoundingClientRect())
+        .filter(rect => rect.height > 0 && rect.bottom > start && rect.top < end)
+        .sort((a, b) => a.top - b.top);
+      // Use the first gap with room to operate the overlay, or the largest gap on a short viewport.
+      let nextTop = start;
+      let top = start;
+      let room = 0;
+      for (const rect of occupied) {
+        const gap = rect.top - 4 - nextTop;
+        if (gap > room) { top = nextTop; room = gap; }
+        if (room >= minRoom) break;
+        nextTop = Math.max(nextTop, rect.bottom + 4);
+      }
+      if (room < minRoom && end - nextTop > room) { top = nextTop; room = end - nextTop; }
+      choices.style.setProperty('--departure-top', `${top - anchor}px`);
+      choices.style.setProperty('--departure-room', `${room}px`);
     };
     measure();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     observer?.observe(shell);
-    observer?.observe(camera);
+    observer?.observe(app);
+    if (bar) observer?.observe(bar);
+    controls.forEach(control => observer?.observe(control));
+    app.addEventListener('scroll', measure, { passive: true });
     window.addEventListener('resize', measure);
-    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
-  }, [hasRows]);
+    return () => {
+      observer?.disconnect();
+      app.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [hasRows, collapsed, compactOnPhone]);
   if (!hasRows) return null;
-  return <div ref={list} className={s.departureChoices} role="region" aria-label="Choose departure destinations" data-testid="field-departures">
-    {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
+  return <div ref={list} className={s.departureChoices} role="region" aria-label="Choose departure destinations" data-testid="field-departures" data-collapsed={collapsed || undefined}>
+    {compactOnPhone ? <button type="button" className={`${s.btn} ${s.departureSummary}`} aria-controls={rowsId} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      {count} {count === 1 ? 'card' : 'cards'} left - {expanded ? 'hide' : 'choose'}
+    </button> : null}
+    <div id={rowsId} className={s.departureRows}>
+      {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
+    </div>
   </div>;
 }
