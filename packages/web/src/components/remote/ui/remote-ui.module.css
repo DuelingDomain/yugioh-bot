@@ -1636,19 +1636,25 @@
 /* A card of the virtual board that is a link of the open chain keeps a small "Chain N" badge on its top edge. */
 .zc[data-chain]::before{content:"Chain " attr(data-chain);position:absolute;left:50%;top:-9px;transform:translateX(-50%);z-index:6;pointer-events:none;padding:2px 7px;border:1px solid rgb(155 126 255/.85);border-radius:999px;background:rgb(11 7 22/.94);box-shadow:0 0 10px rgb(155 126 255/.5);font:700 10px/1.2 var(--font-duel-display,Oxanium,sans-serif);letter-spacing:.08em;text-transform:uppercase;color:#f6dc9a;white-space:nowrap}
 
-/* Keep the departure row the same height as chips appear, expand, and clear. */
-.shell:has(>.departureSlot){grid-template-rows:var(--hdr) auto minmax(0,1fr) var(--dock)}
-.departureSlot{height:calc(4px + min(144px,22dvh));padding:4px var(--gap) 0}
-.departureChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),400px));grid-auto-rows:max-content;align-items:start;gap:6px;max-height:100%;overflow:auto;overscroll-behavior:contain}
+/* The departure choices float below the top bar without taking a grid row. */
+.departureSlot{position:absolute;inset:var(--hdr) var(--gap) auto;height:0;z-index:19;pointer-events:none}
+.departureChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),400px));grid-auto-rows:max-content;align-items:start;gap:6px;max-height:min(144px,22dvh);overflow:auto;overscroll-behavior:contain}
+.departureSlot>.departureChoices{position:absolute;inset:4px 0 auto}
 .departureChip{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--p1)}
+.departureSlot .departureChip{pointer-events:auto}
 .departureChip .btn{padding-inline:6px;font-size:12px}
 .departureHeading{flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:6px}
 .departureHeading b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .departureHeading span{flex:none;color:var(--ink2);font-size:12px;white-space:nowrap}
 .departureHeading .departureStatus{color:var(--gold-ink);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.departureOptions{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:4px}
 .departureChip [role="alert"]{flex-basis:100%;color:var(--loss);font-size:12px}
 @media(pointer:coarse),(max-width:900px){
   .departureChip .btn{min-height:40px}
+}
+@media(max-width:900px){
+  /* Phones put LP before the camera. Start at the picture and scroll within it. */
+  .departureSlot>.departureChoices{top:var(--departure-camera-top,4px);max-height:min(144px,22dvh,var(--departure-camera-height,144px));pointer-events:auto}
 }
 
 .pileFan{position:relative;width:min(100%,460px);margin:6px 0;border-radius:8px;overflow:hidden;background:var(--p1)}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteActionProposal, TwinCard } from '@yugidraft/shared/remote';
 import { fieldCameraStamp, playerStamp } from '@/lib/remote/field-timing';
 import type { ClearMatSince } from './tap-preread';
@@ -173,14 +173,39 @@ function FieldDepartureChip({ item, choose, destination }: { item: DepartureRow;
     </div>
     {[primary, ...DESTINATIONS.filter(([choice]) => likely.includes(choice))].map(button)}
     <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Less' : 'More…'}</button>
-    {expanded ? DESTINATIONS.filter(([choice]) => choice !== primary[0] && !likely.includes(choice)).map(button) : null}
+    {expanded ? <div className={s.departureOptions}>
+      {DESTINATIONS.filter(([choice]) => choice !== primary[0] && !likely.includes(choice)).map(button)}
+    </div> : null}
     {item.error ? <span role="alert">{item.error}</span> : null}
   </div>;
 }
 
 export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartureDefault(item.arrival) }: { queue: DepartureQueue; defaultChoice?: (item: PendingFieldDeparture) => FieldDepartureChoice | undefined }) {
-  if (!queue.rows.length) return null;
-  return <div className={s.departureChoices} role="region" aria-label="Choose departure destinations" data-testid="field-departures">
+  const list = useRef<HTMLDivElement>(null);
+  const hasRows = queue.rows.length > 0;
+  useLayoutEffect(() => {
+    const choices = list.current;
+    const slot = choices?.parentElement;
+    const shell = slot?.parentElement;
+    if (!choices || !slot?.classList.contains(s.departureSlot) || !shell) return;
+    // The phone layout shows seat 1 first in a one-on-one duel.
+    const firstSeat = slot.closest(`.${s.app}`)?.getAttribute('data-mode') === '1v1' ? s.s1 : s.s0;
+    const camera = shell.querySelector(`.${s.stage} > .${firstSeat} .${s.cams}`);
+    if (!camera) return;
+    const measure = () => {
+      const bounds = camera.getBoundingClientRect();
+      choices.style.setProperty('--departure-camera-top', `${bounds.top - slot.getBoundingClientRect().top}px`);
+      choices.style.setProperty('--departure-camera-height', `${bounds.height}px`);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    observer?.observe(shell);
+    observer?.observe(camera);
+    window.addEventListener('resize', measure);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [hasRows]);
+  if (!hasRows) return null;
+  return <div ref={list} className={s.departureChoices} role="region" aria-label="Choose departure destinations" data-testid="field-departures">
     {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
   </div>;
 }
