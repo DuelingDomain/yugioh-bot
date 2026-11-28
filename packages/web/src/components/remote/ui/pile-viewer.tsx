@@ -275,7 +275,13 @@ function PileEditor({ zone, cards, deck, onScan, onFan, onReview, onApply, onCan
       const original = (row: EditRow) => initial.find(member => member.ref === row.entry.ref);
       const existing = available.find(row => (row.entry.faceUp ?? original(row)?.faceUp) === card.faceUp &&
         (!card.faceUp || (row.entry.cardId ?? original(row)?.cardId ?? original(row)?.passcode) === card.cardId));
-      const unread = !existing && card.faceUp ? available.find(row => original(row)?.faceUp && !row.art && !original(row)?.name) : undefined;
+      let unread: EditRow | undefined;
+      if (!existing && card.faceUp) {
+        for (let i = available.length - 1; i >= 0; i--) {
+          const row = available[i], saved = original(row);
+          if (saved?.faceUp && !row.art && !saved.name) { unread = row; break; }
+        }
+      }
       const ref = existing?.entry.ref ?? unread?.entry.ref ?? crypto.randomUUID();
       selected.current.add(ref);
       if (!existing) {

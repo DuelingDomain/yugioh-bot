@@ -11,15 +11,18 @@ const handFree = (frame: FieldAnalysis, card: DetectedQuad) =>
   (frame.touched?.(card) ?? 0) <= .035 && frame.edgeGrip?.(card) !== 'grip';
 
 /** Looks only where a player already tied an actual paper card to a shared ref. */
-export function tapFieldPresence(frame: FieldAnalysis, card: DetectedQuad, look: number[], halo?: number[]): boolean | undefined {
+export function tapFieldPresence(frame: FieldAnalysis, card: DetectedQuad, look: number[], halo?: number[]): 'present' | 'clear' | 'changed' | undefined {
   if (frame.motion(card) > .025 || !handFree(frame, card)) return;
   const next = frame.appearance?.(card);
   if (!next?.length) return;
-  if (sameRotatedFieldAppearance(look, next)) return true;
+  if (sameRotatedFieldAppearance(look, next)) return 'present';
   const ring = frame.halo?.(card);
-  // Clear mat, a flip or a replacement can all open a local destination question.
-  // Hold while the footprint and its surroundings change together (hand, shadow, camera bump).
-  if (clearFieldBackground(next, ring) || fieldAppearanceDistance(halo, ring) < .012) return false;
+  // Compare with the original mat as well so a cover across the entire spot cannot supply its own background.
+  const bare = clearFieldBackground(next, ring);
+  if (frame.edgeGrip?.(card) !== 'near' && (frame.skinNear?.(card) ?? 0) <= .035 &&
+    bare && clearFieldBackground(next, halo)) return 'clear';
+  // A flip, replacement or uncertain removal can still open the destination chip.
+  if (bare || fieldAppearanceDistance(halo, ring) < .012) return 'changed';
 }
 
 type Identity = { cardId: number; name: string };

@@ -12,7 +12,8 @@ const RETRY_MS = 2000;
 const TIMEOUT_RETRY_MS = 10_000;
 const FRAME_WIDTH = 320;
 
-type Observation = { scope: string; seat: number; ref: string; at: number; present: boolean };
+type Observation = { scope: string; seat: number; ref: string; at: number } &
+  ({ present: true } | { present: false; clearMatSince?: (since: number) => boolean });
 const listeners = new Set<(event: Observation) => void>();
 export function onTapFieldDeparture(listener: (event: Observation) => void) {
   listeners.add(listener);
@@ -80,6 +81,7 @@ export function watchTapFeed(options: {
   const observed = new Map<string, FieldPresence>();
   let tracker: ReturnType<typeof createTapPreread> | undefined;
   let scope = "", lastVideoTime = -1, lastSample = -Infinity, retryAt = -Infinity;
+  let lastFrame: ReturnType<typeof sample>;
   const feed: Feed = { nextAt: 0, tick };
 
   function deferRetry(timedOut?: boolean) {
@@ -95,6 +97,7 @@ export function watchTapFeed(options: {
       analyze.reset(); observed.clear();
       lastVideoTime = -1;
       lastSample = -Infinity;
+      lastFrame = undefined;
       retryAt = -Infinity;
     }
   }
@@ -108,6 +111,29 @@ export function watchTapFeed(options: {
       context.drawImage(video, 0, 0, width, height);
       return analyze(context.getImageData(0, 0, width, height), at);
     } catch { /* A replaced or inaccessible frame supplies no observation. */ }
+  }
+
+  function sampleNewFrame(at: number) {
+    const videoTime = video.currentTime;
+    if (videoTime === lastVideoTime) return;
+    const pixels = sample(at);
+    if (!pixels) return;
+    lastVideoTime = videoTime;
+    lastSample = at;
+    lastFrame = pixels;
+    return pixels;
+  }
+
+  function clearMatSince(entry: FieldPresence, since: number) {
+    if (stop.signal.aborted || document.hidden || video.readyState < 2) return false;
+    syncFrameSize();
+    const { origin } = entry;
+    const card = field?.current(origin.ref);
+    if (observed.get(origin.ref) !== entry || card?.zone !== origin.zone || card.slot !== origin.slot || card.faceUp !== origin.faceUp) return false;
+    const at = performance.now();
+    const pixels = video.currentTime === lastVideoTime ? lastFrame : sampleNewFrame(at);
+    return !!pixels && lastSample > since && at - lastSample <= 2 * PRESENCE_SAMPLE_MS &&
+      tapFieldPresence(pixels, entry.card, entry.look, entry.halo) === 'clear';
   }
 
   function anchor(frame: NonNullable<ReturnType<typeof sample>>, card: DetectedQuad) {
@@ -137,24 +163,28 @@ export function watchTapFeed(options: {
         observed.delete(ref);
         continue;
       }
-      const present = tapFieldPresence(frame, entry.card, entry.look, entry.halo);
+      const presence = tapFieldPresence(frame, entry.card, entry.look, entry.halo);
       if (current.zone !== "departing" && current.faceUp !== entry.origin.faceUp) {
         // A one-tap Set kept this copy in its slot. Its new face is its baseline.
-        if (present === undefined) continue;
+        if (presence === undefined) continue;
         const look = frame.appearance?.(entry.card);
         if (look?.length) observed.set(ref, { ...entry, origin: current, look, halo: frame.halo?.(entry.card), missingSince: undefined, reported: false });
         continue;
       }
-      if (present !== false) {
+      if (presence === undefined || presence === 'present') {
         entry.missingSince = undefined;
-        if (!present || !entry.reported) continue;
+        if (presence === undefined || !entry.reported) continue;
         entry.reported = false;
       } else {
         entry.missingSince ??= at;
         if (entry.reported || at - entry.missingSince < 110) continue;
         entry.reported = true;
       }
-      for (const listener of listeners) listener({ scope: field.scope, seat: field.seat, ref, at, present });
+      const location = { scope: field.scope, seat: field.seat, ref, at };
+      const event: Observation = presence === 'present' ? { ...location, present: true } : {
+        ...location, present: false, clearMatSince: presence === 'clear' ? since => clearMatSince(entry, since) : undefined,
+      };
+      for (const listener of listeners) listener(event);
     }
   }
 
@@ -164,11 +194,9 @@ export function watchTapFeed(options: {
     if (document.hidden) return;
     syncFrameSize();
     const current = tracker;
-    if (!current || video.currentTime === lastVideoTime) return;
-    const pixels = sample(at);
+    if (!current) return;
+    const pixels = sampleNewFrame(at);
     if (!pixels) return;
-    lastSample = at;
-    lastVideoTime = video.currentTime;
     observe(pixels, at);
     const scan = current.sample(pixels, at);
     const next = current.next(card => options.tracked(fieldCenter(card)));
@@ -215,7 +243,7 @@ export function watchTapFeed(options: {
     tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
     analyze.reset();
     lastSample = -Infinity;
-    lastVideoTime = -1;
+    lastFrame = undefined;
     for (const entry of observed.values()) entry.missingSince = undefined;
   };
   document.addEventListener("visibilitychange", visibility);

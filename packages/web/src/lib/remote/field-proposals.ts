@@ -8,10 +8,12 @@ export function fieldReadingOnly(action:RemoteActionProposal):boolean {
   return action.type==='twin.place'&&action.card.faceUp&&!action.card.cardId&&!action.card.passcode&&!action.card.name;
 }
 
-/** A camera can observe a departure, but only the player can put a card in Hand. */
-export function fieldCameraWriteAllowed(action:RemoteActionProposal,enabled:boolean):boolean {
+/** Tap only writes a timed pile departure backed by live clear-mat evidence. Hand moves require the player. */
+export function fieldCameraWriteAllowed(action:RemoteActionProposal,enabled:boolean,tapDepartureClear=false):boolean {
   if(action.cam?.by!=='camera'||action.type==='detection.mode')return true;
-  return enabled&&action.type!=='pile.lift'&&!(action.type==='twin.move'&&action.zone==='hand');
+  if(action.type==='pile.lift'||action.type==='twin.move'&&action.zone==='hand')return false;
+  return enabled||tapDepartureClear&&action.type==='twin.move'&&action.fieldDeparture===true&&action.source==='auto'&&
+    action.cam.ui==='departure-default'&&(action.zone==='graveyard'||action.zone==='banished');
 }
 
 export function fieldNeedsName(track:FieldTrack,result?:FieldEvent['result']):boolean {

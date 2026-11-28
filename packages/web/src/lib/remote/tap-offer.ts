@@ -51,8 +51,8 @@ export function tableAutoDetect(start?:RemoteDetectionDefault,player?:number,due
   return start==='auto';
 }
 export function saveTableTapChoice(choice:TapChoice,player?:number,reason?:TapReason,start?:RemoteDetectionDefault,duelKey?:string) {
-  saveTapChoice(choice,player,reason);
-  if(duelKey&&fixedMode(start)){
+  if(!fixedMode(start))saveTapChoice(choice,player,reason);
+  else if(duelKey){
     try {sessionStorage.setItem(tableKey(duelKey,player),choice);}catch{/* The in-memory switch still works. */}
   }
 }
