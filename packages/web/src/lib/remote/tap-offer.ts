@@ -15,7 +15,22 @@ function write(key:string,value:string|null) {
   }catch{unsaved.set(key,value);}
 }
 
-export const autoDetectOptedIn=(player?:number)=>read(key('offer',player))==='keep';
+export function autoDetectOptedIn(player?:number) {
+  const playerKey=key('offer',player);
+  let choice=read(playerKey);
+  if(player!==undefined){
+    const legacyKey='dd-remote-tap-offer:v1';
+    const legacyChoice=read(legacyKey);
+    if(legacyChoice!==null){
+      if(choice===null&&(legacyChoice==='keep'||legacyChoice==='switch')){
+        write(playerKey,legacyChoice);
+        choice=legacyChoice;
+      }
+      if(!unsaved.has(playerKey))write(legacyKey,null);
+    }
+  }
+  return choice==='keep';
+}
 export function saveTapChoice(choice:TapChoice,player?:number,reason:TapReason='player') {
   write(key('offer',player),choice);
   write(key('reason',player),choice==='switch'?reason:null);

@@ -41,6 +41,23 @@ it('defaults to Tap and restores only the signed-in player’s detection choice'
   expect(autoDetectOptedIn(4101)).toBe(false);
 });
 
+it.each([null, 'switch'] as const)('migrates the global detection choice once with a saved choice of %s', saved => {
+  const legacy = 'dd-remote-tap-offer:v1';
+  const player = `${legacy}:4103`;
+  localStorage.setItem(legacy, 'keep');
+  if (saved) saveTapChoice(saved, 4103);
+  try {
+    expect(autoDetectOptedIn(4103)).toBe(saved === null);
+    expect(localStorage.getItem(player)).toBe(saved ?? 'keep');
+    expect(localStorage.getItem(legacy)).toBeNull();
+    expect(autoDetectOptedIn(4104)).toBe(false);
+  } finally {
+    localStorage.removeItem(legacy);
+    localStorage.removeItem(player);
+    localStorage.removeItem('dd-remote-tap-reason:v1:4103');
+  }
+});
+
 it('restores each player’s own and opponent grid choices independently', () => {
   const useGrids = (playerId:number) => [useGridPreference(playerId,true),useGridPreference(playerId,false)] as const;
   const own = renderHook(() => useGrids(4101));
@@ -486,9 +503,11 @@ describe('remote table Tap reads', () => {
   const source = { attach: () => () => undefined };
   const setDetection = () => undefined;
 
-  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0 } : { detector?: number; reader?: number; write?: number | Promise<void> } = {}) {
+  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, previous } :
+    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; previous?: RemoteActionProposal } = {}) {
     vi.restoreAllMocks();
     let room = tapRoom();
+    if (previous) room = applyTap(room, previous);
     room.lastEventAt = room.startedAt = Date.now();
     const post = vi.fn(async action => {
       await (typeof write === 'number' ? pause(write) : write);
@@ -522,7 +541,11 @@ describe('remote table Tap reads', () => {
     }, () => ctl));
     vi.spyOn(watcher, 'AutoFieldWatcher').mockReturnValue(<></>);
     vi.spyOn(scanReview, 'PhoneScanReview').mockReturnValue(<></>);
-    vi.spyOn(tapPreread, 'watchTapFeed').mockReturnValue({ hit: () => undefined, stop: () => undefined });
+    vi.spyOn(tapPreread, 'watchTapFeed').mockReturnValue({
+      hit: () => preread ? { card: { quad, kind: 'face-up', confidence: .98, partial: false },
+        identity: { cardId: card.id, name: card.name }, invalidate: () => undefined } : undefined,
+      stop: () => undefined,
+    });
     vi.spyOn(recognition, 'attachOwnFeed').mockImplementation(() => undefined);
     vi.spyOn(recognition, 'detachOwnFeed').mockImplementation(() => undefined);
     vi.spyOn(recognition, 'ownFeedFrames').mockResolvedValue([]);
@@ -554,12 +577,49 @@ describe('remote table Tap reads', () => {
       expect(performance.getEntriesByName("remote-tap-to-name")).toHaveLength(1);
       expect(performance.getEntriesByName("remote-tap-to-card-data")).toHaveLength(1);
       expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.place", cam: { by: "player", ui: "tap-read" } });
+      expect(post.mock.calls[0][0]).not.toHaveProperty("confirmIdentity");
       expect(within(screen.getByTestId("card-popover")).queryByRole("button", { name: "Wrong card?" })).toBeNull();
     } finally {
       await act(async () => { write.resolve(); await post.mock.results[0]?.value; });
     }
     expect(screen.getByTestId("popover-name")).toHaveTextContent(card.name);
     expect(performance.getEntriesByName("remote-tap-to-name")).toHaveLength(1);
+  });
+
+  it("places a sure preread without confirming its name", async () => {
+    const { area, post } = await setup(true, { preread: true });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    await screen.findByTestId("popover-name");
+    expect(read).not.toHaveBeenCalled();
+    expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.place", cam: { by: "player", ui: "tap-read" } });
+    expect(post.mock.calls[0][0]).not.toHaveProperty("confirmIdentity");
+    await act(async () => { await post.mock.results[0].value; });
+  });
+
+  it("keeps a sure read of an existing twin unconfirmed", async () => {
+    const twin = { ref: "paper", cardId: card.id, name: card.name, slot: 1, faceUp: true, position: "attack" as const, bestMatch: true };
+    const { area, post } = await setup(true, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster", source: "auto", card: twin } });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    await screen.findByTestId("popover-name");
+    expect(post.mock.calls[0][0]).toMatchObject({
+      type: "card.identified", cardRef: twin.ref, source: "auto", cam: { by: "player", ui: "tap-read" },
+    });
+    await act(async () => { await post.mock.results[0].value; });
+    const saved = await post.mock.results[0].value;
+    expect(saved.state.seats[0].twin[0]).not.toHaveProperty("identityConfirmed");
+    expect(saved.state.seats[0].twin[0]).not.toHaveProperty("bestMatch");
+    expect(saved.state.undo?.actionId).toBe(saved.events[1].id);
+  });
+
+  it("reports the cause of a failed identify transaction", async () => {
+    const { area, post } = await setup(true);
+    const cause = new Error("Table write failed");
+    post.mockRejectedValueOnce(cause);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    await screen.findByText("The table did not accept this card. Nothing was placed.");
+    expect(warn).toHaveBeenCalledWith(expect.any(String), cause);
   });
 
   it.each([true, false])("keeps the agreed match on the appropriate read path (Tap: %s)", async tap => {
@@ -571,6 +631,10 @@ describe('remote table Tap reads', () => {
       expect(await screen.findByTestId("recognition-tray")).toBeInTheDocument();
       expect(post).not.toHaveBeenCalled();
       expect(detect).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId("confirm-card"));
+      await screen.findByTestId("popover-name");
+      expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.place", cam: { by: "player", ui: "identify" }, confirmIdentity: true });
+      await act(async () => { await post.mock.results[0].value; });
     } else {
       expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
       expect(detect).toHaveBeenCalled();

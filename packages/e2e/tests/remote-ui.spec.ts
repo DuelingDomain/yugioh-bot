@@ -2115,18 +2115,23 @@ test('field watcher automatic: only owner taps write and a slow computer gets a 
       const scale=Math.min(r.width/video.videoWidth,r.height/video.videoHeight),w=video.videoWidth*scale,h=video.videoHeight*scale;
       feed.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+(r.width-w)/2+550/1280*w,clientY:r.top+(r.height-h)/2+301/720*h}));
     });
+    let ownerConfirmed=false;
     for(const page of [a,b]){
       const detect=await calls(page,'detect');await clickCard(page);
       await expect(page.getByTestId('card-popover').or(page.getByTestId('confirm-card')).first()).toBeVisible({timeout:30_000});
       expect(await calls(page,'detect')).toBeGreaterThanOrEqual(detect);
-      if(await page.getByTestId('confirm-card').isVisible()){await page.getByTestId('confirm-card').click();await expect(page.getByTestId('card-popover')).toBeVisible({timeout:15_000});}
+      if(await page.getByTestId('confirm-card').isVisible()){
+        if(page===a)ownerConfirmed=true;
+        await page.getByTestId('confirm-card').click();await expect(page.getByTestId('card-popover')).toBeVisible({timeout:15_000});
+      }
       // Alice's tap places the card. Bob's read leaves that same ref in place.
       const readRoom=()=>alice.request.get(`/api/remote/${slug}`).then(r=>r.json());
       await expect.poll(async()=>(await readRoom()).state.seats[0].twin).toHaveLength(1);
       const played=await readRoom();
-      expect(played.events.filter((e:any)=>e.action.type==='twin.place')).toEqual([
-        expect.objectContaining({action:expect.objectContaining({cam:expect.objectContaining({by:'player',ui:'identify'})})}),
-      ]);
+      const placements=played.events.filter((e:any)=>e.action.type==='twin.place');
+      expect(placements).toHaveLength(1);
+      expect(placements[0].action.cam).toMatchObject({by:'player',ui:ownerConfirmed?'identify':'tap-read'});
+      expect(placements[0].action.confirmIdentity).toBe(ownerConfirmed?true:undefined);
     }
     // Each player can read the visible tap crop locally.
     expect(await calls(a,'recognize')).toBeGreaterThanOrEqual(1);

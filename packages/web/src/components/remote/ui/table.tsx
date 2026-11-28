@@ -573,7 +573,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     showRemembered(seat, entry, at); return true;
   };
 
-  const identify = useCallback(async (pick: Pick, source: "click" | "voice" | "typed") => {
+  const identify = useCallback(async (pick: Pick, source: "click" | "voice" | "typed" | "tap-read") => {
     const at = ctx.current; if (!at) return;
     const { seat } = at;
     if (at.hidden) {
@@ -586,12 +586,14 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const namedAt=Math.round(performance.timeOrigin+performance.now());
     const seenAt=at.capturedAt===undefined?undefined:Math.round(performance.timeOrigin+at.capturedAt);
     const tapStarted = at.tapStarted;
+    const autoRead = source === "tap-read";
+    const via = autoRead ? "camera" : source;
     if (tapStarted !== undefined) {
       warmCardArt([pick.cardId], ["full"]);
       setTray(null);
       setPopAt(at.at);
       setSubject({ from: "camera", cardId: pick.cardId, name: pick.name, seat, tier: at.tier, covered: at.covered,
-        tapStarted, savingTap: true, notInDecklist: flagFor(seat, pick.cardId), addErrors: [], via: source });
+        tapStarted, savingTap: true, notInDecklist: flagFor(seat, pick.cardId), addErrors: [], via });
       layers.open("card");
     }
     const bail = () => {
@@ -634,16 +636,20 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       const spot=owns?(reading&&mapped?{row:mapped.zone,slot:mapped.slot,ref:reading.ref}:same?{row:same.zone,slot:same.slot,ref:same.ref}:mapped?{row:mapped.zone,slot:mapped.slot,ref:crypto.randomUUID()}:layoutFor(seat,pick.cardId,found,current)):undefined;
       if(owns&&!spot){toast('Card type or a free legal zone is unavailable. Check the card before placing it.',5000);return {updated:null,owns,ref:undefined,row:undefined,slot:undefined};}
       let updated:RemoteRoom|null=null;
+      // The player initiates a tap-read; the reader supplies its name.
       const cam={...playerStamp(source==='click'?'identify':source),...(seenAt!==undefined?{seenAt,namedAt}:{})};
       const copyProof=witnesses.length?{simultaneousQuads:witnesses.length+1,at:Math.floor(serverNow()-999-Math.max(0,performance.now()-(verifiedWitnesses?.capturedAt??at.capturedAt??performance.now())))}:undefined;
-      if(owns&&spot&&!same)updated=await apply({type:'twin.place',source:'auto',confirmIdentity:true,cam,actorSeat:current.solo?seat:current.mySeat,seat,zone:spot.row,...(copyProof?{copyProof}:{}),card:{ref:spot.ref,cardId:pick.cardId,name:pick.name,...(spot.slot?{slot:spot.slot}:{}),...(at.bestMatch?{bestMatch:true}:{}),faceUp:true,position:physical&&(spot.row==='monster'||spot.row==='extra-monster')&&at.quad?.length===4&&zoneGrid.calibration?fieldOrientation({quad:at.quad,kind:'face-up',confidence:1,partial:false},1,1,zoneGrid.calibration):'attack'}});
-      else updated=await apply({type:'card.identified',actorSeat:current.mySeat,seat,cardId:pick.cardId,name:pick.name,source,cam,...(at.bestMatch?{bestMatch:true}:{}),...(spot?{cardRef:spot.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})}:{})});
+      if(owns&&spot&&!same)updated=await apply({type:'twin.place',source:'auto',...(autoRead?{}:{confirmIdentity:true}),cam,actorSeat:current.solo?seat:current.mySeat,seat,zone:spot.row,...(copyProof?{copyProof}:{}),card:{ref:spot.ref,cardId:pick.cardId,name:pick.name,...(spot.slot?{slot:spot.slot}:{}),...(at.bestMatch?{bestMatch:true}:{}),faceUp:true,position:physical&&(spot.row==='monster'||spot.row==='extra-monster')&&at.quad?.length===4&&zoneGrid.calibration?fieldOrientation({quad:at.quad,kind:'face-up',confidence:1,partial:false},1,1,zoneGrid.calibration):'attack'}});
+      else updated=await apply({type:'card.identified',actorSeat:current.mySeat,seat,cardId:pick.cardId,name:pick.name,source:autoRead?'auto':source,cam,...(autoRead?{nameCandidates:null}:{}),...(at.bestMatch?{bestMatch:true}:{}),...(spot?{cardRef:spot.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})}:{})});
       const savedReading=reading&&updated?.state.seats[seat].twin.find(card=>card.ref===reading.ref);
       if(savedReading&&spot&&(savedReading.zone!==spot.row||savedReading.slot!==spot.slot))updated=await apply({type:'twin.move',actorSeat:current.solo?seat:current.mySeat,seat,cardRef:savedReading.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})});
       const ref=updated&&owns&&spot ? placedTwin(updated.state.seats[seat].twin,{...spot,zone:spot.row,cardId:pick.cardId})?.ref : spot?.ref;
       if(updated&&owns&&ref&&physical)rememberFieldObservation(current.slug,seat,ref,physical);
       return {updated,owns,ref,row:spot?.row,slot:spot?.slot,requestRef:spot?.ref,placed:!!(owns&&spot&&!same)};
-    }).catch(() => null);
+    }).catch(error => {
+      console.warn("[remote] Card identification transaction failed", error);
+      return null;
+    });
     if (!outcome) { bail(); return; }
     if("askFirst" in outcome){
       if(ctx.current===at){ delete at.bestMatch; setTray({ seat, ownerName: name(seat), status: "guesses", guesses: at.guesses ?? [], note: "", reader: "vision", at: at.at, tier: at.tier, aiToken: at.token, best: true }); layers.open("tray"); }
@@ -659,7 +665,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const identified=updated.state.identified?.seat===seat&&(updated.state.identified.cardId??updated.state.identified.passcode)===pick.cardId?updated.state.identified:undefined;
     // A late table response may update the board after the player has moved on.
     if (tapStarted !== undefined && (ctx.current !== at || R.current.layer !== "card")) return;
-    setSubject({ from: at.from ?? "camera", cardId: pick.cardId, seat, ...(at.bestMatch ? { bestMatch: true } : at.tier ? { tier: at.tier } : {}), ...(at.covered ? { covered: true } : {}), ...(owns ? { ref } : {}), name: pick.name, tapStarted, notInDecklist: identified?.notInDecklist ?? flagFor(seat, pick.cardId), addErrors: identified?.addErrors ?? [], via: source });
+    setSubject({ from: at.from ?? "camera", cardId: pick.cardId, seat, ...(at.bestMatch ? { bestMatch: true } : at.tier ? { tier: at.tier } : {}), ...(at.covered ? { covered: true } : {}), ...(owns ? { ref } : {}), name: pick.name, tapStarted, notInDecklist: identified?.notInDecklist ?? flagFor(seat, pick.cardId), addErrors: identified?.addErrors ?? [], via });
     const not = identified?.notInDecklist ?? flagFor(seat, pick.cardId) ?? false;
     const markId = `m${at.id}`;
     // One outline per card, and one active selection at a time: a new read replaces the older outlines on this feed.
@@ -769,7 +775,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           setTray({ seat, ownerName: owner, at, tapStarted, status: "guesses", guesses: [guess], note: "", reader: "vision", correction: true, tier: "sure" });
           layers.open("tray");
         } else {
-          void identify({ cardId, name, via: "click" }, "click");
+          void identify({ cardId, name, via: "click" }, "tap-read");
         }
         return;
       }
@@ -869,7 +875,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       reticle(seat, { id: rid, x, y, state: "done", text: top.name || cardInfo(top.cardId)?.name || "Card", quad: hit?.quad }, rid);
       setTimeout(() => reticle(seat, null, rid), 1500);
       inFlight.current = null;
-      void identify({ cardId: top.cardId, name: top.name || cardInfo(top.cardId)?.name || `Card ${top.cardId}`, via: "click" }, "click");
+      const source = point?.tap || tapStarted !== undefined || tapToIdentifyNow(seat) ? "tap-read" : "click";
+      void identify({ cardId: top.cardId, name: top.name || cardInfo(top.cardId)?.name || `Card ${top.cardId}`, via: "click" }, source);
       return;
     }
     // An unsure read stays in the local tray until the player chooses.
