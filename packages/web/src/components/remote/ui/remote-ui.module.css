@@ -39,6 +39,7 @@
    radial-gradient(900px 500px at 50% 110%,rgb(232 185 79/.06),transparent 70%),
    var(--ground)}
 .top{display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#120b22,#0b0716);min-width:0;z-index:30}
+.topTimers{display:contents}
 .logo{display:flex;align-items:center;gap:9px;white-space:nowrap}
 .gem{width:20px;height:20px;background:linear-gradient(135deg,var(--gold-ink),var(--gold) 45%,#8a5d12);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);filter:drop-shadow(0 0 6px rgb(232 185 79/.45))}
 .logo b{font:700 calc(17*var(--u))/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:.03em}
@@ -1977,4 +1978,8 @@
 @media (max-width:480px){
   .top .tb:not(.boardtog):not(.tbStatus){flex-direction:column;justify-content:center;gap:1px;height:calc(40*var(--u));padding:2px 5px}
   .top .tb:not(.boardtog):not(.tbStatus) .lbl{display:block;font-size:calc(9*var(--u));font-weight:700;line-height:1;letter-spacing:.02em}
+  /* Keep both clocks and the table controls visible when the match timer is off. */
+  .app:has(.topTimers > .dtimer:not(.mtimer) ~ .mtimer){--hdr:84px}
+  .top:has(.topTimers > .dtimer:not(.mtimer) ~ .mtimer){flex-wrap:wrap;align-content:center;row-gap:4px}
+  .topTimers:has(> .dtimer:not(.mtimer) ~ .mtimer){display:flex;align-items:center;gap:6px;order:1;flex:1 0 100%}
 }

@@ -220,6 +220,43 @@ describe("remote match timer", () => {
     expect(t.service.replay(t.room.slug, "g", t.users[1])).toEqual(t.refresh(1).state);
   });
 
+  it("starts a timer set on the result screen when Undo reopens the game", () => {
+    const t = timedTable(2, 3);
+    t.start();
+    const concede = t.act(1, { type: "player.concede" }, 2_004).events.at(-1)!;
+    expect(t.room.state.match.phase).toBe("result");
+    const set = t.act(0, { type: "time.set", minutes: 10 }, 2_005).events.at(-1)!;
+    expect(t.room.state.match.clock?.startedAt).toBeUndefined();
+
+    const reopened = t.act(1, { type: "undo", targetActionId: concede.id }, 2_006);
+    expect(reopened.state.match).toMatchObject({ phase: "duel", clock: { minutes: 10, startedAt: 2_006 } });
+    expect(t.service.replay(t.room.slug, "g", t.users[1])).toEqual(t.refresh(1).state);
+
+    const restored = t.act(0, { type: "undo", targetActionId: set.id }, 2_007);
+    expect(restored.state.match.clock).toEqual({ minutes: 40, tie: "draw", startedAt: 2_003 });
+    expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
+  });
+
+  it.each(["declared", "LP zero"] as const)("starts a missing clock after result rejection (%s) when the first player is chosen", reason => {
+    const state = ygoModule.initialState({ seatCount: 2, firstSeat: 0, bestOf: 3 });
+    state.updatedAt = 2_003;
+    state.match.clock = { minutes: 10, tie: "draw" };
+    state.match.pendingResult = { id: "pending-result", winnerSeat: 0, confirmed: [0],
+      ...(reason === "LP zero" ? { lpSeat: 1 } : {}) };
+    if (reason === "LP zero") state.seats[1].resources.lp = 0;
+    const reject = remoteActionSchema.parse({
+      type: "match.confirm", actorSeat: 1, declarationId: "pending-result", accept: false, idempotencyKey: "reject-result", at: 2_004,
+    });
+
+    const waiting = ygoModule.reduce({ ...state, match: { ...state.match, ownFirst: {} } }, reject);
+    expect(waiting.match.pendingResult).toBeUndefined();
+    expect(waiting.match.clock?.startedAt).toBeUndefined();
+
+    const resumed = ygoModule.reduce(state, reject);
+    expect(resumed.match.pendingResult).toBeUndefined();
+    expect(resumed.match.clock?.startedAt).toBe(2_004);
+  });
+
   it("starts a timer set during siding when the next game starts", () => {
     const t = timedTable(2, 3);
     t.start();

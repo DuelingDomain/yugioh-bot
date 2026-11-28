@@ -3142,12 +3142,20 @@ test.describe("remote duels screen, match timer", () => {
       expect(created.status(), await created.text()).toBe(201);
       const slug = (await created.json()).slug as string, path = `/api/remote/${slug}`;
       expect((await bob.request.post(`${path}/seat`, { data: { seat: 1 } })).ok()).toBe(true);
-      // Lobby: the host sees the select (default 40 min) and picks 30. Bob sees the same time as plain text.
+      // Seed this table's starting value and warm the route before the browser's timed Apply rules request.
+      const configured = await alice.request.post(`${path}/format`, { data: { matchTimeMinutes: 40 } });
+      expect(configured.ok(), await configured.text()).toBe(true);
+      // The host picks 30 min. Bob sees the same time as plain text.
       const [a, b] = await Promise.all([alice.newPage(), bob.newPage()]);
       await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`)]);
       await expect(a.getByTestId("room-match-time-chip")).toContainText("40 min");
-      await pickSelect(a, "Match time", { label: "30 min" });
-      await a.getByTestId("apply-rules").click();
+      await pickSelect(a, "Match time", { value: "30" });
+      await expect(a.getByTestId("room-match-time")).toHaveValue("30");
+      const [savedRules] = await Promise.all([
+        a.waitForResponse(response => response.url().endsWith(`${path}/format`) && response.request().method() === "POST"),
+        a.getByTestId("apply-rules").click(),
+      ]);
+      expect(savedRules.ok(), await savedRules.text()).toBe(true);
       await expect(a.getByTestId("room-match-time-chip")).toContainText("30 min");
       await expect(b.getByTestId("room-match-time-chip")).toContainText("30 min", { timeout: 15_000 });
       await expect(b.getByTestId("room-match-time-readonly")).toContainText("30 min");
@@ -3220,6 +3228,13 @@ test.describe("remote duels screen, match timer", () => {
         await expect(watchTimer).toHaveText("No timer");
       };
       await turnOff();
+      await b.setViewportSize({ width: 360, height: 800 });
+      const header = b.locator("header").filter({ has: guestTimer });
+      await expect(guestTimer).toBeInViewport({ ratio: 1 });
+      await expect(header.getByTestId("duel-timer")).toBeInViewport({ ratio: 1 });
+      await expect(header.getByTestId("settings-button")).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await b.setViewportSize(options.viewport);
       await b.getByTestId("undo").click();
       await expect(guestTimer).toHaveText("Extra 1/3");
       await turnOff();

@@ -134,9 +134,10 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry): RemotePos
   remoteAssert(before && after, "Undo history is unavailable", 409, "UNDO_UNAVAILABLE");
   if (isRemoteTimerEdit(entry.action)) {
     const afterClock = after.match.clock;
-    // Choosing the first player can start an unstarted clock without editing its duration.
-    const startedAt = afterClock?.startedAt === undefined && remoteFirstPending(after.match) && !remoteFirstPending(state.match)
-      ? state.match.clock?.startedAt : undefined;
+    // First-player choice and reopening a game can start the clock without changing its duration.
+    const clockMayHaveStarted = (remoteFirstPending(after.match) && !remoteFirstPending(state.match)) ||
+      (after.match.phase === "result" && state.match.phase === "duel");
+    const startedAt = afterClock?.startedAt === undefined && clockMayHaveStarted ? state.match.clock?.startedAt : undefined;
     const expectedClock = afterClock && startedAt !== undefined ? { ...afterClock, startedAt } : afterClock;
     const superseded = state.undoHistory?.some(item => item.order > entry.order && !item.undone && isRemoteTimerEdit(item.action));
     remoteAssert(!superseded && equal(state.match.clock, expectedClock), "The match timer changed after this action", 409, "UNDO_CONFLICT");
@@ -310,7 +311,7 @@ export function undoRemoteAction(state: RemoteState, action: Extract<RemoteActio
   remoteAssert(!reason, reason ?? "Undo unavailable", 409, "UNDO_CONFLICT");
   const next = restoreRemoteUndo(state, entry);
   next.updatedAt = action.at ?? state.updatedAt;
-  if (isRemoteTimerEdit(entry.action) && next.match.phase === "duel" && !remoteFirstPending(next.match)) {
+  if (next.match.phase === "duel" && !remoteFirstPending(next.match)) {
     startRemoteMatchClock(next.match, next.updatedAt);
   }
   const latest = [...next.undoHistory!].reverse().find(e => !e.undone && !remoteUndoReason(next, e, e.actorSeat));

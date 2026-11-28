@@ -221,8 +221,16 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
     remoteAssert(match.phase === "duel" && pending?.id === action.declarationId, "Result declaration is no longer pending", 409);
     if (pending.lpSeat !== undefined) {
       remoteAssert(action.actorSeat === pending.lpSeat, "Only the LP seat owner can confirm or reject this declaration", 403);
+    } else {
+      remoteAssert(!pending.confirmed.includes(action.actorSeat), "Seat already confirmed this declaration", 409);
+    }
+    if (!action.accept) {
       delete match.pendingResult;
-      if (!action.accept) return next;
+      if (!remoteFirstPending(match)) startRemoteMatchClock(match, at);
+      return next;
+    }
+    if (pending.lpSeat !== undefined) {
+      delete match.pendingResult;
       const loser = next.seats[pending.lpSeat];
       remoteAssert(!loser.eliminated && loser.resources.lp === 0, "LP declaration is no longer valid", 409);
       loser.eliminated = true;
@@ -233,8 +241,6 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
       if (living.length <= 1) finishRemoteGame(next, living[0]?.seat ?? null, "lp", at);
       return next;
     }
-    remoteAssert(!pending.confirmed.includes(action.actorSeat), "Seat already confirmed this declaration", 409);
-    if (!action.accept) { delete match.pendingResult; return next; }
     pending.confirmed.push(action.actorSeat);
     const confirmed = legacyReplay ? pending.confirmed.length === next.seatCount : next.seats.every(s => s.eliminated || pending.confirmed.includes(s.seat));
     if (confirmed) finishRemoteGame(next, pending.winnerSeat, "declared", at);
