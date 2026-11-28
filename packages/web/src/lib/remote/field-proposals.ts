@@ -60,7 +60,7 @@ export const fieldPositionMatches=(zone:string,stored:string|undefined,wanted:st
 /** A board card and its track may disagree on face this long, on still frames, before the board follows the track. */
 export const FIELD_FACE_WAIT_MS=600;
 /** Optional evidence from the cell watcher, on the same clock as track samples. */
-export type FieldCellEvidence={basis?:'zoom'|'pixel';settledAt?:number;emptyProofAt?:number;destinationHint?:'GY'|'BANISHED'|'DECK'|'EXTRA'};
+export type FieldCellEvidence={basis?:'zoom'|'pixel';settledAt?:number;emptyProofAt?:number};
 export const fieldCellEvidence=(event:FieldEvent)=>(event as FieldEvent&{evidence?:FieldCellEvidence}).evidence;
 export const fieldEmptyProofs=(snap:FieldSnapshot|undefined)=>(snap as (FieldSnapshot&{emptyProofAt?:Partial<Record<FieldTrack['zone'],number>>})|undefined)?.emptyProofAt;
 /** A track that speaks for the face of its board card: settled on a field zone, on a box that rests on the mat now. A weak box counts; a front needs its read. */

@@ -1636,17 +1636,19 @@
 /* A card of the virtual board that is a link of the open chain keeps a small "Chain N" badge on its top edge. */
 .zc[data-chain]::before{content:"Chain " attr(data-chain);position:absolute;left:50%;top:-9px;transform:translateX(-50%);z-index:6;pointer-events:none;padding:2px 7px;border:1px solid rgb(155 126 255/.85);border-radius:999px;background:rgb(11 7 22/.94);box-shadow:0 0 10px rgb(155 126 255/.5);font:700 10px/1.2 var(--font-duel-display,Oxanium,sans-serif);letter-spacing:.08em;text-transform:uppercase;color:#f6dc9a;white-space:nowrap}
 
-.departureChoices{z-index:47}
+/* Departures take their own row so the choices stay clear of the phases, field and LP. */
+.shell:has(>.departureChoices){grid-template-rows:var(--hdr) auto minmax(0,1fr) auto var(--dock)}
+.shell:has(>.bar):has(>.departureChoices){grid-template-rows:var(--hdr) auto minmax(0,1fr) var(--dock)}
+.departureChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),400px));grid-auto-rows:max-content;align-items:start;gap:6px;margin:4px var(--gap) 0;max-height:min(144px,22dvh);overflow:auto;overscroll-behavior:contain}
+.departureChip{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--p1)}
+.departureChip .btn{padding-inline:6px;font-size:12px}
 .departureHeading{flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:6px}
-.departureChoices .departureHeading b{flex:1 1 auto;white-space:nowrap}
-.departureCountdown{color:var(--ink2);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.departureChoices .departureMore{display:none}
-.departureChoices .depPanel [role="alert"]{flex-basis:100%;white-space:normal}
+.departureHeading b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.departureHeading span{flex:none;color:var(--ink2);font-size:12px;white-space:nowrap}
+.departureHeading .departureCountdown{color:var(--gold-ink);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.departureChip [role="alert"]{flex-basis:100%;color:var(--loss);font-size:12px}
 @media(pointer:coarse),(max-width:900px){
-  .departureChoices .depPanel [role="group"]{padding:6px 8px;gap:4px}
-  .departureChoices .depPanel [role="group"] .btn{padding-inline:6px}
-  .departureChoices .departureMore{display:inline-flex}
-  .departureChoices [role="group"]:not([data-expanded]) .departureExtra{display:none}
+  .departureChip .btn{min-height:40px}
 }
 
 .pileFan{position:relative;width:min(100%,460px);margin:6px 0;border-radius:8px;overflow:hidden;background:var(--p1)}

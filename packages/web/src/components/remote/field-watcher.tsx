@@ -375,6 +375,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     current.current.room.status==='active'&&!current.current.room.state.ended&&!current.current.room.state.seats[seat].eliminated;
   const cameraWriteAllowed=(proposal:RemoteActionProposal,tap?:PendingFieldDeparture['tapDefault'])=>fieldCameraWriteAllowed(proposal,
     !tap&&live(),!!tap&&live('tap')&&!document.hidden&&tap.clearMatSince(tap.startedAt));
+  const departureNeedsChoice=(card:TwinCard)=>card.zone==='departing'&&card.departedFrom?.needsChoice||undoKept.current.has(card.ref);
+  const pileDepartureInReview=(seen:PileSeen|undefined)=>!!seen&&seen.zone===reviewingPile?.current;
   function stampPileTrack(proposal:RemoteActionProposal,track?:FieldTrack):RemoteActionProposal {
     if(!proposal.cam||!track)return proposal;
     const cam={...proposal.cam,...(track.setEvidence?{set:track.setEvidence}:{})};
@@ -1610,9 +1612,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     for(const item of fieldDepartures.items.values()){
       if(item.busy||item.error||item.tapDefault)continue;
       const card=twins.find(c=>c.ref===item.ref);
-      if(!card||card.zone==='departing'&&card.departedFrom?.needsChoice||undoKept.current.has(item.ref))continue;
+      if(!card||departureNeedsChoice(card))continue;
       const seen=departurePileEvidence(item,card);
-      if(seen&&seen.zone!==reviewingPile?.current)fieldDepartures.settleSeen(item.ref);
+      // Keep the chip interactive while the pile editor owns this arrival.
+      if(!seen||pileDepartureInReview(seen))continue;
+      fieldDepartures.settleSeen(item.ref);
     }
   };
   const hasDepartures=fieldDepartures.rows.length>0;
@@ -1895,10 +1899,10 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(latest.lastSeq>=current.current.room.lastSeq)current.current.room=latest;
       const card=latest.state.seats[seat].twin.find(c=>c.ref===item.ref);
       if(!card||card.token||card.ownerSeat!==undefined||card.zone!=='departing'&&(card.zone!==item.origin.zone||card.slot!==item.origin.slot)){clearDepartureRead(item.ref);return true;}
-      if(!choice&&(card.zone==='departing'&&card.departedFrom?.needsChoice||undoKept.current.has(item.ref)))return seenOnly?'waiting':'blocked';
+      if(!choice&&departureNeedsChoice(card))return seenOnly?'waiting':'blocked';
       const evidence=departureReads.current.get(item.ref);
       const seen=watch.enabled&&!item.tapDefault?departurePileEvidence(item,card):undefined;
-      if(seenOnly&&(!seen||!live()||document.hidden||seen.zone===reviewingPile?.current))return 'waiting';
+      if(seenOnly&&(!seen||!live()||document.hidden||pileDepartureInReview(seen)))return 'waiting';
       const arrival=seen??item.arrival;
       const destination=choice??fieldDepartureDefault(arrival);
       let currentCard=card;
@@ -1919,7 +1923,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const move=fieldDepartureMove(item,currentCard,seat,destination,choice===undefined);
       const receiving=receivingTrack(seen);
       const proposal=!choice&&seen?stampPileTrack({...move,confirmed:true,cam:fieldCameraStamp(undefined,'camera','departure-pile',receiving?.lastSeen??item.observedAt)},receiving):move;
-      const autoAllowed=()=>!document.hidden&&cameraWriteAllowed(proposal,item.tapDefault)&&(!seen||seen.zone!==reviewingPile?.current);
+      const autoAllowed=()=>!document.hidden&&cameraWriteAllowed(proposal,item.tapDefault)&&!pileDepartureInReview(seen);
       if(!choice){
         if(!autoAllowed())return seenOnly?'waiting':'blocked';
         const originTrack=evidence&&watch.getTrack(evidence.id);
@@ -2683,7 +2687,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     <style>{readingStyles}</style>
     <FieldDepartureList queue={fieldDepartures} defaultChoice={item=>{
       const card=st.seats[seat].twin.find(card=>card.ref===item.ref);
-      const seen=watch.enabled&&card&&!item.tapDefault?departurePileEvidence(item,card):undefined;
+      if(!card||!live(item.tapDefault?'tap':'auto')||departureNeedsChoice(card))return;
+      const seen=!item.tapDefault?departurePileEvidence(item,card):undefined;
+      if(pileDepartureInReview(seen))return;
       return fieldDepartureDefault(seen??item.arrival);
     }} />
     <FieldWatcherUI keepUnresolved zoneSeat={seat} changes={syncHold?[]:changes} onChanged={zone=>requestManualZone({seat,zone,actions:true})} onWrong={id=>{const event=activePrompts.find(p=>p.track.id===id);if(event)requestManualZone({seat,zone:event.track.zone,ref:bindings.current.get(id)??event.bindRef??id,faceDown:event.track.faceDown});}} onNotACard={id=>{

@@ -734,6 +734,7 @@ describe('remote room navigation',()=>{
 
 async function typedWatcherFixture(entry:{cardId:string;passcode:number;name:string},zone:string,twins:any[]=[],type:'placed'|'prompt'|'moved'='placed',bindRef?:string,beforePost?:(proposal:any)=>Promise<void|false>,diagnosticsAllowed=false){
  const {AutoFieldWatcher}=await import('../src/components/remote/field-watcher'),{createRoomMutationQueue}=await import('../src/lib/remote/room-mutations'),{ygoModule}=await import('@yugidraft/shared/remote');
+ const reviewingPile={current:null as 'graveyard'|'banished'|null};
  let room:any={guildId:'g',slug:'typed-zone',mySeat:0,lastSeq:0,status:'active',format:{id:'normal'},seats:[{seat:0,userId:1}],events:[],state:ygoModule.initialState({seatCount:2})};room.state.seats[0].twin=twins;
  const track:any={id:type==='moved'?twins[0].ref:'physical-typed',zone,card:quads[0],cardId:entry.cardId,faceDown:false,position:'attack',state:type==='prompt'?'prompt':'identified',visible:true,removed:false,firstSeen:0,seenAt:undefined as number|undefined,get lastSeen(){return this.seenAt??performance.now()-1;},set lastSeen(value:number){this.seenAt=value;}};
  const confirm=vi.fn((id:string,cardId?:string,ref?:string)=>Object.assign(track,{id:ref??id,cardId,state:'identified'}));
@@ -744,11 +745,12 @@ async function typedWatcherFixture(entry:{cardId:string;passcode:number;name:str
   const action={...proposal,idempotencyKey:key},seq=room.lastSeq+1;
   const next=ygoModule.reduce(room.state,action,fieldPlay);
   if(next===room.state)return room;
-  room={...room,lastSeq:seq,state:next,events:[...room.events,{id:key,seq,actorSeat:proposal.actorSeat,userId:null,at:0,action}]};if(fixture.refreshAfterPosts)flushSync(()=>view.rerender(<AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed}/>));return room;});
+  room={...room,lastSeq:seq,state:next,events:[...room.events,{id:key,seq,actorSeat:proposal.actorSeat,userId:null,at:0,action}]};if(fixture.refreshAfterPosts)flushSync(()=>view.rerender(watcher()));return room;});
  fixture.watch.getSnapshot=()=>fixture.watch.snapshot;
  const queue=createRoomMutationQueue(()=>room,post),host=document.createElement('div');host.dataset.testid='feed-box-0';host.innerHTML='<span data-field-watcher-status-slot></span><div data-feed-toolbar><span data-field-watcher-controls></span></div>';document.body.append(host);
- let view=render(<AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed}/>);await waitFor(()=>expect(fixture.ready).toBe(true));
- return {addTrack(values:any){const added=Object.assign(Object.create(Object.getPrototypeOf(track),Object.getOwnPropertyDescriptors(track)),values),tracks=fixture.watch.snapshot.tracks;tracks.push(added);fixture.watch.getTrack=(id:string)=>tracks.find((t:any)=>t.id===id);confirm.mockImplementation((id:string,cardId?:string,ref?:string)=>Object.assign(tracks.find((t:any)=>t.id===id)??track,{id:ref??id,cardId,state:'identified'}));view.rerender(<AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed}/>);return added;},refreshAfterPosts(){fixture.refreshAfterPosts=true;},refresh(){view.rerender(<AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed}/>);},setTwins(twins:any[]){room={...room,lastSeq:room.lastSeq+1,state:{...room.state,seats:room.state.seats.map((seat:any,i:number)=>i===0?{...seat,twin:twins}:seat)}};view.rerender(<AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed}/>);},async restart(){view.unmount();fixture.ready=false;view=render(<AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed}/>);await waitFor(()=>expect(fixture.ready).toBe(true));},switchCamera(){source={local:true};view.rerender(<AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed}/>);},action:queue.action,known:()=>fixture.config.getKnownCards(),track,post,confirm,room:()=>room,async emit(event:any={}){await act(async()=>fixture.onEvent({type,track:{...track},source:'auto',...(bindRef?{bindRef}:{}),result:{...result,candidates:[{cardId:entry.cardId,score:.99}]},...event}));},dispose(){cleanup();host.remove();state.fieldWatch=null;}};
+ const watcher=()=> <AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed} reviewingPile={reviewingPile}/>;
+ let view=render(watcher());await waitFor(()=>expect(fixture.ready).toBe(true));
+ return {reviewingPile,addTrack(values:any){const added=Object.assign(Object.create(Object.getPrototypeOf(track),Object.getOwnPropertyDescriptors(track)),values),tracks=fixture.watch.snapshot.tracks;tracks.push(added);fixture.watch.getTrack=(id:string)=>tracks.find((t:any)=>t.id===id);confirm.mockImplementation((id:string,cardId?:string,ref?:string)=>Object.assign(tracks.find((t:any)=>t.id===id)??track,{id:ref??id,cardId,state:'identified'}));view.rerender(watcher());return added;},refreshAfterPosts(){fixture.refreshAfterPosts=true;},refresh(){view.rerender(watcher());},setTwins(twins:any[]){room={...room,lastSeq:room.lastSeq+1,state:{...room.state,seats:room.state.seats.map((seat:any,i:number)=>i===0?{...seat,twin:twins}:seat)}};view.rerender(watcher());},async restart(){view.unmount();fixture.ready=false;view=render(watcher());await waitFor(()=>expect(fixture.ready).toBe(true));},switchCamera(){source={local:true};view.rerender(watcher());},action:queue.action,known:()=>fixture.config.getKnownCards(),track,post,confirm,room:()=>room,async emit(event:any={}){await act(async()=>fixture.onEvent({type,track:{...track},source:'auto',...(bindRef?{bindRef}:{}),result:{...result,candidates:[{cardId:entry.cardId,score:.99}]},...event}));},dispose(){cleanup();host.remove();state.fieldWatch=null;}};
 }
 
 async function chooseHand(fixture:Awaited<ReturnType<typeof typedWatcherFixture>>,ref:string){
@@ -1987,9 +1989,9 @@ describe('typed watcher zone projection',()=>{
   }finally{fixture.dispose();vi.restoreAllMocks();}
  });
  it.each([
-  ['GY','graveyard',false,false],['BANISHED','banished',false,false],['BANISHED','banished',true,false],
-  ['BANISHED','banished',false,true],['BANISHED','banished',true,true],
- ] as const)('settles a departure to %s (%s, face-down %s, fresh rest %s)',async(zone,destination,faceDown,fresh)=>{
+  ['GY','graveyard',false,false,false],['BANISHED','banished',false,false,false],['BANISHED','banished',true,false,false],
+  ['BANISHED','banished',false,true,false],['BANISHED','banished',true,true,false],['GY','graveyard',false,false,true],
+ ] as const)('settles a departure to %s (%s, face-down %s, fresh rest %s, pile in review %s)',async(zone,destination,faceDown,fresh,review)=>{
   const entry=cards[0],old={ref:'incoming',zone:'monster',slot:1,cardId:entry.passcode,name:entry.name,faceUp:true,position:'attack'};
   const top={ref:'pile-top',zone:destination,cardId:83764718,name:'Monster Reborn',faceUp:true,position:'attack'};
   const fixture=await typedWatcherFixture(entry,'M1',[old,top],'moved');
@@ -2006,9 +2008,23 @@ describe('typed watcher zone projection',()=>{
    await fixture.emit({type:'removed',reason:'empty',removedAt});
    await advance(900);
    expect(fixture.post).not.toHaveBeenCalled();
+   if(review)fixture.reviewingPile.current=destination;
    fixture.addTrack({id:'new-pile-outline',zone,faceDown,cardId:!faceDown&&zone==='BANISHED'?entry.cardId:undefined,
     state:zone==='BANISHED'?'identified':'candidate',removed:false,visible:true,
     ...(faceDown?{setEvidence:committedBack}:{}),firstSeen:performance.now(),lastSeen:performance.now(),restSince:fresh?performance.now():100});
+   if(review){
+    const chip=screen.getByTestId('field-departures'),hand=within(chip).getByRole('button',{name:'Hand'});
+    const disabled=vi.fn(),observer=new MutationObserver(disabled);
+    observer.observe(hand,{attributes:true,attributeFilter:['disabled']});
+    try{
+     for(let i=0;i<3;i++)await advance(200);
+     expect(fixture.post).not.toHaveBeenCalled();
+     expect(disabled).not.toHaveBeenCalled();
+     expect(hand).toBeEnabled();
+     expect(chip).toHaveTextContent('Choose where it went');
+    }finally{observer.disconnect();}
+    fixture.reviewingPile.current=null;
+   }
    await advance(300);
    if(zone==='BANISHED'&&!fresh){
     await advance(3799);
@@ -2040,7 +2056,7 @@ describe('typed watcher zone projection',()=>{
     cam:expect.objectContaining({by:'player'})}),expect.anything());
   }finally{fixture.dispose();}
  });
- it.each(['GY','BANISHED'] as const)('handles a removed field card with only a %s cell hint',async zone=>{
+ it('defaults a confirmed field departure to the GY after five seconds without pile evidence',async()=>{
   const entry=cards[0],old={ref:'field-mover',zone:'monster',slot:1,cardId:entry.passcode,name:entry.name,faceUp:true,position:'attack'};
   const fixture=await typedWatcherFixture(entry,'M1',[old],'moved');
   vi.useFakeTimers();
@@ -2051,7 +2067,7 @@ describe('typed watcher zone projection',()=>{
    watch.isRemoved=(id:string)=>id===old.ref&&fixture.track.removed;
    Object.assign(fixture.track,{removed:true,visible:false,removedAt,lastSeen:removedAt-100});
    fixture.refresh();
-   await fixture.emit({type:'removed',reason:'empty',removedAt,evidence:{basis:'pixel',emptyProofAt:removedAt,destinationHint:zone}});
+   await fixture.emit({type:'removed',reason:'empty',removedAt,evidence:{basis:'pixel',emptyProofAt:removedAt}});
    await act(async()=>{await vi.advanceTimersByTimeAsync(4999);});
    expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 1 s');
    expect(fixture.post).not.toHaveBeenCalled();

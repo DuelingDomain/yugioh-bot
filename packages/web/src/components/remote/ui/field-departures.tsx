@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RemoteActionProposal, TwinCard } from '@yugidraft/shared/remote';
 import { fieldCameraStamp, playerStamp } from '@/lib/remote/field-timing';
+import type { ClearMatSince } from './tap-preread';
 import s from './remote-ui.module.css';
 
 const DESTINATIONS = [
@@ -18,7 +19,7 @@ export type PendingFieldDeparture = {
   observedAt: number;
   cardId?: number;
   arrival?: { zone: 'graveyard' | 'banished'; faceUp: boolean };
-  tapDefault?: { startedAt: number; clearMatSince(since: number): boolean };
+  tapDefault?: { startedAt: number; clearMatSince: ClearMatSince };
 };
 type DepartureRow = PendingFieldDeparture & { secondsLeft?: number; busy?: boolean; playerChoice?: boolean; error?: string };
 type DepartureTimer = { remaining: number; deadline?: number; timeout?: ReturnType<typeof setTimeout> };
@@ -101,21 +102,24 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
         show();
       }
     }
-    function tick(ref: string, timer: DepartureTimer) {
+    function tick(ref: string, timer: DepartureTimer, initial = false) {
       const item = items.get(ref);
       if (!item || timers.get(ref) !== timer) return;
       const now = performance.now();
       if (timer.deadline !== undefined) timer.remaining = Math.max(0, timer.deadline - now);
       if (document.hidden) {
         timer.deadline = undefined;
-        item.secondsLeft = Math.ceil(timer.remaining / 1000);
+        if (item.secondsLeft !== undefined) item.secondsLeft = Math.ceil(timer.remaining / 1000);
         show();
         return;
       }
       if (timer.remaining === 0) { void choose(ref); return; }
       timer.deadline ??= now + timer.remaining;
-      item.secondsLeft = Math.ceil(timer.remaining / 1000);
-      timer.timeout = setTimeout(() => tick(ref, timer), timer.remaining - (item.secondsLeft - 1) * 1000);
+      const secondsLeft = Math.ceil(timer.remaining / 1000);
+      // A Tap departure starts with a clear frame. Display updates use the reader's latest sample.
+      const tap = item.tapDefault;
+      item.secondsLeft = !tap || initial || tap.clearMatSince(tap.startedAt, { refresh: false }) ? secondsLeft : undefined;
+      timer.timeout = setTimeout(() => tick(ref, timer), timer.remaining - (secondsLeft - 1) * 1000);
       show();
     }
     return {
@@ -129,7 +133,7 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
           tick(ref, timer);
         }
       },
-      add(card: TwinCard, observedAt: number, wait: number | null = WAIT_MS, clearMatSince?: (since: number) => boolean) {
+      add(card: TwinCard, observedAt: number, wait: number | null = WAIT_MS, clearMatSince?: ClearMatSince) {
         if (items.has(card.ref) || card.token || card.ownerSeat !== undefined) return;
         const origin = card.zone === 'departing' ? card.departedFrom : card;
         if (!origin) return;
@@ -139,7 +143,7 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
         if (wait === null) { show(); return; }
         const timer: DepartureTimer = { remaining: wait };
         timers.set(card.ref, timer);
-        if (wait > 0) tick(card.ref, timer);
+        if (wait > 0) tick(card.ref, timer, true);
         else { timer.timeout = setTimeout(() => tick(card.ref, timer), 0); show(); }
       },
       clear() { if (!items.size) return; for (const ref of items.keys()) untimer(ref); items.clear(); show(); },
@@ -154,29 +158,29 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
 }
 
 type DepartureQueue = ReturnType<typeof useFieldDepartures>;
-function FieldDepartureChip({ item, choose, destination }: { item: DepartureRow; choose: DepartureQueue['choose']; destination: FieldDepartureChoice }) {
+function FieldDepartureChip({ item, choose, destination }: { item: DepartureRow; choose: DepartureQueue['choose']; destination?: FieldDepartureChoice }) {
   const [expanded, setExpanded] = useState(false);
-  const quick = ['gy', destination === 'gy' ? 'banish' : destination, 'hand', 'set'];
-  const label = DESTINATIONS.find(([choice]) => choice === destination)?.[1];
-  const button = ([choice, text]: typeof DESTINATIONS[number], extra = false) => <button type="button" key={choice}
-    className={`${s.btn} ${s.sm} ${s.q}${extra ? ` ${s.departureExtra}` : ''}`} disabled={item.busy} onClick={() => void choose(item.ref, choice)}>{text}</button>;
-  return <div role="group" aria-label={`${item.name} left - where?`} data-expanded={expanded || undefined}>
+  const primary = DESTINATIONS.find(([choice]) => choice === destination) ?? DESTINATIONS[0];
+  const likely = [primary[0] === 'gy' ? 'banish' : 'gy', 'hand', 'set'];
+  const countdown = destination !== undefined && item.secondsLeft !== undefined && !item.busy;
+  const button = ([choice, text]: typeof DESTINATIONS[number]) => <button type="button" key={choice}
+    className={`${s.btn} ${s.sm} ${s.q}`} disabled={item.busy} onClick={() => void choose(item.ref, choice)}>{text}</button>;
+  return <div className={s.departureChip} role="group" aria-label={`${item.name} left - where?`}>
     <div className={s.departureHeading}>
-      <b role="status">{item.name} left - where?</b>
-      {item.secondsLeft !== undefined ? <span className={s.departureCountdown}>→ {label} in {item.secondsLeft} s</span> : null}
+      <b role="status">{item.name} left</b>
+      {countdown ? <span className={s.departureCountdown}>→ {primary[1]} in {item.secondsLeft} s</span>
+        : <span>{item.busy ? 'Saving…' : 'Choose where it went'}</span>}
     </div>
-    {DESTINATIONS.filter(([choice]) => quick.includes(choice)).map(option => button(option))}
-    <button type="button" className={`${s.btn} ${s.sm} ${s.q} ${s.departureMore}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Less' : 'More…'}</button>
-    {DESTINATIONS.filter(([choice]) => !quick.includes(choice)).map(option => button(option, true))}
+    {[primary, ...DESTINATIONS.filter(([choice]) => likely.includes(choice))].map(button)}
+    <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Less' : 'More…'}</button>
+    {expanded ? DESTINATIONS.filter(([choice]) => choice !== primary[0] && !likely.includes(choice)).map(button) : null}
     {item.error ? <span role="alert">{item.error}</span> : null}
   </div>;
 }
 
-export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartureDefault(item.arrival) }: { queue: DepartureQueue; defaultChoice?: (item: PendingFieldDeparture) => FieldDepartureChoice }) {
+export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartureDefault(item.arrival) }: { queue: DepartureQueue; defaultChoice?: (item: PendingFieldDeparture) => FieldDepartureChoice | undefined }) {
   if (!queue.rows.length) return null;
-  return <div className={`${s.depDock} ${s.departureChoices}`} data-testid="field-departures">
-    <div className={s.depPanel} aria-label="Choose departure destinations">
-      {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} destination={item.secondsLeft === undefined ? 'gy' : defaultChoice(item)} />)}
-    </div>
+  return <div className={s.departureChoices} role="region" aria-label="Choose departure destinations" data-testid="field-departures">
+    {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
   </div>;
 }

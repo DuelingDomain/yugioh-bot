@@ -12,8 +12,9 @@ const RETRY_MS = 2000;
 const TIMEOUT_RETRY_MS = 10_000;
 const FRAME_WIDTH = 320;
 
+export type ClearMatSince = (since: number, options?: { refresh?: boolean }) => boolean;
 type Observation = { scope: string; seat: number; ref: string; at: number } &
-  ({ present: true } | { present: false; clearMatSince?: (since: number) => boolean });
+  ({ present: true } | { present: false; clearMatSince?: ClearMatSince });
 const listeners = new Set<(event: Observation) => void>();
 export function onTapFieldDeparture(listener: (event: Observation) => void) {
   listeners.add(listener);
@@ -124,14 +125,15 @@ export function watchTapFeed(options: {
     return pixels;
   }
 
-  function clearMatSince(entry: FieldPresence, since: number) {
+  function clearMatSince(entry: FieldPresence, since: number, { refresh = true } = {}) {
     if (stop.signal.aborted || document.hidden || video.readyState < 2) return false;
-    syncFrameSize();
+    if (refresh) syncFrameSize();
+    else if (scope !== `${video.videoWidth}x${video.videoHeight}`) return false;
     const { origin } = entry;
     const card = field?.current(origin.ref);
     if (observed.get(origin.ref) !== entry || card?.zone !== origin.zone || card.slot !== origin.slot || card.faceUp !== origin.faceUp) return false;
     const at = performance.now();
-    const pixels = video.currentTime === lastVideoTime ? lastFrame : sampleNewFrame(at);
+    const pixels = refresh && video.currentTime !== lastVideoTime ? sampleNewFrame(at) : lastFrame;
     return !!pixels && lastSample > since && at - lastSample <= 2 * PRESENCE_SAMPLE_MS &&
       tapFieldPresence(pixels, entry.card, entry.look, entry.halo) === 'clear';
   }
@@ -182,7 +184,7 @@ export function watchTapFeed(options: {
       }
       const location = { scope: field.scope, seat: field.seat, ref, at };
       const event: Observation = presence === 'present' ? { ...location, present: true } : {
-        ...location, present: false, clearMatSince: presence === 'clear' ? since => clearMatSince(entry, since) : undefined,
+        ...location, present: false, clearMatSince: presence === 'clear' ? (since, options) => clearMatSince(entry, since, options) : undefined,
       };
       for (const listener of listeners) listener(event);
     }

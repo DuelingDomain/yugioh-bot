@@ -394,14 +394,14 @@ it('queues departures immediately and resolves a choice or five-second pile defa
   fireEvent.click(screen.getByText('Observe'));
   const rows = screen.getAllByRole('group', {name:/left - where/});
   expect(rows).toHaveLength(2);
-  expect(within(rows[0]).getAllByRole('button').map(button => button.textContent).filter(label => label !== 'More…').sort()).toEqual([
-    'GY', 'Banished', 'Banished face-down', 'Hand', 'Set face-down', 'Deck top', 'Deck shuffle',
-    'Extra Deck face-down', 'Extra Deck face-up Pendulum', 'Still here / mistake',
-  ].sort());
+  expect(within(rows[0]).getAllByRole('button').map(button => button.textContent)).toEqual(['Banished', 'GY', 'Hand', 'Set face-down', 'More…']);
   const more = within(rows[0]).getByRole('button', {name:'More…'});
   expect(more).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(more);
   expect(within(rows[0]).getByRole('button', {name:'Less'})).toHaveAttribute('aria-expanded', 'true');
+  expect(within(rows[0]).getAllByRole('button').map(button => button.textContent).slice(5)).toEqual([
+    'Banished face-down', 'Deck top', 'Deck shuffle', 'Extra Deck face-down', 'Extra Deck face-up Pendulum', 'Still here / mistake',
+  ]);
   expect(within(rows[0]).getByText('→ Banished in 5 s')).toBeInTheDocument();
   await act(async () => fireEvent.click(within(rows[1]).getByRole('button', {name:'Hand'})));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ref:'second'}), 'hand');
@@ -770,7 +770,7 @@ describe('remote table Tap reads', () => {
     await advance(800);
     const chips = screen.getByTestId('field-departures');
     if (scenario === 'flip at report') {
-      expect(chips).not.toHaveTextContent('in 5 s');
+      expect(chips).toHaveTextContent('Choose where it went');
     } else {
       expect(chips).toHaveTextContent('→ GY in 5 s');
     }
@@ -800,7 +800,15 @@ describe('remote table Tap reads', () => {
         if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
       }
     }
-    await advance(3100);
+    if (scenario === 'camera off' || scenario === 'detection mode changed') {
+      expect(chips).toHaveTextContent('Choose where it went');
+    }
+    await advance(1200);
+    if (scenario === 'covered at deadline' || scenario === 'hand at deadline' || scenario === 'stale frame') {
+      expect(chips).toHaveTextContent('Choose where it went');
+      expect(chips).not.toHaveTextContent(/in \d s/);
+    }
+    await advance(1900);
     if (scenario === 'clear mat' || scenario === 'hidden tab') {
       expect(moves()).toEqual([[expect.objectContaining({zone:'graveyard', source:'auto', cam:expect.objectContaining({by:'camera'})}), expect.any(String)]]);
       expect(screen.queryByTestId('field-departures')).toBeNull();
