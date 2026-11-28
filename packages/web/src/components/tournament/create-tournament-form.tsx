@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CircleAlert } from "lucide-react";
 import { DUEL_BANLIST_OPTIONS } from "@yugidraft/shared/duels";
+import { REMOTE_DETECTION_DEFAULT, type RemoteDetectionDefault } from "@yugidraft/shared/remote";
 import { FieldOutline, StatusLine, SvButton, Zone } from "@/components/sheet";
 import { VisibilityChoice } from "@/components/draft/visibility/visibility-choice";
 import { VISIBILITY_LABEL, type Visibility } from "@/lib/invite-link";
@@ -13,6 +14,7 @@ import { buildRulesPayload, defaultDuelRulesValue, duelRulesProblem } from "./du
 import { genesysCapShort, genesysModeName } from "../duel/genesys";
 import { formatClosesAt, formatName, sizeTable, type TournamentFormat } from "./create-tournament-model";
 import { remoteErrorText } from "./remote-copy";
+import { TournamentDetectionField } from "./tournament-detection-form";
 import type { TournamentDuelType } from "./types";
 import styles from "./create-tournament-form.module.css";
 
@@ -47,6 +49,7 @@ export function CreateTournamentForm({ remoteDuels = false }: { /** Remote Duels
   const [deadline, setDeadline] = React.useState<Date | null>(null);
   const [confirmHours, setConfirmHours] = React.useState("");
   const [duelType, setDuelType] = React.useState<TournamentDuelType>("online");
+  const [remoteDetectionDefault, setRemoteDetectionDefault] = React.useState<RemoteDetectionDefault>(REMOTE_DETECTION_DEFAULT);
   const [rules, setRules] = React.useState(defaultDuelRulesValue);
   const [submitting, setSubmitting] = React.useState(false);
   const [nameError, setNameError] = React.useState<string | null>(null);
@@ -79,7 +82,7 @@ export function CreateTournamentForm({ remoteDuels = false }: { /** Remote Duels
           deadlineAt: deadline ? deadline.toISOString() : null,
           reportConfirmWindowHours: confirmHours.trim() ? Number(confirmHours) : null,
           ...(remote
-            ? { duelType: "remote", bestOf: rules.bestOf, duelRules: { mode: "normal", masterRule: 5 } }
+            ? { duelType: "remote", remoteDetectionDefault, bestOf: rules.bestOf, duelRules: { mode: "normal", masterRule: 5 } }
             : buildRulesPayload(rules)),
         }),
       });
@@ -219,6 +222,7 @@ export function CreateTournamentForm({ remoteDuels = false }: { /** Remote Duels
                   </div>
                 </fieldset>
               )}
+              {remote && <TournamentDetectionField value={remoteDetectionDefault} onChange={setRemoteDetectionDefault} />}
               <VisibilityChoice className="wide" value={visibility} onChange={setVisibility} />
             </div>
           </section>

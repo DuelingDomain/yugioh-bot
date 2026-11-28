@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireWebAccess } from "@/lib/web-access";
 import { env } from "@/lib/env";
+import type { RemoteDetectionDefault } from "@yugidraft/shared/remote";
 import { findTournamentListPage, InvalidListCursorError, createPlayerService, createTournamentService, TournamentDuelError, isTournamentVisibility } from "@yugidraft/shared/services";
 
 const VALID_FORMATS = ["round_robin", "single_elim"] as const;
@@ -51,11 +52,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { deadlineAt, reportConfirmWindowHours, bestOf, duelRules, duelType } = body as {
+  const { deadlineAt, reportConfirmWindowHours, bestOf, duelRules, duelType, remoteDetectionDefault } = body as {
     deadlineAt?: string | null;
     reportConfirmWindowHours?: number | null;
     bestOf?: 1 | 3;
     duelType?: "online" | "remote";
+    remoteDetectionDefault?: RemoteDetectionDefault;
     duelRules?: { mode?: unknown; masterRule?: unknown; settings?: unknown } | null;
   };
 
@@ -108,6 +110,7 @@ export async function POST(request: NextRequest) {
       {
         visibility,
         duelType,
+        remoteDetectionDefault,
         deadlineAt: deadlineAt ?? null,
         reportConfirmWindowHours: reportConfirmWindowHours ?? null,
         bestOf: bestOf ?? undefined,
@@ -124,6 +127,7 @@ export async function POST(request: NextRequest) {
         status: tournament.status,
         visibility: tournament.visibility,
         duelType: tournament.duelType,
+        remoteDetectionDefault: tournament.remoteDetectionDefault,
         webSlug: tournament.webSlug,
       },
       { status: 201 }

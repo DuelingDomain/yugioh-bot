@@ -1,4 +1,4 @@
-import type { RemoteRoom, RemoteState } from '@yugidraft/shared/remote';
+import { REMOTE_DETECTION_DEFAULT, type RemoteRoom, type RemoteState } from '@yugidraft/shared/remote';
 
 /** Each opponent sees the mode announced at the tournament table. */
 /** What a player can pick. Manual is set by the app when no camera feed reads the board. */
@@ -8,6 +8,8 @@ export type TournamentModeReason='start'|'player'|'slow-offer';
 
 /** A tournament table has a match link. A normal Remote table has none. */
 export const isTournamentTable=(room:Pick<RemoteRoom,'tournamentMatchId'>)=>room.tournamentMatchId!==undefined;
+export const tournamentDetectionDefault=(room:Pick<RemoteRoom,'tournamentMatchId'|'detectionDefault'>)=>
+  isTournamentTable(room)?room.detectionDefault??REMOTE_DETECTION_DEFAULT:undefined;
 
 /**
  * The mode a seat last announced. The table state keeps it (`state.detection[seat]`), so a reload shows the same answer.

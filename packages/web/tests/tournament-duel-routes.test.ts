@@ -82,12 +82,24 @@ describe("tournament match duel and result routes", () => {
       .run(JSON.stringify({ mode: "normal", masterRule: 5, settings: { startingLP: 4000 } }), s.tournamentId);
     s.db.prepare("update tournament_participants set deck_json=null where tournament_id=?").run(s.tournamentId);
     const { POST } = await import("../app/api/tournaments/[slug]/matches/[tmId]/remote/route");
+    const { PATCH: updateSettings } = await import("../app/api/tournaments/[slug]/route");
+    const { POST: createTournament } = await import("../app/api/tournaments/route");
     const { GET: getResult } = await import("../app/api/tournaments/[slug]/matches/[tmId]/remote-result/route");
     const { POST: seat } = await import("../app/api/remote/[slug]/seat/route");
     const { createRemoteDuelService } = await import("@yugidraft/shared/services");
     const remote = createRemoteDuelService(s.db);
     const as = (key: typeof FIXTURE_KEYS[number]) => auth.mockResolvedValue({ user: { id: String(fixtureUserId(key)), discordUserId: fixtureDiscordId(key), name: key } });
+    const chooseMode = (mode: string) => updateSettings(new Request("http://localhost/x", {
+      method: "PATCH", body: JSON.stringify({ remoteDetectionDefault: mode }),
+    }) as Parameters<typeof updateSettings>[0], { params: Promise.resolve({ slug: "cup" }) });
     as("u-org");
+    const create = (mode: string) => createTournament(post({
+      name: "Camera Cup", format: "round_robin", duelType: "remote", remoteDetectionDefault: mode,
+    }) as Parameters<typeof createTournament>[0]);
+    expect((await create("manual")).status).toBe(400);
+    const playerChoice = await create("player");
+    expect(playerChoice.status).toBe(201);
+    expect(await playerChoice.json()).toMatchObject({ remoteDetectionDefault: "player" });
     expect((await POST(post({}), ctx(s.tmId))).status).toBe(403);
     as("u-a");
     const serverNow = Date.now();
@@ -117,13 +129,17 @@ describe("tournament match duel and result routes", () => {
       .toMatchObject({ status: "playing", table_id: linked.id });
     const seatCtx = { params: Promise.resolve({ slug: body.table.slug }) };
     as("u-org");
+    expect((await chooseMode("manual")).status).toBe(400);
+    const changedMode = await chooseMode("auto");
+    expect(changedMode.status).toBe(200);
+    expect(await changedMode.json()).toMatchObject({ remoteDetectionDefault: "auto" });
     expect((await seat(post({}), seatCtx)).status).toBe(403);
     // Reservation is also enforced in the shared service, not just the web handler.
     expect(() => remote.join(body.table.slug, "g1", fixtureUserId("u-x"), "Outsider")).toThrow(/paired players/i);
     as("u-b");
     const repeated = await POST(post({}), ctx(s.tmId));
     expect(repeated.status).toBe(200);
-    expect(await repeated.json()).toMatchObject({ created: false, table: { slug: body.table.slug } });
+    expect(await repeated.json()).toMatchObject({ created: false, table: { slug: body.table.slug, detectionDefault: "tap" } });
     expect((await seat(post({ seat: 0 }), seatCtx)).status).toBe(409);
     const seated = await seat(post({ seat: 1 }), seatCtx);
     expect(seated.status).toBe(200);
@@ -147,6 +163,7 @@ describe("tournament match duel and result routes", () => {
     expect(replay.status).toBe(201);
     const next = await replay.json();
     expect(next.table.slug).not.toBe(body.table.slug);
+    expect(next.table.detectionDefault).toBe("auto");
     expect(next.table.seats[0].userId).toBe(fixtureUserId("u-b"));
     expect(() => s.db.prepare("update remote_tables set status='active' where id=?").run(linked.id)).toThrow(/UNIQUE/i);
     remote.leave(next.table.slug, "g1", fixtureUserId("u-b"));
