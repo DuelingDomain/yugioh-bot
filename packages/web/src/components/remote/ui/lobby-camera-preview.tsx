@@ -25,11 +25,14 @@ import { CameraLockControl } from './camera-lock-control';
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
 import { isTournamentTable } from "@/lib/remote/tournament-detection";
+import type { LobbySetup } from "./lobby-checklist";
 import s from "./lobby-camera-preview.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
 type CheckState = "starting" | "none" | "found" | "unavailable";
+/** What the webcam panel tells its parent: the camera shows video, the zones sit on the mat, a card was read once. */
+type WebcamCheck = { camera: boolean; zones: boolean; cardCheck: boolean; cardSkipped: boolean };
 type Problem = { kind: "denied" | "none" | "busy" | "insecure" | "other"; message: string };
 
 const MODES = [
@@ -82,7 +85,7 @@ async function calibrationCards(frame:HTMLCanvasElement){
   if(result.status!=='ready')throw new Error(result.note);
   return result.cards;
 }
-function SeatFeed({ seat, name, room, cameraKey }: { seat: number; name: string; room?:RemoteRoom; cameraKey?:string }) {
+function SeatFeed({ seat, name, room, cameraKey, onRead }: { seat: number; name: string; room?:RemoteRoom; cameraKey?:string; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void }) {
   const hub = useVideoHub();
   const source = hub.sourceFor(seat);
   const video = useRef<HTMLVideoElement>(null);
@@ -106,7 +109,7 @@ function SeatFeed({ seat, name, room, cameraKey }: { seat: number; name: string;
     const y = clientY === undefined ? 0.5 : (clientY - box.top - (box.height - height) / 2) / height;
     if (x < 0 || x > 1 || y < 0 || y > 1) return;
     inFlight.current = true; setReading(true); setNote("Reading on the feed owner's desktop…");
-    try { const result = await hub.read(seat, x, y); setNote(result.guesses[0]?.name || result.note || "No card found. Try more light and move closer."); }
+    try { const result = await hub.read(seat, x, y); setNote(result.guesses[0]?.name || result.note || "No card found. Try more light and move closer."); if (result.guesses[0]?.name) onRead?.(true); }
     catch (e) { setNote(e instanceof Error ? e.message : "Could not read this frame"); }
     finally { inFlight.current = false; setReading(false); }
   }
@@ -132,7 +135,7 @@ function SeatFeed({ seat, name, room, cameraKey }: { seat: number; name: string;
 }
 
 /** Webcam: own preview stream, mic meter and a card check. Everything is released when this unmounts. */
-function WebcamPanel({ room, voiceRecognition, onCheck }: { room: RemoteRoom; voiceRecognition: boolean; onCheck?: (check: { camera: boolean; zones: boolean }) => void }) {
+function WebcamPanel({ room, voiceRecognition, onCheck }: { room: RemoteRoom; voiceRecognition: boolean; onCheck?: (check: WebcamCheck) => void }) {
   // With no player talk and no voice commands nothing here needs a mic: no test row and no permission check, so the browser never asks.
   const micTest = voiceRecognition || (REMOTE_TABLE_TALK && !room.solo);
   const video = useRef<HTMLVideoElement>(null);
@@ -164,7 +167,8 @@ function WebcamPanel({ room, voiceRecognition, onCheck }: { room: RemoteRoom; vo
   const [aspectChanged,setAspectChanged]=useState(false);
   const debugAllowed=useFieldDeveloper(),debugEnabled=useFieldDebugEnabled();
   const calibrated=live&&placed;
-  useEffect(()=>{onCheck?.({camera:live,zones:calibrated});},[onCheck,live,calibrated]);
+  const cardSkipped=check==="unavailable";
+  useEffect(()=>{onCheck?.({camera:live,zones:calibrated,cardCheck:seenOnce,cardSkipped});},[onCheck,live,calibrated,seenOnce,cardSkipped]);
   const cameraLock = useCameraLock(live ? stream.current?.getVideoTracks()[0] : undefined,
     `${room.guildId}:${room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? 'local'}`,
     { video: () => video.current, corners: () => calibrated ? calibration?.corners : undefined });
@@ -319,7 +323,7 @@ function WebcamPanel({ room, voiceRecognition, onCheck }: { room: RemoteRoom; vo
         data-expandable={live || undefined} onClick={live ? () => setChecking(true) : undefined}>
         <video ref={attach} className={s.video} autoPlay muted playsInline data-testid="lobby-cam-video"
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setSize({ w: el.videoWidth, h: el.videoHeight }); }} />
-        {live?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="webcam" guess={!calibrated} ratio={ratio}/>:null}
+        {live&&(calibrated||layoutChanged)?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="webcam" guess={!calibrated} ratio={ratio}/>:null}
         {outlines.length ? <svg className={s.outlines} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
           {outlines.map((quad, i) => <polygon key={i} points={quad.map(p => `${p.x},${p.y}`).join(" ")} />)}
         </svg> : null}
@@ -332,15 +336,18 @@ function WebcamPanel({ room, voiceRecognition, onCheck }: { room: RemoteRoom; vo
         </div> : null}
         {live ? <button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button> : null}
         {live ? <span className={s.chip}><i aria-hidden /> Live · {size.w}×{size.h}</span> : null}
-        {live ? <span className={cx(s.chip, s.zoneChip, calibrated && s.zoneChipOn)} data-testid="lobby-cam-zone-chip" aria-hidden>{calibrated ? <><Check size={12} strokeWidth={2.2} aria-hidden /> Zones calibrated</> : layoutChanged ? "Zones: check them" : "Zones: not calibrated"}</span> : null}
+        {live && (calibrated || layoutChanged) ? <span className={cx(s.chip, s.zoneChip, calibrated && s.zoneChipOn)} data-testid="lobby-cam-zone-chip" aria-hidden>{calibrated ? <><Check size={12} strokeWidth={2.2} aria-hidden /> Zones calibrated</> : "Zones: check them"}</span> : null}
       </div>
     </div>
     <div className={s.controls}>
       {devices.length > 1 ? <SheetSelect label="Camera" placeholder="Choose camera" value={cameraId} compact disabled={starting}
         choices={devices.map((device, i) => ({ value: device.deviceId, label: device.label || `Camera ${i + 1}` }))}
         onChange={id => { saveCamera(id); void start(id); }} /> : null}
-      <LobbyZonesStep live={live} calibrated={calibrated} changed={live&&layoutChanged} onCheck={() => setChecking(true)} skipped={zonesSkipped} calibration={calibration}
-        onCalibrate={() => setCalibrating(true)} onSkip={() => setZonesSkipped(true)} onChange={grid => saveCalibration(grid)} />
+      <details className={s.advanced} data-testid="lobby-cam-advanced" open={calibrated || layoutChanged || undefined}>
+        <summary>Advanced: auto-detect zones (optional)</summary>
+        <LobbyZonesStep live={live} calibrated={calibrated} changed={live&&layoutChanged} onCheck={() => setChecking(true)} skipped={zonesSkipped} calibration={calibration}
+          onCalibrate={() => setCalibrating(true)} onSkip={() => setZonesSkipped(true)} onChange={grid => saveCalibration(grid)} />
+      </details>
       {micTest ? <div className={s.row}>
         <span className={cx(ui.label, s.rowLabel)}><Mic size={13} strokeWidth={1.6} aria-hidden /> Microphone</span>
         <span className={s.meter} ref={meter} aria-hidden><i /></span>
@@ -365,7 +372,7 @@ function WebcamPanel({ room, voiceRecognition, onCheck }: { room: RemoteRoom; vo
 }
 
 /** Phone: the pairing QR (compact) and, once paired, the phone's feed. */
-function PhonePanel({ room, onUnpaired }: { room: RemoteRoom; onUnpaired: () => void }) {
+function PhonePanel({ room, onUnpaired, onRead }: { room: RemoteRoom; onUnpaired: () => void; onRead?: (found: boolean) => void }) {
   const hub = useVideoHub();
   const seat = room.mySeat;
   const phone = hub.phones.find(item => item.seat === seat);
@@ -412,7 +419,7 @@ function PhonePanel({ room, onUnpaired }: { room: RemoteRoom; onUnpaired: () => 
     const me = room.seats.find(item => item.seat === seat);
     return <div className={s.stage}>
       <div className={s.viewCol}>
-        {hub.sourceFor(seat) ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${phone.id}`} />
+        {hub.sourceFor(seat) ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${phone.id}`} onRead={onRead} />
           : <div className={s.view} style={{ "--ar": "1.7778" } as React.CSSProperties}><div className={s.veil}><LoaderCircle size={22} className={s.spin} aria-hidden /> Waiting for the phone video…</div></div>}
       </div>
       <div className={s.controls}>
@@ -486,7 +493,7 @@ export function TournamentCheck({ camera, zones, detection = "auto" }: { camera:
   </ul>;
 }
 
-export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false }: { voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void }) {
+export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false, onSetup }: { voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void; /** Reports the camera and card check state to the lobby checklist. */ onSetup?: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
   const seat = room.mySeat;
   const [busy, setBusy] = useState(false);
@@ -494,7 +501,8 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const ended = room.status === "ended";
   // Tournament table: a short check before the match. It tells the player; Ready stays their choice.
   const tournament = isTournamentTable(room);
-  const [webcamCheck, setWebcamCheck] = useState({ camera: false, zones: false });
+  const [webcamCheck, setWebcamCheck] = useState<WebcamCheck>({ camera: false, zones: false, cardCheck: false, cardSkipped: false });
+  const [phoneRead, setPhoneRead] = useState(false);
 
   // The room can change this from elsewhere (a paired phone, a revoked phone, a reload): follow it.
   const serverMode: CameraMode = hub.manual(seat) ? "manual" : hub.phones.some(item => item.seat === seat) ? "phone" : "webcam";
@@ -535,12 +543,20 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     : mode === "phone" && pairedPhone && pairedPhone.mode !== "scan" ? { camera: true, zones: loadFieldCalibrationRecord(seatKeyOf(room), `phone:${pairedPhone.id}`).placed, detection: "auto" as const }
     : { camera: false, zones: false, detection: "manual" as const };
 
+  const phoneOn = !!pairedPhone;
+  const { camera: webcamOn, cardCheck: webcamRead, cardSkipped: webcamSkipped } = webcamCheck;
+  useEffect(() => {
+    onSetup?.(mode === "webcam" ? { kind: "webcam", camera: webcamOn, cardCheck: webcamRead || webcamSkipped, cardSkipped: webcamSkipped && !webcamRead }
+      : mode === "phone" ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && phoneRead }
+      : { kind: "manual", camera: true, cardCheck: true });
+  }, [onSetup, mode, webcamOn, webcamRead, webcamSkipped, phoneOn, phoneRead]);
+
   return <div className={cx(sheetRoot, s.root)} data-testid="lobby-camera-preview" data-mode={mode}>
     <SheetSegmented label="Camera source" hideLabel value={mode} disabled={busy || ended} full
       choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} />
     {error ? <p className={s.err} role="alert">{error}</p> : null}
-    {mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} onCheck={tournament ? setWebcamCheck : undefined} />
-      : mode === "phone" ? <PhonePanel room={room} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
+    {mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} onCheck={setWebcamCheck} />
+      : mode === "phone" ? <PhonePanel room={room} onRead={() => setPhoneRead(true)} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
       : <p className={s.manual} data-testid="lobby-manual-note"><Keyboard size={18} strokeWidth={1.5} aria-hidden /> No camera. You play by typing and on the virtual field. Cards move when you type them or drag them.</p>}
     {tournament ? <TournamentCheck {...precheck} /> : null}
     <OtherSeats room={room} />

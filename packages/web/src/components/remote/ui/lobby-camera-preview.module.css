@@ -107,3 +107,9 @@
 .tcheck li[data-ok="false"]{color:var(--duel-ink)}
 .tcheck li[data-ok="false"] svg{color:var(--duel-chain)}
 .tcheckNote{flex-basis:100%;font-size:12px;color:var(--duel-ink-2)}
+
+/* Optional auto-detect zone setup. Closed by default: tap mode is the main way to play. */
+.advanced{border:1px solid var(--duel-rule-lo);border-radius:8px;padding:0 10px}
+.advanced>summary{cursor:pointer;padding:8px 0;color:var(--duel-ink-2);font-size:13.5px}
+.advanced[open]>summary{margin-bottom:6px}
+.advanced>summary:focus-visible{outline:2px solid var(--duel-pen-ink);outline-offset:2px}

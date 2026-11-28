@@ -18,6 +18,7 @@ import { LobbyDeckList } from "./lobby-deck-list";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
 import { useVideoHub } from "./video-hub";
 import { REMOTE_RETENTION_NOTICE } from "./retention-notice";
+import { EMPTY_SETUP, LobbyChecklist, SetupBadge, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
 import r from "./lobby-room.module.css";
 
 const formatName = remoteFormatName;
@@ -43,16 +44,16 @@ function CopyInvite({ slug }: { slug: string }) {
 }
 
 /** The camera step. It mounts only after the room's saved camera choice has loaded, so no camera starts by mistake. */
-function CameraStep({ room, voiceRecognition }: { room: RemoteRoom; voiceRecognition: boolean }) {
+function CameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
   if (!hub.rosterReady) return <p className={ui.hint} role="status" data-testid="lobby-camera-loading">Loading camera choice…</p>;
-  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} />;
+  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
-function ReadyCameraStep({ room, voiceRecognition }: { room: RemoteRoom; voiceRecognition: boolean }) {
+function ReadyCameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
   const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : hub.phones.some(item => item.seat === room.mySeat) ? "phone" : "webcam");
-  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} />;
+  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
 /** The setup room of a table that has not started: seats, decks, rules, camera, ready, start. */
@@ -102,6 +103,10 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   const canClose = host && !tournament;
   const guests = room.seats.filter(seat => seat.userId !== room.createdBy && !seat.bot).length;
   const seatNames = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
+  // The setup checklist: what the camera step reports, and the step each other player is on.
+  const [setup, setSetup] = useState<LobbySetup>(EMPTY_SETUP);
+  const setupStep = setupStepOf(setup, !!me?.ready);
+  const stepOf = useSetupSteps(room, setupStep);
   return <div className={sheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
@@ -130,6 +135,9 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
 
       {alert ? <div className={cx(ui.banner, ui.bannerBad, r.alert)} role="alert"><AlertTriangle size={16} strokeWidth={1.7} aria-hidden /><div className={ui.bannerBody}>{alert}</div></div> : null}
 
+      {me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
+        onReady={next => void operation("ready", { ready: next })} /> : null}
+
       <div className={r.layout}>
         <section className={cx(room_.panel, r.seatsPanel)} aria-label="Seats and decks">
           <h2 className={ui.sectionTitle}>Seats and decks</h2>
@@ -150,7 +158,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
                 <span className={room_.seatName}>{seat.displayName}</span>
                 <span className={room_.seatMeta}><i className={r.dot} style={{ background: `rgb(${COLORS[seat.seat]})` }} aria-hidden />{seatNames[index]}{mine ? " · You" : seat.bot ? " · Test opponent" : ""}</span>
               </span>
-              <span className={room_.seatActions}><span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span></span>
+              <span className={room_.seatActions}><span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>{!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={stepOf(seat.seat)} /> : null}</span>
               <div className={r.deck}>
                 <SheetSelect label="Deck" ariaLabel={`Deck for ${seat.displayName}`} value={seat.deck?.savedDeckId ?? ""} disabled={busy || !editable} testId={`deck-${seat.seat}`}
                   choices={[{ value: "", label: !editable && seat.deckRegistered ? "Deck registered (private)" : "No deck" },
@@ -169,7 +177,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
 
         <section className={cx(room_.panel, r.cameraPanel)} aria-label="Camera setup">
           <div className={r.camHead}><h2 className={ui.sectionTitle}>Field camera</h2><p className={ui.hint}>Check your field camera before you get ready.</p></div>
-          <CameraStep room={room} voiceRecognition={voiceRecognition} />
+          <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setSetup} />
         </section>
 
 
