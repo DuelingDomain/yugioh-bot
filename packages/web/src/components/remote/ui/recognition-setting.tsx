@@ -71,7 +71,7 @@ export function CardDetectionSetting() {
     <SheetSelect label="Card detection" value={detection.autoDetect ? "auto" : "tap"} testId="card-detection" describedBy={hintId} compact
       choices={[{ value: "auto", label: "Auto-detect" }, { value: "tap", label: "Tap to identify" }]}
       onChange={value => detection.set(value === "auto")} />
-    <p id={hintId} className={ui.hint} style={{ margin: 0 }}>{detection.autoDetect ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. Uses the processor only when you click."}</p>
+    <p id={hintId} className={ui.hint} style={{ margin: 0 }}>{detection.autoDetect ? "Watches the field and keeps the board up to date." : "Click a card in any camera to identify it."}</p>
   </div>;
 }
 
@@ -94,7 +94,7 @@ export function RecognitionBadge({ phoneCamera = false }: { phoneCamera?: boolea
   const where = gpu ? "GPU" : backend === "wasm" || mode === "cpu" ? "CPU" : "Reader";
   const label = `${phoneCamera ? "Computer · " : ""}${where}${ms === null ? "" : ` · ${ms} ms`}`;
   const title = [
-    backend ? `Card recognition runs on the ${gpu ? "graphics card (GPU)" : "processor (CPU)"}${ms === null ? "." : `. Last read: ${ms} ms.`}` : "Card recognition starts with the first read.",
+    backend ? `Card recognition runs on the ${gpu ? "graphics card (GPU)" : "processor (CPU)"}${ms === null ? "." : `. Last read: ${ms} ms.`}` : "Preparing the card reader.",
     phoneCamera ? "Your phone is the camera. It sends frames, and this computer reads them." : "",
     note,
     "Change it in the camera menu.",

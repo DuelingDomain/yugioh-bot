@@ -1,22 +1,13 @@
 import type { RemoteRoom, RemoteState } from '@yugidraft/shared/remote';
 
-/** Card detection in a tournament table. Auto-detect is the default and the opponent sees each player's mode. */
+/** Each opponent sees the mode announced at the tournament table. */
 /** What a player can pick. Manual is set by the app when no camera feed reads the board. */
 export type PlayerMode='auto'|'tap';
 export type TournamentMode=PlayerMode|'manual';
 export type TournamentModeReason='start'|'player'|'slow-offer';
 
-/** A tournament table has a match link. A normal Remote table has none and keeps the device preference. */
+/** A tournament table has a match link. A normal Remote table has none. */
 export const isTournamentTable=(room:Pick<RemoteRoom,'tournamentMatchId'>)=>room.tournamentMatchId!==undefined;
-
-const modeKey=(slug:string,seat:number)=>`dd-remote-tournament-mode:v1:${slug}:${seat}`;
-/** The player's own choice for this table only. It never touches the device preference, and a reload keeps it. */
-export function readTournamentMode(slug:string,seat:number):PlayerMode|null {
-  try{const value=sessionStorage.getItem(modeKey(slug,seat));return value==='auto'||value==='tap'?value:null;}catch{return null;}
-}
-export function saveTournamentMode(slug:string,seat:number,mode:PlayerMode) {
-  try{sessionStorage.setItem(modeKey(slug,seat),mode);}catch{/* Memory-only fallback. */}
-}
 
 /**
  * The mode a seat last announced. The table state keeps it (`state.detection[seat]`), so a reload shows the same answer.

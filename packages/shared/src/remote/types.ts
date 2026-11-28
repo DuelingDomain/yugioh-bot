@@ -108,7 +108,7 @@ export type RemoteEvent = {
 export type RemoteTable = {
   tournamentMatchId?: number;
   /** Tournament default overrides the device preference; U4 applies it per table. */
-  detectionDefault?: "auto";
+  detectionDefault?: "auto" | "tap";
   bestOf?: RemoteBestOf;
   slug: string; guildId: string; gameId: string; seatCount: SeatCount; status: RemoteStatus; solo: boolean;
   createdBy: number | null; createdAt: number; startedAt: number | null; endedAt: number | null;

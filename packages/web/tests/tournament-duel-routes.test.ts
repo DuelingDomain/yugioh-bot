@@ -103,7 +103,7 @@ describe("tournament match duel and result routes", () => {
     expect(first.status).toBe(201);
     const body = await first.json();
     expect(body).toMatchObject({ created: true, table: { tournamentMatchId: s.tmId, seatCount: 2,
-      bestOf: 1, status: "lobby", visibility: "private", detectionDefault: "auto", format: { id: "normal", settings: { startingLP: 4000 } } } });
+      bestOf: 1, status: "lobby", visibility: "private", detectionDefault: "tap", format: { id: "normal", settings: { startingLP: 4000 } } } });
     expect(body.table.state).toBeUndefined();
     expect(body.tableUrl).toBe(`/duels/remote/${body.table.slug}`);
     const playing = await getResult(new Request("http://localhost/x"), ctx(s.tmId));

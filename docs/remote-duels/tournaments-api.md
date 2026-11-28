@@ -52,7 +52,7 @@ player may call; an organizer who is not paired cannot. 201 when created, 200 on
 repeat (same table, including when called by the opponent):
 
 ```json
-{"created":true,"table":{"slug":"table-slug","tournamentMatchId":45,"seatCount":2,"status":"lobby","bestOf":3,"format":{"id":"normal"},"visibility":"private","detectionDefault":"auto"},"tableUrl":"/duels/remote/table-slug"}
+{"created":true,"table":{"slug":"table-slug","tournamentMatchId":45,"seatCount":2,"status":"lobby","bestOf":3,"format":{"id":"normal"},"visibility":"private","detectionDefault":"tap"},"tableUrl":"/duels/remote/table-slug"}
 ```
 
 `table` is the normal RemoteTable metadata (additional normal fields, including
@@ -63,8 +63,8 @@ reserved for the other paired account. Only these accounts can use
 response, containing `state`, `events`, `mySeat` and table metadata). Existing room,
 ready, start, actions and deck APIs are unchanged. Tournament format/best-of cannot
 be reconfigured through the room API. Private tables have no spectators.
-`detectionDefault: "auto"` is a tournament-only instruction for U4 to override the
-device preference for this table; B1 does not implement detector UI or mode events.
+`detectionDefault: "tap"` records the initial default. The client restores each player’s
+explicit detection choice from their browser when they enter a new table.
 An ended idle/creator-left table without a winner can be replaced; a finished
 result cannot be bypassed by starting again. One live table per pairing is enforced
 transactionally and by a unique partial index.

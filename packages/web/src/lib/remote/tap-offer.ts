@@ -1,30 +1,29 @@
 
-/** The player's answer to "Auto-detect or Tap to identify", kept per browser. No answer means Auto-detect. */
+/** A player can opt into Auto-detect from any table. No saved choice means Tap. */
 export type TapChoice='switch'|'keep';
-const KEY='dd-remote-tap-offer:v1';
-/** Blocked storage still holds the answer for this page. */
-let answer:TapChoice|null=null;
-export function readTapChoice():TapChoice|null {
-  if(answer)return answer;
-  try{const value=localStorage.getItem(KEY);return value==='switch'||value==='keep'?value:null;}catch{return null;}
-}
-export function saveTapChoice(choice:TapChoice) {
-  answer=choice;
-  // Only a switch has a reason; the slow-computer offer names it first (noteTapReason), any other switch is the player's own.
-  reason=choice==='switch'?pending??'player':null;pending=null;
-  try{localStorage.setItem(KEY,choice);if(reason)localStorage.setItem(REASON_KEY,reason);else localStorage.removeItem(REASON_KEY);}catch{/* Memory-only fallback. */}
-}
-/** Why Auto-detect is off on this browser: the slow-computer offer, or the player's own switch. */
 export type TapReason='slow'|'player';
-const REASON_KEY='dd-remote-tap-reason:v1';
-let reason:TapReason|null=null,pending:TapReason|null=null;
-/** Names the reason for the next switch to Tap. */
-export const noteTapReason=(value:TapReason)=>{pending=value;};
-/** The reason for the saved Tap choice, or null when it is not known (a choice saved before reasons were kept). */
-export function readTapReason():TapReason|null {
-  if(readTapChoice()!=='switch')return null;
-  if(reason)return reason;
-  try{const value=localStorage.getItem(REASON_KEY);return value==='slow'||value==='player'?value:null;}catch{return null;}
+const key=(name: 'offer'|'reason', player?:number)=>`dd-remote-tap-${name}:v1:${player??'local'}`;
+const unsaved=new Map<string,string|null>();
+function read(key:string) {
+  if(unsaved.has(key))return unsaved.get(key);
+  try{return localStorage.getItem(key);}catch{return null;}
+}
+function write(key:string,value:string|null) {
+  try {
+    if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);
+    unsaved.delete(key);
+  }catch{unsaved.set(key,value);}
+}
+
+export const autoDetectOptedIn=(player?:number)=>read(key('offer',player))==='keep';
+export function saveTapChoice(choice:TapChoice,player?:number,reason:TapReason='player') {
+  write(key('offer',player),choice);
+  write(key('reason',player),choice==='switch'?reason:null);
+}
+export function readTapReason(player?:number):TapReason|null {
+  if(read(key('offer',player))!=='switch')return null;
+  const reason=read(key('reason',player));
+  return reason==='slow'||reason==='player'?reason:null;
 }
 /** The offer shows once per page. With no answer it can show again on a later visit. */
 let offered=false;
