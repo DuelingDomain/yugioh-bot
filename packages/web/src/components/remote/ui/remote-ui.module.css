@@ -709,6 +709,7 @@
 .ndGrip:active{cursor:grabbing}.ndGrip .ic{width:14px;height:14px}
 .ndTitle{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--gold-ink);font-weight:700}
 .ndCount{flex:none;min-width:18px;padding:1px 6px;border-radius:9px;background:var(--gold);color:#1b1204;font-weight:700;text-align:center}
+.ndLp{display:none}
 .ndBtn{flex:none;height:22px;padding:0 5px;border:1px solid var(--line2);border-radius:5px;background:var(--p2);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
 .ndBtn:hover{border-color:var(--pen)}
 .ndSlot{display:flex;flex-direction:column;gap:6px;min-height:0;overflow:auto}
@@ -863,6 +864,9 @@
   .seat .seatDock:has(.bigTray),.seatDock:has(.bigTray){width:auto}
   .seatDock .ndSlot,.seatDock[data-tight] .ndSlot{flex:1 1 auto;overflow:auto;overscroll-behavior:contain}
   .seatDock .ndGrip,.seatDock .ndBtn[aria-label="Reset notification position"]{display:none}
+  /* The panel is fixed and the page scrolls under it, so it can sit over the seat's LP (and the LP on the field plate). The header repeats the LP, so it is never out of sight while a card choice is open. */
+  .seatDock .ndLp{display:inline-flex;align-items:baseline;gap:4px;flex:none;color:var(--ink2);font-weight:700;letter-spacing:.12em}
+  .seatDock .ndLp b{font:600 16px/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:0;color:var(--ink)}
   .seatDock[data-tight] .bigTray.docked .btext{display:-webkit-box;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
   .pop.big.show.docked{grid-template-columns:72px minmax(0,1fr);--aw:72px}
   .app{overflow-x:hidden;overflow-y:auto}

@@ -32,7 +32,7 @@ const readOffset = (seat: number, anchor: string): Offset => {
  * A header (shown only while something is waiting) holds the drag handle, a minimize button that leaves a small chip with a count, and a reset.
  * Content is portaled into `data-notify-slot`; the position is kept per device.
  */
-export function NotifyDock({ seat, onSlot, view }: { seat: number; onSlot: (seat: number, node: HTMLElement | null) => void; /** Changes when the seat layout changes, so the stack is placed again. */ view: string }) {
+export function NotifyDock({ seat, onSlot, view, lp }: { seat: number; onSlot: (seat: number, node: HTMLElement | null) => void; /** Changes when the seat layout changes, so the stack is placed again. */ view: string; /** The seat's life points. A phone shows them in the header: the fixed panel can sit over the LP in the page. */ lp?: number }) {
   const root = useRef<HTMLDivElement>(null); const slot = useRef<HTMLDivElement | null>(null);
   const [count, setCount] = useState(0); const [open, setOpen] = useState(true); const [offset, setOffset] = useState<Offset>({ dx: 0, dy: 0 });
   const drag = useRef<{ x: number; y: number; from: Offset } | null>(null);
@@ -121,6 +121,7 @@ export function NotifyDock({ seat, onSlot, view }: { seat: number; onSlot: (seat
         <Icon name="grip" /></button>
       <b className={s.ndTitle}>Card notices</b>
       <span className={s.ndCount} data-testid={`notify-count-${seat}`}>{count}</span>
+      {lp === undefined ? null : <span className={s.ndLp} data-testid={`notify-lp-${seat}`} aria-label={`Life points ${lp}`}>LP <b>{lp.toLocaleString("en-US")}</b></span>}
       <button type="button" className={s.ndBtn} onClick={reset} aria-label="Reset notification position" title="Reset position">Reset</button>
       <button type="button" className={s.ndBtn} aria-expanded={open} onClick={() => setOpen(value => !value)} data-testid={`notify-toggle-${seat}`}>{open ? "Hide" : `Show ${count}`}</button>
     </div> : null}
