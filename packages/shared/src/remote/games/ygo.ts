@@ -128,16 +128,18 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   if (isRemoteTimerEdit(action)) {
     const edits = !context?.replay || context.matchTimerEdits === 1;
     const clock = state.match.clock;
+    if (state.match.phase === "done" || clock?.result) return state;
     if (action.type === "time.off" ? !clock?.minutes || clock.offAt !== undefined : !edits) return state;
     const next = cloneRemoteCurrent(state);
     if (action.type === "time.off") next.match.clock!.offAt = at;
     else next.match.clock = {
       minutes: action.minutes, tie: "draw",
       configuredMinutes: remoteConfiguredMatchMinutes(clock) ?? 0,
-      ...(remoteFirstPending(state.match) ? {} : { startedAt: at }),
+      ...(state.match.phase === "duel" && !remoteFirstPending(state.match) ? { startedAt: at } : {}),
     };
     next.updatedAt = at;
-    if (edits) rememberRemoteAction(state, next, action);
+    // Tournament hosts retain the original permanent shutoff.
+    if (edits && !(state.tournament && action.type === "time.off")) rememberRemoteAction(state, next, action);
     return next;
   }
   if (action.type === "detection.mode") {

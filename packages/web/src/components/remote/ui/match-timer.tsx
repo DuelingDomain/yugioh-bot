@@ -2,7 +2,7 @@
 
 import { useCallback, type CSSProperties, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MAX_REMOTE_TIMER_MINUTES, REMOTE_EXTRA_TURNS, remoteMatchDeadline, type RemoteEvent, type RemoteMatch } from "@yugidraft/shared/remote";
+import { MAX_REMOTE_TIMER_MINUTES, REMOTE_EXTRA_TURNS, remoteMatchDeadline, remoteTimeTurn, type RemoteEvent, type RemoteMatch } from "@yugidraft/shared/remote";
 import { serverNow } from "./api";
 import { useTableRoot } from "./coin-die";
 import { Icon } from "./icons";
@@ -73,14 +73,14 @@ function TimeCallView({ hold, name, floating }: { hold: TimeCallHold; name: (sea
 }
 
 /** One press asks, a second press confirms. */
-export function MatchTimeOff({ onConfirm }: { onConfirm: () => void }) {
+export function MatchTimeOff({ onConfirm, permanent = false }: { onConfirm: () => void; permanent?: boolean }) {
   const [ask, setAsk] = useState(false);
   const yes = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (ask) yes.current?.focus(); }, [ask]);
   if (!ask) return <button type="button" className={`${r.btn} ${r.sm}`} data-testid="match-time-off" onClick={() => setAsk(true)}>Turn off match timer</button>;
   return <div className={m.confirm} role="alertdialog" aria-label="Turn off match timer" data-testid="match-time-off-confirm"
     onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setAsk(false); } }}>
-    <p>Turn off the match timer for everyone? Any player can set a new time later.</p>
+    <p>Turn off the match timer for everyone? {permanent ? "It stays off for the rest of this match." : "Any player can set a new time later."}</p>
     <div className={m.confirmRow}>
       <button type="button" ref={yes} className={`${r.btn} ${r.sm} ${r.danger}`} data-testid="match-time-off-yes" onClick={() => { setAsk(false); onConfirm(); }}>Turn off timer</button>
       <button type="button" className={`${r.btn} ${r.sm} ${r.q}`} data-testid="match-time-off-no" onClick={() => setAsk(false)}>Keep timer</button>
@@ -113,6 +113,20 @@ function SetMatchTime({ onSet }: { onSet: (minutes: number) => Promise<void> }) 
       <button type="submit" className={`${r.btn} ${r.go} ${r.sm}`} disabled={!valid || saving}>Set time</button>
     </div>
   </form>;
+}
+
+export function MatchTimeSet({ onSetTime }: { onSetTime: (minutes: number) => Promise<boolean> }) {
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
+  return <details ref={disclosure}>
+    <summary ref={summary} className={`${r.btn} ${r.sm}`}>Set time</summary>
+    <SetMatchTime onSet={async minutes => {
+      if (await onSetTime(minutes) && disclosure.current) {
+        disclosure.current.open = false;
+        summary.current?.focus();
+      }
+    }} />
+  </details>;
 }
 
 const POP_WIDTH = 300, EDGE = 8, GAP = 8;
@@ -178,10 +192,11 @@ export function MatchTimer({ match, turn, endedAt, info, onTurnOff, onSetTime }:
         <h3>Match time</h3>
         <p className={m.state} data-tone={tone} data-testid="match-timer-state">{label}</p>
         {rule ? <p className={m.rule}>{rule}</p> : null}
+        {onSetTime && remoteTimeTurn({ match, turn }) !== undefined && !clock?.result ? <p className={m.rule}>Setting a time ends the extra turns.</p> : null}
         {onSetTime ? <SetMatchTime onSet={async minutes => {
           if (await onSetTime(minutes)) { setOpen(false); chip.current?.focus(); }
         }} /> : null}
-        {onTurnOff && tone !== "muted" && !clock?.result ? <MatchTimeOff onConfirm={() => { setOpen(false); onTurnOff(); }} /> : null}
+        {onTurnOff && tone !== "muted" && !clock?.result ? <MatchTimeOff permanent={!onSetTime} onConfirm={() => { setOpen(false); onTurnOff(); }} /> : null}
       </div>, root) : null}
   </>;
 }

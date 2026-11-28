@@ -3158,28 +3158,35 @@ test.describe("remote duels screen, match timer", () => {
         expect((await api.post(`${path}/deck`, { data: { savedDeckId: decks[0]!.id } })).ok()).toBe(true);
         expect((await api.post(`${path}/ready`, { data: { ready: true } })).ok()).toBe(true);
       }
+      // Next dev can reload open tabs while it compiles these routes. Warm them before the browser starts sending duel actions.
+      for (const route of ["actions", "spectate", "livekit"]) {
+        const warmup = await alice.request.fetch(`${path}/${route}`, { method: "OPTIONS" });
+        expect(warmup.status(), `Warm ${route} route`).toBe(204);
+      }
       expect((await alice.request.post(`${path}/start`, { data: {} })).ok()).toBe(true);
       // The table: the clock counts down from the 30 minutes, on the server clock.
       const c = await carol.newPage();
       await Promise.all([a, b, c].map(page => page.goto(`/duels/remote/${slug}`)));
       const timer = a.getByTestId("match-timer");
+      const guestTimer = b.getByTestId("match-timer"), menu = b.getByTestId("match-timer-info");
+      const watchTimer = c.getByTestId("spectator-table").getByTestId("match-timer");
       await expect(timer).toHaveText(/^(29|30):\d\d$/);
+      await expect(watchTimer).toHaveText(/^(29|30):\d\d$/);
       await timer.click();
       await expect(a.getByTestId("match-timer-info")).toContainText("3 extra turns");
       await a.getByTestId("match-time-off").click();
       await expect(a.getByTestId("match-time-off-confirm")).toBeVisible();
       await a.getByTestId("match-time-off-no").click();
       await a.keyboard.press("Escape");
-      const guestTimer = b.getByTestId("match-timer"), menu = b.getByTestId("match-timer-info");
-      const watchTimer = c.getByTestId("match-timer");
       const setMinutes = async (minutes: string) => {
         await guestTimer.click();
         await menu.getByRole("spinbutton", { name: "Minutes remaining" }).fill(minutes);
         await menu.getByRole("button", { name: "Set time", exact: true }).click();
       };
       await setMinutes("20");
-      await expect(timer).toHaveText(/^(19|20):\d\d$/);
-      await expect(watchTimer).toHaveText(/^(19|20):\d\d$/);
+      await expect(guestTimer, "Bob sees his timer change").toHaveText(/^(19|20):\d\d$/);
+      await expect(timer, "Alice receives Bob's timer change").toHaveText(/^(19|20):\d\d$/);
+      await expect(watchTimer, "Carol receives Bob's timer change").toHaveText(/^(19|20):\d\d$/);
       await expect(b.getByTestId("undo-label")).toContainText("set the timer to 20:00");
       await b.getByTestId("undo").click();
       await expect(timer).toHaveText(/^(29|30):\d\d$/);
@@ -3187,7 +3194,7 @@ test.describe("remote duels screen, match timer", () => {
       const now = Date.now();
       db.prepare("update remote_tables set started_at=?, state_json=json_set(state_json,'$.match.clock.startedAt',?) where slug=?").run(now - 31 * 60_000, now - 30 * 60_000 + 8_000, slug);
       await a.reload();
-      await expect(a.getByTestId("match-timer")).toHaveText(/^00:\d\d$/, { timeout: 15_000 });
+      await expect(timer).toHaveText(/^00:\d\d$/, { timeout: 15_000 });
       await expect(a.getByTestId("time-call-overlay")).toContainText("This is Turn 0", { timeout: 20_000 });
       await expect(a.getByTestId("time-call-overlay")).toContainText("3 extra turns");
       await shot(a, "match-timer-time-called");
@@ -3197,6 +3204,7 @@ test.describe("remote duels screen, match timer", () => {
       expect(turn.ok(), await turn.text()).toBe(true);
       await expect(guestTimer).toHaveText("Extra 1/3");
       await guestTimer.click();
+      await expect(menu).toContainText("Setting a time ends the extra turns.");
       await menu.getByRole("button", { name: "15 min", exact: true }).click();
       await menu.getByRole("button", { name: "Set time", exact: true }).click();
       await expect(watchTimer).toHaveText(/^(14|15):\d\d$/);
@@ -3208,6 +3216,7 @@ test.describe("remote duels screen, match timer", () => {
         await menu.getByTestId("match-time-off").click();
         await menu.getByTestId("match-time-off-yes").click();
         await expect(guestTimer).toHaveText("No timer");
+        await expect(b.getByTestId("duel-timer")).toBeVisible();
         await expect(watchTimer).toHaveText("No timer");
       };
       await turnOff();

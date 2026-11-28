@@ -178,6 +178,7 @@ function advance(state: RemoteState, at: number, initialState: GameModule["initi
   const firstSeat = state.seats[chosen].accountDeleted ? state.seats.find(s=>!s.accountDeleted)!.seat : chosen;
   const next = initialState({ seatCount: state.seatCount, firstSeat, bestOf: match.bestOf, tournament: state.tournament });
   next.match = match; next.match.phase = "duel";
+  startRemoteMatchClock(match, at);
   delete next.match.siding; delete next.match.firstChooser; delete next.match.firstSeat; delete next.match.opening; delete next.match.ownFirst;
   next.deckChecks = initialDeckChecks(structuredClone(state.deckChecks.format));
   next.deckChecks.registrations = structuredClone(state.deckChecks.registrations);

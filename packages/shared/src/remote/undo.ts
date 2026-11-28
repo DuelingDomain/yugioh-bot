@@ -310,7 +310,9 @@ export function undoRemoteAction(state: RemoteState, action: Extract<RemoteActio
   remoteAssert(!reason, reason ?? "Undo unavailable", 409, "UNDO_CONFLICT");
   const next = restoreRemoteUndo(state, entry);
   next.updatedAt = action.at ?? state.updatedAt;
-  if (isRemoteTimerEdit(entry.action) && !remoteFirstPending(next.match)) startRemoteMatchClock(next.match, next.updatedAt);
+  if (isRemoteTimerEdit(entry.action) && next.match.phase === "duel" && !remoteFirstPending(next.match)) {
+    startRemoteMatchClock(next.match, next.updatedAt);
+  }
   const latest = [...next.undoHistory!].reverse().find(e => !e.undone && !remoteUndoReason(next, e, e.actorSeat));
   if (latest?.before) next.undo = { actionId: latest.actionId, at: latest.at, before: freezeRemoteValue(remotePosition(restoreRemoteUndo(next, latest))) };
   return next;

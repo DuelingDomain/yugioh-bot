@@ -411,7 +411,8 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
     {mixed ? <span className={s.timerNote} data-testid="siding-mixed">{deck ? "Players without a deck list have 2 minutes less." : "Players with a deck list have 2 more minutes."}</span> : null}
     <span className={s.timerBar} aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, (left / total) * 100))}%` }} /></span>
   </div>;
-  const matchTimer = match.clock ? <div><MatchTimer match={match} turn={room.state.turn} /> {matchTimeControl}</div> : null;
+  const matchTimer = match.clock || matchTimeControl
+    ? <div><MatchTimer match={match} turn={room.state.turn} /> {matchTimeControl}</div> : null;
 
   if (!deck) {
     return <div ref={rootRef} className={cx(sheetRoot, s.sidingRoot, s.plainRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="false" data-readonly={readOnly ? "true" : undefined}>

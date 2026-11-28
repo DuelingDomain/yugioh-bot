@@ -769,7 +769,13 @@ export function createRemoteDuelService(db: Database.Database, options: {
         const delegatedBot = row.solo && row.created_by === userId && seats(row).some(seat => seat.seat === command.actorSeat && seat.bot && seat.userId === null);
         remoteAssert(command.actorSeat === s.seat || delegatedBot, "Actor seat does not match session or an owned solo bot", 403, "ACTOR_SEAT_MISMATCH");
         const timerEdit = isRemoteTimerEdit(command);
-        if (timerEdit) remoteAssert(s.seat === command.actorSeat, "Only seated players can change match time", 403, "ACTOR_SEAT_MISMATCH");
+        if (timerEdit) {
+          remoteAssert(s.seat === command.actorSeat, "Only seated players can change match time", 403, "ACTOR_SEAT_MISMATCH");
+          if (row.tournament_match_id !== null) {
+            remoteAssert(command.type === "time.off", "Match time cannot be set at a tournament table", 403);
+            remoteAssert(row.created_by === userId, "Only the host can turn off match time", 403);
+          }
+        }
         remoteAssert(!command.idempotencyKey.startsWith("sys:"), "Reserved idempotency key");
         const old = db.prepare("select * from remote_events where table_id=? and idempotency_key=?").get(row.id, command.idempotencyKey) as EventRow | undefined;
         if (old) {
@@ -826,7 +832,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
           }
         }
         if (command.type === "side.timeout" && !remoteSideTimeoutDue(before, now)) return room(row, userId, undefined, before);
-        if (timerEdit) remoteAssert(!before.seats[s.seat].accountDeleted, "You left this match", 403, "LEFT_MATCH");
+        if (timerEdit) {
+          remoteAssert(!before.seats[s.seat].accountDeleted, "You left this match", 403, "LEFT_MATCH");
+          remoteAssert(!before.seats[s.seat].eliminated, "Actor seat is eliminated", 403);
+        }
         if (handFallback && (before.ended || before.match.phase !== "duel" || before.seats[command.actorSeat]?.eliminated))
           return room(row, userId, undefined, before);
         // `now` was read before this write lock. A request that waited for another writer (a second web worker or the sweep) can carry a time just before the state it now sees; the reducer refuses a time before the state, which would drop a valid move. Event time never goes backward.
