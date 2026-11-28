@@ -571,6 +571,17 @@ test.describe("remote duels screen, solo", () => {
       await expect(toggle).toHaveText("Camera view");
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("seat-0")).toHaveAttribute("data-view", "camera");
+      // On a phone the card choice sits in a fixed panel over the page: its header repeats the LP, so the LP is never out of sight.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("field-0").locator('[data-zone="m1"]').click();
+      await page.getByTestId("card-popover").getByTestId("add-to-hand").click();
+      await expect(page.getByTestId("recognition-tray")).toBeVisible();
+      const noticeLp = page.getByTestId("notify-lp-0");
+      await expect(noticeLp).toBeVisible(); await expect(noticeLp).toContainText("8,000");
+      const lpRoom = await (await context.request.get(`/api/remote/${slug}`)).json();
+      const lpDown = await context.request.post(`/api/remote/${slug}/actions`, { data: { baseSeq: lpRoom.lastSeq, action: { type: "lp.change", actorSeat: 0, seat: 0, delta: -1000, reason: "test", idempotencyKey: crypto.randomUUID() } } });
+      expect(lpDown.status(), await lpDown.text()).toBe(200);
+      await expect(noticeLp).toContainText("7,000");
     });
   }
 
