@@ -88,6 +88,7 @@ function captureEvidence(db: Database.Database, tableId: number, now: number): v
         case 'match.confirm': resultAction={type:action.type,declarationSeq:sequences.get(action.declarationId) ?? null,accept:action.accept}; break;
         case 'time.called': case 'time.extraTurn': case 'time.result': resultAction=action; break;
         case 'time.off': resultAction={type:action.type}; break;
+        case 'time.set': resultAction={type:action.type,minutes:action.minutes}; break;
         case 'undo': resultAction={type:action.type,targetSeq:sequences.get(action.targetActionId) ?? null}; break;
         case 'detection.mode': {
           resultAction={type:action.type,mode:action.mode,reason:action.reason};

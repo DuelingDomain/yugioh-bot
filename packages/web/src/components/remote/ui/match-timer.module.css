@@ -8,12 +8,19 @@
 .state[data-tone=red]{color:var(--loss)}
 .state[data-tone=muted]{color:var(--ink3)}
 .rule{font-size:calc(13*var(--u));line-height:1.45;color:var(--ink2,#b9b0cc)}
+.setTime{display:grid;gap:8px;border-top:1px solid var(--line2);padding-top:8px}
+.presets{display:flex;flex-wrap:wrap;gap:6px}
+.presets button[aria-pressed=true]{border-color:var(--gold);color:var(--gold-ink)}
+.setRow{display:flex;align-items:end;gap:8px}
+.setRow label{display:grid;gap:4px;flex:1;min-width:0;font-size:calc(13*var(--u));color:var(--ink2)}
+.setRow input{box-sizing:border-box;width:100%;min-height:34px;padding:4px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--p0);color:var(--ink);font:inherit;font-size:16px}
+.setRow input:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 
 /* Turn off match timer: asks first. Inline in the panel and in the settings tab. */
 .confirm{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--lossd) 55%,transparent);border-radius:10px;background:color-mix(in srgb,var(--lossd) 9%,var(--p0,#0d0819))}
 .confirm p{margin:0;font-size:calc(13*var(--u));line-height:1.4;color:var(--ink,#f1ead9)}
 .confirmRow{display:flex;flex-wrap:wrap;gap:8px}
-@media (max-width:720px){.confirmRow button{min-height:44px;flex:1}.pop button{min-height:44px}}
+@media (max-width:720px){.confirmRow button{min-height:44px;flex:1}.pop button,.setRow input{min-height:44px}}
 
 /* The "Time!" banner: centred on the table, about 4 s, never takes clicks. */
 .overlay{position:absolute;inset:0;z-index:44;pointer-events:none;display:grid;place-items:center;animation:timeLife 4s linear both;animation-delay:var(--spent,0ms)}

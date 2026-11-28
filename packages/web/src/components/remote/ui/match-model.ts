@@ -98,7 +98,8 @@ export function matchClockDisplay(match: Match, turn: number, at: number): Match
   if (extra === 0) return { text: "Time · Turn 0", label: "Time. This is Turn 0", tone: "red", rule: MATCH_TIME_RULE };
   if (extra !== undefined) return { text: `Extra ${extra}/${REMOTE_EXTRA_TURNS}`, label: `Time. Extra turn ${extra} of ${REMOTE_EXTRA_TURNS}`, tone: "red", rule: MATCH_TIME_RULE };
   const deadline = remoteMatchDeadline(timer);
-  const left = deadline === undefined ? timer.minutes * 60_000 : Math.max(0, deadline - at);
+  const duration = timer.minutes * 60_000;
+  const left = deadline === undefined ? duration : Math.min(duration, Math.max(0, deadline - at));
   const text = clock(left).padStart(5, "0");
   return { text, label: `Match time left ${text}`, tone: left < 60_000 ? "red" : left < 300_000 ? "amber" : undefined, rule: MATCH_TIME_RULE };
 }

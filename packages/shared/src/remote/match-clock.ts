@@ -1,6 +1,20 @@
-import { REMOTE_EXTRA_TURNS, type RemoteMatch, type RemoteMatchClock, type RemoteMatchTimeResult, type RemoteTimeEvent } from "./match-contract.js";
+import type { RemoteAction } from "./actions.js";
+import { REMOTE_EXTRA_TURNS, remoteMatchMinutesSchema, type RemoteMatch, type RemoteMatchClock, type RemoteMatchMinutes, type RemoteMatchTimeResult, type RemoteTimeEvent } from "./match-contract.js";
 import { cloneRemoteCurrent } from "./position.js";
 import type { RemoteState } from "./types.js";
+
+export function isRemoteTimerEdit(action: RemoteAction): action is Extract<RemoteAction, { type: "time.set" | "time.off" }> {
+  return action.type === "time.set" || action.type === "time.off";
+}
+
+export function remoteTimerDurationLabel(minutes: number): string {
+  return `${String(minutes).padStart(2, "0")}:00`;
+}
+
+export function remoteConfiguredMatchMinutes(clock: RemoteMatchClock | undefined): RemoteMatchMinutes | undefined {
+  if (!clock) return undefined;
+  return clock.configuredMinutes ?? remoteMatchMinutesSchema.safeParse(clock.minutes).data;
+}
 
 export function startRemoteMatchClock(match: RemoteMatch, at: number): void {
   if (match.clock?.minutes && match.clock.offAt === undefined) match.clock.startedAt ??= at;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DUEL_BANLIST_OPTIONS } from "@yugidraft/shared/duels";
-import { REMOTE_FORMATS, REMOTE_OPEN_FORMATS, normalizeRemoteFormat, type RemoteFirstPlayerMode, type RemoteMatchMinutes, type RemoteRoom } from "@yugidraft/shared/remote";
+import { REMOTE_FORMATS, REMOTE_OPEN_FORMATS, normalizeRemoteFormat, remoteConfiguredMatchMinutes, type RemoteFirstPlayerMode, type RemoteMatchMinutes, type RemoteRoom } from "@yugidraft/shared/remote";
 import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Link2, Swords, UserPlus } from "lucide-react";
 import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
@@ -85,7 +85,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   const [firstPlayerDraft, setFirstPlayerDraft] = useState<RemoteFirstPlayerMode | null>(null);
   const firstPlayer = firstPlayerDraft ?? room.firstPlayer ?? "dice";
   const [matchTimeDraft, setMatchTimeDraft] = useState<RemoteMatchMinutes | null>(null);
-  const savedMatchTime = room.state.match?.clock?.minutes ?? 0;
+  const savedMatchTime = remoteConfiguredMatchMinutes(room.state.match?.clock) ?? 0;
   const matchTime = matchTimeDraft ?? savedMatchTime;
   const me = room.seats.find(seat => seat.seat === room.mySeat);
   const host = me?.userId === room.createdBy;

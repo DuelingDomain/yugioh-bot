@@ -26,7 +26,7 @@ import { REMOTE_DEFAULT_VISIBILITY, getRemoteGame, remoteActionSchema, remoteAss
 
 import { applyRemoteOpening, applyRemoteOwnFirst, ensureRemoteMatch, initialRemoteMatch, remoteFirstPending, remoteSideTimeoutAt, remoteSideTimeoutDue, rollRemoteOpening, validateRemoteSideChange } from "../remote/match.js";
 import { DEFAULT_REMOTE_MATCH_MINUTES, REMOTE_MATCH_MINUTES, remoteMatchMinutesSchema, type RemoteBestOf, type RemoteFirstPlayerMode, type RemoteMatch, type RemoteTimeEvent } from "../remote/match-contract.js";
-import { applyRemoteTimeEvent, remoteExtraTurnEvent, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
+import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
 
 export const REMOTE_IDLE_WARNING_MS = 8 * 60_000;
 export const REMOTE_IDLE_CLOSE_MS = 10 * 60_000;
@@ -320,7 +320,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
 
   function writeSideTimeout(row: Row, before: RemoteState, at: number): RemoteState {
     const action: RemoteAction = { type: "side.timeout", actorSeat: 0, idempotencyKey: `sys:${randomUUID()}`, at };
-    const effects: RemoteReductionContext = { matchFlowVersion: REMOTE_REDUCTION_VERSIONS.matchFlowVersion };
+    const { matchFlowVersion, matchTimerEdits } = REMOTE_REDUCTION_VERSIONS;
+    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits };
     const state = getRemoteGame(row.game_id).reduce(before, action, effects);
     append(row, action, at, null, null, at >= row.last_event_at, effects);
     db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
@@ -328,26 +329,27 @@ export function createRemoteDuelService(db: Database.Database, options: {
   }
 
   /** Called under the same write lock as player actions. At equal deadlines the match clock takes priority. */
-  function settleMatchTime(row: Row, before: RemoteState, now: number): RemoteState {
+  function settleMatchTime(row: Row, before: RemoteState, now: number, restoredAt?: number): RemoteState {
     const clock = before.match.clock;
     const deadline = remoteMatchDeadline(clock);
     if (deadline === undefined || deadline > now || clock?.called) return before;
+    const calledAt = Math.max(deadline, restoredAt ?? deadline);
     // If the sweep was delayed, apply any earlier siding deadlines first so Turn 0 is attached to the correct game.
     let state = before;
     let sideAt: number;
-    while ((sideAt = Math.max(remoteSideTimeoutAt(state), state.updatedAt)) < deadline) {
+    while ((sideAt = Math.max(remoteSideTimeoutAt(state), state.updatedAt)) < calledAt) {
       state = writeSideTimeout(row, state, sideAt);
       row = load(row.slug, row.guild_id);
     }
     const playing = state.match.phase === "duel";
     const call: RemoteTimeEvent = { type: "time.called", turn: playing ? state.turn : null, seat: playing ? state.turnSeat : null };
-    append(row, call, deadline, null, null, false);
-    state = applyRemoteTimeEvent(state, call, deadline);
+    append(row, call, calledAt, null, null, false);
+    state = applyRemoteTimeEvent(state, call, calledAt);
     if (!playing) {
       const result = remoteTimeResult(state, "between-games");
-      append(loadTable(row.slug, row.guild_id), result, deadline, null, null, false);
-      state = applyRemoteTimeEvent(state, result, deadline);
-      saveMatchState(row, state, deadline);
+      append(loadTable(row.slug, row.guild_id), result, calledAt, null, null, false);
+      state = applyRemoteTimeEvent(state, result, calledAt);
+      saveMatchState(row, state, calledAt);
     } else {
       db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
     }
@@ -385,13 +387,14 @@ export function createRemoteDuelService(db: Database.Database, options: {
     initial.showCardsSetFromDeck = !!old.show_cards_set_from_deck;
     initial.revealedHand = old.revealed_hand ?? "until-played";
     initial.firstPlayer = old.first_player ?? "dice";
-    initial.match.clock = { minutes: before.match.clock?.minutes ?? 0, tie: "draw" };
+    const matchTimeMinutes = remoteConfiguredMatchMinutes(before.match.clock) ?? 0;
+    initial.match.clock = { minutes: matchTimeMinutes, tie: "draw" };
     const slug = generateWebSlug();
     db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id) values(?,?,?,?,'lobby',?,?,?,?,0,?,?,?,null)")
       .run(slug, old.guild_id, old.game_id, old.seat_count, host.userId, JSON.stringify(initial), now, now, JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), old.visibility);
     const created = load(slug, old.guild_id);
     for (const s of all) db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,?,?,?)").run(created.id, s.seat, s.userId, s.displayName);
-    append(created, { type: "table.created", gameId: old.game_id, seatCount: old.seat_count, tournament: false, bestOf: initial.match.bestOf, solo: false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes: initial.match.clock.minutes }, now, host.userId, host.seat);
+    append(created, { type: "table.created", gameId: old.game_id, seatCount: old.seat_count, tournament: false, bestOf: initial.match.bestOf, solo: false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes }, now, host.userId, host.seat);
     for (const s of all) append(load(slug, old.guild_id), { type: "seat.joined", seat: s.seat, userId: s.userId }, now, s.userId, s.seat);
     // Deck choices carry over, checked again against the format. A seat with a deck that fails waits in the lobby.
     const state = readState(load(slug, old.guild_id));
@@ -465,7 +468,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
         const initial = applyRemoteFormat(game.initialState({ tournament: input.tournamentMatchId != null, seatCount: input.seatCount, bestOf: input.bestOf ?? (input.solo ? 1 : input.seatCount === 2 ? 3 : 1) }), chosenFormat);
         const matchTime = remoteMatchMinutesSchema.optional().safeParse(input.matchTimeMinutes);
         remoteAssert(matchTime.success, "Invalid match time");
-        initial.match.clock = { minutes: matchTime.data ?? DEFAULT_REMOTE_MATCH_MINUTES, tie: "draw" };
+        const matchTimeMinutes = matchTime.data ?? DEFAULT_REMOTE_MATCH_MINUTES;
+        initial.match.clock = { minutes: matchTimeMinutes, tie: "draw" };
         initial.showCardsSetFromDeck = input.showCardsSetFromDeck ?? true;
         initial.revealedHand = input.revealedHand ?? "until-played";
         initial.firstPlayer = input.firstPlayer ?? "dice";
@@ -474,7 +478,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
           .run(slug, input.guildId, input.gameId, input.seatCount, input.userId, JSON.stringify(initial), now, now, Number(input.solo ?? false), JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), input.solo ? "private" : input.visibility ?? REMOTE_DEFAULT_VISIBILITY, input.tournamentMatchId ?? null);
         const row = load(slug, input.guildId);
         db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,0,?,?)").run(row.id, input.userId, displayName);
-        append(row, { type: "table.created", gameId: input.gameId, seatCount: input.seatCount, tournament: input.tournamentMatchId != null, bestOf: initial.match.bestOf, solo: input.solo ?? false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes: initial.match.clock.minutes }, now, input.userId, 0);
+        append(row, { type: "table.created", gameId: input.gameId, seatCount: input.seatCount, tournament: input.tournamentMatchId != null, bestOf: initial.match.bestOf, solo: input.solo ?? false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes }, now, input.userId, 0);
         append(load(slug, input.guildId), { type: "seat.joined", seat: 0, userId: input.userId }, now, input.userId, 0);
         if (input.solo) for (let seat = 1; seat < input.seatCount; seat++) {
           db.prepare("insert into remote_bot_seats(table_id,seat,display_name) values(?,?,?)").run(row.id, seat, `Test Bot ${seat}`);
@@ -499,7 +503,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         const state = applyRemoteFormat(readState(row), chosenFormat);
         const matchTime = remoteMatchMinutesSchema.optional().safeParse(input.matchTimeMinutes);
         remoteAssert(matchTime.success, "Invalid match time");
-        const minutes = matchTime.data ?? state.match.clock?.minutes;
+        const minutes = matchTime.data ?? remoteConfiguredMatchMinutes(state.match.clock);
         if (input.bestOf !== undefined) state.match = initialRemoteMatch(row.seat_count, input.bestOf);
         if (minutes !== undefined) state.match.clock = { minutes, tie: "draw" };
         state.showCardsSetFromDeck = input.showCardsSetFromDeck ?? !!row.show_cards_set_from_deck;
@@ -764,7 +768,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (command.type === "undo") delete command.alsoUndid;
         const delegatedBot = row.solo && row.created_by === userId && seats(row).some(seat => seat.seat === command.actorSeat && seat.bot && seat.userId === null);
         remoteAssert(command.actorSeat === s.seat || delegatedBot, "Actor seat does not match session or an owned solo bot", 403, "ACTOR_SEAT_MISMATCH");
-        if (command.type === "time.off") remoteAssert(row.created_by === userId && s.seat === command.actorSeat, "Only the host can turn off match time", 403);
+        const timerEdit = isRemoteTimerEdit(command);
+        if (timerEdit) remoteAssert(s.seat === command.actorSeat, "Only seated players can change match time", 403, "ACTOR_SEAT_MISMATCH");
         remoteAssert(!command.idempotencyKey.startsWith("sys:"), "Reserved idempotency key");
         const old = db.prepare("select * from remote_events where table_id=? and idempotency_key=?").get(row.id, command.idempotencyKey) as EventRow | undefined;
         if (old) {
@@ -795,9 +800,9 @@ export function createRemoteDuelService(db: Database.Database, options: {
         // Admin watch notifications and player notes leave the board unchanged.
         // Quitting and conceding are final choices: another action in flight must not turn them into a refused click.
         // A response, Thinking and OK are public signals like a note: they neither waits for the board to settle nor makes other writes stale.
-        if (!handFallback && command.type !== "side.timeout" && command.type !== "time.off" && command.type !== "player.leave" && command.type !== "player.concede" && command.type !== "chain.respond" && command.type !== "chain.thinking" && command.type !== "chain.ok" && command.type !== "random.roll") {
+        if (!handFallback && command.type !== "side.timeout" && !timerEdit && command.type !== "player.leave" && command.type !== "player.concede" && command.type !== "chain.respond" && command.type !== "chain.thinking" && command.type !== "chain.ok" && command.type !== "random.roll") {
           remoteAssert(input.baseSeq === row.last_seq || (input.baseSeq < row.last_seq && !db.prepare(
-            "select 1 from remote_events where table_id=? and seq>? and json_extract(action_json,'$.type') not in ('admin.watching','log.note','chain.respond','chain.thinking','chain.ok','random.roll','time.called','time.extraTurn','time.off') limit 1",
+            "select 1 from remote_events where table_id=? and seq>? and json_extract(action_json,'$.type') not in ('admin.watching','log.note','chain.respond','chain.thinking','chain.ok','random.roll','time.called','time.extraTurn','time.off','time.set') limit 1",
           ).get(row.id, input.baseSeq)), "Stale sequence; fetch state and retry", 409, "STALE_SEQUENCE");
         }
         // An idle table the sweep has not closed yet closes here, so the player sees the ended table at once instead of a refused move.
@@ -821,7 +826,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
           }
         }
         if (command.type === "side.timeout" && !remoteSideTimeoutDue(before, now)) return room(row, userId, undefined, before);
-        if (command.type === "time.off") remoteAssert(!before.seats[s.seat].accountDeleted, "You left this match", 403, "LEFT_MATCH");
+        if (timerEdit) remoteAssert(!before.seats[s.seat].accountDeleted, "You left this match", 403, "LEFT_MATCH");
         if (handFallback && (before.ended || before.match.phase !== "duel" || before.seats[command.actorSeat]?.eliminated))
           return room(row, userId, undefined, before);
         // `now` was read before this write lock. A request that waited for another writer (a second web worker or the sweep) can carry a time just before the state it now sees; the reducer refuses a time before the state, which would drop a valid move. Event time never goes backward.
@@ -938,10 +943,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (command.type === "deck.add") messages.unshift({ seat: command.actorSeat, text: " added " + effects.facts[command.cardId]?.name + " to their decklist" });
         if (command.type === "deck.flag.dismiss") messages.push({ seat: command.actorSeat, text: " dismissed flag " + command.flagId + " as wrong: " + command.reason });
         if (command.type === "twin.merge") messages.push({ seat: command.actorSeat, text: " merged instances " + (command.keepInstanceId ?? command.keepRef) + " and " + (command.removeInstanceId ?? command.removeRef) + ": " + command.reason });
-        if (command.type === "undo") {
-          const target = before.undoHistory?.find(e=>e.actionId===command.targetActionId);
-          if (target) messages.push({seat:command.actorSeat,text:": Undone: "+remoteUndoLabel(target.action, target.after)});
-        }
+        const undone = command.type === "undo" ? before.undoHistory?.find(entry => entry.actionId === command.targetActionId) : undefined;
+        if (undone) messages.push({seat:command.actorSeat,text:": Undone: "+remoteUndoLabel(undone.action, undone.after)});
         append(row, action, stamp, userId, command.actorSeat, command.type !== "chain.respond" && command.type !== "chain.thinking" && command.type !== "chain.ok", effects, messages);
         const result = remoteTimeResultAfterGame(before, state);
         if (result) {
@@ -955,6 +958,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
         // A forfeit is a quit between games. A quit during a live game was a conceded game, with a normal game result.
         const left = command.type === "player.leave" && !!state.seats[command.actorSeat]?.accountDeleted;
         saveMatchState(row, state, state.match.clock?.result ? stamp : now, left);
+        // A restored deadline may have passed while the clock was off. Call time now, after the Undo.
+        if (undone && isRemoteTimerEdit(undone.action) && state.match.phase !== "done") {
+          state = settleMatchTime(load(slug, guildId), state, stamp, stamp);
+        }
         return room(load(slug, guildId), userId, undefined, state);
       });
     },

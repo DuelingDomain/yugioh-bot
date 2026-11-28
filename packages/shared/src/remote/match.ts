@@ -83,7 +83,7 @@ export function remoteFirstPending(match: RemoteMatch | undefined): boolean {
 }
 
 /** Actions that do not start the game. Any other action after the choice locks the first player. */
-const OWN_FIRST_KEEPS_OPEN: ReadonlySet<string> = new Set(["detection.mode", "chain.respond", "chain.thinking", "chain.ok", "random.roll", "log.note", "undo", "player.concede", "player.leave", "time.off"]);
+const OWN_FIRST_KEEPS_OPEN: ReadonlySet<string> = new Set(["detection.mode", "chain.respond", "chain.thinking", "chain.ok", "random.roll", "log.note", "undo", "player.concede", "player.leave", "time.off", "time.set"]);
 export const remoteActionLocksOwnFirst = (type: string): boolean => !OWN_FIRST_KEEPS_OPEN.has(type);
 
 /**
@@ -264,8 +264,10 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
       return chooseRemoteOpening(next, action.seatGoesFirst, at);
     }
   }
-  // Entering siding closes this game's undo window. Declarations keep it intact.
-  next.undo = null; delete next.undoHistory;
+  // Entering siding closes this game's undo window. Timer edits made during siding survive Ready and deck changes.
+  if (match.phase !== "siding" || (context?.replay && context.matchTimerEdits !== 1)) {
+    next.undo = null; delete next.undoHistory;
+  }
   if (action.type === "match.continue") {
     remoteAssert(match.phase === "result", "Continue requires a nonfinal game result", 409);
     const extendedFor = next.seats.filter(s => !!next.deckChecks.registrations[s.seat]).map(s => s.seat);

@@ -8,9 +8,13 @@ export const DEFAULT_REMOTE_MATCH_MINUTES = 40;
 export const REMOTE_EXTRA_TURNS = 3;
 export const remoteMatchMinutesSchema = z.literal(REMOTE_MATCH_MINUTES);
 export type RemoteMatchMinutes = z.infer<typeof remoteMatchMinutesSchema>;
+export const MAX_REMOTE_TIMER_MINUTES = 999;
+export const remoteTimerMinutesSchema = z.number().int().min(1).max(MAX_REMOTE_TIMER_MINUTES);
 export type RemoteMatchTimeResult = "lp" | "game-ended" | "between-games";
 export type RemoteMatchClock = {
-  minutes: RemoteMatchMinutes;
+  minutes: number;
+  /** The lobby duration, saved when a live change replaces it. */
+  configuredMinutes?: RemoteMatchMinutes;
   tie: "draw";
   startedAt?: number;
   offAt?: number;

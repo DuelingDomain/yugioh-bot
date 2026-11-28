@@ -180,20 +180,42 @@ describe("remote match timer", () => {
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
-  it("only lets the host turn off the clock and keeps it off in the opponent's room and replay", () => {
+  it("shares timer edits by either seat and replays an undo back into extra turns", () => {
     const t = timedTable(2);
     expect(() => t.service.configure(t.room.slug, "g", t.users[1], { matchTimeMinutes: 30 }, 2_001)).toThrow(/host/i);
-    t.service.configure(t.room.slug, "g", t.users[0], { matchTimeMinutes: 30 }, 2_001);
+    t.service.configure(t.room.slug, "g", t.users[0], { matchTimeMinutes: 30, firstPlayer: "own" }, 2_001);
     expect(t.refresh(1).state.match.clock?.minutes).toBe(30);
     t.start();
-    const deadline = 2_003 + 30 * 60_000;
-    expect(() => t.act(1, { type: "time.off" }, 2_004)).toThrow(/host/i);
-    t.act(0, { type: "time.off" }, 2_005);
-    expect(t.refresh(1).state.match.clock).toMatchObject({ startedAt: 2_003, offAt: 2_005 });
+    const setBeforeFirst = t.act(1, { type: "time.set", minutes: 15 }, 2_004).events.at(-1)!;
+    t.act(0, { type: "match.first", seatGoesFirst: 0 }, 2_004);
+    t.act(1, { type: "undo", targetActionId: setBeforeFirst.id }, 2_004);
+    expect(t.room.state.match.clock).toEqual({ minutes: 30, tie: "draw", startedAt: 2_004 });
+    const deadline = 2_004 + 30 * 60_000;
+    const off = t.act(1, { type: "time.off" }, 2_005).events.at(-1)!;
+    expect(t.refresh(0).state.match.clock).toMatchObject({ startedAt: 2_004, offAt: 2_005 });
     expect(t.room.events.filter(event => event.action.type === "time.off")).toHaveLength(1);
+    expect(t.act(1, { type: "undo", targetActionId: off.id }, 2_006).state.match.clock?.offAt).toBeUndefined();
+    const longOff = t.act(1, { type: "time.off" }, 2_007).events.at(-1)!;
     t.keepAlive(deadline - 1_000);
     expect(t.service.sweepMatchTime(deadline)).toEqual([]);
     expect(t.act(0, { type: "turn.end" }, deadline + 1).state.match.clock?.called).toBeUndefined();
+    const restoredAt = deadline + 20_000;
+    const restored = t.act(1, { type: "undo", targetActionId: longOff.id }, restoredAt);
+    expect(restored.events.at(-1)).toMatchObject({ at: restoredAt, action: { type: "time.called", turn: 2, seat: 1 } });
+    const restartedAt = restoredAt + 1;
+    t.act(1, { type: "time.set", minutes: 1 }, restartedAt);
+    expect(t.refresh(0).state.match.clock).toEqual({ minutes: 1, tie: "draw", configuredMinutes: 30, startedAt: restartedAt });
+    const nextDeadline = restartedAt + 60_000;
+    expect(t.service.sweepMatchTime(nextDeadline)).toHaveLength(1);
+    const called = t.refresh().state.match.clock;
+    expect(called?.called).toEqual({ at: nextDeadline, turn: 2, seat: 1 });
+    const edited = t.act(1, { type: "time.set", minutes: 20 }, nextDeadline + 1);
+    const change = edited.events.at(-1)!;
+    expect(edited.state.match.clock).toEqual({ minutes: 20, tie: "draw", configuredMinutes: 30, startedAt: nextDeadline + 1 });
+    const publicView = projectRemoteSpectator({ table: edited, state: edited.state, events: [change] });
+    expect(publicView.events[0]).toMatchObject({ actorSeat: 1, action: { type: "time.set", minutes: 20 } });
+    t.act(1, { type: "undo", targetActionId: change.id }, nextDeadline + 2);
+    expect(t.refresh().state.match.clock).toEqual(called);
     expect(t.service.replay(t.room.slug, "g", t.users[1])).toEqual(t.refresh(1).state);
   });
 
@@ -215,6 +237,10 @@ describe("remote match timer", () => {
       expect(t.room.lastEventAt).toBe(deadline - 1);
       t.act(0, { type: "player.concede" }, deadline + 1);
     } else {
+      const off = t.act(1, { type: "time.off" }, deadline - 13_000).events.at(-1)!;
+      t.act(0, { type: "side.ready", seat: 0 }, deadline - 12_000);
+      t.act(1, { type: "undo", targetActionId: off.id }, deadline - 11_000);
+      expect(t.room.state.match.siding?.ready).toEqual([0]);
       // Expiry also wins the race against any side-deck action at the deadline.
       t.act(1, { type: "side.ready", seat: 1 }, deadline);
       expect(t.room.state.match.clock?.called).toMatchObject({ turn: null, seat: null });

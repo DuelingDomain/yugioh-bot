@@ -3129,16 +3129,16 @@ test.describe("remote duels screen, rematch", () => {
 });
 
 test.describe("remote duels screen, match timer", () => {
-  test("the host sets the match time in the lobby, the clock runs in the top bar, and time called shows Turn 0 with the banner", async ({ browser }) => {
+  test("players can set, turn off, and restore the shared match timer during a duel", async ({ browser }) => {
     test.setTimeout(240_000);
     const url = process.env.E2E_REMOTE_UI_URL!;
     const options = { baseURL: url, viewport: { width: 1920, height: 1080 }, permissions: ["camera", "microphone"] };
-    const alice = await browser.newContext(options); const bob = await browser.newContext(options);
+    const [alice, bob, carol] = await Promise.all([101, 102, 103].map(() => browser.newContext(options)));
     const db = new Database(new URL("../.stack-remote-ui/ui.sqlite", import.meta.url).pathname);
-    await Promise.all([alice, bob].map(bothView));
+    await Promise.all([alice, bob, carol].map(bothView));
     try {
-      for (const [context, userId] of [[alice, 101], [bob, 102]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
-      const created = await alice.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2 } });
+      for (const [context, userId] of [[alice, 101], [bob, 102], [carol, 103]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
+      const created = await alice.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, bestOf: 1, visibility: "public" } });
       expect(created.status(), await created.text()).toBe(201);
       const slug = (await created.json()).slug as string, path = `/api/remote/${slug}`;
       expect((await bob.request.post(`${path}/seat`, { data: { seat: 1 } })).ok()).toBe(true);
@@ -3160,7 +3160,8 @@ test.describe("remote duels screen, match timer", () => {
       }
       expect((await alice.request.post(`${path}/start`, { data: {} })).ok()).toBe(true);
       // The table: the clock counts down from the 30 minutes, on the server clock.
-      await a.goto(`/duels/remote/${slug}`);
+      const c = await carol.newPage();
+      await Promise.all([a, b, c].map(page => page.goto(`/duels/remote/${slug}`)));
       const timer = a.getByTestId("match-timer");
       await expect(timer).toHaveText(/^(29|30):\d\d$/);
       await timer.click();
@@ -3169,6 +3170,19 @@ test.describe("remote duels screen, match timer", () => {
       await expect(a.getByTestId("match-time-off-confirm")).toBeVisible();
       await a.getByTestId("match-time-off-no").click();
       await a.keyboard.press("Escape");
+      const guestTimer = b.getByTestId("match-timer"), menu = b.getByTestId("match-timer-info");
+      const watchTimer = c.getByTestId("match-timer");
+      const setMinutes = async (minutes: string) => {
+        await guestTimer.click();
+        await menu.getByRole("spinbutton", { name: "Minutes remaining" }).fill(minutes);
+        await menu.getByRole("button", { name: "Set time", exact: true }).click();
+      };
+      await setMinutes("20");
+      await expect(timer).toHaveText(/^(19|20):\d\d$/);
+      await expect(watchTimer).toHaveText(/^(19|20):\d\d$/);
+      await expect(b.getByTestId("undo-label")).toContainText("set the timer to 20:00");
+      await b.getByTestId("undo").click();
+      await expect(timer).toHaveText(/^(29|30):\d\d$/);
       // Time travel: 8 s before the end, then the server calls time at the real deadline.
       const now = Date.now();
       db.prepare("update remote_tables set started_at=?, state_json=json_set(state_json,'$.match.clock.startedAt',?) where slug=?").run(now - 31 * 60_000, now - 30 * 60_000 + 8_000, slug);
@@ -3177,8 +3191,45 @@ test.describe("remote duels screen, match timer", () => {
       await expect(a.getByTestId("time-call-overlay")).toContainText("This is Turn 0", { timeout: 20_000 });
       await expect(a.getByTestId("time-call-overlay")).toContainText("3 extra turns");
       await shot(a, "match-timer-time-called");
-      await expect(a.getByTestId("match-timer")).toHaveText("Time · Turn 0");
+      await expect(guestTimer).toHaveText("Time · Turn 0");
       await expect(a.getByTestId("time-call-overlay")).toHaveCount(0, { timeout: 15_000 });
-    } finally { db.close(); await alice.close(); await bob.close(); }
+      const turn = await postAction(alice.request, path, { type: "turn.end", actorSeat: 0 });
+      expect(turn.ok(), await turn.text()).toBe(true);
+      await expect(guestTimer).toHaveText("Extra 1/3");
+      await guestTimer.click();
+      await menu.getByRole("button", { name: "15 min", exact: true }).click();
+      await menu.getByRole("button", { name: "Set time", exact: true }).click();
+      await expect(watchTimer).toHaveText(/^(14|15):\d\d$/);
+      await b.getByTestId("undo").click();
+      await expect(guestTimer).toHaveText("Extra 1/3");
+
+      const turnOff = async () => {
+        await guestTimer.click();
+        await menu.getByTestId("match-time-off").click();
+        await menu.getByTestId("match-time-off-yes").click();
+        await expect(guestTimer).toHaveText("No timer");
+        await expect(watchTimer).toHaveText("No timer");
+      };
+      await turnOff();
+      await b.getByTestId("undo").click();
+      await expect(guestTimer).toHaveText("Extra 1/3");
+      await turnOff();
+      await setMinutes("12");
+      await expect(timer).toHaveText(/^(11|12):\d\d$/);
+      for (const page of [a, c]) {
+        await page.getByTestId("log-button").click();
+        await expect(page.getByTestId("log-drawer")).toContainText(/E2E Bob\s*set the timer to 12:00/);
+        await expect(page.getByTestId("log-drawer")).toContainText("turned off the match timer");
+      }
+
+      const ended = await postAction(alice.request, path, { type: "player.concede", actorSeat: 0 });
+      expect(ended.ok(), await ended.text()).toBe(true);
+      await c.goto(`/duels/remote/${slug}/replay`);
+      const replayLog = c.getByRole("list", { name: "Event log" });
+      await replayLog.getByRole("button", { name: /set the timer to 12:00/ }).click();
+      await expect(c.getByTestId("replay-match-timer")).toHaveText("Match time left 12:00");
+      await replayLog.getByRole("button", { name: /turned off the match timer/ }).last().click();
+      await expect(c.getByTestId("replay-match-timer")).toHaveText("Match timer is off");
+    } finally { db.close(); await Promise.all([alice, bob, carol].map(context => context.close())); }
   });
 });

@@ -1001,6 +1001,7 @@
   .tb.leaveBtn{flex:1;justify-content:center;height:38px}
   .crumb,.cchip,.logo b,.tb .lbl{display:none}
   .dtimer{height:30px;padding:0 10px;gap:6px}.dtimer b{font-size:calc(18*var(--u))}
+  .top:has(.mtimer)>.dtimer:not(.mtimer){display:none}
   /* The phone header is full: the badge moves to its own row under it, in the page flow, so it covers nothing. */
   .adminBadge{display:none}
   .adminStrip{display:flex;justify-content:center;padding:6px 10px 0}
