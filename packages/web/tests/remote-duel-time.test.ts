@@ -21,8 +21,8 @@ it("displays the recorded match clock, warning thresholds and extra turns", () =
   expect(matchClockDisplay(match, 1, deadline - 299_999)?.tone).toBe("amber");
   expect(matchClockDisplay(match, 1, deadline - 59_999)?.tone).toBe("red");
   match.clock!.called = { at: deadline, turn: 8, seat: 1 };
-  expect(matchClockDisplay(match, 8, deadline)?.label).toBe("Time — Turn 0");
+  expect(matchClockDisplay(match, 8, deadline)?.text).toBe("Time · Turn 0");
   expect(matchClockDisplay(match, 11, deadline + 90_000)?.text).toBe("Extra 3/3");
   match.clock!.offAt = deadline + 100_000;
-  expect(matchClockDisplay(match, 11, deadline + 100_000)?.text).toBe("Off");
+  expect(matchClockDisplay(match, 11, deadline + 100_000)?.text).toBe("No timer");
 });

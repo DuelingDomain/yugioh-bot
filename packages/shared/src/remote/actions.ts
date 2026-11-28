@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { straightenCardQuotes } from "../services/card-name-match.js";
 import { remoteActionMeta as meta, remoteSeatSchema } from "./action-meta.js";
-import { remoteMatchActionSchemas } from "./match-contract.js";
+import { remoteMatchActionSchemas, remoteTimerMinutesSchema } from "./match-contract.js";
 import type { RemotePosition } from "./types.js";
 export { remoteSetEvidenceSchema, remoteSeatSchema, remoteCameraStampSchema, type RemoteCameraStamp } from "./action-meta.js";
 
@@ -66,6 +66,7 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...meta, type: z.literal("phase.advance") }),
   z.strictObject({ ...meta, type: z.literal("turn.end") }),
   z.strictObject({ ...meta, type: z.literal("time.off") }),
+  z.strictObject({ ...meta, type: z.literal("time.set"), minutes: remoteTimerMinutesSchema }),
   /** The actor reports their own device mode. This public fact changes no board state. */
   z.strictObject({ ...meta, type: z.literal("detection.mode"), mode: z.enum(["auto", "tap", "manual"]), reason: z.enum(["player", "slow-offer", "start"]) }),
   z.strictObject({ ...meta, type: z.literal("lp.change"), seat: remoteSeatSchema, delta: z.number().int().min(-999999).max(999999).refine(n => n !== 0), reason: z.string().trim().min(1).max(200) }),

@@ -1,4 +1,4 @@
-import { REMOTE_EXTRA_TURNS, remoteUndoLabel, type RemoteAction, type RemoteEvent, type RemoteSystemAction } from "@yugidraft/shared/remote";
+import { REMOTE_EXTRA_TURNS, remoteTimerDurationLabel, remoteUndoLabel, type RemoteAction, type RemoteEvent, type RemoteSystemAction } from "@yugidraft/shared/remote";
 import { PHASE_LONG, sg } from "./model";
 import { landingLabel } from "./placement";
 import { MERGED } from "./twins";
@@ -84,7 +84,8 @@ export function describeEvent(event: RemoteEvent, name: (seat: number) => string
       const won = a.reason === "game-ended" || a.reason === "between-games" ? " on games won" : "";
       return { kind: "PH", text: a.winnerSeat === null ? `Time is over. Draw${tied}.` : `Time is over. ${name(a.winnerSeat)} wins the match${won}.`, undoable: false };
     }
-    case "time.off": return { kind: "PH", text: `${who} turned off the match timer.`, undoable: false };
+    case "time.set": return { kind: "PH", text: `${who} set the timer to ${remoteTimerDurationLabel(a.minutes)}.`, undoable: true };
+    case "time.off": return { kind: "PH", text: `${who} turned off the match timer.`, undoable: true };
     case "table.ended": return { kind: "PH", text: "The table closed", undoable: false };
     default: return null;
   }

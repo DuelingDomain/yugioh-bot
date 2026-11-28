@@ -51,6 +51,8 @@ export type RemoteReductionContext = {
   accountDeletion?: 1;
   /** Preserve pre-review declaration and first-choice rules on historical replay. 2 adds the countdown before the next game. */
   matchFlowVersion?: 1 | 2;
+  /** Timer edits can be undone. Historical turn-off events stay outside Undo history. */
+  matchTimerEdits?: 1;
   /** Server-owned solo seats readied with the human; persisted for deterministic replay. */
   soloBotSeats?: number[];
   /** Versioned undo semantics for already accepted event replay. */
@@ -94,7 +96,7 @@ export type RemoteReductionContext = {
 };
 /** Persist current reducer semantics for live actions and account-deletion concessions. */
 export const REMOTE_REDUCTION_VERSIONS = {
-  undoVersion: 1, matchFlowVersion: 2, twinPlacementGuard: 11, fieldFaceState: 2, setReturnFaceState: 1,
+  undoVersion: 1, matchFlowVersion: 2, matchTimerEdits: 1, twinPlacementGuard: 11, fieldFaceState: 2, setReturnFaceState: 1,
   pileArrivalGuard: 2, handKnowledge: 1, handReview: 1, handCountCorrections: 1, quitGameOnly: 1, foreignTokens: 1, givenCards: 1, playerIdentityLock: 1, proxyPlacementGuard: 1,
 } as const satisfies RemoteReductionContext;
 

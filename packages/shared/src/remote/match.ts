@@ -83,7 +83,7 @@ export function remoteFirstPending(match: RemoteMatch | undefined): boolean {
 }
 
 /** Actions that do not start the game. Any other action after the choice locks the first player. */
-const OWN_FIRST_KEEPS_OPEN: ReadonlySet<string> = new Set(["detection.mode", "chain.respond", "chain.thinking", "chain.ok", "random.roll", "log.note", "undo", "player.concede", "player.leave", "time.off"]);
+const OWN_FIRST_KEEPS_OPEN: ReadonlySet<string> = new Set(["detection.mode", "chain.respond", "chain.thinking", "chain.ok", "random.roll", "log.note", "undo", "player.concede", "player.leave", "time.off", "time.set"]);
 export const remoteActionLocksOwnFirst = (type: string): boolean => !OWN_FIRST_KEEPS_OPEN.has(type);
 
 /**
@@ -178,6 +178,7 @@ function advance(state: RemoteState, at: number, initialState: GameModule["initi
   const firstSeat = state.seats[chosen].accountDeleted ? state.seats.find(s=>!s.accountDeleted)!.seat : chosen;
   const next = initialState({ seatCount: state.seatCount, firstSeat, bestOf: match.bestOf, tournament: state.tournament });
   next.match = match; next.match.phase = "duel";
+  startRemoteMatchClock(match, at);
   delete next.match.siding; delete next.match.firstChooser; delete next.match.firstSeat; delete next.match.opening; delete next.match.ownFirst;
   next.deckChecks = initialDeckChecks(structuredClone(state.deckChecks.format));
   next.deckChecks.registrations = structuredClone(state.deckChecks.registrations);
@@ -220,8 +221,16 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
     remoteAssert(match.phase === "duel" && pending?.id === action.declarationId, "Result declaration is no longer pending", 409);
     if (pending.lpSeat !== undefined) {
       remoteAssert(action.actorSeat === pending.lpSeat, "Only the LP seat owner can confirm or reject this declaration", 403);
+    } else {
+      remoteAssert(!pending.confirmed.includes(action.actorSeat), "Seat already confirmed this declaration", 409);
+    }
+    if (!action.accept) {
       delete match.pendingResult;
-      if (!action.accept) return next;
+      if (!remoteFirstPending(match)) startRemoteMatchClock(match, at);
+      return next;
+    }
+    if (pending.lpSeat !== undefined) {
+      delete match.pendingResult;
       const loser = next.seats[pending.lpSeat];
       remoteAssert(!loser.eliminated && loser.resources.lp === 0, "LP declaration is no longer valid", 409);
       loser.eliminated = true;
@@ -232,8 +241,6 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
       if (living.length <= 1) finishRemoteGame(next, living[0]?.seat ?? null, "lp", at);
       return next;
     }
-    remoteAssert(!pending.confirmed.includes(action.actorSeat), "Seat already confirmed this declaration", 409);
-    if (!action.accept) { delete match.pendingResult; return next; }
     pending.confirmed.push(action.actorSeat);
     const confirmed = legacyReplay ? pending.confirmed.length === next.seatCount : next.seats.every(s => s.eliminated || pending.confirmed.includes(s.seat));
     if (confirmed) finishRemoteGame(next, pending.winnerSeat, "declared", at);
@@ -264,8 +271,10 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
       return chooseRemoteOpening(next, action.seatGoesFirst, at);
     }
   }
-  // Entering siding closes this game's undo window. Declarations keep it intact.
-  next.undo = null; delete next.undoHistory;
+  // Entering siding closes this game's undo window. Timer edits made during siding survive Ready and deck changes.
+  if (match.phase !== "siding" || (context?.replay && context.matchTimerEdits !== 1)) {
+    next.undo = null; delete next.undoHistory;
+  }
   if (action.type === "match.continue") {
     remoteAssert(match.phase === "result", "Continue requires a nonfinal game result", 409);
     const extendedFor = next.seats.filter(s => !!next.deckChecks.registrations[s.seat]).map(s => s.seat);

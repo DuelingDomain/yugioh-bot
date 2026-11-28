@@ -3,6 +3,9 @@ import { availableEffectCandidates } from "./effect-tracking.js";
 import { ygoBattleAllowed } from "./phases.js";
 import { remoteAssert, remoteOrderedPileContains, type RemoteAction } from "./actions.js";
 import { remotePhysicalSlot, remotePublicCard } from "./deck-checks.js";
+import { isRemoteTimerEdit, remoteTimerDurationLabel, startRemoteMatchClock } from "./match-clock.js";
+import { REMOTE_EXTRA_TURNS } from "./match-contract.js";
+import { remoteFirstPending } from "./match.js";
 import type { RemotePosition, RemoteState, RemoteUndoEntry } from "./types.js";
 
 export const REMOTE_UNDO_LIMIT = 20;
@@ -134,6 +137,25 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry): RemotePos
   const before = entry.before ?? (state.undo?.actionId === entry.actionId ? state.undo.before : undefined);
   const after = entry.after ?? (state.undo?.actionId === entry.actionId ? remotePosition(state) : undefined);
   remoteAssert(before && after, "Undo history is unavailable", 409, "UNDO_UNAVAILABLE");
+  if (isRemoteTimerEdit(entry.action)) {
+    const afterClock = after.match.clock;
+    // First-player choice and reopening a game can start the clock without changing its duration.
+    const clockMayHaveStarted = (remoteFirstPending(after.match) && !remoteFirstPending(state.match)) ||
+      (after.match.phase === "result" && state.match.phase === "duel");
+    const startedAt = afterClock?.startedAt === undefined && clockMayHaveStarted ? state.match.clock?.startedAt : undefined;
+    const expectedClock = afterClock && startedAt !== undefined ? { ...afterClock, startedAt } : afterClock;
+    const superseded = state.undoHistory?.some(item => item.order > entry.order && !item.undone && isRemoteTimerEdit(item.action));
+    remoteAssert(!superseded && equal(state.match.clock, expectedClock), "The match timer changed after this action", 409, "UNDO_CONFLICT");
+    const clock = before.match.clock;
+    const calledTurn = clock?.offAt === undefined ? clock?.called?.turn : undefined;
+    remoteAssert(calledTurn == null || (state.match.phase === "duel" && state.turn >= calledTurn && state.turn <= calledTurn + REMOTE_EXTRA_TURNS),
+      "The duel has moved beyond those extra turns", 409, "UNDO_CONFLICT");
+    const restored = structuredClone(remotePosition(state));
+    if (clock) restored.match.clock = structuredClone(clock);
+    else delete restored.match.clock;
+    if (startedAt !== undefined) startRemoteMatchClock(restored.match, startedAt);
+    return restored;
+  }
   // Candidate lists and the current game's result are derived from the restored
   // board. An earlier Undo may already have reopened this game; do not inverse
   // the same result twice. Declarations still follow normal inverse semantics.
@@ -233,7 +255,7 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry): RemotePos
 /** `restore` false skips the last check (a dry run of the restore, the slow part); Undo itself always runs it. */
 export function remoteUndoReason(state: RemoteState, entry: RemoteUndoEntry, actorSeat: number, restore = true, linked = false): string | undefined {
   const gameNumber = (position: RemotePosition) => position.match.games.length + (position.ended ? 0 : 1);
-  if (state.match?.phase === "siding" || (entry.before?.match && gameNumber(entry.before) !== gameNumber(state))) return "Undo cannot cross games";
+  if ((state.match?.phase === "siding" && !isRemoteTimerEdit(entry.action)) || (entry.before?.match && gameNumber(entry.before) !== gameNumber(state))) return "Undo cannot cross games";
   const clock = state.match.clock;
   if (clock?.offAt === undefined && clock?.called?.turn != null && entry.before && entry.after &&
     entry.before.turn < clock.called.turn && entry.after.turn >= clock.called.turn) return "Undo cannot change which turn time was called";
@@ -303,6 +325,9 @@ export function undoRemoteAction(state: RemoteState, action: Extract<RemoteActio
   remoteAssert(!reason, reason ?? "Undo unavailable", 409, "UNDO_CONFLICT");
   const next = restoreRemoteUndo(state, entry);
   next.updatedAt = action.at ?? state.updatedAt;
+  if (next.match.phase === "duel" && !remoteFirstPending(next.match)) {
+    startRemoteMatchClock(next.match, next.updatedAt);
+  }
   const latest = [...next.undoHistory!].reverse().find(e => !e.undone && !remoteUndoReason(next, e, e.actorSeat));
   if (latest?.before) next.undo = { actionId: latest.actionId, at: latest.at, before: freezeRemoteValue(remotePosition(restoreRemoteUndo(next, latest))) };
   return next;
@@ -318,6 +343,8 @@ export function remoteUndoLabel(action: RemoteAction, position?: RemotePosition)
   const name = twin && remotePublicCard(twin) ? twin.name ?? position?.deckChecks.instances.find(i=>i.seat===seat && i.refs.includes(twin.ref))?.name ?? "Card" : "Card";
   const zone = (z: string, slot?: number) => ({monster:"M", "spell-trap":"S", pendulum:"P", "extra-monster":"EMZ"}[z] ?? z) + (slot ?? "");
   switch (action.type) {
+    case "time.set": return `Set the timer to ${remoteTimerDurationLabel(action.minutes)}`;
+    case "time.off": return "Turned off the match timer";
     case "twin.move": return `${name} → ${zone(action.zone, action.slot)}`;
     case "twin.place": return action.summon ? `${summonName(action.summon.kind)}: ${name} (${action.summon.materialRefs.length} material${action.summon.materialRefs.length === 1 ? "" : "s"})` : `${name} placed → ${zone(action.zone, action.card.slot)}`;
     case "twin.attach": return `${summonName(action.kind)}: ${name} (${action.materialRefs.length} material${action.materialRefs.length === 1 ? "" : "s"})`;

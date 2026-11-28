@@ -42,6 +42,7 @@ export function actionCardRefs(action: AnyAction): string[] {
 export function shortUndoLabel(event: { action: unknown }, cardName: (seat: number, ref: string) => string | undefined, name: (seat: number) => string): string | null {
   const a = event.action as AnyAction;
   switch (a.type) {
+    case "time.set": case "time.off": return remoteUndoLabel(a);
     case "twin.move": {
       const moved = a.setRef ? cardName(a.seat, a.setRef) : undefined;
       return `${a.name ?? moved ?? cardName(a.seat, a.cardRef) ?? "Card"} → ${zoneShort(a.zone, a.slot)}`;

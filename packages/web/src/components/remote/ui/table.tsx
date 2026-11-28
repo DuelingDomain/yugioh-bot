@@ -4,7 +4,7 @@ import {announceNotACard} from '@/lib/remote/set-card-diagnostics';
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVENT, type RemoteHandSuggestionEvent, matchCardsByName, pendingRemoteHandActivations, previousYgoPhase, normalizeRemoteFormat, remoteHandActivationAction, remoteOwnFirstPending, remoteRecognitionRef, remoteRecognitionRefs, type RemoteActionProposal, type RemoteEvent, type RemoteRoom, type RemoteUndoEntry } from "@yugidraft/shared/remote";
+import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVENT, type RemoteHandSuggestionEvent, isRemoteTimerEdit, matchCardsByName, pendingRemoteHandActivations, previousYgoPhase, normalizeRemoteFormat, remoteHandActivationAction, remoteOwnFirstPending, remoteRecognitionRef, remoteRecognitionRefs, type RemoteActionProposal, type RemoteEvent, type RemoteRoom, type RemoteUndoEntry } from "@yugidraft/shared/remote";
 import { useSeatFocus } from "./seat-focus";
 import { cardInfo, isLinkInfo, isMonsterInfo, loadCards, searchCards, useCardInfo } from "./catalog";
 import { EffectControls, EffectPicker } from "./effect-controls";
@@ -14,7 +14,7 @@ import { PhaseTrack, usePhaseAsk } from "./phase-track";
 import { CardPopover, InspectorBody, liveCardSubject, type CardActions, type CardEdit, type CardSource, type Subject } from "./card-view";
 import { ActivateRow, OkBanner, ThinkingCallout, useOkHold } from "./think";
 import { CoinDieControl, RollOverlay, useRollHold } from "./coin-die";
-import { MatchTimeOff, TimeCallOverlay, useTimeCallHold } from "./match-timer";
+import { MatchTimeOff, MatchTimeSet, TimeCallOverlay, useTimeCallHold } from "./match-timer";
 import { activatable, aliveSeats, CHAIN_GAP_MS, chainOf, maySignal, onField, recentlyPlaced, thinkingSeats } from "./think-model";
 /** The client sends Thinking and OK this far apart: a little over the server rule of one a second. */
 const SIGNAL_GAP_MS = 1050;
@@ -2049,10 +2049,18 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   });
   // The result screen already says the match ended: the "table ended" banner waits until it is closed.
   const resultShown = (match.phase === "result" && room.status === "active") || (match.phase === "done" && !boardView);
-  const hostOfTimer = room.status === "active" && !leftMatch && !!match.clock?.minutes && match.clock.offAt === undefined && !match.clock.result &&
-    room.seats.some(seat => seat.seat === mySeat && seat.userId === room.createdBy);
-  const turnOffTimer = hostOfTimer ? () => void act({ type: "time.off", actorSeat: mySeat }) : undefined;
-  const matchTimeControl = turnOffTimer ? <MatchTimeOff onConfirm={turnOffTimer} /> : null;
+  const tournamentTable = isTournamentTable(room);
+  const canEditTimer = room.status === "active" && mySeat >= 0 && !leftMatch && !state.seats[mySeat]?.eliminated &&
+    match.phase !== "done" && !match.clock?.result;
+  const setTimer = canEditTimer && !tournamentTable ? async (minutes: number) => !!(await act({ type: "time.set", actorSeat: mySeat, minutes })) : undefined;
+  const canTurnOffTimer = canEditTimer && (!tournamentTable || room.seats.some(seat => seat.seat === mySeat && seat.userId === room.createdBy));
+  const turnOffTimer = canTurnOffTimer && match.clock?.minutes && match.clock.offAt === undefined
+    ? () => void act({ type: "time.off", actorSeat: mySeat }) : undefined;
+  const matchTimeControl = turnOffTimer ? <MatchTimeOff permanent={tournamentTable} onConfirm={turnOffTimer} /> : null;
+  const sidingTimerUndo = newestUndo && isRemoteTimerEdit(newestUndo.action) && !newestUndo.reason
+    ? <button type="button" className={`${s.btn} ${s.sm}`} onClick={() => void doUndo()} title={undoText}>Undo timer change</button> : null;
+  const sidingTimeControl = setTimer || sidingTimerUndo
+    ? <>{setTimer ? <MatchTimeSet onSetTime={setTimer} /> : null}{matchTimeControl}{sidingTimerUndo}</> : matchTimeControl;
   return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><div ref={appRef} className={`${duelFontClasses} ${s.app}`} data-drawer={layers.layer === "log" ? drawerTab : layers.layer === "insp" ? "insp" : undefined} data-mode={mode} data-handui={handUiOpen ? "1" : undefined} data-wc={webcamOnly ? "1" : undefined} data-testid="remote-table" data-open-layer={layers.layer ?? undefined} data-status={room.status} data-open-chain-link={respondTo?.event.id} {...cardMenu}>
     <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
       onOpenPile={zone => { cancelRead(); setPile({seat:mySeat, zone}); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin===true && feedbackPref.collectionEnabled} />
@@ -2061,7 +2069,10 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       <TopBar crumb={`Table ${room.slug.slice(0, 8)}`} startedAt={room.startedAt} endedAt={room.endedAt} tournament={tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : null} chip={`${formatLabel} · ${solo ? "Solo test" : `${seatCount} players`}${room.spectatorCount ? ` · ${room.spectatorCount} watching` : ""}`} adminWatchers={(room.adminWatchers ?? []).map(watcher => watcher.name)} cardOpen={layers.layer === "insp"} logOpen={layers.layer === "log" && drawerTab === "log"} logDot={unread} settingsOpen={layers.layer === "log" && drawerTab === "settings"} onSettings={el => toggleDrawerTab("settings", el)} health={{ q: worstQ, text: healthSummary }} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
         onCard={el => layers.toggle("insp", el)} onLog={el => toggleDrawerTab("log", el)}
         webcamOnly={webcamOnly} onView={multi ? undefined : setWebcamOnly}
-        matchTimer={match.clock?.minutes ? <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info onTurnOff={turnOffTimer} /> : undefined} />
+        matchTimer={match.clock?.minutes || setTimer ? <span className={s.topTimers}>
+          {!match.clock?.minutes || match.clock.offAt !== undefined ? <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} /> : null}
+          <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
+        </span> : undefined} />
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
         {firstPick}
@@ -2081,7 +2092,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
         <OkBanner hold={okHold} name={name} />
         <RollOverlay hold={rollHold} name={name} />
-        <TimeCallOverlay hold={timeCallHold} name={name} />
+        <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} />
         <svg className={s.arrow} aria-hidden="true">{arrow ? <><defs><marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f6dc9a" /></marker></defs>
           <path d={arrow.d} fill="none" stroke="rgba(232,185,79,.35)" strokeWidth="9" strokeLinecap="round" />
           <path className={s.flow} d={arrow.d} fill="none" stroke="#f6dc9a" strokeWidth="3" strokeLinecap="round" markerEnd="url(#ah)" /></> : null}</svg>
@@ -2224,7 +2235,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         rematch={mySeat >= 0 && !leftMatch && !solo && !tournament ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }) } : null}
         onContinue={() => matchStep({ type: "match.continue", actorSeat: matchSeat })} onLeave={() => router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : "/duels")} onClose={() => setBoardView(true)} />
       : match.phase === "siding" && match.siding && room.status === "active"
-        ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={matchTimeControl} /> : null}
+        ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={sidingTimeControl} /> : null}
     {match.phase === "duel" && match.opening && (match.opening.chosenSeat === undefined || match.opening.auto) && !state.ended && room.status === "active"
       ? <OpeningRollScreen opening={match.opening} mySeat={mySeat} name={name} now={serverNow} act={mySeat >= 0 ? act : undefined} out={state.seats.map(seat => !!seat.eliminated)} error={overlayError} onCover={setOpeningCovers} /> : null}
     {room.status === "active" && ((openingShown && openingCovers) || match.phase === "result" || (match.phase === "siding" && match.siding))

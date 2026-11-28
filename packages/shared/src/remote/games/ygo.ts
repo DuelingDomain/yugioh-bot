@@ -3,7 +3,7 @@ import { applyRemoteGive, applyRemoteHand, HAND_ACTIVATION_FALLBACK_MS, HAND_ACT
 import { rememberRemoteAction, undoRemoteAction } from "../undo.js";
 import { ensureRemoteMatch, finishRemoteGame, initialRemoteMatch, reduceRemoteMatch, remoteActionLocksOwnFirst, remoteFirstPending, remoteOwnFirstPending, syncRemoteSideStart } from "../match.js";
 import { REMOTE_EXTRA_TURNS } from "../match-contract.js";
-import { remoteTimeLpLeaders, remoteTimeTurn } from "../match-clock.js";
+import { isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteTimeLpLeaders, remoteTimeTurn } from "../match-clock.js";
 import { remoteActionEventSchema, remoteActionSchema, remoteActivationKey, remoteActivationNotice, remoteAssert, remoteOrderedPileContains, remoteSummonKinds, type RemoteAction, type TwinCard } from "../actions.js";
 import type { GameModule, RemoteSeatState, RemoteState } from "../types.js";
 import { resolveAttack } from "../attack-resolver.js";
@@ -127,12 +127,21 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   remoteAssert(at >= state.updatedAt, "Action time precedes state");
   remoteAssert(state.seats[action.actorSeat], "Invalid actor seat");
   if (!state.match) state = ensureRemoteMatch(cloneRemoteCurrent(state));
-  if (action.type === "time.off") {
+  if (isRemoteTimerEdit(action)) {
+    const edits = !context?.replay || context.matchTimerEdits === 1;
     const clock = state.match.clock;
-    if (!clock?.minutes || clock.offAt !== undefined) return state;
+    if (state.match.phase === "done" || clock?.result) return state;
+    if (action.type === "time.off" ? !clock?.minutes || clock.offAt !== undefined : !edits) return state;
     const next = cloneRemoteCurrent(state);
-    next.match.clock!.offAt = at;
+    if (action.type === "time.off") next.match.clock!.offAt = at;
+    else next.match.clock = {
+      minutes: action.minutes, tie: "draw",
+      configuredMinutes: remoteConfiguredMatchMinutes(clock) ?? 0,
+      ...(state.match.phase === "duel" && !remoteFirstPending(state.match) ? { startedAt: at } : {}),
+    };
     next.updatedAt = at;
+    // Tournament hosts retain the original permanent shutoff.
+    if (edits && !(state.tournament && action.type === "time.off")) rememberRemoteAction(state, next, action);
     return next;
   }
   if (action.type === "detection.mode") {
@@ -183,7 +192,10 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
     return matchResult;
   }
   if (action.type === "undo") {
-    remoteAssert(state.match.phase !== "siding", "Undo is unavailable during siding", 409, "UNDO_UNAVAILABLE");
+    if (state.match.phase === "siding") {
+      const entry = state.undoHistory?.find(item => item.actionId === action.targetActionId);
+      remoteAssert(entry && isRemoteTimerEdit(entry.action), "Undo is unavailable during siding", 409, "UNDO_UNAVAILABLE");
+    }
     if (!context?.replay || context.undoVersion === 1) return undoRemoteAction(state, action);
     // Preserve the semantics of already accepted legacy events, including cross-seat undo.
     const undo = state.undo;
