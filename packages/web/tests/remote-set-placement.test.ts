@@ -100,6 +100,8 @@ const replayDependencies=new Set([
   'Only the field owner can edit their twin',
   'The order must list every card of the pile',
   'Undo is limited to your last 20 recent actions in the current and previous turn',
+  // The hand count was fed by a camera move to Hand, which the new policy no longer writes.
+  'Hand count is outside the supported range',
 ]);
 
 function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
