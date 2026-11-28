@@ -3,7 +3,7 @@ import { assertRemoteTournamentEntrants, assertRemoteTournamentUser } from "./to
 import { readRemoteState, writeRemoteState, readRemoteEffects, writeRemoteEffects } from "../remote/storage.js";
 import { remoteActionEventSchema, REMOTE_RESPOND_COOLDOWN_MS, REMOTE_SIGNAL_COOLDOWN_MS } from "../remote/actions.js";
 import { freezeRemoteValue } from "../remote/position.js";
-import type { RemoteRevealedHand, RemoteVisibility } from "../remote/types.js";
+import { REMOTE_DETECTION_DEFAULT, type RemoteDetectionDefault, type RemoteRevealedHand, type RemoteVisibility } from "../remote/types.js";
 import { remoteUndoLabel } from "../remote/undo.js";
 import { projectRemoteSnapshot, projectRemoteSpectator, projectRemoteState, projectRemoteTable } from "../remote/privacy.js";
 import { randomInt, randomUUID } from "node:crypto";
@@ -34,12 +34,12 @@ export const REMOTE_SPECTATOR_CAP = 10;
 export const REMOTE_SPECTATOR_SLOT_MS = 90_000;
 /** After an admin's last tab leaves, the "stopped watching" line waits this long. A reload returns within it and adds no lines. */
 export const REMOTE_ADMIN_WATCH_GRACE_MS = 15_000;
-type TableRow = { tournament_match_id: number | null; id: number; slug: string; guild_id: string; game_id: string; seat_count: SeatCount; status: RemoteStatus; solo: number;
+type TableRow = { tournament_match_id: number | null; detection_default: RemoteDetectionDefault; id: number; slug: string; guild_id: string; game_id: string; seat_count: SeatCount; status: RemoteStatus; solo: number;
   created_by: number | null; privacy_revision: number; best_of: RemoteBestOf | null; last_seq: number; created_at: number; started_at: number | null; ended_at: number | null;
   last_event_at: number; idle_warning_at: number | null; end_reason: string | null; format_json: string | null; show_cards_set_from_deck: number; visibility: RemoteVisibility; revealed_hand?: RemoteRevealedHand | null };
 type Row = TableRow & { state_json: string };
 // Lists and idle notifications need metadata, never board/undo snapshots or event replay.
-const tableColumns = "tournament_match_id,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility"
+const tableColumns = "tournament_match_id,detection_default,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility"
   .split(",").map(column => `t.${column}`).join(",") + ",json_extract(t.state_json,'$.match.bestOf') as best_of,json_extract(t.state_json,'$.revealedHand') as revealed_hand";
 const REPLAY_CACHE_SIZE = 6;
 /** One small cache per database: the web makes a new service for each request. */
@@ -130,7 +130,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     return { type: "admin.watching", userId, name: user?.display_name ?? "Admin", watching };
   }
   function table(row: TableRow): RemoteTable {
-    return { ...(row.tournament_match_id ? { tournamentMatchId: row.tournament_match_id, detectionDefault: "tap" as const } : {}), bestOf: row.best_of ?? 1, slug: row.slug, guildId: row.guild_id, gameId: row.game_id, seatCount: row.seat_count, status: row.status, solo: !!row.solo, createdBy: row.created_by,
+    return { ...(row.tournament_match_id ? { tournamentMatchId: row.tournament_match_id, detectionDefault: row.detection_default } : {}), bestOf: row.best_of ?? 1, slug: row.slug, guildId: row.guild_id, gameId: row.game_id, seatCount: row.seat_count, status: row.status, solo: !!row.solo, createdBy: row.created_by,
       createdAt: row.created_at, startedAt: row.started_at, endedAt: row.ended_at, lastEventAt: row.last_event_at,
       lastSeq: row.last_seq, endReason: row.end_reason, idleWarningAt: row.idle_warning_at, seats: seats(row), format: format(row), showCardsSetFromDeck: !!row.show_cards_set_from_deck, revealedHand: row.revealed_hand ?? "until-played", visibility: row.visibility };
   }
@@ -304,7 +304,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       });
     },
     pruneSessions(now = Date.now()): void { transaction(() => pruneRemoteSessions(db, now)); },
-    create(input: { tournamentMatchId?: number; guildId: string; userId: number; displayName: string; gameId: string; seatCount: SeatCount; bestOf?: RemoteBestOf; solo?: boolean; format?: unknown; rules?: unknown; maxLiveRooms?: number; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; visibility?: RemoteVisibility;
+    create(input: { tournamentMatchId?: number; detectionDefault?: RemoteDetectionDefault; guildId: string; userId: number; displayName: string; gameId: string; seatCount: SeatCount; bestOf?: RemoteBestOf; solo?: boolean; format?: unknown; rules?: unknown; maxLiveRooms?: number; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; visibility?: RemoteVisibility;
       /** Ends the host's own empty lobbies in the same transaction, as a new online table does. Called with the slugs it ended, after the create committed. */
       replaceEmptyLobbies?: (slugs: string[]) => void }, now = Date.now()): RemoteRoom {
       const replaced: string[] = [];
@@ -341,9 +341,9 @@ export function createRemoteDuelService(db: Database.Database, options: {
         const initial = applyRemoteFormat(game.initialState({ tournament: input.tournamentMatchId != null, seatCount: input.seatCount, bestOf: input.bestOf ?? (input.solo ? 1 : input.seatCount === 2 ? 3 : 1) }), chosenFormat);
         initial.showCardsSetFromDeck = input.showCardsSetFromDeck ?? true;
         initial.revealedHand = input.revealedHand ?? "until-played";
-        db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id) values(?,?,?,?,'lobby',?,?,?,?,?,?,?,?,?)")
+        db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id,detection_default) values(?,?,?,?,'lobby',?,?,?,?,?,?,?,?,?,?)")
           // The default is private (REMOTE_DEFAULT_VISIBILITY). A solo test table is always private, as a test duel is.
-          .run(slug, input.guildId, input.gameId, input.seatCount, input.userId, JSON.stringify(initial), now, now, Number(input.solo ?? false), JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), input.solo ? "private" : input.visibility ?? REMOTE_DEFAULT_VISIBILITY, input.tournamentMatchId ?? null);
+          .run(slug, input.guildId, input.gameId, input.seatCount, input.userId, JSON.stringify(initial), now, now, Number(input.solo ?? false), JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), input.solo ? "private" : input.visibility ?? REMOTE_DEFAULT_VISIBILITY, input.tournamentMatchId ?? null, input.detectionDefault ?? REMOTE_DETECTION_DEFAULT);
         const row = load(slug, input.guildId);
         db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,0,?,?)").run(row.id, input.userId, displayName);
         append(row, { type: "table.created", gameId: input.gameId, seatCount: input.seatCount, tournament: input.tournamentMatchId != null, bestOf: initial.match.bestOf, solo: input.solo ?? false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand }, now, input.userId, 0);

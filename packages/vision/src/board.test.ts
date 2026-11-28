@@ -117,7 +117,7 @@ const fieldCrop=(c:DetectedQuad)=>{
  return {width,height,data};
 };
 const sureResult = (tier: RecognitionResult['tier'] = 'sure') => ({candidates:[{cardId:'A',score:.95},{cardId:'B',score:.5}],tier,quality:{detected:true,cornersFound:true,framesUsed:1,selectedFrameIndices:[0],sharpness:10,fallback:false},timingsMs:{total:20},backend:'wasm'}) as RecognitionResult;
-function fieldRig(tier: RecognitionResult['tier'] = 'sure',maxTracks=20,gallery?:ReturnType<typeof createFieldIdentityGallery>,size={width:frame.width,height:frame.height},setOptions:Pick<field.FieldWatcherOptions,'setGuards'|'setCardMemory'|'onSetDecision'|'nameVoting'|'backgroundReread'|'zoomSets'>={}) {
+function fieldRig(tier: RecognitionResult['tier'] = 'sure',maxTracks=20,gallery?:ReturnType<typeof createFieldIdentityGallery>,size={width:frame.width,height:frame.height},setOptions:Pick<field.FieldWatcherOptions,'setGuards'|'setCardMemory'|'onSetDecision'|'nameVoting'|'backgroundReread'|'zoomSets'|'onFieldVacant'>={}) {
   let appearanceExplicit=false;
   let zoom:((frame:ImageData)=>DetectedQuad[])|undefined,detectorCost=0,readGate:Promise<void>|undefined;
   let scene:import('./field-motion').FieldAnalysis['scene'];
@@ -2704,7 +2704,8 @@ test('a hand over a missing monster and a changed neighbour cannot establish a c
 });
 
 test('a known front clears promptly when a moving shadow varies the mat around its footprint',async()=>{
- const r=fieldRig('sure',20,undefined,{width:1600,height:900},{zoomSets:true});
+ const cues=new Map<string,number>();
+ const r=fieldRig('sure',20,undefined,{width:1600,height:900},{zoomSets:true,onFieldVacant:track=>cues.set(track.id,r.at)});
  try{
   r.watcher.setCalibration(zones.createFieldCalibration([{x:0,y:0},{x:1,y:1}]));
   const spot=card(.4,.35,.1,.15),front=Array.from({length:288},(_,i)=>i%5<2?.75:.25);
@@ -2721,6 +2722,8 @@ test('a known front clears promptly when a moving shadow varies the mat around i
   for(let i=0;i<6;i++)await r.tick(100);
   const removed=r.events.find(e=>e.type==='removed'&&e.track.id===placed.track.id);
   assert.equal(removed?.reason,'empty');
+  const cue=cues.get(placed.track.id);
+  assert.ok(cue!==undefined&&cue-lift<1000&&cue<removed!.removedAt!,'the prompt cue precedes normal removal proof');
   assert.ok(removed!.removedAt!-lift<=600);
  }finally{r.watcher.dispose();}
 });

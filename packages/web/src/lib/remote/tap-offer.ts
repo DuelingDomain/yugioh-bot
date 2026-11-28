@@ -1,4 +1,6 @@
 
+import type { RemoteDetectionDefault } from '@yugidraft/shared/remote';
+
 /** A player can opt into Auto-detect from any table. No saved choice means Tap. */
 export type TapChoice='switch'|'keep';
 export type TapReason='slow'|'player';
@@ -34,6 +36,25 @@ export function autoDetectOptedIn(player?:number) {
 export function saveTapChoice(choice:TapChoice,player?:number,reason:TapReason='player') {
   write(key('offer',player),choice);
   write(key('reason',player),choice==='switch'?reason:null);
+}
+const tableKey=(duelKey:string,player?:number)=>`dd-remote-table-detection:v1:${duelKey}:${player??'local'}`;
+const fixedMode=(start?:RemoteDetectionDefault)=>start==='auto'||start==='tap';
+
+export function tableAutoDetect(start?:RemoteDetectionDefault,player?:number,duelKey?:string) {
+  if(!fixedMode(start))return autoDetectOptedIn(player);
+  if(duelKey){
+    try {
+      const choice=sessionStorage.getItem(tableKey(duelKey,player));
+      if(choice==='keep'||choice==='switch')return choice==='keep';
+    }catch{/* Use the table starting mode when storage is unavailable. */}
+  }
+  return start==='auto';
+}
+export function saveTableTapChoice(choice:TapChoice,player?:number,reason?:TapReason,start?:RemoteDetectionDefault,duelKey?:string) {
+  saveTapChoice(choice,player,reason);
+  if(duelKey&&fixedMode(start)){
+    try {sessionStorage.setItem(tableKey(duelKey,player),choice);}catch{/* The in-memory switch still works. */}
+  }
 }
 export function readTapReason(player?:number):TapReason|null {
   if(read(key('offer',player))!=='switch')return null;

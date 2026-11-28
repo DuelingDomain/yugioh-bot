@@ -24,8 +24,8 @@ import { RecognitionSetting } from "./recognition-setting";
 import { CameraLockControl } from './camera-lock-control';
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
-import { isTournamentTable } from "@/lib/remote/tournament-detection";
-import { autoDetectOptedIn, saveTapChoice } from "@/lib/remote/tap-offer";
+import { isTournamentTable, tournamentDetectionDefault } from "@/lib/remote/tournament-detection";
+import { tableAutoDetect, saveTapChoice } from "@/lib/remote/tap-offer";
 import s from "./lobby-camera-preview.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
@@ -499,9 +499,11 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const ended = room.status === "ended";
   // Tournament table: a short check before the match. It tells the player; Ready stays their choice.
   const tournament = isTournamentTable(room);
+  const detectionDefault = tournamentDetectionDefault(room);
+  const fixedDetection = detectionDefault === "auto" || detectionDefault === "tap";
   const playerId = room.seats.find(item => item.seat === seat)?.userId ?? undefined;
-  const [autoDetect,setAutoDetect]=useState(false);
-  useEffect(()=>setAutoDetect(autoDetectOptedIn(playerId)),[room.slug,playerId]);
+  const [autoDetect,setAutoDetect]=useState(detectionDefault === "auto");
+  useEffect(()=>setAutoDetect(tableAutoDetect(detectionDefault,playerId)),[room.slug,playerId,detectionDefault]);
   const chooseDetection=(on:boolean)=>{
     setAutoDetect(on);
     saveTapChoice(on?"keep":"switch",playerId);
@@ -553,8 +555,8 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} />
     {error ? <p className={s.err} role="alert">{error}</p> : null}
     {mode!=="manual"&&pairedPhone?.mode!=="scan"?<details data-testid="lobby-detection-advanced"><summary>Advanced</summary><label className={ui.label}>
-      <input type="checkbox" checked={autoDetect} disabled={ended} onChange={event=>chooseDetection(event.target.checked)} /> Auto-detect cards
-    </label></details>:null}
+      <input type="checkbox" checked={autoDetect} disabled={ended || fixedDetection} onChange={event=>chooseDetection(event.target.checked)} /> Auto-detect cards
+    </label>{fixedDetection ? <p className={s.tcheckNote}>The organizer chose the starting detection mode.</p> : null}</details>:null}
     {mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={tournament ? setWebcamCheck : undefined} />
       : mode === "phone" ? <PhonePanel room={room} autoDetect={autoDetect} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
       : <p className={s.manual} data-testid="lobby-manual-note"><Keyboard size={18} strokeWidth={1.5} aria-hidden /> No camera. You play by typing and on the virtual field. Cards move when you type them or drag them.</p>}

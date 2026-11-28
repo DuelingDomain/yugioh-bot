@@ -15,7 +15,7 @@ import { TapModeBanner, TapModeChip } from "./tap-mode-banner";
 import { ZoneGridOverlay, FieldDebugOverlay } from "./zone-grid";
 import { HubFeedCards } from "./feed-cards";
 import {fieldCenter,fieldZoneCells,fieldZoneLocation,mapFieldZone,onMat,zoneCellAt} from '@yugidraft/vision';
-import { noteTapFrame } from "@/lib/remote/tap-memory";
+import { noteTapFrame, tapMemoryFor } from "@/lib/remote/tap-memory";
 import { useTapToIdentify, useZoneGrid, useGridPreference, currentZoneGrid, useFieldDebugEnabled, setFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
 import { saveFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
 import s from "./remote-ui.module.css";
@@ -90,7 +90,7 @@ function copyOf(canvas: HTMLCanvasElement) {
   copy.getContext("2d")?.drawImage(canvas, 0, 0); return copy;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLive, onAbort, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, onCardMenu, below, emptyText, emptyAction, prereadScope, announcedMode, playerId }: {
+export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLive, onAbort, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId }: {
   seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
@@ -124,6 +124,8 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
   below?: ReactNode; emptyText: string; emptyAction?: ReactNode;
   playerId?: number;
   prereadScope?: string;
+  prereadMemoryScope?: string;
+  twin?: readonly TwinCard[];
   announcedMode?: TournamentMode;
 }) {
   const hub = useVideoHub();
@@ -227,19 +229,32 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
   const tap = you ? tapOwn : opponentTap;
   const showGridControls = you ? !tapOwn && !!zoneGrid.calibrate && zoneGrid.ownSeat === seat
     : !tapSeat && !opponentTap && (announcedMode === "auto" || peerVision?.detect === "auto" || !!hub.trackedCalibration?.(seat));
-  const prereadEnabled = tap && !!prereadScope && health.label !== "Frozen" && health.label !== "Camera muted";
-  const { peek, trackedAt } = hub;
+  const prereadEnabled = tapOwn && !!prereadScope && health.label !== "Camera muted";
+  const fieldTwin = useRef(twin); fieldTwin.current = twin;
+  const { peek, trackedAt, tapMode, cameraId } = hub;
   useEffect(() => {
     const element = video.current;
-    if (!prereadEnabled || !source || !element || frozen) return;
+    if (!prereadEnabled || !source || !element) return;
     const feed = watchTapFeed({
       video: element, capture: grab, format: zoneGrid.format,
+      calibration: zoneGrid.ownSeat === seat ? zoneGrid.calibration : undefined,
+      field: prereadScope ? {
+        scope: prereadScope, seat, current: ref => fieldTwin.current?.find(card => card.ref === ref),
+        recover: (point, identity) => {
+          if (!prereadMemoryScope) return;
+          const memory = tapMemoryFor(prereadMemoryScope, seat, { tapMode, cameraId });
+          const remembered = memory?.recall(memory.spot(point.x, point.y));
+          if (!remembered?.ref || !sameObservedCard(remembered, identity)) return;
+          return fieldTwin.current?.find(card => card.ref === remembered.ref && card.faceUp && sameObservedCard(card, identity) &&
+            ['monster','spell-trap','extra-monster','field','pendulum'].includes(card.zone));
+        },
+      } : undefined,
       tracked: point => !!trackedAt(seat, point.x, point.y),
       peek: (frame, card, signal) => peek(seat, frame, card, [], signal, true),
     });
     preread.current = feed;
     return () => { preread.current = null; feed.stop(); };
-  }, [prereadEnabled, prereadScope, source, frozen, grab, seat, you, zoneGrid.format, peek, trackedAt]);
+  }, [prereadEnabled, prereadScope, prereadMemoryScope, source, grab, seat, zoneGrid.format, zoneGrid.ownSeat, zoneGrid.calibration, peek, trackedAt, tapMode, cameraId]);
   useEffect(() => {
     const element = video.current; if (!you || !source || !element || tapOwn) return;
     attachOwnFeed(element); return () => detachOwnFeed(element);

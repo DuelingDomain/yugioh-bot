@@ -8,6 +8,11 @@ import type { RemoteBestOf, RemoteMatch, RemoteOpening } from "./match-contract.
 export type SeatCount = 2 | 3 | 4;
 export type RemoteRevealedHand = 'until-played' | 'one-turn';
 export type RemoteVisibility = 'public' | 'private';
+export const REMOTE_DETECTION_DEFAULT = "tap";
+export const REMOTE_DETECTION_DEFAULTS = ["tap", "auto", "player"] as const;
+export type RemoteDetectionDefault = typeof REMOTE_DETECTION_DEFAULTS[number];
+export const isRemoteDetectionDefault = (value: unknown): value is RemoteDetectionDefault =>
+  REMOTE_DETECTION_DEFAULTS.some(mode => mode === value);
 export type RemoteKnownHandCard = {
   id: string; cardId: number; source: 'deck' | 'gy' | 'banish' | 'extra' | 'field' | 'unknown';
   by?: {cardId: number; name: string}; at: number; revealed: true;
@@ -107,8 +112,8 @@ export type RemoteEvent = {
 };
 export type RemoteTable = {
   tournamentMatchId?: number;
-  /** Tournament default overrides the device preference; U4 applies it per table. */
-  detectionDefault?: "auto" | "tap";
+  /** Starting mode chosen for this tournament table. Player's choice uses each player's saved preference. */
+  detectionDefault?: RemoteDetectionDefault;
   bestOf?: RemoteBestOf;
   slug: string; guildId: string; gameId: string; seatCount: SeatCount; status: RemoteStatus; solo: boolean;
   createdBy: number | null; createdAt: number; startedAt: number | null; endedAt: number | null;

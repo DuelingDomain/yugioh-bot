@@ -32,7 +32,7 @@ import { zonePlacement, zoneSet, zoneCardAction, type ZonePick } from './zone-pl
 import { RecentDepartures } from './recent-departures';
 import { COLORS, battleMath, leavePosition, pileEntryFace, cardCode, cellsFor, isPile, sameObservedCard, tappedFieldCard, cardName, cellKeyOf, deckFlag, deckIdsOf, voiceCardNames, facingSeat, foundationZone, hasDeck, hasExtraZones, mirrorEmz, PHASES, PHASE_LONG, readCardOf, placedTwin, sg, type TwinCard, type ZoneKey } from "./model";
 import { findTwinGroups } from "./twins";
-import { PileViewer, type PileScan, type PileZone, type PublicPile } from "./pile-viewer";
+import { PileViewer, type PileFanScan, type PileScan, type PileZone, type PublicPile } from "./pile-viewer";
 import { NotifyDock } from "./notify-dock";
 import { RecognitionTray, type Pick, type TrayState } from "./recognition-tray";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
@@ -75,9 +75,11 @@ import matchStyles from "./match-ui.module.css";
 
 import {publicTrackedTwin, trackedRereadTarget} from '@/lib/remote/field-track-cache';
 import { AutoFieldWatcher } from "../field-watcher";
+import { captureTapFieldCard } from "./tap-preread";
+import { confirmTapFieldPresence, noteFieldPileArrival, pendingFieldDepartureRefs } from "./field-departures";
 import { isTournamentTable, stateMode, seatBoardOff } from "@/lib/remote/tournament-detection";
 import {manualFieldZoneWarning,projectFieldZone,tokenInCell,becomesTrapMonster,equipSourceOnField,fieldZoneCheck} from '@/lib/remote/field-legality';
-import {fieldCenter,fieldOrientation,fieldZoneAt,fieldZoneLocation,isCovered,mapFieldZone,onMat,publicPileOutlines,type FieldFormat} from '@yugidraft/vision';
+import {fieldCenter,fieldOrientation,fieldZoneAt,fieldZoneLocation,isCovered,mapFieldZone,onMat,publicPileOutlines,type FieldFormat,type FieldZone} from '@yugidraft/vision';
 import {resolveWebcamOnly,useZoneGrid,useTapToIdentify,tapToIdentifyNow,currentZoneGrid,setFieldDeveloper,runFieldScan,useFieldWatcherError} from '@/lib/remote/zone-grid';
 import {distinctFieldQuads,fieldReadingPlaceholder,rememberFieldObservation} from '@/lib/remote/field-proposals';
 import {SUMMON_WINDOW_MS} from '@/lib/remote/field-summons';
@@ -535,9 +537,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const stopLateRead = useCallback(() => { if (!inFlight.current) return; cancelRead(); toast("The card read did not finish. Click the card again.", 4200); }, [cancelRead, toast]);
 
   /** Where a new card goes on a field: its row, the first free slot and a fresh ref. */
-  const layoutFor = (seat: number, cardId: number, found: ReturnType<typeof cardInfo>, current=R.current.room) => {
-    const twins=current.state.seats[seat].twin;
-    const preferred=(['M1','M2','M3','M4','M5'] as const).find(zone=>!tokenInCell(twins,zone))??'M1';
+  const layoutFor = (seat: number, cardId: number, found: ReturnType<typeof cardInfo>, current=R.current.room, twins=current.state.seats[seat].twin, preferredZone?: FieldZone) => {
+    const preferred=preferredZone??(['M1','M2','M3','M4','M5'] as const).find(zone=>!tokenInCell(twins,zone))??'M1';
     const projected=projectFieldZone({zone:preferred,facts:found,twins,format:current.format?.id??current.state.deckChecks.format.id});
     if(!projected.zone||tokenInCell(twins,projected.zone))return;
     const location=fieldZoneLocation(projected.zone);
@@ -588,6 +589,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const tapStarted = at.tapStarted;
     const autoRead = source === "tap-read";
     const via = autoRead ? "camera" : source;
+    const scope = `${R.current.room.slug}:${R.current.state.match.games.length}`;
+    const bindPaper = at.quad && !at.covered && seat === R.current.room.mySeat && tapToIdentifyNow(seat)
+      ? captureTapFieldCard(scope, seat, at.quad) : undefined;
     if (tapStarted !== undefined) {
       warmCardArt([pick.cardId], ["full"]);
       setTray(null);
@@ -602,7 +606,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       toast("The table did not accept this card. Nothing was placed.", 4200);
     };
     const memory=tapMemory(seat),remembered=at.spot?memory?.recall(at.spot):undefined;
-    const copies=R.current.state.seats[seat].twin.filter(c=>sameObservedCard(c,pick)&&['monster','spell-trap','extra-monster','field','pendulum'].includes(c.zone));
+    const pendingAtTap = pendingFieldDepartureRefs(scope, seat);
+    const copies=R.current.state.seats[seat].twin.filter(c=>!pendingAtTap.includes(c.ref)&&sameObservedCard(c,pick)&&['monster','spell-trap','extra-monster','field','pendulum'].includes(c.zone));
     const tapRefAt=memory?(card:{cx:number;cy:number;quad:NonNullable<ReadCtx['quad']>})=>memory.recall(memory.spot(card.cx,card.cy,card.quad))?.ref:undefined;
     const [,verifiedWitnesses]=await Promise.all([
       loadCards([pick.cardId]),
@@ -611,17 +616,24 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const found = cardInfo(pick.cardId);
     const outcome=await ctl.transaction(async(current,apply)=>{
       const owns = current.solo || seat === current.mySeat;
-      const twins=current.state.seats[seat].twin;
+      // Pending departures free a slot for the next paper card. The old
+      // ref stays addressable for its one-tap move or default.
+      const board = current.state.seats[seat].twin;
+      const pending = new Set(owns ? pendingFieldDepartureRefs(scope, seat) : []);
+      const twins = pending.size ? board.filter(card => !pending.has(card.ref)) : board;
       const witnesses=verifiedWitnesses?.cards.filter(w=>sameObservedCard(w,pick)&&twins.some(c=>c.ref===w.ref))??[];
       // Keep explicit private-origin targeting inside the shared mutation queue.
       const targetRef = at.ref ?? at.cardRef;
       const revealRef = owns ? remoteRecognitionRef(current.state, seat, pick.cardId, targetRef) : undefined;
-      let same = owns ? current.state.seats[seat].twin.find(card => card.ref === targetRef)
-        ?? current.state.seats[seat].twin.find(card => card.ref === revealRef) : undefined;
+      let same = owns ? twins.find(card => card.ref === targetRef) ?? twins.find(card => card.ref === revealRef) : undefined;
       // Tap placement uses a free virtual slot. A repeat tap or a bound
       // physical copy keeps its ref without using calibrated mat coordinates.
       const tap=owns&&(at.tapStarted!==undefined||tapToIdentifyNow(seat));
-      if(tap&&!same)same=tappedFieldCard(twins,pick,remembered?.ref,witnesses);
+      const priorPaper=tap&&remembered?.ref&&pending.has(remembered.ref)?board.find(card=>card.ref===remembered.ref&&card.zone!=='departing'):undefined;
+      const recovered=priorPaper&&sameObservedCard(priorPaper,pick)?priorPaper:undefined;
+      if(tap&&!same)same=recovered??tappedFieldCard(twins,pick,remembered?.ref,witnesses);
+      const priorCell=priorPaper&&cellKeyOf(priorPaper,board);
+      const preferred=priorCell==='f'?'FIELD':priorCell?.startsWith('e')?`EMZ${priorCell.slice(1)}` as FieldZone:priorCell?.toUpperCase() as FieldZone|undefined;
       const physical=!tap&&at.quad?.length===4&&zoneGrid.ownSeat===seat&&zoneGrid.calibration?.orientation?
         mapFieldZone({quad:at.quad,kind:'face-up',confidence:1,partial:false},zoneGrid.calibration,[],zoneGrid.format).zone:undefined;
       if(owns&&!same&&physical){const location=fieldZoneLocation(physical);same=current.state.seats[seat].twin.find(c=>c.zone===location.zone&&c.slot===location.slot&&sameObservedCard(c,{cardId:pick.cardId,name:pick.name}));}
@@ -633,17 +645,19 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       const mapped=projected?.zone?fieldZoneLocation(projected.zone):undefined;
       // A read below "sure" adds a card only to the zone where it was seen. Any other zone may be a phantom, so the person chooses.
       if(owns&&at.bestMatch&&!same&&physical&&(projected?.zone!==physical||projected.moved))return {updated:null,owns,ref:undefined,row:undefined,slot:undefined,askFirst:true};
-      const spot=owns?(reading&&mapped?{row:mapped.zone,slot:mapped.slot,ref:reading.ref}:same?{row:same.zone,slot:same.slot,ref:same.ref}:mapped?{row:mapped.zone,slot:mapped.slot,ref:crypto.randomUUID()}:layoutFor(seat,pick.cardId,found,current)):undefined;
+      const spot=owns?(reading&&mapped?{row:mapped.zone,slot:mapped.slot,ref:reading.ref}:same?{row:same.zone,slot:same.slot,ref:same.ref}:mapped?{row:mapped.zone,slot:mapped.slot,ref:crypto.randomUUID()}:layoutFor(seat,pick.cardId,found,current,twins,preferred)):undefined;
       if(owns&&!spot){toast('Card type or a free legal zone is unavailable. Check the card before placing it.',5000);return {updated:null,owns,ref:undefined,row:undefined,slot:undefined};}
+      const vacated = spot && board.find(card => card.zone === spot.row && card.slot === spot.slot && pending.has(card.ref));
       let updated:RemoteRoom|null=null;
       // The player initiates a tap-read; the reader supplies its name.
       const cam={...playerStamp(source==='click'?'identify':source),...(seenAt!==undefined?{seenAt,namedAt}:{})};
       const copyProof=witnesses.length?{simultaneousQuads:witnesses.length+1,at:Math.floor(serverNow()-999-Math.max(0,performance.now()-(verifiedWitnesses?.capturedAt??at.capturedAt??performance.now())))}:undefined;
-      if(owns&&spot&&!same)updated=await apply({type:'twin.place',source:'auto',...(autoRead?{}:{confirmIdentity:true}),cam,actorSeat:current.solo?seat:current.mySeat,seat,zone:spot.row,...(copyProof?{copyProof}:{}),card:{ref:spot.ref,cardId:pick.cardId,name:pick.name,...(spot.slot?{slot:spot.slot}:{}),...(at.bestMatch?{bestMatch:true}:{}),faceUp:true,position:physical&&(spot.row==='monster'||spot.row==='extra-monster')&&at.quad?.length===4&&zoneGrid.calibration?fieldOrientation({quad:at.quad,kind:'face-up',confidence:1,partial:false},1,1,zoneGrid.calibration):'attack'}});
+      if(owns&&spot&&!same)updated=await apply({type:'twin.place',source:'auto',...(autoRead?{}:{confirmIdentity:true}),cam,actorSeat:current.solo?seat:current.mySeat,seat,zone:spot.row,...(vacated?{vacatedRef:vacated.ref}:{}),...(copyProof?{copyProof}:{}),card:{ref:spot.ref,cardId:pick.cardId,name:pick.name,...(spot.slot?{slot:spot.slot}:{}),...(at.bestMatch?{bestMatch:true}:{}),faceUp:true,position:physical&&(spot.row==='monster'||spot.row==='extra-monster')&&at.quad?.length===4&&zoneGrid.calibration?fieldOrientation({quad:at.quad,kind:'face-up',confidence:1,partial:false},1,1,zoneGrid.calibration):'attack'}});
       else updated=await apply({type:'card.identified',actorSeat:current.mySeat,seat,cardId:pick.cardId,name:pick.name,source:autoRead?'auto':source,cam,...(autoRead?{nameCandidates:null}:{}),...(at.bestMatch?{bestMatch:true}:{}),...(spot?{cardRef:spot.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})}:{})});
       const savedReading=reading&&updated?.state.seats[seat].twin.find(card=>card.ref===reading.ref);
       if(savedReading&&spot&&(savedReading.zone!==spot.row||savedReading.slot!==spot.slot))updated=await apply({type:'twin.move',actorSeat:current.solo?seat:current.mySeat,seat,cardRef:savedReading.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})});
       const ref=updated&&owns&&spot ? placedTwin(updated.state.seats[seat].twin,{...spot,zone:spot.row,cardId:pick.cardId})?.ref : spot?.ref;
+      if(updated&&recovered&&recovered.ref===ref)confirmTapFieldPresence(scope,seat,recovered.ref);
       if(updated&&owns&&ref&&physical)rememberFieldObservation(current.slug,seat,ref,physical);
       return {updated,owns,ref,row:spot?.row,slot:spot?.slot,requestRef:spot?.ref,placed:!!(owns&&spot&&!same)};
     }).catch(error => {
@@ -658,6 +672,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const {updated,owns,ref}=outcome;
     if("placed" in outcome&&outcome.placed&&ref)at.placedRef=ref;
     if (!updated) { bail(); return; }
+    const savedPaper = owns && ref && updated.state.seats[seat].twin.find(card => card.ref === ref &&
+      ['monster','spell-trap','extra-monster','field','pendulum'].includes(card.zone));
+    if (savedPaper) bindPaper?.(savedPaper);
     // A voice name with no open search is not an answer to this click.
     if (at.spot && (source !== "voice" || R.current.layer === "tray")) tapMemory(seat)?.remember(at.spot, {...pick,ref});
     if(owns&&ref)setFresh(ref);
@@ -1720,31 +1737,47 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // ---- camera card info and card actions ----
   const zoneGrid = useZoneGrid(); const tapOwnSeat = useTapToIdentify(mySeat);
   const gridFormat = (room.format?.id ?? state.deckChecks.format.id) as FieldFormat;
-  const scanPile = (seat: number): PileScan => async (zone, signal) => {
+  async function capturePile(seat: number, zone: PublicPile, signal: AbortSignal, fan = false) {
     const video = appRef.current?.querySelector<HTMLVideoElement>(`[data-remote-seat="${seat}"] video`);
     if (!video?.videoWidth || video.readyState < 2) return null;
     const grid = currentZoneGrid();
     const calibration = grid.ownSeat === seat ? grid.calibration : hub.trackedCalibration?.(seat);
-    if (!calibration?.orientation) throw new Error("Adjust zones to line up the pile with the camera, or edit the list here.");
+    if (!fan && !calibration?.orientation) throw new Error("Adjust zones to line up the pile with the camera, or capture the fan.");
     const frame = document.createElement("canvas");
     frame.width = video.videoWidth; frame.height = video.videoHeight;
     const context = frame.getContext("2d"); if (!context) return null;
     context.drawImage(video, 0, 0);
-    const detection = await detectCards(await createImageBitmap(frame));
+    const bitmap = await createImageBitmap(frame);
+    if (signal.aborted) { bitmap.close(); signal.throwIfAborted(); }
+    const detection = await detectCards(bitmap, undefined, signal);
     signal.throwIfAborted();
     if (detection.status !== "ready") throw new Error(detection.note);
-    const cards = publicPileOutlines(detection.cards, calibration, gridFormat)[zone === "graveyard" ? "GY" : "BANISHED"];
+    const inPile = calibration?.orientation ? publicPileOutlines(detection.cards, calibration, gridFormat)[zone === "graveyard" ? "GY" : "BANISHED"] : [];
+    const cards = fan && !inPile.length ? detection.cards.filter(card => !card.partial).slice(0, 24) : inPile;
     const blockers = detection.cards.filter(card => !cards.includes(card));
-    const seen = [];
-    for (const card of cards) {
+    return { frame, cards, async read(index: number, signal: AbortSignal) {
+      const card = cards[index];
       const covered = card.covered && (isCovered(card, blockers) || !isCovered(card, cards));
       const read = await hub.peek(seat, frame, { ...card, covered }, blockers, signal);
       signal.throwIfAborted();
       if (read.status !== "ready") throw new Error(read.note);
       const { cardId, name, faceDown, tier } = read.peek;
-      seen.push({ cardId, name: name ?? undefined, faceUp: !faceDown, uncertain: !faceDown && tier !== "sure" });
-    }
+      const known = cardId && R.current.room.state.seats[seat]?.twin.some(c => c.zone === zone && cardCode(c) === cardId);
+      const pending = !!(!known && prereadScope && cardId && tier === 'sure' && noteFieldPileArrival(prereadScope, seat, zone, cardId, !faceDown));
+      return { cardId, name: name ?? undefined, faceUp: !faceDown, uncertain: !faceDown && tier !== "sure", ...(pending ? {pending} : {}) };
+    } };
+  }
+  const scanPile = (seat: number): PileScan => async (zone, signal) => {
+    const capture = await capturePile(seat, zone, signal);
+    if (!capture) return null;
+    const seen = [];
+    for (const index of capture.cards.keys()) seen.push(await capture.read(index, signal));
     return seen;
+  };
+  const captureFan = (seat: number): PileFanScan => async (zone, signal) => {
+    const capture = await capturePile(seat, zone, signal, true);
+    if (!capture) return null;
+    return { image: capture.frame.toDataURL('image/jpeg', .8), cards: capture.cards.map(fieldCenter), read: capture.read };
   };
   /** The mat zone under a point on a camera feed ("M1", "GY", "BANISHED" ...). Needs the feed's confirmed mat grid. */
   const zoneAtPoint = (seat: number, x: number, y: number): string | undefined => {
@@ -1881,7 +1914,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             speaking={seat === mySeat && voice.speaking} frozen={hub.health(seat).label === "Frozen"} eliminated={!!state.seats[seat]?.eliminated} lp={lpOf(seat)} startingLp={startingLp}
             health={hub.health(seat)} healthOpen={layers.layer === "health"} onHealth={el => layers.toggle("health", el)}
             marks={liveMarks(seat)} reticles={reticles[seat] ?? []} onBegin={beginRead} readLive={readLive} onAbort={abortRead} onMiss={noCard} onSearch={searchHere} onPoint={(sd, x, y, point) => void startRead(sd, x, y, { point })} onSelect={(sd, hit) => void startRead(sd, hit.x, hit.y, { hit })}
-            holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope}
+            holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
             twin={twin} deckRegistered={!!(registration?.deckRegistered??registration?.deck)} deckListSizes={deck?{deck:deck.main.length,extra:deck.extra.length}:undefined} info={info} extraZones={extraZones} facing={facing(seat)} boardSeats={state.seats} owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
             selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined} targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
             warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={webcamOnly && !needsBoard(seat)} onDock={onSeatDock} boardOff={boardOff(seat) ? {} : undefined} onToggleView={needsBoard(seat) || boardOff(seat) ? undefined : () => setWebcamOnly(!webcamOnly)}
@@ -1949,6 +1982,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             entries:[...expectedRefs.map(ref => ({ref})),{ref:crypto.randomUUID(),cardId:card.id,name:card.name,faceUp:true}],cam:playerStamp("pile-add")});
         }),
         onScan: !hub.manual(pile.seat) && hub.sourceFor(pile.seat) ? scanPile(pile.seat) : undefined,
+        onFan: !hub.manual(pile.seat) && hub.sourceFor(pile.seat) ? captureFan(pile.seat) : undefined,
         onReview: pile.seat === mySeat ? reviewPile : undefined,
         onApply: (zone, entries, expectedRefs) => act({type:"pile.set", actorSeat:solo ? pile.seat : mySeat, seat:pile.seat, zone, entries, expectedRefs, cam:playerStamp("pile-set")}),
         onOrder: (zone, cardRefs) => act({ type: "pile.order", actorSeat: solo ? pile.seat : mySeat, seat: pile.seat, zone, cardRefs }),

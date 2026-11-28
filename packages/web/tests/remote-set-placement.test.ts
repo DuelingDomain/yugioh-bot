@@ -3,7 +3,7 @@ import {readFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
 import {
   applyRemoteFormat, applyRemoteOpening, getRemoteGame, initializeRemoteHandCounts,
-  REMOTE_REDUCTION_VERSIONS, remoteActionEventSchema, RemoteDuelError, type RemoteAction, type RemoteEvent,
+  projectRemoteState, REMOTE_REDUCTION_VERSIONS, remoteActionEventSchema, RemoteDuelError, type RemoteAction, type RemoteEvent,
   type RemoteReductionContext, type TwinCard,
 } from '@yugidraft/shared/remote';
 import {createFieldWatcher, type FieldEvent} from '../../vision/src/field-watcher';
@@ -246,6 +246,83 @@ test('replay keeps named camera writes in Auto-detect and player writes in Tap',
   expect(after).toMatchObject({phantoms:0,namedWrites:2,cameraWrites:2,automaticHandMoves:0});
   expect(tap).toMatchObject({phantoms:0,namedWrites:1,cameraWrites:0,automaticHandMoves:0});
   for(const replay of [after,tap])expect(replay.dependentEvents).toEqual({camera:{},player:{},unstamped:{}});
+});
+
+test('a replacement frees the field while the original ref waits for an undoable destination',()=>{
+  const game=getRemoteGame('ygo');
+  let state=game.initialState({seatCount:2});
+  initializeRemoteHandCounts(state);
+  type Proposal = import('@yugidraft/shared/remote').RemoteActionProposal;
+  let actionNumber=0;
+  const rules = {...REMOTE_REDUCTION_VERSIONS,showCardsSetFromDeck:true,facts:{
+    46986414:{code:46986414,copyKey:46986414,name:'Dark Magician',limit:3,section:'main'},
+  }} satisfies RemoteReductionContext;
+  const reduce=(action:Proposal,context:RemoteReductionContext=rules)=>
+    game.reduce(state,{...action,at:++actionNumber,idempotencyKey:String(actionNumber)},context);
+  const act=(action:Proposal)=>{state=reduce(action);return String(actionNumber);};
+  const place=(ref:string,slot:number,cardId:number,vacatedRef?:string)=>({
+    type:'twin.place',actorSeat:0,seat:0,zone:'monster',
+    card:{ref,slot,cardId,faceUp:true,position:'attack'},...(vacatedRef?{vacatedRef}:{}),
+  } as const);
+  const old=()=>state.seats[0].twin.find(card=>card.ref==='old');
+  const move=(zone:string,details:Partial<Extract<Proposal,{type:'twin.move'}>>={})=>act({
+    type:'twin.move',actorSeat:0,seat:0,cardRef:'old',zone,fieldDeparture:true,...details,
+  });
+  const undo=(targetActionId:string)=>act({type:'undo',actorSeat:0,targetActionId});
+
+  act(place('old',1,46986414));
+  expect(()=>reduce(place('other',2,89631139,'old'))).toThrow(/departure.*slot/i);
+  expect(()=>reduce(place('replacement',1,46986414,'old'),{replay:true})).toThrow('Field departure rules are unavailable');
+  state=reduce(place('replacement',1,46986414,'old'),{...rules,replay:true});
+  expect(old()).toMatchObject({zone:'departing',departedFrom:{zone:'monster',slot:1}});
+  expect(state.seats[0].twin.find(card=>card.ref==='replacement')).toMatchObject({zone:'monster',slot:1});
+  expect(state.deckChecks.instances).toMatchObject([
+    {refs:['old'],zone:'departing',public:false}, {refs:['replacement'],zone:'monster',public:true},
+  ]);
+  expect(projectRemoteState(state,new Set([1])).seats[0].twin.map(card=>card.ref)).toEqual(['replacement']);
+  expect(state.seats[0].handCount).toBe(3);
+
+  const hand=move('hand',{faceUp:false});
+  expect(old()).toMatchObject({zone:'hand',ref:'old'});
+  expect(state.seats[0]).toMatchObject({handCount:4,knownHand:[{cardId:46986414,source:'field'}]});
+  undo(hand);
+  expect(state.seats[0].handCount).toBe(3);
+  expect(old()).toMatchObject({zone:'departing',departedFrom:{needsChoice:true}});
+
+  act({...place('prior-gy',1,222),zone:'graveyard'});
+  const gy=move('graveyard',{source:'auto',faceUp:true});
+  expect(state.seats[0].twin.at(-1)).toMatchObject({ref:'old',zone:'graveyard',departedFrom:{zone:'monster',slot:1,auto:true}});
+  expect(state.seats[0].twin.filter(card=>card.zone==='graveyard').map(card=>card.ref)).toEqual(['prior-gy','old']);
+  undo(gy);
+  const extra=move('extra',{faceUp:true,pendulum:true});
+  expect(old()).toMatchObject({zone:'extra',pendulumUp:true});
+  undo(extra);
+  move('deck',{faceUp:false,deckPlacement:'top'});
+  expect(old()).toMatchObject({zone:'deck',deckTop:true});
+  act(place('second',2,89631139));
+  act({type:'twin.move',actorSeat:0,seat:0,cardRef:'second',zone:'deck',faceUp:false,fieldDeparture:true,deckPlacement:'shuffle'});
+  expect(old()?.deckTop).toBeUndefined();
+
+  act(place('third',3,123));
+  const defaultThenReplace=act({type:'twin.move',actorSeat:0,seat:0,cardRef:'third',zone:'graveyard',fieldDeparture:true,source:'auto'});
+  act(place('new',3,456));
+  undo(defaultThenReplace);
+  expect(state.seats[0].twin.find(card=>card.ref==='third')).toMatchObject({zone:'departing',departedFrom:{zone:'monster',slot:3,needsChoice:true}});
+  expect(state.seats[0].twin.find(card=>card.ref==='new')).toMatchObject({zone:'monster',slot:3});
+
+  act(place('xyz',4,100));
+  act(place('material',5,101));
+  act({type:'twin.attach',actorSeat:0,seat:0,cardRef:'xyz',kind:'xyz',materialRefs:['material']});
+  act({type:'twin.move',actorSeat:0,seat:0,cardRef:'new',zone:'monster',slot:4,vacatedRef:'xyz'});
+  const check=(ref:string)=>state.seats[0].twin.find(card=>card.ref===ref);
+  expect(check('new')).toMatchObject({zone:'monster',slot:4});
+  expect(check('xyz')).toMatchObject({zone:'departing',materials:['material']});
+  expect(check('material')).toMatchObject({zone:'material',materialOf:'xyz'});
+  const resolveXyz=act({type:'twin.move',actorSeat:0,seat:0,cardRef:'xyz',zone:'graveyard',faceUp:true,fieldDeparture:true});
+  expect(check('material')?.zone).toBe('graveyard');
+  undo(resolveXyz);
+  expect(check('xyz')).toMatchObject({zone:'departing',materials:['material']});
+  expect(check('material')).toMatchObject({zone:'material',materialOf:'xyz'});
 });
 
 // REMOTE_REPLAY_DIR points to the private directory containing the two room folders.

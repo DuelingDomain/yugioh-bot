@@ -3,6 +3,7 @@ import { availableEffectCandidates } from "./effect-tracking.js";
 import { ygoBattleAllowed } from "./phases.js";
 import { remoteAssert, remoteOrderedPileContains, type RemoteAction } from "./actions.js";
 import { remotePhysicalSlot, remotePublicCard } from "./deck-checks.js";
+import { parkRemoteFieldDeparture, remoteFieldZone } from "./twin-placement.js";
 import type { RemotePosition, RemoteState, RemoteUndoEntry } from "./types.js";
 
 export const REMOTE_UNDO_LIMIT = 20;
@@ -125,7 +126,7 @@ export function rememberRemoteAction(before: RemoteState, next: RemoteState, act
   next.undo = { actionId: action.idempotencyKey, at: next.updatedAt, before: previous };
 }
 
-function restoredPosition(state: RemoteState, entry: RemoteUndoEntry): RemotePosition {
+function restoredPosition(state: RemoteState, entry: RemoteUndoEntry, fieldDeparturesOn = true): RemotePosition {
   const before = entry.before ?? (state.undo?.actionId === entry.actionId ? state.undo.before : undefined);
   const after = entry.after ?? (state.undo?.actionId === entry.actionId ? remotePosition(state) : undefined);
   remoteAssert(before && after, "Undo history is unavailable", 409, "UNDO_UNAVAILABLE");
@@ -195,6 +196,25 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry): RemotePos
     restored.match.games.pop(); restored.match.phase = "duel";
     delete restored.match.winnerSeat; delete restored.match.firstChooser; delete restored.match.firstSeat;
   }
+  // A later play may have used a cell after an unanswered departure defaulted.
+  // Undo the destination and keep the replacement in its own cell.
+  if (fieldDeparturesOn && entry.action.type === "twin.move" && entry.action.fieldDeparture) {
+    const { seat, cardRef } = entry.action;
+    const twins = restored.seats[seat].twin;
+    const card = twins.find(candidate => candidate.ref === cardRef);
+    if (card && remoteFieldZone(card.zone) && twins.some(other => other !== card && other.zone === card.zone &&
+      (card.zone === "field" || card.slot !== undefined && other.slot === card.slot))) {
+      parkRemoteFieldDeparture(card, state.updatedAt);
+      const instance = restored.deckChecks.instances.find(item => item.seat === seat && item.refs.includes(cardRef));
+      if (instance) {
+        instance.zone = "departing";
+        delete instance.slot;
+        instance.public = false;
+        instance.anchored = false;
+      }
+    }
+    if (card?.zone === "departing" && card.departedFrom) card.departedFrom.needsChoice = true;
+  }
   remoteAssert(!restored.attack || (restored.phase === "battle" && restored.turnSeat === restored.attack.attackerSeat &&
     ygoBattleAllowed(restored) && !restored.seats[restored.attack.attackerSeat].eliminated && !restored.seats[restored.attack.targetSeat].eliminated),
     "Resolve or undo the later attack before undoing this action", 409, "UNDO_CONFLICT");
@@ -220,7 +240,7 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry): RemotePos
 }
 
 /** `restore` false skips the last check (a dry run of the restore, the slow part); Undo itself always runs it. */
-export function remoteUndoReason(state: RemoteState, entry: RemoteUndoEntry, actorSeat: number, restore = true): string | undefined {
+export function remoteUndoReason(state: RemoteState, entry: RemoteUndoEntry, actorSeat: number, restore = true, fieldDeparturesOn = true): string | undefined {
   const gameNumber = (position: RemotePosition) => position.match.games.length + (position.ended ? 0 : 1);
   if (state.match?.phase === "siding" || (entry.before?.match && gameNumber(entry.before) !== gameNumber(state))) return "Undo cannot cross games";
   if (entry.actorSeat !== actorSeat) return "You can only undo your own actions";
@@ -230,7 +250,7 @@ export function remoteUndoReason(state: RemoteState, entry: RemoteUndoEntry, act
     ? "Undo the seat owner's LP confirmation first" : "A later action touched the same card; undo that action first";
   const newest = [...(state.undoHistory ?? [])].sort((a,b)=>b.order-a.order).find(e => e.actorSeat === actorSeat && !e.undone);
   if (newest?.actionId !== entry.actionId && entry.cards.length !== 1) return "Undo your newer actions first; only single-card actions can be targeted out of order";
-  if (restore) try { restoredPosition(state, entry); } catch (error) { return (error as Error).message; }
+  if (restore) try { restoredPosition(state, entry, fieldDeparturesOn); } catch (error) { return (error as Error).message; }
 }
 
 /**
@@ -245,12 +265,12 @@ export function remoteUndoHistory(state: RemoteState, actorSeat: number, reasons
   });
 }
 
-export function undoRemoteAction(state: RemoteState, action: Extract<RemoteAction, {type: "undo"}>): RemoteState {
+export function undoRemoteAction(state: RemoteState, action: Extract<RemoteAction, {type: "undo"}>, fieldDeparturesOn = true): RemoteState {
   const entry = state.undoHistory?.find(e => e.actionId === action.targetActionId);
   remoteAssert(entry, "Undo is limited to your last 20 recent actions in the current and previous turn", 409, "UNDO_UNAVAILABLE");
-  const reason = remoteUndoReason(state, entry, action.actorSeat);
+  const reason = remoteUndoReason(state, entry, action.actorSeat, true, fieldDeparturesOn);
   remoteAssert(!reason, reason ?? "Undo unavailable", 409, "UNDO_CONFLICT");
-  const restored = restoredPosition(state, entry);
+  const restored = restoredPosition(state, entry, fieldDeparturesOn);
   const history = copyRemoteHistory(state.undoHistory!);
   for (const item of history) {
     item.blockedBy = item.blockedBy?.filter(id => id !== entry.actionId);
@@ -273,7 +293,7 @@ export function remoteUndoLabel(action: RemoteAction, position?: RemotePosition)
   const name = twin && remotePublicCard(twin) ? twin.name ?? position?.deckChecks.instances.find(i=>i.seat===seat && i.refs.includes(twin.ref))?.name ?? "Card" : "Card";
   const zone = (z: string, slot?: number) => ({monster:"M", "spell-trap":"S", pendulum:"P", "extra-monster":"EMZ"}[z] ?? z) + (slot ?? "");
   switch (action.type) {
-    case "twin.move": return `${name} → ${zone(action.zone, action.slot)}`;
+    case "twin.move": return `${name} → ${action.deckPlacement === "top" ? "Top of Deck" : action.deckPlacement === "shuffle" ? "Deck (shuffle)" : zone(action.zone, action.slot)}`;
     case "twin.place": return action.summon ? `${summonName(action.summon.kind)}: ${name} (${action.summon.materialRefs.length} material${action.summon.materialRefs.length === 1 ? "" : "s"})` : `${name} placed → ${zone(action.zone, action.card.slot)}`;
     case "twin.attach": return `${summonName(action.kind)}: ${name} (${action.materialRefs.length} material${action.materialRefs.length === 1 ? "" : "s"})`;
     case "twin.detach": return `${name}: material detached`;

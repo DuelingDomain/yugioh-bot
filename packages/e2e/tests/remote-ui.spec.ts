@@ -1965,21 +1965,25 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   await place(30);await check('graveyard',undefined,true);
   await place(720);await check('monster',2,true);
   expect(writes.filter(write=>write.action.type==='twin.move'&&write.action.zone==='hand')).toEqual([]);
+  const departure=page.getByTestId('field-departures');
+  const choose=async(name:string)=>{
+    await expect(departure).toContainText('left - where?');
+    await departure.getByRole('button',{name,exact:true}).click();
+  };
   const chooseHand=async()=>{
     await page.evaluate(()=>((window as any).fieldTest).clear());
-    const choice=page.getByTestId('field-departure-toast');
-    await expect(choice).toContainText('choose destination');
+    await expect(departure).toBeVisible();
     expect((await room()).state.seats[0].twin.find((c:any)=>c.ref===ref)?.zone).toBe('monster');
-    await choice.getByRole('button',{name:'Hand',exact:true}).click();
-    await check('hand',undefined,true);
+    await choose('Hand');
+    await check('hand',undefined,false);
   };
   await chooseHand();
   await place(720);await check('monster',2,true);
-  await place(30,450);await check('banished',undefined,true);
+  await place(30,450);await choose('Banished');await check('banished',undefined,true);
   await place(720);await check('monster',2,true);
-  await place(30,50);await check('deck',undefined,false);
+  await place(30,50);await choose('Deck top');await check('deck',undefined,false);
   await place(720);await check('monster',2,true);
-  await place(1080,50);await check('extra',undefined,false);
+  await place(1080,50);await choose('Extra Deck face-down');await check('extra',undefined,false);
   await place(720);await check('monster',2,true);
   await chooseHand();
   await page.getByRole('button',{name:'Camera off',exact:true}).click();
@@ -2163,7 +2167,7 @@ test('field watcher automatic: only owner taps write and a slow computer gets a 
 async function measuredFieldChange(page:Page,kind:'move'|'remove') {
   return page.evaluate(kind=>new Promise<number>((resolve,reject)=>{
     const started=performance.now(),observer=new MutationObserver(()=>{
-      const done=kind==='move'?document.querySelector('[data-testid="field-0"] [data-zone="e2"]')?.textContent?.includes('Stardust'):document.querySelector('[data-testid="field-departure-toast"]')?.textContent?.includes('left the field');
+      const done=kind==='move'?document.querySelector('[data-testid="field-0"] [data-zone="e2"]')?.textContent?.includes('Stardust'):document.querySelector('[data-testid="field-departures"]')?.textContent?.includes('left - where?');
       if(done){clearTimeout(timer);observer.disconnect();resolve(performance.now()-started);}
     }),timer=setTimeout(()=>{observer.disconnect();reject(Error('Camera field update timed out: '+kind));},15000);
     observer.observe(document.body,{childList:true,subtree:true});

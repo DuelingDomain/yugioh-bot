@@ -15,8 +15,14 @@ import s from "./remote-ui.module.css";
 export type PileZone = "graveyard" | "banished" | "deck" | "extra";
 export type PublicPile = Extract<PileZone, "graveyard" | "banished">;
 export type PileEntry = Extract<RemoteActionProposal, { type: "pile.set" }>["entries"][number];
-export type PileRead = Omit<PileEntry, "ref"> & { faceUp: boolean; uncertain?: boolean };
+export type PileRead = Omit<PileEntry, "ref"> & { faceUp: boolean; uncertain?: boolean; pending?: boolean };
 export type PileScan = (zone: PublicPile, signal: AbortSignal) => Promise<PileRead[] | null>;
+export type PileFanCapture = {
+  image: string;
+  cards: readonly { x: number; y: number }[];
+  read(index: number, signal: AbortSignal): Promise<PileRead>;
+};
+export type PileFanScan = (zone: PublicPile, signal: AbortSignal) => Promise<PileFanCapture | null>;
 export const PILE_LABEL: Record<PileZone, string> = { graveyard: "Graveyard", banished: "Banished", deck: "Deck", extra: "Extra Deck" };
 
 /** The cards of one pile, newest first. The twin list keeps GY and banished cards oldest to newest, so the newest is the last. */
@@ -27,7 +33,7 @@ export const pileCards = (twin: readonly TwinCard[], zone: PileZone): TwinCard[]
  * The owner sees the name of a face-down banished card; the others get a card back (the server never sends them the name).
  * The owner can drag a card from the pile to a zone of the field, or to the hand chip, with the same rules as the field.
  */
-export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, onZone, info, drag: dragProp, onOpenCard, onOrder, onLift, onName, onRemove, onClose, deck = [], onAdd, onScan, onReview, onApply }: {
+export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, onZone, info, drag: dragProp, onOpenCard, onOrder, onLift, onName, onRemove, onClose, deck = [], onAdd, onScan, onFan, onReview, onApply }: {
   /** The virtual field of this seat is hidden: only the hand is a drop target. */ fieldHidden?: boolean;
   seat: number; name: string; mine: boolean; twin: readonly TwinCard[]; zone: PileZone; onZone: (zone: PileZone) => void;
   info: (id: number | undefined) => CardInfo | undefined; drag?: FieldDrag;
@@ -41,6 +47,7 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
   deck?: readonly number[];
   onAdd?: (zone: PublicPile, card: CardInfo) => Promise<unknown>;
   onScan?: PileScan;
+  onFan?: PileFanScan;
   onReview?: (zone: PublicPile | null) => void;
   onApply?: (zone: PublicPile, entries: PileEntry[], expectedRefs: string[]) => Promise<unknown>;
 }) {
@@ -151,7 +158,7 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
           <button type="button" className={PILE_BUTTON} disabled={saving} onClick={() => void lift("deck")}>Shuffle all into Deck</button>
         </> : null}
       </div> : null}
-      {mine && ordered && editingHere === "review" && onApply ? <PileEditor key={zone} zone={zone} cards={cards} deck={deck} onScan={onScan} onReview={onReview} onApply={onApply} onCancel={() => setEditing(null)} /> : null}
+      {mine && ordered && editingHere === "review" && onApply ? <PileEditor key={zone} zone={zone} cards={cards} deck={deck} onScan={onScan} onFan={onFan} onReview={onReview} onApply={onApply} onCancel={() => setEditing(null)} /> : null}
       {mine && ordered && editingHere === "add" && onAdd ? <div className={s.pileEdit}>
         <PileCardSearch deck={deck} disabled={saving} onPick={async card => {
           setSaving(true);
@@ -232,23 +239,80 @@ export function PileCardSearch({ deck, disabled, onPick }: {deck: readonly numbe
 }
 
 type EditRow = { entry: PileEntry; label: string; checked: boolean; uncertain?: boolean; art?: number };
-function PileEditor({ zone, cards, deck, onScan, onReview, onApply, onCancel }: {
-  zone: PublicPile; cards: TwinCard[]; deck: readonly number[]; onScan?: PileScan; onReview?: (zone: PublicPile | null) => void;
+function PileEditor({ zone, cards, deck, onScan, onFan, onReview, onApply, onCancel }: {
+  zone: PublicPile; cards: TwinCard[]; deck: readonly number[]; onScan?: PileScan; onFan?: PileFanScan; onReview?: (zone: PublicPile | null) => void;
   onApply: (zone: PublicPile, entries: PileEntry[], expectedRefs: string[]) => Promise<unknown>; onCancel: () => void;
 }) {
   const [initial] = useState(() => cards), [rows, setRows] = useState<EditRow[]>(() => cards.map(card => ({ entry: { ref: card.ref }, label: cardName(card, undefined), checked: true, art: card.faceUp ? cardCode(card) : undefined })));
   const [reading, setReading] = useState(false), [camera, setCamera] = useState(false), [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false), [error, setError] = useState("");
   const job = useRef<AbortController | null>(null);
+  const [fan, setFan] = useState<PileFanCapture | null>(null);
+  const [named, setNamed] = useState<Record<number, string>>({});
+  const [nameIndex, setNameIndex] = useState<number | null>(null);
+  const selected = useRef(new Set<string>());
+  async function captureFan(scan: PileFanScan) {
+    job.current?.abort();
+    const controller = new AbortController(); job.current = controller;
+    setReading(true); setError(''); setFan(null); setNamed({}); setNameIndex(null); setAdding(false);
+    selected.current.clear();
+    try {
+      const found = await scan(zone, controller.signal);
+      if (controller.signal.aborted) return;
+      if (!found?.cards.length) throw new Error('No cards found. Spread the pile and capture again.');
+      setFan(found);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not capture the fan.');
+    } finally {
+      if (!controller.signal.aborted) setReading(false);
+    }
+  }
+  function saveFanName(index: number, pick: PileRead) {
+    const { pending, uncertain: _uncertain, ...card } = pick;
+    const label = card.name ?? (card.faceUp ? 'Unidentified card' : 'Face-down card');
+    if (!pending) {
+      const available = rows.filter(row => !selected.current.has(row.entry.ref));
+      const original = (row: EditRow) => initial.find(member => member.ref === row.entry.ref);
+      const existing = available.find(row => (row.entry.faceUp ?? original(row)?.faceUp) === card.faceUp &&
+        (!card.faceUp || (row.entry.cardId ?? original(row)?.cardId ?? original(row)?.passcode) === card.cardId));
+      const unread = !existing && card.faceUp ? available.find(row => original(row)?.faceUp && !row.art && !original(row)?.name) : undefined;
+      const ref = existing?.entry.ref ?? unread?.entry.ref ?? crypto.randomUUID();
+      selected.current.add(ref);
+      if (!existing) {
+        const entry = { entry: { ref, ...card }, label, checked: true, art: card.faceUp ? card.cardId : undefined };
+        setRows(unread ? rows.map(row => row === unread ? entry : row) : [entry, ...rows]);
+      }
+    }
+    setNamed(names => ({ ...names, [index]: label })); setNameIndex(null);
+  }
+  async function readFanCard(index: number) {
+    if (!fan || reading || named[index]) return;
+    job.current?.abort();
+    const controller = new AbortController(); job.current = controller;
+    setReading(true); setError(''); setNameIndex(null);
+    try {
+      const pick = await fan.read(index, controller.signal);
+      if (controller.signal.aborted) return;
+      if (pick.faceUp && (pick.uncertain || !pick.cardId)) setNameIndex(index);
+      else saveFanName(index, pick);
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : 'Could not read the card.');
+        setNameIndex(index);
+      }
+    } finally {
+      if (!controller.signal.aborted) setReading(false);
+    }
+  }
   async function read(scan: PileScan) {
     job.current?.abort();
     const controller = new AbortController(); job.current = controller;
-    setReading(true); setError("");
+    setReading(true); setError(""); setFan(null); setNameIndex(null);
     try {
       const result = await scan(zone, controller.signal);
       if (controller.signal.aborted || !result) return;
       const unmatched = [...initial].reverse();
-      const list = result.map(({ uncertain, ...card }) => {
+      const list = result.filter(card => !card.pending).map(({ uncertain, pending: _pending, ...card }) => {
         const match = unmatched.findIndex(existing => existing.faceUp === card.faceUp && (!card.faceUp || cardCode(existing) === card.cardId));
         const entry = match < 0 ? { ref: crypto.randomUUID(), ...card } : { ref: unmatched.splice(match, 1)[0].ref };
         return { entry, label: card.name ?? (card.faceUp ? "Unidentified card" : "Face-down card"), checked: true, uncertain, art: card.faceUp ? Number(card.cardId) || undefined : undefined };
@@ -272,7 +336,22 @@ function PileEditor({ zone, cards, deck, onScan, onReview, onApply, onCancel }: 
   async function apply() {
     setSaving(true); setError("");
     try {
-      if (await onApply(zone, rows.filter(row => row.checked).map(row => row.entry).reverse(), initial.map(card => card.ref).reverse())) onCancel();
+      let expected = initial.map(card => card.ref).reverse();
+      const entries = rows.filter(row => row.checked).map(row => row.entry).reverse();
+      if (fan) {
+        const latest = [...cards].reverse();
+        // A departure can append while the fan is open. Keep the live additions above the edited pile.
+        if (latest.length > expected.length && expected.every((ref, index) => latest[index]?.ref === ref)) {
+          for (const arrival of latest.slice(expected.length)) {
+            const duplicate = entries.findIndex(entry => !expected.includes(entry.ref) && entry.cardId !== undefined &&
+              entry.cardId === cardCode(arrival) && entry.faceUp === arrival.faceUp);
+            if (duplicate >= 0) entries.splice(duplicate, 1);
+            entries.push({ ref: arrival.ref });
+          }
+          expected = latest.map(card => card.ref);
+        }
+      }
+      if (await onApply(zone, entries, expected)) onCancel();
       else setError("Could not apply the pile. Close and re-check if it has changed.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not apply the pile.");
@@ -282,8 +361,16 @@ function PileEditor({ zone, cards, deck, onScan, onReview, onApply, onCancel }: 
     <div className={s.pileEditControls}>
       {onScan ? <><button type="button" className={PILE_BUTTON} disabled={saving || reading} onClick={() => void read(onScan)}>Read camera</button>
         <span className={s.pileScanHint}>Fan or spread the cards from the pile zone so each face is visible.</span></> : null}
+      {onFan ? <button type="button" className={PILE_BUTTON} disabled={saving || reading} onClick={() => void captureFan(onFan)}>Capture fan</button> : null}
       <button type="button" className={PILE_BUTTON} disabled={saving || reading} onClick={() => setAdding(value => !value)}>Add card</button>
     </div>
+    {fan ? <><p>Tap cards in pile order, bottom to top.</p><div className={s.pileFan}>
+      <img src={fan.image} alt="Captured pile fan" draggable={false} />
+      {fan.cards.map((point, index) => <button type="button" key={index} aria-label={named[index] ? `${named[index]} read` : `Name fan card ${index+1}`}
+        className={`${PILE_BUTTON} ${s.pileFanCard}`} style={{left:`${point.x*100}%`,top:`${point.y*100}%`}} disabled={reading || saving || !!named[index]}
+        onClick={() => void readFanCard(index)}>{named[index] ? '✓' : index+1}</button>)}
+    </div></> : null}
+    {nameIndex !== null && !reading ? <PileCardSearch deck={deck} disabled={saving} onPick={card => saveFanName(nameIndex, {cardId:card.id,name:card.name,faceUp:true})} /> : null}
     {reading ? <p role="status">Reading pile…</p> : null}
     {adding && !reading ? <PileCardSearch deck={deck} disabled={saving} onPick={card => {
       setRows(list => [{ entry: { ref: crypto.randomUUID(), cardId: card.id, name: card.name, faceUp: true }, label: card.name, checked: true, art: card.id }, ...list]);

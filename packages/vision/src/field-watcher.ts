@@ -167,6 +167,8 @@ export interface KnownFieldCard { id:string; card?:DetectedQuad; zone:FieldZone|
 export interface FieldWatcherOptions {
   recognizer:Pick<Recognizer,'detectCards'|'recognize'>&Partial<Pick<Recognizer,'prepare'|'detectorBackend'|'detectorTimingsMs'|'separateDetector'>>; buffer:FieldBuffer; profile:GameProfile;
   onHeldCard?:(event:HeldCardEvent)=>void;
+  /** Early local cue from two clear, still samples. The normal removal event still requires the full proof. */
+  onFieldVacant?:(track:FieldTrack,at:number)=>void;
   onHeldUnsure?:(event:HeldUnsureEvent)=>void;
   getPriors?:()=>RecognitionPriors|undefined; getKnownCards?:()=>KnownFieldCard[]; calibration?:FieldCalibration; format?:FieldFormat;
   setGuards?:Partial<SetGuards>; setCardMemory?:SetCardMemory; onSetMemoryChange?:()=>void; onSetDecision?:(decision:SetDecision)=>void;
@@ -969,6 +971,8 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       at-(other.read?.at??other.view.firstSeen)<2500&&(other.read||other.needsRead&&at-other.view.lastSeen<450))){resetAbsence(t);return;}
     if(t.missingAt!==undefined&&at-t.missingAt>Math.max(1000,metrics.detectorMs*2))resetAbsence(t);
     t.clearWindowAt??=at;t.missingAt=at;t.missingSamples++;
+    if(t.missingSamples===2&&bound(t)&&fieldSlot(t.view.zone)&&(vacantFront||vacantSet||!shadowOver(card)))
+      options.onFieldVacant?.(t.view,t.clearWindowAt);
     if(t.missingSamples<DEPARTURE_SCANS||at-t.clearWindowAt<removalMs)return;
     if(!vacantFront&&shadowOver(card)&&at-t.clearWindowAt<DEPARTURE_HOLD_MS){note(t,shadowNote());return;}
     t.view.removed=true;t.restoredAt=undefined;

@@ -1,5 +1,5 @@
 import { isCovered } from './board';
-import { fieldAppearanceDistance, type FieldAnalysis } from './field-motion';
+import { clearFieldBackground, fieldAppearanceDistance, sameRotatedFieldAppearance, type FieldAnalysis } from './field-motion';
 import { matRestGeometry, quadIou, type FieldCalibration, type FieldFormat } from './field-zones';
 import { hitTestQuad } from './scene';
 import type { DetectedQuad, Point } from './types';
@@ -9,6 +9,18 @@ const SCENE_NOISE_CELLS = 2;
 const sameLook = (a?: number[], b?: number[]) => fieldAppearanceDistance(a, b) < .006;
 const handFree = (frame: FieldAnalysis, card: DetectedQuad) =>
   (frame.touched?.(card) ?? 0) <= .035 && frame.edgeGrip?.(card) !== 'grip';
+
+/** Looks only where a player already tied an actual paper card to a shared ref. */
+export function tapFieldPresence(frame: FieldAnalysis, card: DetectedQuad, look: number[], halo?: number[]): boolean | undefined {
+  if (frame.motion(card) > .025 || !handFree(frame, card)) return;
+  const next = frame.appearance?.(card);
+  if (!next?.length) return;
+  if (sameRotatedFieldAppearance(look, next)) return true;
+  const ring = frame.halo?.(card);
+  // Clear mat, a flip or a replacement can all open a local destination question.
+  // Hold while the footprint and its surroundings change together (hand, shadow, camera bump).
+  if (clearFieldBackground(next, ring) || fieldAppearanceDistance(halo, ring) < .012) return false;
+}
 
 type Identity = { cardId: number; name: string };
 type Track = {

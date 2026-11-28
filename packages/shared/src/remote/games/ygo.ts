@@ -8,7 +8,7 @@ import { resolveAttack } from "../attack-resolver.js";
 import { parseRemoteCommand } from "../command-parser.js";
 import { initialDeckChecks, isInRemoteDeck, remotePhysicalSlot, remotePublicCard, type RemoteReductionContext } from "../deck-checks.js";
 import { applyLiveDeckChecks } from "../live-deck-checks.js";
-import { cameraTwinGuardOn, clearTwinConfirmation, guardTwinPlacement, obsoleteCameraTwinAction, remoteFieldZone, remoteProxyClashMessage, remoteProxyInSlot } from "../twin-placement.js";
+import { cameraTwinGuardOn, clearTwinConfirmation, guardTwinPlacement, obsoleteCameraTwinAction, parkRemoteFieldDeparture, remoteFieldZone, remoteProxyClashMessage, remoteProxyInSlot } from "../twin-placement.js";
 
 import { applyRemoteEffectTracking, availableEffectCandidates } from "../effect-tracking.js";
 import { battleEnteredThisTurn, ygoBattleAllowed, ygoPhases as phases } from "../phases.js";
@@ -27,13 +27,14 @@ const MONSTER_ZONES = new Set(["monster", "extra-monster"]);
 /** Nibiru, the Primal Being and its alternate art. */
 const NIBIRU_IDS: ReadonlySet<number> = new Set([27204311, 27204313]);
 const FIELD_ZONES = new Set(["monster", "extra-monster", "spell-trap", "field", "pendulum"]);
+const TYPE_PENDULUM = 0x1000000;
 /** A material that the summon may take: on the field, or sent to the hand by the camera moments ago. */
 const SUMMON_DEPARTURE_MS = 30_000;
 /** A rule-default pile departure holds its Xyz materials this long (then they go to the GY with the Xyz). */
 const PILE_HOLD_MS = 6_000;
 /** A card the camera just sent from the field: to the hand, or (guard 6) to the GY, banished or Extra Deck by default. */
-const lifted = (card: TwinCard, at: number, monster: boolean, window = SUMMON_DEPARTURE_MS) => (card.zone === "hand" || card.zone === "graveyard" || card.zone === "banished" || card.zone === "extra") &&
-  !!card.departedFrom && (card.zone === "hand" || !!card.departedFrom.auto) && (!monster || MONSTER_ZONES.has(card.departedFrom.zone)) &&
+const lifted = (card: TwinCard, at: number, monster: boolean, window = SUMMON_DEPARTURE_MS) => (card.zone === "hand" || card.zone === "graveyard" || card.zone === "banished" || card.zone === "extra" || card.zone === "departing") &&
+  !!card.departedFrom && (card.zone === "hand" || card.zone === "departing" || !!card.departedFrom.auto) && (!monster || MONSTER_ZONES.has(card.departedFrom.zone)) &&
   card.departedFrom.at !== undefined && at - card.departedFrom.at <= window;
 const validMaterial = (card: TwinCard | undefined, top: TwinCard, at: number): card is TwinCard => !!card && card !== top &&
   (MONSTER_ZONES.has(card.zone) || lifted(card, at, true));
@@ -92,7 +93,7 @@ function clearZoneLinks(state: RemoteState, at: number, dropIfOwnerOut = false) 
     if (seat.twin.some(card => card.token && !MONSTER_ZONES.has(card.zone))) seat.twin = seat.twin.filter(card => !card.token || MONSTER_ZONES.has(card.zone));
     for (const card of seat.twin) if (card.zone !== "material") delete card.materialOf;
     for (const card of [...seat.twin]) if (card.materials) {
-      const keep = MONSTER_ZONES.has(card.zone) && card.faceUp || !!card.departedFrom?.auto && lifted(card, at, true, card.zone === "hand" ? SUMMON_DEPARTURE_MS : PILE_HOLD_MS);
+      const keep = card.zone === "departing" || MONSTER_ZONES.has(card.zone) && card.faceUp || !!card.departedFrom?.auto && lifted(card, at, true, card.zone === "hand" ? SUMMON_DEPARTURE_MS : PILE_HOLD_MS);
       const live = card.materials.map(ref => seat.twin.find(c => c.ref === ref)).filter((m): m is TwinCard => !!m && m.zone === "material" && m.materialOf === card.ref);
       if (!keep) for (const m of live) sendToGrave(state.seats, seat, m, dropIfOwnerOut);
       if (keep && live.length) card.materials = live.map(m => m.ref); else delete card.materials;
@@ -103,8 +104,11 @@ function clearZoneLinks(state: RemoteState, at: number, dropIfOwnerOut = false) 
   }
   for (const seat of state.seats) for (const card of seat.twin) {
     const confirmed = card.identityConfirmed;
-    if (confirmed && (confirmed.seat !== seat.seat || confirmed.zone !== card.zone || confirmed.slot !== card.slot)) delete card.identityConfirmed;
-    if (card.knownFaceDown && (!card.publicIdentity || card.faceUp || !remoteFieldZone(card.zone))) delete card.knownFaceDown;
+    const pendingOrigin = card.zone === "departing" ? card.departedFrom : undefined;
+    if (confirmed && (confirmed.seat !== seat.seat || confirmed.zone !== (pendingOrigin?.zone ?? card.zone) ||
+      confirmed.slot !== (pendingOrigin?.slot ?? card.slot))) delete card.identityConfirmed;
+    if (card.knownFaceDown && (!card.publicIdentity || card.faceUp || card.zone !== "departing" && !remoteFieldZone(card.zone))) delete card.knownFaceDown;
+    if (card.deckTop && card.zone !== "deck") delete card.deckTop;
     if (card.trapZone !== undefined && !MONSTER_ZONES.has(card.zone)) delete card.trapZone;
     if (card.equippedTo && (!FIELD_ZONES.has(card.zone) || !state.seats[card.equippedTo.seat]?.twin.some(c => c.ref === card.equippedTo!.ref && MONSTER_ZONES.has(c.zone)))) delete card.equippedTo;
   }
@@ -115,6 +119,10 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   const parsed = (context?.replay ? remoteActionEventSchema : remoteActionSchema).safeParse(input);
   remoteAssert(parsed.success, "Invalid remote action");
   const action = parsed.data;
+  const fieldDeparturesOn = !context?.replay || context.fieldDepartureVersion === 1;
+  if ((action.type === "twin.place" && action.vacatedRef) ||
+      (action.type === "twin.move" && (action.vacatedRef || action.fieldDeparture || action.deckPlacement)))
+    remoteAssert(fieldDeparturesOn, "Field departure rules are unavailable");
   let deckAction = action;
   /** A token action changes table state only: it skips deck, effect and hand tracking. */
   let tokenAction = false;
@@ -171,7 +179,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   }
   if (action.type === "undo") {
     remoteAssert(state.match.phase !== "siding", "Undo is unavailable during siding", 409, "UNDO_UNAVAILABLE");
-    if (!context?.replay || context.undoVersion === 1) return undoRemoteAction(state, action);
+    if (!context?.replay || context.undoVersion === 1) return undoRemoteAction(state, action, fieldDeparturesOn);
     // Preserve the semantics of already accepted legacy events, including cross-seat undo.
     const undo = state.undo;
     remoteAssert(undo && undo.actionId === action.targetActionId && at - undo.at <= 5000, "Undo expired or action is no longer the latest reversible action", 409, "UNDO_UNAVAILABLE");
@@ -251,6 +259,15 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       (shape === "single" || remotePhysicalSlot(card.zone, card.slot) === physicalSlot) ||
       card.trapZone !== undefined && card.trapZone === heldSlot)),
     "Physical field slot is occupied", 409, "TWIN_SLOT_OCCUPIED");
+  };
+  const parkDeparture = (s: RemoteSeatState, ref: string, zone: string, slot: number | undefined, incomingRef: string) => {
+    const card = s.twin.find(c => c.ref === ref);
+    const physicalSlot = remotePhysicalSlot(zone, slot);
+    remoteAssert(s.seat === action.actorSeat && card && !card.token && card.ownerSeat === undefined &&
+      ref !== incomingRef && card.zone === zone && FIELD_ZONES.has(zone) &&
+      (zone === "field" || physicalSlot !== undefined && physicalSlot === card.slot),
+    "The departure must match the occupied field slot", 409, "TWIN_SLOT_OCCUPIED");
+    parkRemoteFieldDeparture(card, at);
   };
   const endTurn = () => {
     ownTurn(); remoteAssert(!state.attack, "Resolve the attack first", 409);
@@ -351,6 +368,8 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
     case "deck.flag.dismiss": break;
     case "twin.merge": ownField(action.seat); break;
     case "twin.place": {
+      if (action.vacatedRef) remoteAssert(!action.give && !action.card.token &&
+        action.fromRef !== action.vacatedRef && action.originRequestRef !== action.vacatedRef, "Only an own-field card can replace a pending departure");
       if (action.give) {
         // A card given from the hand (a Kaiju, Lava Golem): it appears on the opponent's field as a proxy that the giver owns. Nothing physical backs it there.
         remoteAssert(!context?.replay || context.givenCards === 1, "Invalid remote action");
@@ -397,6 +416,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       const fieldSpell = !lockedTwin && play?.field && remoteFieldZone(action.zone);
       const placement = lockedTwin ? { ...action, card: { ...action.card, slot: lockedTwin.slot } }
         : fieldSpell ? { ...action, zone: "field", card: { ...action.card, slot: undefined, position: "attack" as const } } : action;
+      if (action.vacatedRef) parkDeparture(s, action.vacatedRef, placement.zone, placement.card.slot, action.card.ref);
       const reuse = lockedTwin ? { ref: lockedTwin.ref, card: lockedTwin }
         : !context?.replay || context.twinPlacementGuard !== undefined ? guardTwinPlacement(next, placement, context) : undefined;
       if (reuse && "noop" in reuse) return cameraTwinGuardOn(context) ? state : next;
@@ -443,6 +463,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       // A camera write can win the race with a player's Remove click.
       if (!card && action.type === "twin.remove" && action.source !== "auto" && cameraTwinGuardOn(context)) return state;
       remoteAssert(card, "Unknown twin card", 409);
+      if (card.zone === "departing" && action.type === "twin.flip" && action.source === "auto") return state;
       if(action.type==="twin.move" && action.setRef)remoteAssert(action.source==="auto" && action.faceUp===false && !card.token && card.ownerSeat===undefined && card.zone==="hand" && card.departedFrom?.auto &&
         FIELD_ZONES.has(card.departedFrom.zone) && FIELD_ZONES.has(action.zone) && !s.twin.some(c=>c.ref===action.setRef),
         "A face-down return needs a departed hand card and a fresh ref",409);
@@ -452,6 +473,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       if (action.type === "twin.flip" && action.faceUp && card.ownerIdentity && (!context?.replay || context.givenCards === 1)) restoreOwnerIdentity(card);
       remoteAssert(card.token || action.type !== "twin.flip" || !action.tokenStats, "Only a token has ATK/DEF to set", 409);
       if (card.token) {
+        if (action.type === "twin.move") remoteAssert(!action.vacatedRef && !action.fieldDeparture && !action.deckPlacement, "A token has no card destination");
         // The camera never touches a token: nothing physical backs it.
         if ("source" in action && action.source === "auto") return state;
         tokenAction = true;
@@ -477,9 +499,11 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       }
       // Recorded v1 camera flips hid the card, while manual Sets kept it public to players.
       const cameraSet = action.type === "twin.flip" && !action.faceUp && action.source === "auto";
+      const pendingOrigin = fieldDeparturesOn && card.zone === "departing" ? card.departedFrom : undefined;
+      const beforeZone = pendingOrigin?.zone ?? card.zone, beforeSlot = pendingOrigin?.slot ?? card.slot;
       const settingInPlace = action.type === "twin.flip" ? !action.faceUp && !action.identityUncertain : action.type === "twin.move" &&
-        action.faceUp === false && action.zone === card.zone && (action.slot ?? card.slot) === card.slot && !action.physicalZoneChanged;
-      if (settingInPlace && remoteFieldZone(card.zone)) {
+        action.faceUp === false && action.zone === beforeZone && (action.slot ?? beforeSlot) === beforeSlot && !action.physicalZoneChanged;
+      if (settingInPlace && remoteFieldZone(beforeZone)) {
         if (fieldFaceVersion === 2 && card.faceUp && cardKnown(card)) {
           card.publicIdentity = true;
           card.knownFaceDown = true;
@@ -489,35 +513,49 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       }
       if (action.type === "twin.move") {
         validZone(action.zone);
+        if (action.fieldDeparture) {
+          remoteAssert(FIELD_ZONES.has(beforeZone), "The card has already left the field", 409);
+          remoteAssert(FIELD_ZONES.has(action.zone) || ["graveyard", "banished", "hand", "deck", "extra"].includes(action.zone),
+            "Unknown field departure destination");
+          if (action.pendulum) {
+            const code = Number(card.cardId ?? card.passcode), type = context?.facts?.[code]?.type;
+            remoteAssert(action.zone === "extra" && action.faceUp === true && code > 0 && (type === undefined || (type & TYPE_PENDULUM) !== 0),
+              "A face-up Extra Deck arrival needs a named Pendulum Monster", 409);
+          }
+        }
+        if (action.deckPlacement) remoteAssert(action.zone === "deck", "Deck placement requires the Deck destination");
         const faceUp = action.faceUp ?? card.faceUp;
         const fieldSpell = play?.field && (action.zone === "field" || action.source === "auto" && faceUp && remoteFieldZone(action.zone));
         const zone = fieldSpell ? "field" : action.zone;
-        const slot = fieldSpell ? undefined : action.slot ?? (card.zone === zone ? card.slot : undefined);
-        if (faceUp && remoteFieldZone(zone) && (!card.faceUp || !remoteFieldZone(card.zone))) activate(action.seat);
+        const slot = fieldSpell ? undefined : action.slot ?? (beforeZone === zone ? beforeSlot : undefined);
+        if (faceUp && remoteFieldZone(zone) && (!card.faceUp || !remoteFieldZone(beforeZone))) activate(action.seat);
+        if (action.vacatedRef) parkDeparture(s, action.vacatedRef, zone, slot, card.ref);
         if (fieldSpell) replaceFieldSpell(s, card.ref);
         freeSlot(s, zone, slot, card.ref);
         const origin = card.departedFrom;
         const knownSetReturn = fieldFaceVersion === 2 && action.setRef && origin?.wasKnownFaceUp &&
           origin.at !== undefined && action.at !== undefined && action.at - origin.at <= 3000 &&
           zone === origin.zone && slot === origin.slot && !action.physicalZoneChanged && cardKnown(card);
-        if (fieldFaceVersion === 2 && (card.zone !== zone || card.slot !== slot || action.physicalZoneChanged)) {
+        if (fieldFaceVersion === 2 && (beforeZone !== zone || beforeSlot !== slot || action.physicalZoneChanged)) {
           if (faceUp === false || (card.knownFaceDown && !remoteFieldZone(zone))) delete card.publicIdentity;
         }
         // Guard 6: a card the camera sends from the field to a pile or the Extra Deck keeps its field origin too, so a card put back
         // (or taken as a summon material) is the same copy, not a duplicate.
         // Guard 8: a face-up Pendulum the camera lifted to the hand and the tag then sends to the Extra Deck still leaves the field (stays face-up, public).
         const handLift = (!context?.replay || (context.twinPlacementGuard ?? 0) >= 8) && card.zone === "hand" && !!card.departedFrom?.auto && FIELD_ZONES.has(card.departedFrom.zone);
-        const leavesField = FIELD_ZONES.has(card.zone), guardSix = !context?.replay || (context.twinPlacementGuard ?? 0) >= 6;
+        const leavesField = FIELD_ZONES.has(beforeZone), guardSix = !context?.replay || (context.twinPlacementGuard ?? 0) >= 6;
         const wasKnownFaceUp = (!context?.replay || context.setReturnFaceState === 1) && action.zone === "hand" &&
           action.source === "auto" && card.faceUp && cardKnown(card);
         if ((!context?.replay || (context.twinPlacementGuard ?? 0) >= 2) && leavesField && (zone === "hand" || guardSix && action.source === "auto" && !action.confirmed && (zone === "graveyard" || zone === "banished" || zone === "extra")))
-          card.departedFrom = { zone: card.zone, ...(card.slot ? { slot: card.slot } : {}), ...(!context?.replay || (context.twinPlacementGuard ?? 0) >= 3 ? {at} : {}), ...(action.source === "auto" ? { auto: true } : {}), ...(wasKnownFaceUp ? {wasKnownFaceUp:true} : {}) };
+          card.departedFrom = { zone: beforeZone, ...(beforeSlot ? { slot: beforeSlot } : {}), ...(!context?.replay || (context.twinPlacementGuard ?? 0) >= 3 ? {at} : {}), ...(action.source === "auto" ? { auto: true } : {}), ...(wasKnownFaceUp ? {wasKnownFaceUp:true} : {}) };
         else if (zone !== "hand" || guardSix && card.zone !== "hand") delete card.departedFrom;
         // A Trap Monster still occupies the Spell & Trap Zone it was activated in.
         if (action.trapMonster && card.zone === "spell-trap" && remotePhysicalSlot(card.zone, card.slot) !== undefined && MONSTER_ZONES.has(zone)) card.trapZone = card.slot;
         if (slot === undefined) delete card.slot; else card.slot = slot;
         // GY and banished keep their order in the twin list (oldest first), so a card that enters goes to the end.
-        if (enteringPile(card.zone, zone)) { s.twin = s.twin.filter(c => c !== card); s.twin.push(card); }
+        if (enteringPile(card.zone, zone) || action.deckPlacement === "top") { s.twin = s.twin.filter(c => c !== card); s.twin.push(card); }
+        if (action.deckPlacement === "top") card.deckTop = true;
+        if (action.deckPlacement === "shuffle") for (const member of s.twin) delete member.deckTop;
         card.zone = zone;
         if (fieldSpell) deckAction = { ...action, zone, slot, position: "attack" };
         if(action.setRef || action.physicalZoneChanged && (action.faceUp ?? card.faceUp) === false ||
@@ -528,7 +566,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         else if (action.position !== undefined) card.position = action.position;
         const faceUpBefore = card.faceUp !== false;
         if (action.faceUp !== undefined) card.faceUp = action.faceUp;
-        if (card.zone === "extra" && card.faceUp === true && action.pendulum && (leavesField || handLift) && faceUpBefore) card.pendulumUp = true; else delete card.pendulumUp;
+        if (card.zone === "extra" && card.faceUp === true && action.pendulum && (leavesField || handLift) && (faceUpBefore || action.fieldDeparture)) card.pendulumUp = true; else delete card.pendulumUp;
       }
       if (action.type === "twin.flip") {
         const clearsIdentity = !fieldFaceVersion || (fieldFaceVersion === 1 && cameraSet) ||
@@ -681,8 +719,11 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       const ordered = action.entries.map(({ ref, cardId, name, faceUp }): TwinCard => {
         const existing = pile.find(c => c.ref === ref);
         if(existing) {
-          remoteAssert(faceUp === undefined, "A retained pile entry takes only its ref", 409);
-          return existing;
+          if(faceUp === undefined)return existing;
+          const fanNaming = (!context?.replay || context.pileFanVersion === 1) && faceUp && existing.faceUp &&
+            existing.ownerSeat === undefined && !cardKnown(existing) && !!cardId;
+          remoteAssert(fanNaming, "A retained pile entry takes only its ref", 409);
+          return { ...existing, cardId, name };
         }
         remoteAssert(faceUp !== undefined, "A card left that pile before it was saved", 409);
         return { ref, cardId, name, faceUp: action.zone === "graveyard" || faceUp, zone: action.zone, position: "attack" };
