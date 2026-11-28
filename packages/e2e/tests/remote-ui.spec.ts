@@ -422,7 +422,12 @@ test.describe("remote duels screen, solo", () => {
       await page.getByTestId("field-0").locator('[data-zone="m1"]').click();
       await page.getByTestId("card-popover").getByTestId("add-to-hand").click();
       await expect(page.getByTestId("recognition-tray")).toBeVisible();
-      await expect(page.getByTestId("notify-lp-0")).toContainText("8,000");
+      const noticeLp = page.getByTestId("notify-lp-0");
+      await expect(noticeLp).toBeVisible(); await expect(noticeLp).toContainText("8,000");
+      const lpRoom = await (await context.request.get(`/api/remote/${slug}`)).json();
+      const lpDown = await context.request.post(`/api/remote/${slug}/actions`, { data: { baseSeq: lpRoom.lastSeq, action: { type: "lp.change", actorSeat: 0, seat: 0, delta: -1000, reason: "test", idempotencyKey: crypto.randomUUID() } } });
+      expect(lpDown.status(), await lpDown.text()).toBe(200);
+      await expect(noticeLp).toContainText("7,000");
     });
   }
 
