@@ -829,11 +829,12 @@ describe('remote table Tap reads', () => {
       vi.spyOn(chips.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 50, 370, 0));
       vi.spyOn(screen.getByTestId('rail'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 724, 390, 120));
       vi.spyOn(screen.getByTestId('lp-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 40 - scrollTop, 370, 52));
+      vi.spyOn(screen.getByTestId('lp-1'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 130 - scrollTop, 370, 52));
       vi.spyOn(screen.getByTestId('phase-track-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 240 - scrollTop, 370, 34));
       vi.spyOn(screen.getByTestId('fwrap-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 290 - scrollTop, 370, 215));
       fireEvent.scroll(table);
-      expect(chips.style.getPropertyValue('--departure-top')).toBe('46px');
-      expect(chips.style.getPropertyValue('--departure-room')).toBe('140px');
+      expect(chips.style.getPropertyValue('--departure-top')).toBe('136px');
+      expect(chips.style.getPropertyValue('--departure-room')).toBe('50px');
       scrollTop = 200;
       fireEvent.scroll(table);
       expect(chips.style.getPropertyValue('--departure-top')).toBe('259px');
