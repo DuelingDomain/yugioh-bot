@@ -108,9 +108,9 @@ const destinations=FIELD_LEAVE_DESTINATIONS;
 const handFirst=[...destinations.filter(d=>d.zone==='hand'),...destinations.filter(d=>d.zone!=='hand')];
 const LATE_PILE_MS=REMOTE_UNREAD_PILE_MS;
 /** Owner evidence, table mutations and UI remain isolated from the feed reader. */
-export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock,reviewingPile,onOpenPile}:{
+export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock,reviewingPile,onOpenPile,compactDepartures}:{
   room:RemoteRoom;transaction:RoomTransaction;diagnosticsAllowed?:boolean;dock?:HTMLElement|null;
-  reviewingPile?:RefObject<PublicPile|null>;onOpenPile?(zone:PublicPile):void;
+  reviewingPile?:RefObject<PublicPile|null>;onOpenPile?(zone:PublicPile):void;compactDepartures?:boolean;
 }) {
   const hub=useVideoHub(),seat=room.mySeat,source=hub.sourceFor(seat);
   const phone=hub.phones.find(p=>p.seat===seat&&p.paired);
@@ -2748,7 +2748,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const undoOk=(id:string)=>{const history=room.state.undoHistory;return history?history.some(entry=>entry.actionId===id&&!entry.undone&&!entry.reason):room.state.undo?.actionId===id;};
   return <>
     <style>{readingStyles}</style>
-    <FieldDepartureList queue={fieldDepartures} defaultChoice={item=>{
+    <FieldDepartureList queue={fieldDepartures} compactOnPhone={compactDepartures} defaultChoice={item=>{
       const card=st.seats[seat].twin.find(card=>card.ref===item.ref);
       if(!card||!live(item.tapDefault?'tap':'auto')||departureNeedsChoice(card))return;
       const seen=!item.tapDefault?departurePileEvidence(item,card):undefined;

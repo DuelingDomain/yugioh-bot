@@ -2069,6 +2069,8 @@
 .departureSlot{position:absolute;inset:var(--hdr) var(--gap) auto;height:0;z-index:19;pointer-events:none}
 .departureChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),400px));grid-auto-rows:max-content;align-items:start;gap:6px;max-height:min(144px,22dvh);overflow:auto;overscroll-behavior:contain}
 .departureSlot>.departureChoices{position:absolute;inset:4px 0 auto}
+.departureRows{display:contents}
+.departureSummary{display:none}
 .departureChip{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--p1)}
 .departureSlot .departureChip{pointer-events:auto}
 .departureChip .btn{padding-inline:6px;font-size:12px}
@@ -2082,8 +2084,12 @@
   .departureChip .btn{min-height:40px}
 }
 @media(max-width:900px){
-  /* Phones put LP before the camera. Start at the picture and scroll within it. */
-  .departureSlot>.departureChoices{top:var(--departure-camera-top,4px);max-height:min(144px,22dvh,var(--departure-camera-height,144px));pointer-events:auto}
+  .departureSlot{position:fixed}
+  .departureSlot>.departureChoices{display:flex;flex-direction:column;align-items:stretch;top:var(--departure-top,4px);max-height:min(144px,var(--departure-room,calc(100dvh - var(--hdr) - var(--dockh,128px) - 8px)));overflow:hidden}
+  .departureSlot .departureRows{display:grid;grid-auto-rows:max-content;gap:6px;overflow:auto;overscroll-behavior:contain;pointer-events:auto}
+  .departureSlot .departureSummary{display:inline-flex;align-self:flex-start;flex:none;height:40px;border-color:var(--gold);color:var(--gold-ink);pointer-events:auto}
+  .departureSlot .departureSummary:focus-visible{outline-offset:-3px}
+  .departureSlot [data-collapsed] .departureRows{display:none}
 }
 
 .pileFan{position:relative;width:min(100%,460px);margin:6px 0;border-radius:8px;overflow:hidden;background:var(--p1)}

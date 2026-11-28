@@ -2213,6 +2213,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
       <div className={s.departureSlot}>
         <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
+          compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)}
           onOpenPile={zone => { cancelRead(); setPile({seat:mySeat, zone}); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin===true && feedbackPref.collectionEnabled} />
       </div>
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
