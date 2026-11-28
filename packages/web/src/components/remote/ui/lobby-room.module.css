@@ -9,6 +9,8 @@
   gap: 20px clamp(20px, 2.6vw, 32px);
   align-items: start;
 }
+/* A player still on the camera steps sees the camera panel first, right under the checklist. */
+.layout[data-camera-first] { grid-template-areas: "camera side" "seats side"; grid-template-rows: auto auto; }
 .seatsPanel { grid-area: seats; }
 .cameraPanel { grid-area: camera; }
 /* Ready and Start sit on top of the sticky column, so they stay on screen while the camera step scrolls. */

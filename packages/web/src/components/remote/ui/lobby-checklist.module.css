@@ -41,6 +41,12 @@
 .badge { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid rgb(155 126 255 / 0.4); border-radius: 99px; background: var(--duel-pen-soft); color: var(--duel-pen-ink); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 @media (max-width: 720px) {
+  /* Title and Hide steps stay on the first row; the count sits under them. */
+  .head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; }
+  .title { grid-column: 1; grid-row: 1; }
+  .toggle { grid-column: 2; grid-row: 1; margin-left: 0; }
+  .count { grid-column: 1; grid-row: 2; }
+  .pips { grid-column: 2; grid-row: 2; justify-self: end; }
   .steps { grid-template-columns: minmax(0, 1fr); }
   .step { min-height: 44px; }
 }

@@ -104,9 +104,14 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   const guests = room.seats.filter(seat => seat.userId !== room.createdBy && !seat.bot).length;
   const seatNames = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
   // The setup checklist: what the camera step reports, and the step each other player is on.
-  const [setup, setSetup] = useState<LobbySetup>(EMPTY_SETUP);
+  // null until the camera step has reported, so a step 1 is never sent before the saved camera choice has loaded.
+  const [reported, setReported] = useState<LobbySetup | null>(null);
+  const setup = reported ?? EMPTY_SETUP;
   const setupStep = setupStepOf(setup, !!me?.ready);
-  const stepOf = useSetupSteps(room, setupStep);
+  const stepOf = useSetupSteps(room, setupStep, reported !== null);
+  // Until the player is past the camera, the camera panel sits right under the checklist. It stays put once the camera is on, so nothing jumps.
+  const [cameraFirst, setCameraFirst] = useState(true);
+  useEffect(() => { if (reported?.kind === "manual" || me?.ready) setCameraFirst(false); }, [reported?.kind, me?.ready]);
   return <div className={sheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
@@ -138,7 +143,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
       {me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
         onReady={next => void operation("ready", { ready: next })} /> : null}
 
-      <div className={r.layout}>
+      <div className={r.layout} data-camera-first={cameraFirst && !!me ? "" : undefined}>
         <section className={cx(room_.panel, r.seatsPanel)} aria-label="Seats and decks">
           <h2 className={ui.sectionTitle}>Seats and decks</h2>
           <ul className={room_.seats}>{Array.from({ length: room.seatCount }, (_, index) => {
@@ -176,8 +181,8 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         </section>
 
         <section className={cx(room_.panel, r.cameraPanel)} aria-label="Camera setup">
-          <div className={r.camHead}><h2 className={ui.sectionTitle}>Field camera</h2><p className={ui.hint}>Check your field camera before you get ready.</p></div>
-          <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setSetup} />
+          <div className={r.camHead}><h2 className={ui.sectionTitle}>Field camera</h2></div>
+          <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setReported} />
         </section>
 
 

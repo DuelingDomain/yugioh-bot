@@ -18,22 +18,22 @@ export function setupStepOf(setup: LobbySetup, ready: boolean) {
 /** A step is done once its own condition holds. Ready does not need the first two, so they show their own state. */
 const doneOf = (setup: LobbySetup, ready: boolean) => [setup.camera, setup.camera && setup.cardCheck, ready];
 
-/** Sends this player's step to the table and reads the others'. Display only: nothing here changes the game. */
-export function useSetupSteps(room: RemoteRoom, step: number) {
+/**
+ * Sends this player's step to the table and reads the others'. Display only: nothing here changes the game.
+ * `send` stays false until the camera step has reported, so a step 1 is never sent before the camera choice has loaded.
+ * The others' steps come in the lobby's phone-roster poll (the hub's SWR key), so this adds no poll of its own.
+ */
+export function useSetupSteps(room: RemoteRoom, step: number, send = true) {
   const slug = room.slug, enabled = !room.solo && room.mySeat >= 0;
   useEffect(() => {
-    if (!enabled || step > 3) return;
-    const send = () => { void fetch(`/api/remote/${slug}/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ step }) }).catch(() => undefined); };
-    send();
-    const timer = window.setInterval(send, 45_000);
+    if (!enabled || !send || step > 3) return;
+    const post = () => { void fetch(`/api/remote/${slug}/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ step }) }).catch(() => undefined); };
+    post();
+    const timer = window.setInterval(post, 45_000);
     return () => window.clearInterval(timer);
-  }, [slug, enabled, step]);
-  const { data } = useSWR<{ steps: { seat: number; step: number }[] }>(enabled ? `remote-setup:${slug}` : null, async () => {
-    const response = await fetch(`/api/remote/${slug}/setup`, { cache: "no-store" });
-    if (!response.ok) throw new Error("setup steps unavailable");
-    return response.json();
-  }, { refreshInterval: 2500 });
-  return (seat: number) => data?.steps?.find(item => item.seat === seat)?.step;
+  }, [slug, enabled, send, step]);
+  const { data } = useSWR<{ setup?: { seat: number; step: number }[] }>(enabled ? `remote-phones:${slug}` : null);
+  return (seat: number) => data?.setup?.find(item => item.seat === seat)?.step;
 }
 
 /** "2/3" beside a seat that is not ready: the step that player is on. */
@@ -67,14 +67,17 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
   setup: LobbySetup; ready: boolean; blocked: boolean; busy: boolean; userId: number | null; mySeat: number; deckName: string | null; onReady(next: boolean): void;
 }) {
   const [hidden, setHidden] = useHidden(userId);
-  const [picked, setPicked] = useState<1 | 2 | 3 | null>(null);
+  // null: follow the current step. "none": the player closed the open step. A number: the player opened that step.
+  const [picked, setPicked] = useState<1 | 2 | 3 | "none" | null>(null);
   const current = setupStepOf(setup, ready);
+  // A new current step takes over: the player's earlier pick no longer applies.
+  useEffect(() => setPicked(null), [current]);
   const done = doneOf(setup, ready);
   const count = done.filter(Boolean).length;
-  const shown = picked ?? (current === 4 ? null : current);
+  const shown = picked === "none" ? null : picked ?? (current === 4 ? null : current);
   const phone = setup.kind === "phone", manual = setup.kind === "manual";
   const status = [
-    setup.camera ? (manual ? "No camera: you tap and type" : phone ? "Phone camera connected" : "Camera is on") : "Turn on your camera",
+    setup.camera ? (manual ? "No camera: tap and type" : phone ? "Phone camera connected" : "Camera is on") : "Turn on your camera",
     done[1] ? (manual ? "Not needed" : setup.cardSkipped ? "Skipped on this device" : "Camera sees your cards") : "Hold a card up to the camera",
     ready ? "You are ready" : deckName ? `Deck: ${deckName}` : "Pick a deck, then press Ready",
   ];
@@ -94,7 +97,7 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
         const n = (i + 1) as 1 | 2 | 3;
         return <li key={n}>
           <button type="button" className={c.step} data-state={done[i] ? "done" : n === current ? "current" : "todo"} data-selected={shown === n || undefined}
-            aria-current={n === current ? "step" : undefined} aria-expanded={shown === n} data-testid={`lobby-step-${n}`} onClick={() => setPicked(shown === n ? null : n)}>
+            aria-current={n === current ? "step" : undefined} aria-expanded={shown === n} data-testid={`lobby-step-${n}`} onClick={() => setPicked(shown === n ? "none" : n)}>
             <span className={c.mark} aria-hidden>{done[i] ? <Check size={14} strokeWidth={2.4} /> : n}</span>
             <span className={c.stepText}><b>{title}{done[i] ? <span className={c.srOnly}> (done)</span> : null}</b><small>{status[i]}</small></span>
           </button>
@@ -102,7 +105,7 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
       })}</ol>
       {shown ? <div className={c.body} data-testid="lobby-checklist-body" data-step={shown}>
         {shown === 1 ? <>
-          <p className={c.lead}>{manual ? "You chose no camera. You will play by tapping and typing." : "Point a camera at your mat. A few quick tips:"}</p>
+          <p className={c.lead}>{manual ? "You chose no camera. You play by tapping and typing." : "Point a camera at your mat. A few quick tips:"}</p>
           {manual ? null : <ul className={c.tips}>{TIPS.map(tip => <li key={tip}>{tip}</li>)}</ul>}
           <div className={c.actions}><SheetButton size="sm" onClick={() => reveal('[data-testid="lobby-camera-preview"]')} data-testid="lobby-step-1-go">Go to the camera</SheetButton></div>
         </> : shown === 2 ? <>
@@ -118,7 +121,7 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
           </div>
         </>}
       </div> : null}
-      <p className={c.advanced}>Advanced, optional: <button type="button" className={c.link} data-testid="lobby-checklist-advanced" onClick={() => reveal('[data-testid="lobby-cam-advanced"]', { open: true })}>set up auto-detect</button></p>
+      <p className={c.advanced}><button type="button" className={c.link} data-testid="lobby-checklist-advanced" onClick={() => reveal('[data-testid="lobby-cam-advanced"]', { open: true })}>Optional: automatic card zones</button></p>
     </>}
   </section>;
 }

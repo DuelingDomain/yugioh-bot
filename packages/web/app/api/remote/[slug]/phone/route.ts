@@ -1,5 +1,6 @@
 import { remoteBody, remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { remoteAssert } from "@yugidraft/shared/remote";
+import { setupSteps } from "@/lib/remote/setup-steps";
 import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, cleanupPhones } from "@/lib/remote/phone-server";
 export const runtime = "nodejs";
 async function handle(method:string, context:RemoteRouteContext) {
@@ -10,7 +11,7 @@ async function handle(method:string, context:RemoteRouteContext) {
     remoteAssert(room.status !== "ended", "Table has ended",409);
     if(method === "POST") return remoteJson(await issuePhone(room,actor.userId),201);
     if(method === "DELETE") { await removePhones(slug,actor.userId); return remoteJson({ok:true}); }
-    return remoteJson({phones:phoneRoster(room),modes:cameraModes(room)});
+    return remoteJson({phones:phoneRoster(room),modes:cameraModes(room),setup:setupSteps(room)});
   } catch(e) { return remoteError(e); }
 }
 export const GET = (_request:Request,ctx:RemoteRouteContext) => handle("GET",ctx);
