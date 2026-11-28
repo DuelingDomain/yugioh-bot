@@ -104,6 +104,8 @@ const replayDependencies=new Set([
   'Hand count is outside the supported range',
 ]);
 
+type DependentCounts = Partial<Record<RemoteAction['type'],number>>;
+
 function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
   const ordered=events.slice().sort((a,b)=>a.seq-b.seq).map(row=>({
     seq:row.seq, action:JSON.parse(row.action_json) as RemoteEvent['action'],
@@ -124,7 +126,7 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
   const leftForHand=new Map<string,number>();
   const pending=new Map<string,Extract<RemoteAction,{type:'twin.place'}>>();
   const refs=new Map<string,string>();
-  const dependentEvents=new Map<string,number>();
+  const dependentEvents:Record<'camera'|'player'|'unstamped',DependentCounts>={camera:{},player:{},unstamped:{}};
   let namedWrites=0,cameraWrites=0,automaticHandMoves=0;
   for(const {seq,action,effects} of ordered.slice(1)){
     if(action.type==='table.started'&&action.handCounts===1){
@@ -140,13 +142,13 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
     if(current){
       if(playerTap&&input.type==='twin.place'){
         const {seat,card,cam}=input;
-        const stamp=cam&&{...cam,by:'player' as const,ui:'identify'};
+        const stamp=cam&&{...cam,by:'player' as const,ui:'tap-read'};
         const copy=tappedFieldCard(state.seats[seat].twin,card);
         if(copy){
           refs.set(card.ref,copy.ref);
           input={type:'card.identified',actorSeat:input.actorSeat,seat,idempotencyKey:input.idempotencyKey,at,
-            cardRef:copy.ref,cardId:card.cardId,passcode:card.passcode,name:card.name,source:'click',cam:stamp};
-        }else input={...input,cam:stamp,confirmIdentity:true};
+            cardRef:copy.ref,cardId:card.cardId,passcode:card.passcode,name:card.name,source:'auto',nameCandidates:null,cam:stamp};
+        }else input={...input,cam:stamp};
       }
       if(!fieldCameraWriteAllowed(input,!tap&&state.detection?.[input.actorSeat]?.mode!=='tap'))continue;
       if('cardRef' in input&&input.cardRef){
@@ -159,7 +161,7 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
         const placeholder=pending.get(`${input.seat}:${input.cardRef}`);
         if(placeholder&&!state.seats[input.seat].twin.some(card=>card.ref===placeholder.card.ref)){
           const {idempotencyKey,at,cam,cardId,passcode,name,bestMatch,zone,slot}=input;
-          input={...placeholder,idempotencyKey,at,cam,zone:zone??placeholder.zone,...(cam?.by==='player'?{confirmIdentity:true}:{}),
+          input={...placeholder,idempotencyKey,at,cam,zone:zone??placeholder.zone,...(cam?.by==='player'&&cam.ui!=='tap-read'?{confirmIdentity:true}:{}),
             card:{...placeholder.card,slot:slot??placeholder.card.slot,cardId,passcode,name,bestMatch}};
         }
       }
@@ -175,7 +177,9 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
       // The recording may edit or undo a write suppressed by the new policy, or
       // expect a slot to have been vacated by a suppressed camera action.
       if(current&&error instanceof RemoteDuelError&&replayDependencies.has(error.message)){
-        dependentEvents.set(error.message,(dependentEvents.get(error.message)??0)+1);
+        const counts=dependentEvents[input.cam?.by??'unstamped'];
+        const type=event.data.type;
+        counts[type]=(counts[type]??0)+1;
         continue;
       }
       throw new Error(`Replay failed at event ${seq} (${action.type})`,{cause:error});
@@ -218,13 +222,13 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
   return {
     phantoms:new Set([...unnamed,...duplicate]).size,
     unnamed:unnamed.size,duplicate:duplicate.size,churn:churn.size,replacedMove:replacedMove.size,
-    dependentEvents:Object.fromEntries(dependentEvents),namedWrites,cameraWrites,automaticHandMoves,
+    dependentEvents,namedWrites,cameraWrites,automaticHandMoves,
   };
 }
 
 test('replay keeps named camera writes in Auto-detect and player writes in Tap',()=>{
   const camera={by:'camera' as const,seenAt:1000,sentAt:1000};
-  const player={by:'player' as const,sentAt:1000,ui:'identify'};
+  const player={by:'player' as const,sentAt:1000,ui:'tap-read'};
   const actions:RemoteEvent['action'][]=[
     {type:'table.created',gameId:'ygo',seatCount:2},
     {type:'twin.place',actorSeat:0,seat:0,zone:'monster',source:'auto',cam:camera,idempotencyKey:'reading',
@@ -238,14 +242,20 @@ test('replay keeps named camera writes in Auto-detect and player writes in Tap',
   ];
   const events=actions.map((action,index)=>({seq:index+1,action_json:JSON.stringify(action)}));
   expect(replayPhantoms(events)).toMatchObject({unnamed:1,cameraWrites:4,automaticHandMoves:1});
-  expect(replayPhantoms(events,true)).toMatchObject({phantoms:0,namedWrites:2,cameraWrites:2,automaticHandMoves:0,dependentEvents:{}});
-  expect(replayPhantoms(events,true,true)).toMatchObject({phantoms:0,namedWrites:1,cameraWrites:0,automaticHandMoves:0,dependentEvents:{}});
+  const after=replayPhantoms(events,true), tap=replayPhantoms(events,true,true);
+  expect(after).toMatchObject({phantoms:0,namedWrites:2,cameraWrites:2,automaticHandMoves:0});
+  expect(tap).toMatchObject({phantoms:0,namedWrites:1,cameraWrites:0,automaticHandMoves:0});
+  for(const replay of [after,tap])expect(replay.dependentEvents).toEqual({camera:{},player:{},unstamped:{}});
 });
 
 // REMOTE_REPLAY_DIR points to the private directory containing the two room folders.
 const replayDirectory=process.env.REMOTE_REPLAY_DIR;
 test.skipIf(!replayDirectory)('replays production rooms and counts phantom board writes',()=>{
-  for(const [room,eventCount] of [['live-20261127-uqugocda',371],['live-20261125-6ldvtglo',77]] as const){
+  const rooms:readonly [string,number,DependentCounts,DependentCounts][]=[
+    ['live-20261127-uqugocda',371,{'undo':1},{'card.identified':8,'twin.control':1,'undo':1,'twin.move':3}],
+    ['live-20261125-6ldvtglo',77,{'hand.count':1},{'twin.control':2,'twin.remove':2}],
+  ];
+  for(const [room,eventCount,autoMax,tapMax] of rooms){
     const {events}=JSON.parse(readFileSync(join(replayDirectory!,room,'room-events.json'),'utf8')) as RecordedRoom;
     expect(events).toHaveLength(eventCount);
     const before=replayPhantoms(events), after=replayPhantoms(events,true);
@@ -257,5 +267,10 @@ test.skipIf(!replayDirectory)('replays production rooms and counts phantom board
     expect(tap.namedWrites).toBeGreaterThan(0);
     expect(after.phantoms).toBe(0);
     expect(after.namedWrites).toBeGreaterThan(0);
+    for(const [mode,replay,max] of [['Auto-detect',after,autoMax],['Tap',tap,tapMax]] as const){
+      expect(replay.dependentEvents.unstamped,`${room} ${mode}: unstamped dependent events`).toEqual({});
+      for(const [type,count] of Object.entries(replay.dependentEvents.player) as [RemoteAction['type'],number][])
+        expect(count,`${room} ${mode}: player ${type} dependent events`).toBeLessThanOrEqual(max[type]??0);
+    }
   }
 });
