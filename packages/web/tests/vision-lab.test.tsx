@@ -1207,15 +1207,15 @@ it('replaces a known Set on a sure read of a different card after Best match cle
 
   fixture.track.bestMatch=undefined;
   await fixture.emit({type:'placed',result:{...result,tier:'sure',candidates:[{cardId:entry.cardId,score:.99}]}});
-  await screen.findByRole('button',{name:'Hand'});
-  expect(fixture.post).not.toHaveBeenCalled();
-  expect(fixture.room().state.seats[0].twin).toEqual([old]);
-  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Hand'}));});
-  await waitFor(()=>expect(fixture.post).toHaveBeenCalledTimes(2));
-  const [departure,placement]=fixture.post.mock.calls.map(([proposal])=>proposal);
-  expect(departure).toMatchObject({type:'twin.move',cardRef:old.ref,zone:'hand'});
-  expect(placement).toMatchObject({type:'twin.place',zone:'spell-trap',card:{cardId:entry.passcode,slot:4,faceUp:true}});
+  expect(fixture.post).toHaveBeenCalledOnce();
+  const placement=fixture.post.mock.calls[0][0];
+  expect(placement).toMatchObject({type:'twin.place',zone:'spell-trap',vacatedRef:old.ref,card:{cardId:entry.passcode,slot:4,faceUp:true}});
   expect(placement.card.ref).not.toBe(old.ref);
+  expect(fixture.room().state.seats[0].twin).toMatchObject([
+   {ref:old.ref,zone:'departing',departedFrom:{zone:'spell-trap',slot:4}},
+   {ref:placement.card.ref,zone:'spell-trap',slot:4},
+  ]);
+  await chooseHand(fixture,old.ref);
  }finally{fixture.dispose();}
 });
 it.each([
@@ -1484,11 +1484,12 @@ describe('typed watcher zone projection',()=>{
   const fixture=await typedWatcherFixture(zoneEntries[0],'M4');try{
    await fixture.emit();await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());Object.assign(fixture.track,{id:'new-s4',zone:'S4',cardId:undefined,state:'prompt'});await fixture.emit({type:'prompt',result:{...result,candidates:[{cardId:cards[2].cardId,score:.99},{cardId:cards[3].cardId,score:.98}]}});
    fireEvent.click(await screen.findByRole('button',{name:/Monster Reborn/i}));await waitFor(()=>expect(screen.getByRole('button',{name:/Pot of Greed/i})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:/Pot of Greed/i}));
-   await screen.findByRole('button',{name:'Hand'},{timeout:4000});
    expect(fixture.post).toHaveBeenCalledOnce();
-   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Hand'}));});
-   await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledTimes(2));
-   expect(fixture.post.mock.calls.map(([proposal])=>proposal.type)).toEqual(['twin.place','twin.move','twin.place']);
+   await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledTimes(2),{timeout:4000});
+   expect(fixture.post.mock.calls[1][0]).toMatchObject({type:'twin.place',vacatedRef:'physical-typed',card:{cardId:55144522,slot:4}});
+   expect(fixture.room().state.seats[0].twin.find((card:TwinCard)=>card.ref==='physical-typed')?.zone).toBe('departing');
+   await chooseHand(fixture,'physical-typed');
+   expect(fixture.post.mock.calls.map(([proposal])=>proposal.type)).toEqual(['twin.place','twin.place','twin.move']);
    expect(fixture.room().state.seats[0].twin).toEqual(expect.arrayContaining([expect.objectContaining({ref:'physical-typed',zone:'hand'}),expect.objectContaining({ref:'new-s4',cardId:55144522,zone:'spell-trap',slot:4})]));
   }finally{fixture.dispose();}
  });
@@ -1635,7 +1636,7 @@ describe('typed watcher zone projection',()=>{
    }
   }finally{fixture.dispose();vi.useRealTimers();}
  });
- it.each(['full pass','hand','zoom','forced zoom','candidate','sleeve'] as const)('expires a same-slot departure hold at 2 s when waiting for %s',async evidence=>{
+ it.each(['full pass','hand','zoom','forced zoom','candidate','sleeve'] as const)('defaults a same-slot departure at 5 s when waiting for %s',async evidence=>{
   const old={ref:'departed',zone:'spell-trap',slot:4,cardId:41420027,name:'Solemn Judgment',faceUp:true,position:'attack'};
   const fixture=await typedWatcherFixture(zoneEntries[0],'S4',[old],'moved');
   vi.useFakeTimers();
@@ -1654,11 +1655,16 @@ describe('typed watcher zone projection',()=>{
    fixture.refresh();
    await fixture.emit({type:'removed',removedAt});
    await advance(1999);
-   expect(screen.queryByRole('button',{name:'Hand'})).toBeNull();
-   if(candidate)candidate.removed=true;
-   await advance(1);
+   expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 4 s');
    expect(fixture.post).not.toHaveBeenCalled();
-   await chooseHand(fixture,old.ref);
+   if(candidate)candidate.removed=true;
+   await advance(3000);
+   expect(fixture.post).not.toHaveBeenCalled();
+   await advance(1);
+   expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type:'twin.move',cardRef:old.ref,zone:'graveyard',source:'auto',fieldDeparture:true,
+    cam:expect.objectContaining({by:'camera',ui:'departure-default'}),
+   }),expect.any(String));
   }finally{fixture.dispose();vi.useRealTimers();}
  });
  it.each(['a back in another slot','motion beside a tracked pile','contact with a tracked pile','a back during the empty pile wait','an unsettled back','blind cell without a sleeve'] as const)('handles a departure with %s',async scenario=>{
@@ -1764,7 +1770,7 @@ describe('typed watcher zone projection',()=>{
    }),expect.anything());
   }finally{fixture.dispose();vi.useRealTimers();}
  });
- it('asks where a face-down card went when the slide window ends while the other row keeps moving',async()=>{
+ it('defaults a face-down departure after its slide window while the other row keeps moving',async()=>{
   const old={ref:'lifted-set',zone:'spell-trap',slot:4,faceUp:false,position:'attack'};
   const fixture=await typedWatcherFixture(zoneEntries[0],'S4',[old],'moved');
   vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
@@ -1778,13 +1784,19 @@ describe('typed watcher zone projection',()=>{
    Object.assign(watch.snapshot,{lastFullAt:removedAt+1,lastFieldActivityAtByZone:{S3:removedAt},fieldActive:true});
    fixture.refresh();
    await fixture.emit({type:'removed',removedAt,reason:'empty'});
-   for(let ms=0;ms<5000;ms+=100){
+   for(let ms=0;ms<4900;ms+=100){
     watch.snapshot.lastFieldActivityAtByZone.M4=performance.now();
     if(ms===3000)expect(screen.getByRole('button',{name:'Hand'})).toBeEnabled();
     await advance(100);
    }
    expect(fixture.post).not.toHaveBeenCalled();
-   await chooseHand(fixture,old.ref);
+   await advance(100);
+   expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type:'twin.move',cardRef:old.ref,zone:'graveyard',faceUp:true,source:'auto',
+   }),expect.any(String));
+   fixture.refresh();
+   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Undo'}));});
+   expect(fixture.room().state.seats[0].twin).toEqual([old]);
   }finally{fixture.dispose();vi.useRealTimers();}
  });
  it.each([false,true])('keeps the Set ref when row activity extends the departure deadline (empty proof: %s)',async emptyProof=>{
@@ -1869,7 +1881,7 @@ describe('typed watcher zone projection',()=>{
    expect(fixture.post).toHaveBeenCalledTimes(1);
   }finally{fixture.dispose();vi.useRealTimers();}
  });
- it('waits for the post-removal zoom when full scans miss a face-down twin',async()=>{
+ it('keeps the departure uncommitted through a post-removal zoom when full scans miss a face-down twin',async()=>{
   const old={ref:'missed-set',zone:'spell-trap',slot:4,faceUp:false,position:'attack'};
   const fixture=await typedWatcherFixture(zoneEntries[0],'S4',[old],'moved');
   vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
@@ -1884,7 +1896,8 @@ describe('typed watcher zone projection',()=>{
    fixture.refresh();
    await fixture.emit({type:'removed',removedAt,reason:'empty'});
    await advance(1900);
-   expect(screen.queryByRole('button',{name:'Hand'})).toBeNull();
+   expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 4 s');
+   expect(fixture.post).not.toHaveBeenCalled();
    Object.assign(watch.snapshot,{zoomDeparturePending:[],zoomCheckedAt:{S4:performance.now()}});
    await advance(100);
    expect(fixture.post).not.toHaveBeenCalled();
@@ -1906,7 +1919,8 @@ describe('typed watcher zone projection',()=>{
    fixture.refresh();
    await fixture.emit({type:'removed',removedAt});
    await advance(700);
-   expect(screen.queryByRole('button',{name:'Hand'})).toBeNull();
+   expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 5 s');
+   expect(fixture.post).not.toHaveBeenCalled();
    if(scenario==='fresh zoom'){
     Object.assign(watch.snapshot,{zoomDeparturePending:[],zoomCheckedAt:{S4:performance.now()}});
     await advance(200);
@@ -1997,9 +2011,14 @@ describe('typed watcher zone projection',()=>{
     ...(faceDown?{setEvidence:committedBack}:{}),firstSeen:performance.now(),lastSeen:performance.now(),restSince:fresh?performance.now():100});
    await advance(300);
    if(zone==='BANISHED'&&!fresh){
-    await advance(800);
-    expect(screen.getByText(/left the field · choose destination/)).toBeInTheDocument();
+    await advance(3799);
+    expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 1 s');
     expect(fixture.post).not.toHaveBeenCalled();
+    await advance(1);
+    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+     type:'twin.move',cardRef:old.ref,zone:'graveyard',source:'auto',cam:expect.objectContaining({by:'camera',ui:'departure-default'}),
+    }),expect.any(String));
+    expect(fixture.room().state.seats[0].twin).toEqual([top,expect.objectContaining({ref:old.ref,zone:'graveyard'})]);
     return;
    }
    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'twin.move',cardRef:old.ref,zone:destination,faceUp:!faceDown,
@@ -2013,9 +2032,9 @@ describe('typed watcher zone projection',()=>{
   try{
    fixture.track.zone='BANISHED';
    await fixture.emit({result:undefined});
-   expect(screen.getByText(/left the field · choose destination/)).toBeInTheDocument();
+   expect(screen.getByRole('group',{name:`${old.name} left - where?`})).toHaveTextContent('→ GY in 5 s');
    expect(fixture.post).not.toHaveBeenCalled();
-   fireEvent.click(screen.getByRole('button',{name:'Banish'}));
+   fireEvent.click(screen.getByRole('button',{name:'Banished'}));
    await waitFor(()=>expect(fixture.room().state.seats[0].twin[0].zone).toBe('banished'));
    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'twin.move',cardRef:old.ref,zone:'banished',
     cam:expect.objectContaining({by:'player'})}),expect.anything());
@@ -2033,11 +2052,13 @@ describe('typed watcher zone projection',()=>{
    Object.assign(fixture.track,{removed:true,visible:false,removedAt,lastSeen:removedAt-100});
    fixture.refresh();
    await fixture.emit({type:'removed',reason:'empty',removedAt,evidence:{basis:'pixel',emptyProofAt:removedAt,destinationHint:zone}});
-   await act(async()=>{await vi.advanceTimersByTimeAsync(1800);});
-   if(zone==='BANISHED'){
-    expect(screen.getByText(/left the field · choose destination/)).toBeInTheDocument();
-    expect(fixture.post).not.toHaveBeenCalled();
-   }else expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'twin.move',zone:'graveyard'}),expect.anything());
+   await act(async()=>{await vi.advanceTimersByTimeAsync(4999);});
+   expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 1 s');
+   expect(fixture.post).not.toHaveBeenCalled();
+   await act(async()=>{await vi.advanceTimersByTimeAsync(1);});
+   expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type:'twin.move',cardRef:old.ref,zone:'graveyard',source:'auto',cam:expect.objectContaining({by:'camera',ui:'departure-default'}),
+   }),expect.any(String));
   }finally{fixture.dispose();vi.useRealTimers();}
  });
  it('announces Auto when a camera write resumes while the room still says Manual',async()=>{
@@ -2075,7 +2096,9 @@ describe('typed watcher zone projection',()=>{
    expect(fixture.room().state.seats[0].twin.map((c:any)=>c.zone)).toContain("graveyard");
    await advance(removedLater-1800+1);
    await fixture.emit({type:'removed',reason:'empty',removedAt:now});
-   await advance(4000);
+   await advance(4999);
+   expect(fixture.room().state.seats[0].twin.find((c:TwinCard)=>c.ref===man.ref)?.zone).toBe('monster');
+   await advance(1);
    const moves=fixture.post.mock.calls.map(([p]:any[])=>p).filter((p:any)=>p.type==='twin.move'&&p.cardRef===man.ref);
    expect(moves).toEqual([expect.objectContaining({zone:'graveyard'})]);
    const gy=fixture.room().state.seats[0].twin.filter((c:any)=>c.zone==='graveyard');
@@ -2104,12 +2127,12 @@ describe('typed watcher zone projection',()=>{
    await advance(1600);
    await fixture.emit({type:'removed',reason:'empty',removedAt:now});
    await advance(1500);
-   expect(document.body.textContent).toContain('choose destination');
+   expect(screen.getByRole('group',{name:`${man.name} left - where?`})).toHaveTextContent('→ GY in 4 s');
    expect(fixture.post.mock.calls.map(([p]:any[])=>p).filter((p:any)=>p.type==='twin.move'&&p.cardRef===man.ref)).toEqual([]);
    expect(fixture.room().state.seats[0].twin.find((c:any)=>c.ref===man.ref)?.zone).toBe('monster');
   }finally{fixture.dispose();vi.mocked(performance.now).mockRestore();vi.useRealTimers();}
  });
- it('two field cards sent to the GY one after the other each land there within 2 s, newest on top',async()=>{
+ it('two field cards sent to the GY one after the other each land there within 1 s of the pile sighting, newest on top',async()=>{
   const a={ref:'send-a',zone:'monster',slot:1,cardId:cards[0].passcode,name:cards[0].name,faceUp:true,position:'attack'},b={...a,ref:'send-b',slot:2,cardId:cards[1].passcode,name:cards[1].name};
   const fixture=await typedWatcherFixture(cards[0],'M1',[a,b],'moved');
   let now=performance.now();
@@ -2122,24 +2145,25 @@ describe('typed watcher zone projection',()=>{
    watch.getSnapshot=()=>watch.snapshot;watch.isRemoved=(id:string)=>[a.ref,b.ref].includes(id)&&watch.getTrack(id)?.removed;
    const trackB=fixture.addTrack({id:b.ref,zone:'M2',cardId:cards[1].cardId,state:'identified',removed:false,visible:true,firstSeen:0,lastSeen:now});
    const gone=async(track:any,gy:string)=>{
-    const sentAt=now;
     Object.assign(track,{removed:true,visible:false,lastSeen:now-200,removedAt:now});
     await fixture.emit({type:'removed',reason:'empty',removedAt:now,track:{...track}});
     await advance(500);
     const landed=fixture.addTrack({id:gy,zone:'GY',cardId:undefined,state:'candidate',removed:false,visible:true,firstSeen:now,lastSeen:now,restSince:now});
     Object.assign(watch.snapshot,{lastFullAt:now,pileTouchedAt:{GY:now},pileContactAt:{GY:now}});
-    for(let waited=0;waited<2000&&!fixture.room().state.seats[0].twin.some((c:any)=>c.ref===track.id&&c.zone==='graveyard');waited+=100)await advance(100);
+    const seenAt=now;
+    for(let waited=0;waited<1000&&!fixture.room().state.seats[0].twin.some((c:any)=>c.ref===track.id&&c.zone==='graveyard');waited+=100)await advance(100);
     expect(fixture.room().state.seats[0].twin.find((c:any)=>c.ref===track.id)?.zone).toBe('graveyard');
-    expect(now-sentAt).toBeLessThanOrEqual(2000);
+    expect(now-seenAt).toBeLessThanOrEqual(1000);
     return landed;
    };
    await gone(fixture.track,'gy-1');
    await advance(300);
    await gone(trackB,'gy-2');
-   await advance(1500);
+   await advance(5000);
    const pile=fixture.room().state.seats[0].twin.filter((c:any)=>c.zone==='graveyard').map((c:any)=>c.ref);
    expect(pile.filter((ref:string)=>[a.ref,b.ref].includes(ref))).toEqual([a.ref,b.ref]);
-   expect(fixture.post.mock.calls.map(([p]:any[])=>p).filter((p:any)=>p.type==='twin.move'&&p.zone==='hand')).toEqual([]);
+   const moves=fixture.post.mock.calls.map(([p]:any[])=>p).filter((p:any)=>p.type==='twin.move');
+   expect(moves).toEqual([a,b].map(card=>expect.objectContaining({cardRef:card.ref,zone:'graveyard',source:'auto'})));
   }finally{fixture.dispose();vi.mocked(performance.now).mockRestore();vi.useRealTimers();}
  });
  it('a pile card the camera shows right after a departure settles the move at once, and the stand-in goes (one card, one pile)',async()=>{
@@ -2181,7 +2205,7 @@ describe('typed watcher zone projection',()=>{
    for(const old of [a,b]){
     Object.assign(fixture.track,{id:old.ref,removed:true,visible:false});fixture.refresh();
     await fixture.emit({type:'removed'});
-    await screen.findByText(`${old.name} left the field · choose destination`,{},{timeout:6000});
+    await screen.findByRole('group',{name:`${old.name} left - where?`});
     await chooseHand(fixture,old.ref);fixture.refresh();
    }
    fixture.addTrack({id:'fw-1',zone:'GY',faceDown:false,cardId:undefined,state:'candidate',visible:true,removed:false,firstSeen:performance.now()});
@@ -2199,7 +2223,9 @@ describe('typed watcher zone projection',()=>{
    await screen.findByRole('button',{name:'Hand'},{timeout:6000});
    expect(fixture.post).not.toHaveBeenCalled();
    expect(fixture.room().state.seats[0].twin).toEqual([old]);
-   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Banish face-down'}));});
+   const chip=screen.getByRole('group',{name:`${old.name} left - where?`});
+   fireEvent.click(within(chip).getByRole('button',{name:'More…'}));
+   await act(async()=>{fireEvent.click(within(chip).getByRole('button',{name:'Banished face-down'}));});
    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     type:'twin.move',cardRef:old.ref,zone:'banished',faceUp:false,cam:expect.objectContaining({by:'player'}),
    }),expect.anything());

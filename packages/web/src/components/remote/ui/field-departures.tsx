@@ -64,7 +64,9 @@ export function fieldDepartureMove(item: PendingFieldDeparture, card: TwinCard, 
   }
 }
 
-export function useFieldDepartures(scope: string, seat: number, save: (item: PendingFieldDeparture, choice?: FieldDepartureChoice) => Promise<boolean | 'blocked'>) {
+type DepartureSaveResult = boolean | 'blocked' | 'waiting';
+
+export function useFieldDepartures(scope: string, seat: number, save: (item: PendingFieldDeparture, choice?: FieldDepartureChoice, seenOnly?: boolean) => Promise<DepartureSaveResult>) {
   const [rows, setRows] = useState<DepartureRow[]>([]);
   const saveRef = useRef(save); saveRef.current = save;
   const key = keyOf(scope, seat);
@@ -74,19 +76,26 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
     const show = () => setRows([...items.values()]);
     const untimer = (ref: string) => { clearTimeout(timers.get(ref)?.timeout); timers.delete(ref); };
     const cancel = (ref: string) => { untimer(ref); if (items.delete(ref)) show(); };
-    async function choose(ref: string, choice?: FieldDepartureChoice) {
+    async function choose(ref: string, choice?: FieldDepartureChoice, seenOnly = false) {
       const item = items.get(ref);
       if (!item || item.busy) return;
-      untimer(ref);
-      item.secondsLeft = undefined; item.busy = true; item.playerChoice = choice !== undefined; item.error = undefined; show();
+      if (!seenOnly) { untimer(ref); item.secondsLeft = undefined; }
+      item.busy = true; item.playerChoice = choice !== undefined; item.error = undefined; show();
       try {
-        const result = await saveRef.current(item, choice);
+        const result = await (seenOnly ? saveRef.current(item, choice, true) : saveRef.current(item, choice));
         if (items.get(ref) !== item) return;
         if (result === true) cancel(ref);
-        else if (result === 'blocked') { item.busy = false; show(); }
+        else if (result === 'waiting') {
+          item.busy = false;
+          const timer = timers.get(ref);
+          if (timer?.remaining === 0) tick(ref, timer);
+          else show();
+        } else if (result === 'blocked') { item.busy = false; show(); }
         else throw new Error('Could not save the destination. Choose again.');
       } catch (error) {
         if (items.get(ref) !== item) return;
+        untimer(ref);
+        item.secondsLeft = undefined;
         item.busy = false; item.playerChoice = false;
         item.error = error instanceof Error ? error.message : 'Could not save the destination. Choose again.';
         show();
@@ -111,6 +120,9 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
     }
     return {
       items, cancel, choose, show,
+      settleSeen(ref: string) {
+        if (!items.get(ref)?.error) void choose(ref, undefined, true);
+      },
       visibility() {
         for (const [ref, timer] of timers) {
           clearTimeout(timer.timeout);
