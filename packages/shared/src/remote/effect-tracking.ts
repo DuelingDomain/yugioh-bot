@@ -72,7 +72,8 @@ export function applyRemoteEffectTracking(next: RemoteState, before: RemoteState
   if(placed && "seat" in action && !placed.faceUp && ["spell-trap","monster","field","pendulum"].includes(placed.zone)) {
     const active=tracking.contexts[action.seat];
     const alreadyOnField = (!context.replay || context.fieldFaceState === 2) &&
-      before.seats[action.seat].twin.some(card => card.ref === placed.ref && remoteFieldZone(card.zone));
+      before.seats[action.seat].twin.some(card => card.ref === placed.ref &&
+        (remoteFieldZone(card.zone) || card.zone === "departing" && (!context.replay || context.fieldDepartureVersion === 1)));
     if(active && !alreadyOnField && !tracking.origins.some(o=>o.seat===action.seat && o.ref===placed.ref && o.destination==="set")) {
       newOrigin(action.idempotencyKey+":set",action.seat,placed.ref,active.source,active.plan); delete tracking.contexts[action.seat];
     }

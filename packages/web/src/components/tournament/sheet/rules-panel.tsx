@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { REMOTE_DETECTION_DEFAULT } from "@yugidraft/shared/remote";
 import { formatLabel, rulesSummary } from "../sheet-rules";
 import { formatWhen } from "../sheet-dates";
 import { TournamentRulesForm } from "../tournament-rules-form";
 import { TournamentSettingsForm } from "../tournament-settings-form";
+import { TOURNAMENT_DETECTION_LABELS, TournamentDetectionForm } from "../tournament-detection-form";
 import type { TournamentDetail } from "../types";
 import { RailSection } from "./rail-section";
 import styles from "./rail.module.css";
@@ -24,12 +26,13 @@ export function RulesPanel({
   isHost: boolean;
   onChanged: () => void;
 }) {
-  const [editing, setEditing] = useState<"rules" | "timing" | null>(null);
+  const [editing, setEditing] = useState<"rules" | "timing" | "detection" | null>(null);
   const summary = rulesSummary(tournament);
   const open = tournament.status === "pending" || tournament.status === "active";
   const canEdit = isHost && open;
-  // A Remote tournament has no banlist or turn clock to edit; its rules are fixed when it is created.
-  const canEditRules = !tournament.duelType || tournament.duelType === "online";
+  const remote = tournament.duelType === "remote";
+  const canEditRules = !remote;
+  const detectionDefault = tournament.remoteDetectionDefault ?? REMOTE_DETECTION_DEFAULT;
   const closes = formatWhen(tournament.deadlineAt) ?? "No deadline";
   const hours = tournament.reportConfirmWindowHours;
   const started = formatWhen(tournament.startedAt);
@@ -38,7 +41,7 @@ export function RulesPanel({
     setEditing(null);
     onChanged();
   };
-  const edit = (what: "rules" | "timing", label: string) => (
+  const edit = (what: NonNullable<typeof editing>, label: string) => (
     <button type="button" className={styles.edit} aria-expanded={editing === what} aria-label={label} onClick={() => setEditing(editing === what ? null : what)}>
       Edit
     </button>
@@ -53,6 +56,7 @@ export function RulesPanel({
       <dl className={styles.rules}>
         <dt>Format</dt><dd>{format}</dd>
         {summary?.rows.map((row) => <div key={row.label} style={{ display: "contents" }}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+        {remote && <><dt>Starting detection mode</dt><dd>{TOURNAMENT_DETECTION_LABELS[detectionDefault]}{canEdit && edit("detection", "Edit starting detection mode")}</dd></>}
         {open && <><dt>Closes</dt><dd>{closes}{canEdit && edit("timing", "Edit deadline")}</dd></>}
         {open && <><dt>Confirm window</dt><dd>{hours != null ? `${hours} hours` : "Default"}{canEdit && edit("timing", "Edit confirm window")}</dd></>}
         {!open && started && <><dt>Started</dt><dd>{started}</dd></>}
@@ -74,6 +78,7 @@ export function RulesPanel({
         />
       )}
       {canEdit && canEditRules && editing === "rules" && <TournamentRulesForm tournament={tournament} tournamentSlug={tournamentSlug} onSaved={done} />}
+      {canEdit && remote && editing === "detection" && <TournamentDetectionForm key={detectionDefault} slug={tournamentSlug} initial={detectionDefault} onSaved={done} />}
     </RailSection>
   );
 }

@@ -169,17 +169,30 @@ export function useZoneGrid(): ZoneGridState {
   return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => current, () => empty);
 }
 
-/** "Show zone grid": on by default on every feed (no saved choice means on), and a choice to turn it off is remembered per device. Own feeds still draw the grid while the zones need calibration. */
-const prefKey = (own: boolean) => `dd-zone-grid:${own ? "own" : "opponent"}`;
-export function readGridPref(own: boolean): boolean {
-  try { return localStorage.getItem(prefKey(own)) !== "0"; } catch { return true; }
-}
+/** Own and opponent grids share the same per-player preference across the feed and its controls. */
+const gridPrefs = new Map<string, boolean>();
 const prefListeners = new Set<() => void>();
 const subscribePrefs = (listener: () => void) => { prefListeners.add(listener); return () => { prefListeners.delete(listener); }; };
 const notifyPrefs = () => { for (const listener of prefListeners) listener(); };
-export function writeGridPref(own: boolean, on: boolean) { try { localStorage.setItem(prefKey(own), on ? "1" : "0"); } catch { /* storage may be blocked */ } notifyPrefs(); }
-/** "Show zone grid" for my camera (`own`) or the opponents' cameras. The feed and the table drawer read the same saved choice. */
-export const useGridPref = (own: boolean) => useSyncExternalStore(subscribePrefs, () => readGridPref(own), () => true);
+const gridKey = (own: boolean, playerId?: number) => `dd-zone-grid:v1:${playerId ?? "local"}:${own ? "own" : "opponent"}`;
+export function readGridPref(own: boolean, playerId?: number): boolean {
+  const key = gridKey(own, playerId);
+  const remembered = gridPrefs.get(key);
+  if (remembered !== undefined) return remembered;
+  try {
+    return (localStorage.getItem(key) ?? localStorage.getItem(`dd-zone-grid:${own ? "own" : "opponent"}`)) !== "0";
+  } catch { return true; }
+}
+export function writeGridPref(own: boolean, on: boolean, playerId?: number) {
+  const key = gridKey(own, playerId);
+  try { localStorage.setItem(key, on ? "1" : "0"); gridPrefs.delete(key); }
+  catch { gridPrefs.set(key, on); }
+  notifyPrefs();
+}
+export function useGridPreference(playerId: number | undefined, own: boolean) {
+  const visible = useSyncExternalStore(subscribePrefs, () => readGridPref(own, playerId), () => true);
+  return [visible, (on: boolean) => writeGridPref(own, on, playerId)] as const;
+}
 
 /** "Freeze while hovering a card": off by default, remembered on this device. */
 const HOVER_FREEZE_KEY = "dd-remote-hover-freeze";

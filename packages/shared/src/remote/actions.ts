@@ -101,6 +101,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     originRequestRef: id.optional(),
     /** Explicit copy override, also retained for recorded origin answers. */
     anotherCopy: z.boolean().optional(),
+    /** A witnessed departure frees this destination without deciding where its card went. */
+    vacatedRef: id.optional(),
     /** An Extra Deck summon: the camera saw these monsters go under the card or leave the field just before it. */
     summon: summon.optional() }),
   /** The player moves GY or banished cards to the hand or Deck. Legacy events without a destination preserve pile inspection behavior. */
@@ -112,7 +114,7 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   /** Orders a public pile (oldest first). Extra Deck orders are retained for replay. */
   z.strictObject({ ...meta, type: z.literal("pile.order"), seat: remoteSeatSchema, zone: z.enum(["graveyard", "banished", "extra"]), cardRefs: z.array(id).min(1).max(120)
     .refine(refs => new Set(refs).size === refs.length, "Duplicate pile card"), source: z.literal("auto").optional() }),
-  /** Replaces a public pile, oldest first. A ref-only entry keeps the existing card. */
+  /** Updates a public pile, oldest first. A ref-only entry keeps the card. A face-up read may name an unread member. */
   z.strictObject({ ...meta, type: z.literal("pile.set"), seat: remoteSeatSchema, zone: z.enum(["graveyard", "banished"]),
     entries: z.array(z.strictObject({ ref: id, cardId: cardId.optional(), name: sighting.name, faceUp: z.boolean().optional() })
       .refine(entry => entry.faceUp !== undefined || (entry.cardId === undefined && entry.name === undefined), "A retained pile entry takes only its ref")).max(100)
@@ -127,6 +129,11 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     pendulum: z.boolean().optional(),
     /** The camera or the player chose this destination (not a rule default): the card keeps no field origin. */
     confirmed: z.boolean().optional(),
+    /** The table is resolving a pending field departure. */
+    fieldDeparture: z.literal(true).optional(),
+    /** A witnessed departure frees this destination without deciding where its card went. */
+    vacatedRef: id.optional(),
+    deckPlacement: z.enum(["top", "shuffle"]).optional(),
     zoneRule: z.string().trim().min(1).max(80).optional(),
     /** A Trap that becomes a monster (Trap Monster) keeps its Spell & Trap Zone occupied while it is a monster. */
     trapMonster: z.boolean().optional() }),
@@ -197,7 +204,16 @@ export function remoteActivationNotice(state: RemotePosition, seat: number, name
 export type TwinCard = z.infer<typeof twinCardSchema> & {
   /** A pile held for inspection is not part of the hand until confirmed. */
   inspectionFrom?: 'graveyard' | 'banished';
-  zone: string; departedFrom?: { zone: string; slot?: number; at?: number; /** The camera moved it (default for a card out of view). */ auto?: boolean; /** A known face-up field card before the camera moved it to Hand. */ wasKnownFaceUp?: true }; setBy?: import("./effect-filters.js").RemoteEffectSource;
+  zone: string;
+  departedFrom?: {
+    zone: string; slot?: number; at?: number;
+    /** The camera moved it (default for a card out of view). */ auto?: boolean;
+    /** A known face-up card when it left the field. */ wasKnownFaceUp?: true;
+    /** A destination was undone. Wait for a player choice before moving this parked card again. */ needsChoice?: true;
+  };
+  setBy?: import("./effect-filters.js").RemoteEffectSource;
+  /** Server-authored private Deck order, oldest known top return first in the twin list. */
+  deckTop?: true;
   /** Server-authored: the Spell & Trap Zone a Trap Monster still occupies. Cleared when it leaves the Monster Zones. */
   trapZone?: number;
   /** Counters on a card on the field (1 to 99). Cleared when the card leaves the field. */

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {useSetGuards,loadSetMemory,saveSetMemory} from './set-card-settings';
 import {recordSetDecision} from './set-card-diagnostics';
-import { readTapChoice } from './tap-offer';
+import { saveTableTapChoice, tableAutoDetect, type TapReason } from './tap-offer';
+import type { RemoteDetectionDefault } from '@yugidraft/shared/remote';
 import { e2eFieldHook } from './e2e-field-hook';
 import { banishedOf, defaultGridCalibration, fieldDebugEnabled, isPlacedCalibration, withBanished } from './zone-grid';
 import { attachClipRecorder, detachClipRecorder, clipEvent, clipAction, clipCalibration } from './clip-capture';
@@ -14,8 +15,9 @@ const initial:FieldSnapshot={status:'stopped',tracks:[],metrics:{detectorMs:0,re
 export interface UseFieldWatcherOptions {
   owner:boolean; active:boolean; seatKey:string; duelKey?:string; sourceKey?:unknown; deviceKey?:string; deviceLabel?:string; captureSize?:CaptureSize;
   create():Promise<FieldWatcherOptions|null>; onEvent(event:FieldEvent):void;
-  /** Tournament table: Auto-detect is the default and the device preference is neither read nor written. `saved` gives this table's own choice, if any. */
-  tournament?:{saved():'auto'|'tap'|null};
+  onVacancy?:FieldWatcherOptions['onFieldVacant'];
+  playerId?:number;
+  detectionDefault?:RemoteDetectionDefault;
 }
 export const fieldCalibrationKey=(seatKey:string,deviceKey?:string)=>`dd-field-watcher:v1:${seatKey}${deviceKey?`:device:${encodeURIComponent(deviceKey)}`:''}`;
 interface SavedRecord {enabled?:boolean;calibration?:FieldCalibration;cameraId?:string;cameraLabel?:string;placed?:boolean;captureSize?:CaptureSize}
@@ -107,7 +109,7 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
   useEffect(()=>{watcher.current?.setGuards(guards);},[guards]);
   const gallery=useRef<{key:string;value:FieldIdentityGallery}|null>(null);
   const galleryKey=`dd-field-gallery:v1:${options.seatKey}:${options.duelKey??'lab'}`;
-  const [enabled,setOn]=useState(true),[loaded,setLoaded]=useState('');
+  const [enabled,setOn]=useState(false),[loaded,setLoaded]=useState('');
   const [calibration,setGrid]=useState<FieldCalibration|undefined>();
   const [placed,setPlaced]=useState(false),[aspectChanged,setAspectChanged]=useState(false);
   const placedRef=useRef(placed);placedRef.current=placed;
@@ -121,23 +123,24 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
   // Ready = a side is saved AND the zones were placed on the mat (the lobby reads the same rule).
   const calibrationNeeded=options.owner&&options.active&&enabled&&loaded===storageKey&&!(hasCalibration&&placed);
   useEffect(()=>{
-    const value=readSaved(options.seatKey,options.deviceKey,options.deviceLabel),record=loadFieldCalibrationRecord(options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize);
-    // The player's answer holds on every seat and camera. With no answer, the saved record decides; the default is Auto-detect.
-    const tournament=latest.current.tournament,choice=readTapChoice();
-    setOn(tournament?tournament.saved()!=='tap':choice?choice==='keep':value.enabled!==false);
+    const record=loadFieldCalibrationRecord(options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize);
+    setOn(tableAutoDetect(options.detectionDefault,options.playerId,options.duelKey));
     setGrid(record.calibration);setPlaced(record.placed);setAspectChanged(!!record.aspectChanged);
     setLoaded(storageKey);
-  },[storageKey,options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize?.width,options.captureSize?.height]);
-  const save=useCallback((on:boolean,grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel);const value=JSON.stringify({...before,enabled:options.tournament?before.enabled:on,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize});localStorage.setItem(storageKey,value);
+  },[storageKey,options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize?.width,options.captureSize?.height,options.playerId,options.duelKey,options.detectionDefault]);
+  const save=useCallback((grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel);const value=JSON.stringify({...before,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize});localStorage.setItem(storageKey,value);
     // Same last-camera pointer the lobby writes, so a flip made at the table shows in the lobby and the reverse.
-    if(options.deviceKey&&!options.deviceKey.startsWith('phone:'))localStorage.setItem(fieldCalibrationKey(options.seatKey),value);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height,!!options.tournament]);
-  const setEnabled=useCallback((on:boolean)=>{setOn(on);save(on,calibration);},[save,calibration]);
+    if(options.deviceKey&&!options.deviceKey.startsWith('phone:'))localStorage.setItem(fieldCalibrationKey(options.seatKey),value);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height]);
+  const setEnabled=useCallback((on:boolean,reason?:TapReason)=>{
+    setOn(on);
+    saveTableTapChoice(on?'keep':'switch',options.playerId,reason,options.detectionDefault,options.duelKey);
+  },[options.playerId,options.detectionDefault,options.duelKey]);
   // `placed` is true from the calibration dialog; a side flip keeps it, and a grid moved off the first guess counts too.
   const setCalibration=useCallback((grid?:FieldCalibration,markPlaced?:boolean)=>{
     const next=!!grid&&(markPlaced??(!aspectChanged&&(placedRef.current||isPlacedCalibration(grid))));
     if(markPlaced===true)setAspectChanged(false);
-    gridRef.current=grid;setGrid(grid);setPlaced(next);placedRef.current=next;watcher.current?.setCalibration(grid);clipCalibration(grid);save(enabled,grid,next,markPlaced===true);
-  },[enabled,save,aspectChanged]);
+    gridRef.current=grid;setGrid(grid);setPlaced(next);placedRef.current=next;watcher.current?.setCalibration(grid);clipCalibration(grid);save(grid,next,markPlaced===true);
+  },[save,aspectChanged]);
   useEffect(()=>{
     if(!options.owner||!options.active||!enabled||loaded!==storageKey){setSnapshot(initial);return;}
     let cancelled=false,reader:FieldWatcher|null=null;
@@ -161,7 +164,7 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
       const recorded=attachClipRecorder(config,{room:options.duelKey,seat:Number(/\d+$/.exec(options.seatKey)?.[0]),format:config.format,priors:()=>config.getPriors?.(),calibration:()=>gridRef.current});
       if(setMemory.current?.key!==setKey)setMemory.current={key:setKey,value:loadSetMemory(setKey)};
       const memory=setMemory.current.value;
-      reader=createFieldWatcher({...recorded,calibration:gridRef.current,gallery:gallery.current.value,setGuards:guardsRef.current,setCardMemory:memory,onSetMemoryChange:()=>saveSetMemory(setKey,memory),onSetDecision:decision=>recordSetDecision(options.duelKey??'lab',decision)});watcher.current=reader;
+      reader=createFieldWatcher({...recorded,...(latest.current.onVacancy?{onFieldVacant:(track,at)=>{if(!cancelled)latest.current.onVacancy?.(track,at);}}:{}),calibration:gridRef.current,gallery:gallery.current.value,setGuards:guardsRef.current,setCardMemory:memory,onSetMemoryChange:()=>saveSetMemory(setKey,memory),onSetDecision:decision=>recordSetDecision(options.duelKey??'lab',decision)});watcher.current=reader;
       reader.subscribe(event=>{if(!cancelled){latest.current.onEvent(event);clipEvent(event);}});
       // A still watcher ticks several times a second with nothing new: re-render only on a real change, or once a second.
       let lastKey='',lastAt=0;

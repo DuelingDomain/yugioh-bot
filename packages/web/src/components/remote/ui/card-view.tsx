@@ -4,6 +4,7 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import { cardCode, type TwinCard, type ZoneKey } from "./model";
 import { cardArt, hasBattleStats, isLinkInfo, useCardStatus, type CardInfo } from "./catalog";
 import { Icon } from "./icons";
+import { useTapTiming, type TapTiming } from "./tap-timing";
 import { BigArt, CardText, PopupFrame, TierChip, type PopAt, type Tier } from "./popup";
 import s from "./remote-ui.module.css";
 import z from "./zone-rules.module.css";
@@ -19,6 +20,7 @@ export type CardSource = "camera" | "board" | "pile" | "hand";
 export type Subject = {
   from: CardSource;
   cardId: number; seat: number; ref?: string; name?: string; handEntryId?: string;
+  tapStarted?: TapTiming; savingTap?: boolean;
   /** null = no decklist to compare with. */
   notInDecklist: boolean | null; addErrors: string[]; via: string;
   /** How sure the reader was when it named this card (feed reads only). */
@@ -274,6 +276,7 @@ function CameraCardMenu({ subject, info, at, warning, actions, onClose }: {
 export function CardPopover({ subject, info, at, warning, actions, onClose }: {
   subject: Subject; info: CardInfo | undefined; at: PopAt; warning?: string; actions: CardActions; onClose: () => void;
 }) {
+  useTapTiming(subject.tapStarted, !!(info?.name || subject.name), !!info);
   if (subject.from === "camera") return <CameraCardMenu subject={subject} info={info} at={at} warning={warning} actions={actions} onClose={onClose} />;
   const name = info?.name ?? subject.name ?? (subject.cardId ? `Card ${subject.cardId}` : "Unidentified card");
   return <PopupFrame at={at} layer="card" label={`${name}, card details`} testid="card-popover" className={`${s.bigCard} ${subject.from === "pile" ? s.fromPile : ""} ${subject.from === "board" ? s.fromBoard : ""} ${subject.cardId ? "" : s.noArt}`}>

@@ -54,11 +54,12 @@ function useHidden(userId: number | null) {
 /** Scrolls to a lobby control and, when asked, opens its closed section or moves focus there. */
 function reveal(selector: string, how: { open?: boolean; focus?: boolean } = {}) {
   const element = document.querySelector<HTMLElement>(selector);
-  if (!element) return;
+  if (!element) return false;
   if (how.open) element.setAttribute("open", "");
   const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   element.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
   if (how.focus) element.focus({ preventScroll: true });
+  return true;
 }
 
 const TIPS = ["Camera above the mat, looking down", "Good, even light", "Your whole field in view", "No glare on the cards"];
@@ -121,7 +122,9 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
           </div>
         </>}
       </div> : null}
-      <p className={c.advanced}><button type="button" className={c.link} data-testid="lobby-checklist-advanced" onClick={() => reveal('[data-testid="lobby-cam-advanced"]', { open: true })}>Optional: automatic card zones</button></p>
+      {manual ? null : <p className={c.advanced}><button type="button" className={c.link} data-testid="lobby-checklist-advanced" onClick={() => {
+        if (!reveal('[data-testid="lobby-cam-advanced"]', { open: true })) reveal('[data-testid="lobby-detection-advanced"]', { open: true });
+      }}>Optional: automatic card zones</button></p>}
     </>}
   </section>;
 }

@@ -143,8 +143,10 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
       return createPortal(<ZonePrompt prompt={p} first={first} zone={zoneName(p.zone)} pending={pending} onChoose={onChoose} onWrong={onWrong} onNotACard={onNotACard??onDismiss}/>,cell,p.id);
     }):null}
     {controls?createPortal(<div className={s.controls} onClick={stop} onPointerDown={stop} onKeyDown={keepControlKey}>
-      <label className={`${table.fzbtn} ${s.toggle}`}><input type="checkbox" checked={enabled} onChange={event=>onEnabledChange(event.target.checked)}/>Auto-detect cards</label>
-      <button type="button" className={table.fzbtn} disabled={calibrationDisabled} onClick={onCalibrate}>{calibrated?'Recalibrate':'Calibrate zones'}</button>
+      <details data-testid="detection-advanced"><summary className={table.fzbtn}>Advanced</summary>
+        <label className={`${table.fzbtn} ${s.toggle}`}><input type="checkbox" checked={enabled} onChange={event=>onEnabledChange(event.target.checked)}/>Auto-detect cards</label>
+      </details>
+      {enabled?<button type="button" className={table.fzbtn} disabled={calibrationDisabled} onClick={onCalibrate}>{calibrated?'Recalibrate':'Calibrate zones'}</button>:null}
     </div>,controls):null}
     {status?createPortal(<div className={table.statusRow}>{attention&&onStatusAction?<button type="button" className={s.chip} data-attention="" title={`${tooltip} · Click to ${statusLabel.startsWith('Auto-detect paused')?'sync the board and resume':statusLabel.endsWith('Scan field')?'scan the field now':'open the card notices'}`} data-testid="field-watcher-status" onClick={event=>{event.stopPropagation();onStatusAction();}} onPointerDown={stop}>{statusLabel}</button>:<span className={s.chip} data-tone={chipTone(statusLabel)} role="status" title={tooltip} data-attention={attention?'':undefined} data-testid="field-watcher-status">{statusLabel}</span>}{statusExtra?<span className={table.statusExtra}>{statusExtra}</span>:null}</div>,status):null}
     {createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.announcement}`} role="status" aria-label="Card detection updates" aria-atomic="true">{prompt?`New card needs a choice in ${zoneName(prompt.zone)}. ${prompts.length>1?`${prompts.length-1} more waiting.`:''}`:''}</div>,document.body)}

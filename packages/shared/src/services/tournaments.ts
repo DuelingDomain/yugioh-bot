@@ -19,13 +19,14 @@ import { endTournamentRemoteTables } from "./tournament-remote-tables.js";
 import { resolveTournamentDuelRules, serializeTournamentDuelRules, TournamentDuelError } from "./tournament-duels.js";
 import { findTournamentReadAccess } from "./tournament-access.js";
 import { CurrentNameTakenError } from "./current-name.js";
+import { isRemoteDetectionDefault, REMOTE_DETECTION_DEFAULT, type RemoteDetectionDefault } from "../remote/types.js";
 
 export type TournamentFormat = "round_robin" | "single_elim";
 export type TournamentStatus = "pending" | "active" | "cancelled" | "completed";
 
 export type { TournamentMatch } from "../types/index.js";
 /** A tournament with its match length (1 or 3 games per pairing). */
-export type Tournament = BaseTournament & { bestOf: DuelBestOf; duelType: "online" | "remote" };
+export type Tournament = BaseTournament & { bestOf: DuelBestOf; duelType: "online" | "remote"; remoteDetectionDefault?: RemoteDetectionDefault };
 export type TournamentParticipant = TournamentPlayer;
 
 export type TournamentMatchStatus = "open" | "pending_approval" | "completed";
@@ -52,6 +53,7 @@ function mapTournament(row: any): Tournament {
     reportConfirmWindowHours: row.report_confirm_window_hours ?? undefined,
     bestOf: row.best_of === 1 ? 1 : 3,
     duelType: row.duel_type ?? "online",
+    ...(row.duel_type === "remote" ? { remoteDetectionDefault: row.remote_detection_default ?? REMOTE_DETECTION_DEFAULT } : {}),
   };
 }
 
@@ -92,6 +94,12 @@ function assertBestOf(value: unknown): asserts value is DuelBestOf {
 function assertFormat(format: string): asserts format is TournamentFormat {
   if (format !== "round_robin" && format !== "single_elim") {
     throw new ExpectedError("Unsupported tournament format", 400);
+  }
+}
+
+function assertDetectionDefault(value: unknown, duelType: Tournament["duelType"]): asserts value is RemoteDetectionDefault {
+  if (duelType !== "remote" || !isRemoteDetectionDefault(value)) {
+    throw new TournamentRemoteError("Choose Tap, Auto-detect, or Player's choice for Remote tournament tables", 400, "INVALID_DETECTION_DEFAULT");
   }
 }
 
@@ -393,6 +401,7 @@ export function createTournamentService(db: Database.Database) {
       options?: {
         visibility?: TournamentVisibility;
         duelType?: "online" | "remote";
+        remoteDetectionDefault?: RemoteDetectionDefault;
         deadlineAt?: string | null;
         reportConfirmWindowHours?: number | null;
         /** Games per pairing; default 3. */
@@ -410,6 +419,8 @@ export function createTournamentService(db: Database.Database) {
       const duelRulesJson = options?.duelRules ? serializeTournamentDuelRules(options.duelRules) : null;
       const duelType = options?.duelType ?? "online";
       if (duelType !== "online" && duelType !== "remote") throw new TournamentRemoteError("Invalid duel type", 400, "INVALID_DUEL_TYPE");
+      const detection = options?.remoteDetectionDefault;
+      if (detection !== undefined) assertDetectionDefault(detection, duelType);
       if (duelType === "remote") {
         assertRemoteTournamentUser(createdByUserId);
         assertRemoteTournamentFormat(resolveTournamentDuelRules({ best_of: bestOf, duel_rules_json: duelRulesJson, draft_id: null }));
@@ -434,8 +445,8 @@ export function createTournamentService(db: Database.Database) {
 
       const insert = db.prepare(
         `
-          insert into tournaments (guild_id, name, format, status, created_by_user_id, web_slug, deadline_at, report_confirm_window_hours, best_of, duel_rules_json, visibility, duel_type)
-          values (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
+          insert into tournaments (guild_id, name, format, status, created_by_user_id, web_slug, deadline_at, report_confirm_window_hours, best_of, duel_rules_json, visibility, duel_type, remote_detection_default)
+          values (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
       );
 
@@ -453,6 +464,7 @@ export function createTournamentService(db: Database.Database) {
           duelRulesJson,
           visibility,
           duelType,
+          detection ?? REMOTE_DETECTION_DEFAULT,
         );
         recordProductEvent(db, "tournament_created", createdByUserId, { format, participantCount: 0 });
         return result;
@@ -925,6 +937,7 @@ export function createTournamentService(db: Database.Database) {
       patch: {
         deadlineAt?: string | null;
         reportConfirmWindowHours?: number | null;
+        remoteDetectionDefault?: RemoteDetectionDefault;
       },
     ): Tournament {
       const tournament = findById(tournamentId);
@@ -939,6 +952,11 @@ export function createTournamentService(db: Database.Database) {
 
       const sets: string[] = [];
       const params: Array<string | number | null> = [];
+      if (patch.remoteDetectionDefault !== undefined) {
+        assertDetectionDefault(patch.remoteDetectionDefault, tournament.duelType);
+        sets.push("remote_detection_default = ?");
+        params.push(patch.remoteDetectionDefault);
+      }
       if ("deadlineAt" in patch) {
         sets.push("deadline_at = ?");
         params.push(patch.deadlineAt ?? null);

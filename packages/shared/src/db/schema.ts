@@ -1433,6 +1433,7 @@ export function migrate(db: Database.Database) {
 
   // After the legacy identity rebuild so existing and fresh rows default to online.
   addColumnIfMissing(db, "tournaments", "duel_type", "text not null default 'online' check (duel_type in ('online','remote'))");
+  addColumnIfMissing(db, "tournaments", "remote_detection_default", "text not null default 'tap' check (remote_detection_default in ('tap','auto','player'))");
 
   // After identity migration, which rebuilds legacy saved_decks with its original columns.
   addColumnIfMissing(db, "saved_decks", "genesys_json", "text");
@@ -1877,6 +1878,7 @@ function migrateRemoteDuels(db: Database.Database) {
       begin select raise(abort, 'remote_events is append-only'); end;
   `);
   addColumnIfMissing(db, "remote_tables", "tournament_match_id", "integer references tournament_matches(id)");
+  addColumnIfMissing(db, "remote_tables", "detection_default", "text not null default 'tap' check (detection_default in ('tap','auto','player'))");
   // Ended tables may be replaced, but two live rooms can never own the same pairing.
   db.exec(`
     create unique index if not exists remote_tables_tournament_live_idx

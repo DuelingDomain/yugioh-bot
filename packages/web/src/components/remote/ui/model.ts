@@ -219,3 +219,10 @@ export function sameObservedCard(a:{cardId?:number;passcode?:number;name?:string
   const fold=(name?:string|null)=>name?.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
   return !!left&&left===right||!!fold(a.name)&&fold(a.name)===fold(b.name);
 }
+
+/** A tap rereads an existing copy unless the frame proves another one is present. */
+export function tappedFieldCard(twins:readonly TwinCard[],identity:{cardId?:number;passcode?:number;name?:string},rememberedRef?:string,witnesses:readonly {ref:string}[]=[]):TwinCard|undefined {
+  const copies=twins.filter(card=>card.faceUp&&!card.token&&card.ownerSeat===undefined&&
+    ['monster','spell-trap','extra-monster','field','pendulum'].includes(card.zone)&&sameObservedCard(card,identity));
+  return copies.find(card=>card.ref===rememberedRef)??copies.find(card=>!witnesses.some(witness=>witness.ref===card.ref));
+}

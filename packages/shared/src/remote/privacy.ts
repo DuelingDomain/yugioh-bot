@@ -20,6 +20,8 @@ function projectPosition<T extends RemotePosition>(state:T, seats:ReadonlySet<nu
   for(const seat of next.seats) if(!seats.has(seat.seat)) {
     delete seat.deckCount;
     if(seat.knownHand?.some(c=>c.revealExpired))seat.knownHand=seat.knownHand.filter(c=>!c.revealExpired);
+    seat.twin=seat.twin.filter(card=>card.zone!=="departing");
+    for(const card of seat.twin) delete card.deckTop;
     if(next.showCardsSetFromDeck===false)seat.knownHand=seat.knownHand?.filter(c=>c.source!=='deck'||c.publicIdentity);
   }
   // What a controlled face-down card was belongs to its owner only.
@@ -92,7 +94,7 @@ function projectEvent(event:RemoteEvent,seats:ReadonlySet<number>):RemoteEvent {
 const SPECTATOR_EVENTS:ReadonlySet<string>=new Set(["table.created","table.configured","table.started","table.ended","idle.warning","admin.watching","seat.joined","seat.left","seat.ready","seat.deck","time.called","time.extraTurn","time.result","time.off","time.set",
   "phase.set","phase.advance","turn.end","lp.change","detection.mode","attack.declare","attack.resolve","player.concede","player.leave","match.declare","match.confirm","match.continue","match.first","side.ready","side.unready","side.timeout",
   "hand.draw","hand.count","twin.place","twin.move","twin.flip","twin.remove","twin.attach","twin.detach","twin.counters","twin.equip","twin.control","monsters.tribute","pile.lift","pile.order","pile.set","effect.activated","card.identified","cards.identified","chain.respond","chain.thinking","chain.ok","random.roll"]);
-const PUBLIC_ZONE = (card: TwinCard) => card.faceUp !== false && !["hand", "deck", "extra"].includes(card.zone) ||
+const PUBLIC_ZONE = (card: TwinCard) => card.faceUp !== false && !["hand", "deck", "extra", "departing"].includes(card.zone) ||
   !!card.knownFaceDown && !!card.publicIdentity && remoteFieldZone(card.zone);
 /** Twin refs can hold the card id ("c0-<id>-..."). A ref that is not of a card public now becomes a name with no meaning for one snapshot. */
 function spectatorRefs(state:RemotePosition) {
@@ -126,7 +128,7 @@ function spectatorPosition<T extends RemotePosition>(state:T,refs:SpectatorRefs)
     // Revealed and returned-to-hand cards are public table knowledge: same filter as for players.
     if(seat.knownHand?.some(c=>c.revealExpired))seat.knownHand=seat.knownHand.filter(c=>!c.revealExpired);
     if(next.showCardsSetFromDeck===false)seat.knownHand=seat.knownHand?.filter(c=>c.source!=='deck'||c.publicIdentity);
-    seat.twin=seat.twin.filter(card=>card.zone!=="hand" && card.zone!=="deck");
+    seat.twin=seat.twin.filter(card=>!["hand","deck","departing"].includes(card.zone));
     for(const card of seat.twin) delete card.ownerIdentity;
     for(const card of seat.twin) if(!PUBLIC_ZONE(card)) {
       delete card.cardId; delete card.passcode; delete card.name; delete card.race; delete card.bestMatch; delete card.nameCandidates; delete card.identityConfirmed; delete card.publicIdentity; delete card.knownFaceDown; delete card.setBy;

@@ -13,7 +13,7 @@ test("empty zone menu on the opponent's field, and the follow-up chip after a ca
   try {
     for (const [who, userId] of [[alice, 101], [bob, 102]] as const) {
       await authenticatePlayer(who.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
-      await who.addInitScript(() => { if (localStorage.getItem("dd-remote-webcam-only") === null) localStorage.setItem("dd-remote-webcam-only", "0"); });
+      await who.addInitScript(id => { localStorage.setItem(`dd-remote-webcam-only:v1:${id}`, "0"); }, userId);
     }
     const slug = await startTwoPlayerTable(alice.request, bob.request), path = `/api/remote/${slug}`;
     const a = await alice.newPage();

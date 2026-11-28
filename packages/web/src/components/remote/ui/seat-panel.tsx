@@ -9,8 +9,9 @@ import { Feed, type BoardReading, type FeedHit, type FeedMark, type FeedPoint, t
 import { HoloField, type FieldDrag } from "./holo-field";
 import { Icon } from "./icons";
 import { cardCode, cardName, cellsFor, isPile, sg, MINUS, ZN, type TwinCard, type ZoneKey } from "./model";
-import type { CardInfo } from "./catalog";
+import { cardArt, type CardInfo } from "./catalog";
 import type { Health } from "./video-hub";
+import { PILE_LABEL, pileCards, type PublicPile } from "./pile-viewer";
 import { NotifyDock } from "./notify-dock";
 import { HandStrip, type HandProps } from "./hand-ui";
 import { TapBoardNote } from "./tap-mode-banner";
@@ -51,6 +52,7 @@ export type SeatPanelProps = {
   onActivate: (key: ZoneKey, card: TwinCard | undefined) => void; onAttack: (key: ZoneKey, card: TwinCard) => void; onInspect: (card: TwinCard) => void;
   /** The table is live (not in a match break): only then is my own Deck and Extra shown as mine. */ live?: boolean;
   prereadScope?: string;
+  prereadMemoryScope?: string;
   onPile?: (zone: "graveyard" | "banished" | "deck" | "extra", opener: HTMLElement | null) => void;
   /** My own Deck pile on the virtual field was clicked. */ onDeck?: (opener: HTMLElement) => void;
   drag?: FieldDrag;
@@ -62,6 +64,7 @@ export type SeatPanelProps = {
   onLp: (delta: number) => void; canLp: boolean;
   /** Server time this player started Thinking (the T key). Shown in the status area under the field. */ thinkingSince?: number;
   /** Names the table shape (2, 3 or 4 seats) so the remembered view is per viewer, seat and shape. */ viewScope?: string;
+  playerId?: number;
   /** This player's phase boxes (`PhaseTrack`). They sit between the camera and the virtual field, in every view. */ track?: ReactNode;
   /** The virtual field is hidden (the default). The camera feed takes its space. */ webcamOnly?: boolean;
   /** 1v1 only: the switch for this seat's board (the header button and the webcam "..." menu), also for a seat with no camera. Absent on 3-way and 4-way tables. A seat whose board is off in Tap mode shows it locked. */ onBoard?: (on: boolean) => void;
@@ -99,7 +102,7 @@ function useSplit(key: string) {
 }
 
 export function SeatPanel(p: SeatPanelProps) {
-  const [fieldViewPref, setFieldView, swapping] = useFieldView(`dd-remote-view:${p.viewScope ?? "x"}:${p.seat}`);
+  const [fieldViewPref, setFieldView, swapping] = useFieldView(`dd-remote-view:${p.playerId ?? "local"}:${p.viewScope ?? "x"}:${p.seat}`);
   const [split, setSplit] = useSplit(`dd-remote-split:${p.viewScope ?? "x"}:${p.seat}`);
   const [splitBox, setSplitBox] = useState<SplitBox | null>(null);
   const seatRef = useRef<HTMLElement | null>(null);
@@ -140,10 +143,20 @@ export function SeatPanel(p: SeatPanelProps) {
     const timer = setTimeout(() => setDelta(0), 2400); return () => clearTimeout(timer);
   }, [p.lp]);
   const deckHeld = p.twin.filter(card => card.zone === "deck").length, extraHeld = p.twin.filter(card => card.zone === "extra").length;
-  const gy = p.twin.filter(card => card.zone === "graveyard").length; const banished = p.twin.filter(card => card.zone === "banished").length;
+  const pileButton = (zone: PublicPile, label: string) => {
+    const [top, ...under] = pileCards(p.twin, zone);
+    const count = top ? under.length + 1 : 0;
+    const code = top?.faceUp ? cardCode(top) : undefined;
+    const title = top ? `Top: ${top.faceUp ? cardName(top, p.info(code)) : 'Face-down card'}` : undefined;
+    return <button type="button" onClick={event => p.onPile?.(zone, event.currentTarget)}
+      aria-label={`${p.name} ${PILE_LABEL[zone]}: ${count} cards. Open`} title={title}>
+      {top ? code ? <img className={s.pileChipArt} alt="" src={cardArt(code, "small")} /> : <span className={s.pileChipBack} aria-hidden="true" /> : null}
+      {label} <b className={s.num}>{count}</b>
+    </button>;
+  };
   const piles = compact && p.onPile ? <span className={s.wcpiles} role="group" aria-label="Piles" data-testid={`wc-piles-${p.seat}`}>
-        <button type="button" onClick={event => p.onPile?.("graveyard", event.currentTarget)} aria-label={`${p.name} Graveyard: ${gy} cards. Open`}>GY <b className={s.num}>{gy}</b></button>
-        <button type="button" onClick={event => p.onPile?.("banished", event.currentTarget)} aria-label={`${p.name} Banished: ${banished} cards. Open`}>BAN <b className={s.num}>{banished}</b></button>
+        {pileButton("graveyard", "GY")}
+        {pileButton("banished", "BAN")}
         {p.you && p.live ? <>
           <button type="button" onClick={event => p.onPile?.("deck", event.currentTarget)} aria-label={`${p.name} Deck: ${deckHeld} cards the table holds. Open`} title={p.deckListSizes ? `Registered deck: ${p.deckListSizes.deck} cards` : undefined}>DECK <b className={s.num}>{deckHeld}</b></button>
           <button type="button" onClick={event => p.onPile?.("extra", event.currentTarget)} aria-label={`${p.name} Extra Deck: ${extraHeld} cards the table holds. Open`} title={p.deckListSizes ? `Registered Extra Deck: ${p.deckListSizes.extra} cards` : undefined}>EX <b className={s.num}>{extraHeld}</b></button>
@@ -173,9 +186,9 @@ export function SeatPanel(p: SeatPanelProps) {
     {p.focus?.tile ? <button type="button" className={s.tileTap} aria-label={`Show ${p.name}`} onClick={p.focus.onPick} /> : null}
     {p.onDock ? <NotifyDock seat={p.seat} lp={p.lp} who={p.name} onSlot={p.onDock} view={`${compact ? "webcam" : "both"}:${fieldView ? "field" : "camera"}`} /> : null}
     <div className={s.sbody}>
-      <Feed seat={p.seat} name={p.name} you={p.you} health={p.health} marks={p.marks} reticles={p.reticles} onBegin={p.onBegin} readLive={p.readLive} onAbort={p.onAbort} onMiss={p.onMiss} onSearch={p.onSearch} onPoint={p.onPoint} onSelect={p.onSelect} holdSelection={p.holdSelection} onAdd={p.onAdd} onReset={p.onReset} onReadBoard={p.onReadBoard} onZoneCard={p.onZoneCard} onTapPile={p.onTapPile} onPick={compact ? p.onCamPick : undefined} openZones={compact ? openZones : undefined} hoverTip={p.hoverTip} onHoverEnd={p.onHoverEnd} silentHover={!p.webcamOnly} onCardMenu={p.onCardMenu} emptyText={p.emptyFeedText} emptyAction={p.emptyFeedAction} tournament={p.tournamentTable} prereadScope={compact && p.live ? p.prereadScope : undefined} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode}
+      <Feed seat={p.seat} name={p.name} you={p.you} health={p.health} marks={p.marks} reticles={p.reticles} onBegin={p.onBegin} readLive={p.readLive} onAbort={p.onAbort} onMiss={p.onMiss} onSearch={p.onSearch} onPoint={p.onPoint} onSelect={p.onSelect} holdSelection={p.holdSelection} onAdd={p.onAdd} onReset={p.onReset} onReadBoard={p.onReadBoard} onZoneCard={p.onZoneCard} onTapPile={p.onTapPile} onPick={compact ? p.onCamPick : undefined} openZones={compact ? openZones : undefined} hoverTip={p.hoverTip} onHoverEnd={p.onHoverEnd} silentHover={!p.webcamOnly} onCardMenu={p.onCardMenu} emptyText={p.emptyFeedText} emptyAction={p.emptyFeedAction} playerId={p.playerId} prereadScope={p.live ? p.prereadScope : undefined} prereadMemoryScope={p.prereadMemoryScope} twin={p.you ? p.twin : undefined} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode}
         extra={<>
-          <CameraToolsMenu seat={p.seat} name={p.name} you={p.you} board={p.onBoard ? { on: !compact, onChange: p.onBoard, locked: !!p.boardOff } : undefined} scan={scan} advice={advice} warn={p.health.q === "bad"} onToken={p.onToken} onRescan={p.you ? undefined : p.onRescan} setup={p.you ? p.cameraSetup : undefined} />
+          <CameraToolsMenu seat={p.seat} name={p.name} you={p.you} playerId={p.playerId} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode} board={p.onBoard ? { on: !compact, onChange: p.onBoard, locked: !!p.boardOff } : undefined} scan={scan} advice={advice} warn={p.health.q === "bad"} onToken={p.onToken} onRescan={p.you ? undefined : p.onRescan} setup={p.you ? p.cameraSetup : undefined} />
           {fieldView ? <button type="button" className={s.swapcam} tabIndex={-1} aria-label="Camera view: show the camera large again" data-testid={`swap-cam-${p.seat}`} onClick={() => setFieldView(false)} /> : null}
           {directive ? <button type="button" className={s.directHint} onClick={onDirect} data-testid={`direct-hint-${p.seat}`} aria-label={`Attack ${p.name} directly`}><Icon name="bolt" />{p.pickPlate ? "Attack directly" : "Click webcam or LP to attack directly"}</button> : null}
           {targeting ? cardList : null}

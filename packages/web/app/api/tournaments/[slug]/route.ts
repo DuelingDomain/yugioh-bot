@@ -14,6 +14,7 @@ import {
   TournamentDuelError,
 } from "@yugidraft/shared/services";
 import type { DuelBestOf, DuelSeriesSummary } from "@yugidraft/shared/duels";
+import type { RemoteDetectionDefault } from "@yugidraft/shared/remote";
 import { announcer, broadcaster } from "@/lib/notify";
 import { notifyDuelChange } from "@/lib/notify-duel";
 import { viewerStakes } from "@/lib/tournament-stakes";
@@ -28,6 +29,7 @@ type TournamentRow = {
   format: string;
   status: string;
   duel_type: "online" | "remote";
+  remote_detection_default: RemoteDetectionDefault;
   created_by_user_id: number;
   web_slug: string | null;
   deadline_at: string | null;
@@ -195,6 +197,7 @@ export async function GET(
       name: tournament.name,
       format: tournament.format,
       duelType: tournament.duel_type,
+      ...(tournament.duel_type === "remote" ? { remoteDetectionDefault: tournament.remote_detection_default } : {}),
       status: tournament.status,
       visibility: access.visibility,
       canJoin: access.canJoin,
@@ -319,12 +322,13 @@ export async function PUT(
       if (error instanceof SyntaxError) return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
       throw error;
     }
-    const { name, deadlineAt, reportConfirmWindowHours, bestOf, duelRules } = body as {
+    const { name, deadlineAt, reportConfirmWindowHours, bestOf, duelRules, remoteDetectionDefault } = body as {
       name?: string;
       deadlineAt?: string | null;
       reportConfirmWindowHours?: number | null;
       bestOf?: DuelBestOf;
       duelRules?: { mode?: unknown; masterRule?: unknown; settings?: unknown } | null;
+      remoteDetectionDefault?: RemoteDetectionDefault;
     };
 
     if (name !== undefined) {
@@ -357,9 +361,10 @@ export async function PUT(
     }
 
     const tournaments = createTournamentService(db);
-    const patch: { deadlineAt?: string | null; reportConfirmWindowHours?: number | null } = {};
+    const patch: Parameters<typeof tournaments.updateSettings>[1] = {};
     if (deadlineAt !== undefined) patch.deadlineAt = deadlineAt;
     if (reportConfirmWindowHours !== undefined) patch.reportConfirmWindowHours = reportConfirmWindowHours;
+    if (remoteDetectionDefault !== undefined) patch.remoteDetectionDefault = remoteDetectionDefault;
     const userId = actor.userId;
     const rulesChange = bestOf !== undefined || (duelRules !== undefined && duelRules !== null);
 
@@ -394,7 +399,7 @@ export async function PUT(
 
     const updated = db
       .prepare(
-        "select id, name, format, status, web_slug, deadline_at, report_confirm_window_hours from tournaments where id = ?"
+        "select id, name, format, status, web_slug, deadline_at, report_confirm_window_hours, duel_type, remote_detection_default from tournaments where id = ?"
       )
       .get(tournamentId) as any;
 
@@ -408,6 +413,7 @@ export async function PUT(
       webSlug: updated.web_slug ?? undefined,
       deadlineAt: updated.deadline_at ?? undefined,
       reportConfirmWindowHours: updated.report_confirm_window_hours ?? undefined,
+      ...(updated.duel_type === "remote" ? { remoteDetectionDefault: updated.remote_detection_default } : {}),
       bestOf: rules.bestOf,
       duelRules: rules,
     });

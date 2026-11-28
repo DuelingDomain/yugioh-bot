@@ -4,8 +4,9 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { VisionFeedbackSetting, type FeedbackPreference } from "@/components/settings/vision-feedback-setting";
 import { saveFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
-import { setFieldDebugEnabled, useFieldDebugEnabled, useFieldDeveloper, useGridPref, useHoverFreeze, useZoneGrid, writeGridPref, writeHoverFreeze } from "@/lib/remote/zone-grid";
+import { setFieldDebugEnabled, useFieldDebugEnabled, useFieldDeveloper, useGridPreference, useHoverFreeze, useTapToIdentify, useZoneGrid, writeHoverFreeze } from "@/lib/remote/zone-grid";
 import type { FieldScanState } from "@/lib/remote/zone-grid";
+import type { TournamentMode } from "@/lib/remote/tournament-detection";
 import type { ScanAdvice } from "@/lib/remote/scan-advice";
 import { FieldOrientationSettings } from "../field-orientation";
 import { feedTool } from "./feed";
@@ -81,8 +82,8 @@ function AdminRows({ setup }: { setup: CameraMenuSetup }) {
  * Admin: debug and training tools, only for the people who had them before.
  * Rows are one line each; the longer notes are tooltips. The drawer Settings tab keeps the table-wide settings (detection, voice, view).
  */
-export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, onRescan, setup, board }: {
-  seat: number; name: string; you: boolean; /** 1v1: the virtual board under this webcam, on or off. */ board?: { on: boolean; onChange: (on: boolean) => void; /** Tap mode: the board is off for everyone and cannot be turned on here. */ locked?: boolean }; scan: FieldScanState | null; advice: ScanAdvice; /** A bad or lost feed: the button shows a warning dot. */ warn: boolean;
+export function CameraToolsMenu({ seat, name, you, playerId, announcedMode, scan, advice, warn, onToken, onRescan, setup, board }: {
+  seat: number; name: string; you: boolean; playerId?: number; announcedMode?: TournamentMode; /** 1v1: the virtual board under this webcam, on or off. */ board?: { on: boolean; onChange: (on: boolean) => void; /** Tap mode: the board is off for everyone and cannot be turned on here. */ locked?: boolean }; scan: FieldScanState | null; advice: ScanAdvice; /** A bad or lost feed: the button shows a warning dot. */ warn: boolean;
   onToken?: () => void; onRescan?: () => Promise<string>;
   /** My own seat only: the camera, side and admin rows. */ setup?: CameraMenuSetup;
 }) {
@@ -92,8 +93,13 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   const [note, setNote] = useState("");
   const grid = useZoneGrid(), hub = useVideoHub();
   const tapSeat = useTapSeat(seat), peerVision = usePeerVision(seat);
-  const tapPeer = !you && (tapSeat || peerVision?.detect === "tap");
-  const zonesOn = useGridPref(you), opponentsOn = useGridPref(false), hoverFreeze = useHoverFreeze();
+  const tapOwn = useTapToIdentify(seat);
+  const peerAuto = !tapSeat && announcedMode !== "tap" && peerVision?.detect !== "tap" &&
+    (announcedMode === "auto" || peerVision?.detect === "auto");
+  const showZones = you ? !tapOwn : peerAuto;
+  const [zonesOn, setZonesOn] = useGridPreference(playerId, you);
+  const [opponentsOn, setOpponentsOn] = useGridPreference(playerId, false);
+  const hoverFreeze = useHoverFreeze();
   useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(""), 4000); return () => clearTimeout(timer); }, [note]);
   // The menu hangs from the button's right edge and scrolls inside when the page is short.
   const place = useCallback(() => {
@@ -129,17 +135,17 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
         <Row icon="eye" role="menuitemcheckbox" aria-checked={board.on} pill={onOff(board.on)} disabled={board.locked} sub={board.locked ? "This seat uses Tap mode, so its board is off for everyone." : "Hides or shows the virtual board under this webcam. The board keeps running."} data-testid={`camera-board-${seat}`}
           onClick={() => { close(); board.onChange(!board.on); }}>{`Virtual board under ${you ? "my" : `${name}'s`} webcam`}</Row>
       </Group> : null}
-      <Group label="Zones">
-        <Row icon="grid" role="menuitemcheckbox" aria-checked={zonesOn && !tapPeer} pill={onOff(zonesOn && !tapPeer)} disabled={tapPeer} hint={you ? "G" : undefined} aria-keyshortcuts={you ? "G" : undefined} data-testid={you ? "zone-grid-toggle" : `zone-grid-toggle-opponent-${seat}`}
+      {showZones ? <Group label="Zones">
+        <Row icon="grid" role="menuitemcheckbox" aria-checked={zonesOn} pill={onOff(zonesOn)} hint={you ? "G" : undefined} aria-keyshortcuts={you ? "G" : undefined} data-testid={you ? "zone-grid-toggle" : `zone-grid-toggle-opponent-${seat}`}
           aria-label={you ? "Show zone grid" : undefined} aria-describedby={you ? `${id}-zone-hint` : undefined}
-          sub={you ? gridHint : tapPeer ? "This player uses Tap to identify, so their zone grid is unavailable." : "An opponent who uses Tap to identify has no zone grid, so none shows on that camera."}
-          onClick={() => writeGridPref(you, !zonesOn)}>{you ? "Show zone grid" : "Show zone grid on opponent webcams"}</Row>
+          sub={you ? gridHint : "An opponent who uses Tap to identify has no zone grid, so none shows on that camera."}
+          onClick={() => setZonesOn(!zonesOn)}>{you ? "Show zone grid" : "Show zone grid on opponent webcams"}</Row>
         {you ? <>
           <span id={`${id}-zone-hint`} className={s.sr} data-testid="zone-grid-hint">{gridHint}</span>
-          <Row icon="grid" role="menuitemcheckbox" aria-checked={opponentsOn} pill={onOff(opponentsOn)} data-testid="zone-grid-toggle-opponent" sub="An opponent who uses Tap to identify has no zone grid, so none shows on that camera." onClick={() => writeGridPref(false, !opponentsOn)}>Show zone grid on opponent webcams</Row>
+          <Row icon="grid" role="menuitemcheckbox" aria-checked={opponentsOn} pill={onOff(opponentsOn)} data-testid="zone-grid-toggle-opponent" sub="An opponent who uses Tap to identify has no zone grid, so none shows on that camera." onClick={() => setOpponentsOn(!opponentsOn)}>Show zone grid on opponent webcams</Row>
           <Row icon="scan" disabled={!canZones} data-testid="zone-grid-fit" sub={canZones ? "Fit the zone grid to your mat." : "Available once your camera video is showing."} onClick={calibrate}>Fit to my mat</Row>
           <Row icon="sliders" disabled={!canZones} data-testid="zone-grid-adjust" sub="Move, resize or turn the zone grid, and drag the sideways Banished zone." onClick={calibrate}>Adjust zones</Row></> : null}
-      </Group>
+      </Group> : null}
       <Group label="Cards">
         {scan ? <Row icon="scan" hint={scan.ready ? "S" : undefined} aria-disabled={scan.scanning || !scan.ready} aria-keyshortcuts="S" data-testid="field-scan" data-need={need ? "" : undefined} data-scan-ms={advice.last?.totalMs} data-scan-sweep-ms={advice.last?.sweepMs}
           sub={scan.scanning ? "Scanning…" : scan.ready ? (need ?? "Use when a card is not read.") : "Turn the camera on to scan the field."}

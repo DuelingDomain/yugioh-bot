@@ -213,7 +213,9 @@ export function applyRemoteHand(next: RemoteState, before: RemoteState, action: 
       const previous = old.twin.find(c => c.ref === card.ref);
       if (card.zone === 'hand' && !card.inspectionFrom && (previous?.zone !== 'hand'||previous.inspectionFrom)) {
         counts(next, s.seat,reviewed).handCount!++;
-        if (action.type !== 'hand.add' && previous && remoteFieldZone(previous.zone) && (!reviewed||previous.faceUp&&remotePublicCard(previous)) && codeOf(card))
+        const leftKnownField = previous && (remoteFieldZone(previous.zone) && (!reviewed || previous.faceUp && remotePublicCard(previous)) ||
+          (!context?.replay || context.fieldDepartureVersion === 1) && previous.zone === 'departing' && previous.departedFrom?.wasKnownFaceUp);
+        if (action.type !== 'hand.add' && leftKnownField && codeOf(card))
           remember(next, s.seat, codeOf(card)!, 'field', action.idempotencyKey);
       }
     }
@@ -230,6 +232,13 @@ export function applyRemoteHand(next: RemoteState, before: RemoteState, action: 
       if(card.zone==='deck'&&previous?.zone!=='deck')s.deckCount++;
       else if(previous?.zone==='deck'&&card.zone!=='deck'&&action.type!=='hand.add')s.deckCount=Math.max(0,s.deckCount-1);
     }
+    // These operations can change an unobserved Deck position. Specific ref moves
+    // and a named return to the top leave the rest of the known order in place.
+    if ((!context?.replay || context.fieldDepartureVersion === 1) &&
+      (next.turn !== before.turn && next.turnSeat === s.seat && next.deckChecks.format.settings.drawPerTurn > 0 ||
+       action.actorSeat === s.seat && (action.type === 'hand.draw' || action.type === 'deck.count' ||
+         action.type === 'hand.add' && action.source === 'deck')))
+      for (const card of s.twin) delete card.deckTop;
     // A new field twin defaults to a play from hand. Pile and field origins were handled above.
     const placementCode=action.type==='twin.place' ? action.card.cardId??action.card.passcode : undefined;
     const fact=placementCode ? context?.facts?.[placementCode] : undefined;

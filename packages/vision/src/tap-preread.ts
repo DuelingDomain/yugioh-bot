@@ -1,5 +1,5 @@
 import { isCovered } from './board';
-import { fieldAppearanceDistance, type FieldAnalysis } from './field-motion';
+import { clearFieldBackground, fieldAppearanceDistance, sameRotatedFieldAppearance, type FieldAnalysis } from './field-motion';
 import { matRestGeometry, quadIou, type FieldCalibration, type FieldFormat } from './field-zones';
 import { hitTestQuad } from './scene';
 import type { DetectedQuad, Point } from './types';
@@ -9,6 +9,21 @@ const SCENE_NOISE_CELLS = 2;
 const sameLook = (a?: number[], b?: number[]) => fieldAppearanceDistance(a, b) < .006;
 const handFree = (frame: FieldAnalysis, card: DetectedQuad) =>
   (frame.touched?.(card) ?? 0) <= .035 && frame.edgeGrip?.(card) !== 'grip';
+
+/** Looks only where a player already tied an actual paper card to a shared ref. */
+export function tapFieldPresence(frame: FieldAnalysis, card: DetectedQuad, look: number[], halo?: number[]): 'present' | 'clear' | 'changed' | undefined {
+  if (frame.motion(card) > .025 || !handFree(frame, card)) return;
+  const next = frame.appearance?.(card);
+  if (!next?.length) return;
+  if (sameRotatedFieldAppearance(look, next)) return 'present';
+  const ring = frame.halo?.(card);
+  // Compare with the original mat as well so a cover across the entire spot cannot supply its own background.
+  const bare = clearFieldBackground(next, ring);
+  if (frame.edgeGrip?.(card) !== 'near' && (frame.skinNear?.(card) ?? 0) <= .035 &&
+    bare && clearFieldBackground(next, halo)) return 'clear';
+  // A flip, replacement or uncertain removal can still open the destination chip.
+  if (bare || fieldAppearanceDistance(halo, ring) < .012) return 'changed';
+}
 
 type Identity = { cardId: number; name: string };
 type Track = {
@@ -22,7 +37,7 @@ type Track = {
 };
 
 /** Browser-local names for current face-up field tracks. Each new front gets one speculative read. */
-export function createTapPreread(calibration: FieldCalibration, format: FieldFormat) {
+export function createTapPreread(calibration: FieldCalibration | undefined, format: FieldFormat) {
   let tracks: Track[] = [];
   let sceneStillSince: number | undefined;
   const currentFront = (track: Track, frame: FieldAnalysis) => {
@@ -32,11 +47,11 @@ export function createTapPreread(calibration: FieldCalibration, format: FieldFor
   };
 
   const publicFront = (card: DetectedQuad, outlines: DetectedQuad[]) => {
-    if (!calibration.orientation || card.kind !== 'face-up' || card.confidence < .7 || card.partial || card.covered || card.kept) return false;
+    if (card.kind !== 'face-up' || card.confidence < .7 || card.partial || card.covered || card.kept || isCovered(card, outlines)) return false;
+    if (!calibration?.orientation) return true;
     const rest = matRestGeometry(card, calibration, format);
     return !!rest && /^(?:[MS][1-5]|EMZ[12]|FIELD)$/.test(rest.zone) && rest.size <= 1.2 &&
-      rest.cellShare >= .5 && rest.tilt <= 14 && rest.sides >= .78 &&
-      !isCovered(card, outlines);
+      rest.cellShare >= .5 && rest.tilt <= 14 && rest.sides >= .78;
   };
 
   return {

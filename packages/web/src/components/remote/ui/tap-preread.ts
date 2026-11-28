@@ -1,60 +1,88 @@
-import { createFieldAnalyzer, createTapPreread, fieldCenter, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
+import type { TwinCard } from "@yugidraft/shared/remote";
+import { createFieldAnalyzer, createTapPreread, fieldCenter, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
 import { detectCards, readerBusy, runUntilAbort, type PeekAnswer, type ReadCard } from "./recognizer";
 import type { Pt } from "./quads";
 
-const SAMPLE_GAP_MS = 250;
-const ACTIVE_SAMPLE_MS = 400;
-const IDLE_SAMPLE_MS = 1200;
+const PRESENCE_SAMPLE_MS = 225;
+const ACTIVE_SAMPLE_MS = 300;
+const IDLE_SAMPLE_MS = 450;
 const JOB_GAP_MS = 850;
 const RETRY_MS = 2000;
 const TIMEOUT_RETRY_MS = 10_000;
+const FRAME_WIDTH = 320;
 
-// All feeds share one sampler and one inference budget. Advance round-robin after each sample.
-type Feed = { nextAt: number; tick(at: number): Promise<boolean> };
-const feeds = new Set<Feed>();
-let timer: ReturnType<typeof setTimeout> | undefined;
-let ticking = false;
-let retryAfterTimeout = -Infinity;
-
-function schedule(delay = 0) {
-  if (timer === undefined && !ticking && feeds.size) timer = setTimeout(run, delay);
+export type ClearMatSince = (since: number, options?: { refresh?: boolean }) => boolean;
+type Observation = { scope: string; seat: number; ref: string; at: number } &
+  ({ present: true } | { present: false; clearMatSince?: ClearMatSince });
+const listeners = new Set<(event: Observation) => void>();
+export function onTapFieldDeparture(listener: (event: Observation) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
-async function run() {
+type CardOrigin = Pick<TwinCard, "ref" | "zone" | "slot" | "faceUp">;
+type Identity = { cardId: number; name: string };
+type Capture = (quad: Pt[]) => ((card: CardOrigin) => void) | undefined;
+const captures = new Map<string, Capture>();
+const scopeKey = (scope: string, seat: number) => `${scope}:${seat}`;
+/** Capture at the tap. The saved ref can arrive later, after the paper card moved. */
+export const captureTapFieldCard = (scope: string, seat: number, quad: Pt[]) => captures.get(scopeKey(scope, seat))?.(quad);
+
+type FieldPresence = {
+  origin: CardOrigin;
+  card: DetectedQuad;
+  look: number[];
+  halo?: number[];
+  missingSince?: number;
+  reported: boolean;
+};
+
+// All feeds share one sampler and inference budget. Pixel samples continue while a reader job runs.
+type Feed = { nextAt: number; tick(at: number): void };
+const feeds = new Set<Feed>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let jobRunning = false;
+let nextJobAt = -Infinity;
+let retryAfterTimeout = -Infinity;
+
+function schedule() {
+  clearTimeout(timer);
+  timer = feeds.size ? setTimeout(run, Math.max(0, Math.min(...[...feeds].map(feed => feed.nextAt)) - performance.now())) : undefined;
+}
+
+function run() {
   timer = undefined;
-  ticking = true;
   const at = performance.now();
-  const feed = [...feeds].find(feed => feed.nextAt <= at);
-  let delay = Math.min(...[...feeds].map(feed => feed.nextAt)) - at;
-  try {
-    if (!feed) return;
+  for (const feed of feeds) {
+    if (feed.nextAt > at) continue;
+    try { feed.tick(at); } catch { /* A failed frame can retry on the next sample. */ }
     feeds.delete(feed);
     feeds.add(feed);
-    delay = SAMPLE_GAP_MS * visionPaceFactor();
-    if (await feed.tick(at)) delay = JOB_GAP_MS * visionPaceFactor();
-  } catch { /* A failed sample can retry on the next turn. */ }
-  finally {
-    ticking = false;
-    schedule(Math.max(0, delay));
+    break;
   }
+  schedule();
 }
 
 export function watchTapFeed(options: {
   video: HTMLVideoElement;
   capture(): HTMLCanvasElement | null;
-  calibration(): FieldCalibration | undefined;
   format: FieldFormat;
+  calibration?: FieldCalibration;
+  field?: { scope: string; seat: number; current(ref: string): CardOrigin | undefined; recover(point: Pt, identity: Identity): CardOrigin | undefined };
   tracked(point: Pt): boolean;
   peek(frame: HTMLCanvasElement, card: ReadCard, signal: AbortSignal): Promise<PeekAnswer>;
 }) {
-  const { video } = options;
+  const { video, field } = options;
+  const key = field && scopeKey(field.scope, field.seat);
   const stop = new AbortController();
   const analyze = createFieldAnalyzer();
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d", { willReadFrequently: true });
+  const observed = new Map<string, FieldPresence>();
   let tracker: ReturnType<typeof createTapPreread> | undefined;
   let scope = "", lastVideoTime = -1, lastSample = -Infinity, retryAt = -Infinity;
+  let lastFrame: ReturnType<typeof sample>;
   const feed: Feed = { nextAt: 0, tick };
 
   function deferRetry(timedOut?: boolean) {
@@ -62,91 +90,175 @@ export function watchTapFeed(options: {
     else retryAt = performance.now() + RETRY_MS;
   }
 
-  function syncCalibration() {
-    const calibration = options.calibration();
-    const key = calibration?.orientation && video.videoWidth && video.videoHeight
-      ? JSON.stringify([calibration, video.videoWidth, video.videoHeight]) : "";
-    if (key !== scope) {
-      scope = key;
-      tracker = key && calibration ? createTapPreread(calibration, options.format) : undefined;
-      analyze.reset();
+  function syncFrameSize() {
+    const size = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : "";
+    if (size !== scope) {
+      scope = size;
+      tracker = size ? createTapPreread(options.calibration, options.format) : undefined;
+      analyze.reset(); observed.clear();
       lastVideoTime = -1;
       lastSample = -Infinity;
+      lastFrame = undefined;
       retryAt = -Infinity;
     }
-    return calibration;
   }
 
-  function sample(at: number, calibration?: FieldCalibration) {
+  function sample(at: number) {
     if (!context || video.readyState < 2 || document.hidden || !video.videoWidth || !video.videoHeight) return;
-    const width = Math.min(320, video.videoWidth), height = Math.max(3, Math.round(video.videoHeight * width / video.videoWidth));
+    const width = Math.min(FRAME_WIDTH, video.videoWidth), height = Math.max(3, Math.round(video.videoHeight * width / video.videoWidth));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
-    context.drawImage(video, 0, 0, width, height);
-    return analyze(context.getImageData(0, 0, width, height), at, calibration?.corners);
+    try {
+      context.drawImage(video, 0, 0, width, height);
+      return analyze(context.getImageData(0, 0, width, height), at);
+    } catch { /* A replaced or inaccessible frame supplies no observation. */ }
   }
 
-  async function tick(at: number) {
-    const pace = visionPaceFactor();
-    feed.nextAt = at + IDLE_SAMPLE_MS * pace;
-    if (document.hidden) return false;
-    const calibration = syncCalibration(), current = tracker;
-    if (!current || video.currentTime === lastVideoTime) return false;
-    const pixels = sample(at, calibration);
-    if (!pixels) return false;
+  function sampleNewFrame(at: number) {
+    const videoTime = video.currentTime;
+    if (videoTime === lastVideoTime) return;
+    const pixels = sample(at);
+    if (!pixels) return;
+    lastVideoTime = videoTime;
     lastSample = at;
-    lastVideoTime = video.currentTime;
+    lastFrame = pixels;
+    return pixels;
+  }
+
+  function clearMatSince(entry: FieldPresence, since: number, { refresh = true } = {}) {
+    if (stop.signal.aborted || document.hidden || video.readyState < 2) return false;
+    if (refresh) syncFrameSize();
+    else if (scope !== `${video.videoWidth}x${video.videoHeight}`) return false;
+    const { origin } = entry;
+    const card = field?.current(origin.ref);
+    if (observed.get(origin.ref) !== entry || card?.zone !== origin.zone || card.slot !== origin.slot || card.faceUp !== origin.faceUp) return false;
+    const at = performance.now();
+    const pixels = refresh && video.currentTime !== lastVideoTime ? sampleNewFrame(at) : lastFrame;
+    return !!pixels && lastSample > since && at - lastSample <= 2 * PRESENCE_SAMPLE_MS &&
+      tapFieldPresence(pixels, entry.card, entry.look, entry.halo) === 'clear';
+  }
+
+  function anchor(frame: NonNullable<ReturnType<typeof sample>>, card: DetectedQuad) {
+    const selected = tracker;
+    const look = frame.appearance?.(card), halo = frame.halo?.(card);
+    if (!selected || !look?.length || (frame.touched?.(card) ?? 0) > .035 || frame.edgeGrip?.(card) === "grip") return;
+    return (origin: CardOrigin) => {
+      if (tracker !== selected || stop.signal.aborted) return;
+      observed.set(origin.ref, { origin, card, look, halo, reported: false });
+      feed.nextAt = Math.min(feed.nextAt, performance.now() + PRESENCE_SAMPLE_MS);
+      schedule();
+    };
+  }
+
+  function capture(quad: Pt[]) {
+    syncFrameSize();
+    if (quad.length !== 4) return;
+    const frame = sample(performance.now());
+    if (frame) return anchor(frame, { quad, kind: "face-up", partial: false, confidence: 1 });
+  }
+
+  function observe(frame: NonNullable<ReturnType<typeof sample>>, at: number) {
+    if (!field) return;
+    for (const [ref, entry] of observed) {
+      const current = field.current(ref);
+      if (!current || current.zone !== "departing" && (current.zone !== entry.origin.zone || current.slot !== entry.origin.slot)) {
+        observed.delete(ref);
+        continue;
+      }
+      const presence = tapFieldPresence(frame, entry.card, entry.look, entry.halo);
+      if (current.zone !== "departing" && current.faceUp !== entry.origin.faceUp) {
+        // A one-tap Set kept this copy in its slot. Its new face is its baseline.
+        if (presence === undefined) continue;
+        const look = frame.appearance?.(entry.card);
+        if (look?.length) observed.set(ref, { ...entry, origin: current, look, halo: frame.halo?.(entry.card), missingSince: undefined, reported: false });
+        continue;
+      }
+      if (presence === undefined || presence === 'present') {
+        entry.missingSince = undefined;
+        if (presence === undefined || !entry.reported) continue;
+        entry.reported = false;
+      } else {
+        entry.missingSince ??= at;
+        if (entry.reported || at - entry.missingSince < 110) continue;
+        entry.reported = true;
+      }
+      const location = { scope: field.scope, seat: field.seat, ref, at };
+      const event: Observation = presence === 'present' ? { ...location, present: true } : {
+        ...location, present: false, clearMatSince: presence === 'clear' ? (since, options) => clearMatSince(entry, since, options) : undefined,
+      };
+      for (const listener of listeners) listener(event);
+    }
+  }
+
+  function tick(at: number) {
+    const pace = visionPaceFactor();
+    feed.nextAt = at + (observed.size ? PRESENCE_SAMPLE_MS : IDLE_SAMPLE_MS * pace);
+    if (document.hidden) return;
+    syncFrameSize();
+    const current = tracker;
+    if (!current) return;
+    const pixels = sampleNewFrame(at);
+    if (!pixels) return;
+    observe(pixels, at);
     const scan = current.sample(pixels, at);
     const next = current.next(card => options.tracked(fieldCenter(card)));
-    if (next || scan || (pixels.scene?.sinceMark ?? 0) > 2) feed.nextAt = at + ACTIVE_SAMPLE_MS * pace;
-    if ((!next && !scan) || readerBusy() || at < Math.max(retryAt, retryAfterTimeout)) return false;
-    const frame = options.capture();
-    if (!frame) return false;
+    if (!observed.size && (next || scan || (pixels.scene?.sinceMark ?? 0) > 2)) feed.nextAt = at + ACTIVE_SAMPLE_MS * pace;
+    if ((!next && !scan) || jobRunning || readerBusy() || at < Math.max(nextJobAt, retryAt, retryAfterTimeout)) return;
+    jobRunning = true;
+    nextJobAt = at + JOB_GAP_MS * pace;
     const signal = stop.signal;
-    try {
-      await runUntilAbort(signal, async () => {
-        if (next) {
-          const answer = await options.peek(frame, next.card, signal);
-          signal.throwIfAborted();
-          const latestCalibration = syncCalibration();
-          if (document.hidden || current !== tracker) return;
-          if (answer.status !== "ready") { deferRetry(answer.timedOut); return; }
-          const latest = sample(performance.now(), latestCalibration);
-          if (!latest || !current.currentFront(next, latest)) return;
-          const { peek } = answer;
-          const identity = peek.tier === "sure" && !peek.faceDown && !peek.covered && peek.cardId
-            ? { cardId: peek.cardId, name: peek.name ?? `Card ${peek.cardId}` } : undefined;
-          current.finish(next, identity);
-        } else {
-          const bitmap = await createImageBitmap(frame);
-          if (signal.aborted || document.hidden || readerBusy()) { bitmap.close(); return; }
-          const found = await detectCards(bitmap, { shadowPass: false }, signal);
-          signal.throwIfAborted();
-          syncCalibration();
-          if (document.hidden || current !== tracker) return;
-          if (found.status !== "ready") { deferRetry(found.timedOut); return; }
-          pixels.scene?.mark();
-          current.sample(pixels, at, found.cards);
-        }
-      });
-    } catch {
-      retryAt = performance.now() + RETRY_MS;
-    }
-    return true;
+    void runUntilAbort(signal, async () => {
+      if (next) {
+        const frame = options.capture();
+        if (!frame) return;
+        const answer = await options.peek(frame, next.card, signal);
+        signal.throwIfAborted();
+        syncFrameSize();
+        if (document.hidden || current !== tracker) return;
+        if (answer.status !== "ready") { deferRetry(answer.timedOut); return; }
+        const latest = sample(performance.now());
+        if (!latest || !current.currentFront(next, latest)) return;
+        const { peek } = answer;
+        const identity = peek.tier === "sure" && !peek.faceDown && !peek.covered && peek.cardId
+          ? { cardId: peek.cardId, name: peek.name ?? `Card ${peek.cardId}` } : undefined;
+        current.finish(next, identity);
+        // A saved tap can be reconnected after a feed restart only when the
+        // same named paper card is visible in the remembered spot again.
+        const recovered = identity && field?.recover(fieldCenter(next.card), identity);
+        if (recovered && !observed.has(recovered.ref)) anchor(latest, next.card)?.(recovered);
+      } else {
+        const bitmap = await createImageBitmap(canvas);
+        if (signal.aborted || document.hidden || readerBusy()) { bitmap.close(); return; }
+        const found = await detectCards(bitmap, { shadowPass: false }, signal);
+        signal.throwIfAborted();
+        syncFrameSize();
+        if (document.hidden || current !== tracker) return;
+        if (found.status !== "ready") { deferRetry(found.timedOut); return; }
+        pixels.scene?.mark();
+        current.sample(pixels, at, found.cards);
+      }
+    }).catch(() => { retryAt = performance.now() + RETRY_MS; }).finally(() => { jobRunning = false; });
   }
 
   const visibility = () => {
-    if (document.hidden) { scope = ""; tracker = undefined; }
+    if (!document.hidden) return;
+    tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
+    analyze.reset();
+    lastSample = -Infinity;
+    lastFrame = undefined;
+    for (const entry of observed.values()) entry.missingSince = undefined;
   };
   document.addEventListener("visibilitychange", visibility);
+  if (key) captures.set(key, capture);
   feeds.add(feed);
   schedule();
 
   return {
     hit(point: Pt) {
-      const at = performance.now(), calibration = syncCalibration();
+      const at = performance.now();
+      syncFrameSize();
       if (!tracker || at - lastSample > 500 && video.currentTime === lastVideoTime) return;
-      const pixels = sample(at, calibration);
+      const pixels = sample(at);
       if (!pixels) return;
       const track = tracker.hit(point, pixels);
       if (!track?.identity) return;
@@ -155,8 +267,9 @@ export function watchTapFeed(options: {
     },
     stop() {
       stop.abort();
+      if (key && captures.get(key) === capture) captures.delete(key);
       feeds.delete(feed);
-      if (!feeds.size) { clearTimeout(timer); timer = undefined; }
+      schedule();
       document.removeEventListener("visibilitychange", visibility);
     },
   };

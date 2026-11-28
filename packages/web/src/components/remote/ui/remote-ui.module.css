@@ -2065,3 +2065,23 @@
   .top:has(.topTimers > .dtimer:not(.mtimer) ~ .mtimer){flex-wrap:wrap;align-content:center;row-gap:4px}
   .topTimers:has(> .dtimer:not(.mtimer) ~ .mtimer){display:flex;align-items:center;gap:6px;order:1;flex:1 0 100%}
 }
+/* Departures take their own row so the choices stay clear of the phases, field and LP. */
+.shell:has(>.departureChoices){grid-template-rows:var(--hdr) auto minmax(0,1fr) auto var(--dock)}
+.shell:has(>.bar):has(>.departureChoices){grid-template-rows:var(--hdr) auto minmax(0,1fr) var(--dock)}
+.departureChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),400px));grid-auto-rows:max-content;align-items:start;gap:6px;margin:4px var(--gap) 0;max-height:min(144px,22dvh);overflow:auto;overscroll-behavior:contain}
+.departureChip{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;padding:6px 8px;border:1px solid var(--line2);border-radius:8px;background:var(--p1)}
+.departureChip .btn{padding-inline:6px;font-size:12px}
+.departureHeading{flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:6px}
+.departureHeading b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.departureHeading span{flex:none;color:var(--ink2);font-size:12px;white-space:nowrap}
+.departureHeading .departureCountdown{color:var(--gold-ink);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.departureChip [role="alert"]{flex-basis:100%;color:var(--loss);font-size:12px}
+@media(pointer:coarse),(max-width:900px){
+  .departureChip .btn{min-height:40px}
+}
+
+.pileFan{position:relative;width:min(100%,460px);margin:6px 0;border-radius:8px;overflow:hidden;background:var(--p1)}
+.pileFan img{display:block;width:100%;height:auto}
+.pileFan .pileFanCard{position:absolute;transform:translate(-50%,-50%);min-width:36px;min-height:36px;background:var(--p2);border:1px solid var(--ink2)}
+.wcpiles .pileChipArt,.wcpiles .pileChipBack{display:inline-block;width:10px;height:14px;margin-right:4px;vertical-align:middle;border-radius:1px;object-fit:cover}
+.wcpiles .pileChipBack{background:var(--line2);border:1px solid var(--ink2)}

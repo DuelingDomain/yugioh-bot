@@ -1,7 +1,7 @@
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
 import { zoneInstantOption } from "@/lib/remote/zone-instant-gate";
 import type { RecognizeRawFeed } from "@/lib/remote/video";
-import { pickZoneTier, relatedPriors, type RelatedCards, type RecognitionPriors } from '@yugidraft/vision';
+import { pickZoneTier, relatedPriors, toRemoteRecognitionResult, type RelatedCards, type RecognitionPriors, type RecognitionResult } from '@yugidraft/vision';
 import { voiceHintFor, type Priors } from '@/lib/remote/recognition-priors';
 import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, isGpuDeviceRecovery, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, recognitionBackendNow, stopGpuRecovery, type EngineBackend } from "./recognition-backend";
 
@@ -13,6 +13,7 @@ export type ReadResult = {
   guesses: Guess[]; reader: ReaderStatus; frames: number; note: string; tier?: "sure" | "not sure" | "low match";
   /** The reader saw a card back (no guesses) or a card that is partly hidden. Both travel with a remote read. */
   faceDown?: boolean; covered?: boolean;
+  outline?: ReadCard; noCard?: boolean;
   /** Set when this browser read the card itself. Names the kept crop: the tray can ask AI about it, and a confirmed choice can be saved as a training sample. */
   aiToken?: number;
   visionTimingsMs?: Record<string,number>;
@@ -28,8 +29,7 @@ export type ReadCard = { quad: { x: number; y: number }[]; kind: "face-up" | "fa
 
 type Meta = { entries: { cardId: string; passcode: number; imageId?: number; name: string }[]; indexSha256?: string; related?: RelatedCards };
 type DetectedQuad = ReadCard & { refined: boolean };
-type WireResult = { candidates: { cardId: number; name: string; score: number }[]; tier: "sure" | "not sure" | "low match"; faceDown: boolean; covered: boolean };
-type RawResult = { reader?:import("@yugidraft/vision").ReaderDiagnostics; quality?: { sharpness?: number; fallback?: boolean; partial?: boolean; covered?: boolean; selectedFrameIndices?: number[] }; candidates: { cardId: string; score: number }[]; tier?: "sure" | "not sure" | "low match"; cropJpeg?: string; feedback?: object; timingsMs?: Record<string, number>; backend?: EngineBackend };
+type RawResult = RecognitionResult;
 type AIReading = { name: string | null; passcode?: number; match: { passcode: number; name: string } | null };
 type RawPeek = { cardId?: string; name: string | null; tier: "sure" | "not sure" | "low match"; faceDown: boolean; covered: boolean };
 type RawBoardCard = RawPeek & { outline: DetectedQuad; index: number; side: "near" | "far"; error?: string };
@@ -70,6 +70,9 @@ export function isBestMatch(read: ReadResult): boolean {
  */
 export function isClearRead(read: ReadResult): boolean { return read.agreed === true && isBestMatch(read); }
 const READ_TIMEOUT_MS = 10_000;
+// Give a read that missed the UI deadline time to finish without dropping
+// the warm session. Restart a stuck worker before it can block later taps.
+const TAP_WORKER_STALL_MS = 3_000;
 
 let meta: Promise<Meta | null> | null = null;
 let recognizer: Promise<VisionRecognizer | null> | null = null;
@@ -108,8 +111,8 @@ function loadMeta() {
         const extra=await loadHybridCatalog();found.entries=[...new Map([...extra.entries,...found.entries].map(e=>[e.cardId,e])).values()];
       }catch { if(epoch===recognizerEpoch){hybridCatalogFailed=true;reportReaderNote(HYBRID_CATALOG_NOTE);} }
     }
-    // Optional generated knowledge is loaded once, outside the per-read path.
-    try {
+    // Optional priors load alongside model warmup.
+    void (async () => { try {
       const relatedUrl = '/dev/vision-assets/related-cards.json';
       // Keep the force-cached volume prior separate so it can still be used after a rollback.
       const response = await fetch(found.indexSha256 ? `${relatedUrl}?source=image` : relatedUrl, {
@@ -117,9 +120,14 @@ function loadMeta() {
       });
       if (response.ok) {
         const data = await response.json() as RelatedCards;
-        if (data.version === 1 && data.names && data.links && data.groups && data.cardGroups && data.aliases) found.related = data;
+        if (data.version === 1 && data.names && data.links && data.groups && data.cardGroups && data.aliases) {
+          found.related = data;
+          relatedCache.delete(found);
+        }
       }
-    } catch { /* Recognition also works before engine knowledge is prepared. */ }
+    } catch { /* Recognition also works before engine knowledge is prepared. */ } })();
+    entriesById.set(found, new Map(found.entries.map(entry => [entry.cardId, entry])));
+    idsFor(found, []);
     return found;
   }).catch(() => null);
   return meta;
@@ -149,6 +157,7 @@ function loadRecognizer() {
   return recognizer;
 }
 
+const entriesById = new WeakMap<Meta, Map<string, Meta["entries"][number]>>();
 const metaIds = new WeakMap<Meta, Map<number, string[]>>();
 const idsFor = (found: Meta, passcodes: number[]) => {
   let byPasscode = metaIds.get(found);
@@ -193,7 +202,7 @@ export function peekCard(frame: HTMLCanvasElement, card: ReadCard, cards: ReadCa
         signal.throwIfAborted();
         const answer = await vision.peek(bitmap, { card: toQuad(card), cards: cards.map(toQuad), priors: priorsFor(found, priors, !background), signal, background });
         signal.throwIfAborted();
-        const entry = answer.cardId ? found.entries.find(e => e.cardId === answer.cardId) : undefined;
+        const entry = answer.cardId ? entriesById.get(found)?.get(answer.cardId) : undefined;
         return { status: "ready" as const, peek: { cardId: entry?.passcode, name: answer.name ?? entry?.name ?? null, tier: answer.tier, faceDown: answer.faceDown, covered: answer.covered } };
       } finally { bitmap.close(); }
     } catch (error) {
@@ -360,6 +369,11 @@ export function readCard(track: MediaStreamTrack | null, point: { x: number; y: 
   }, spectator);
 }
 
+/** One foreground read of the visible video crop, in this browser. */
+export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean) {
+  return enqueue(() => readCardNow(null, point, priors, signal, undefined, [frame], own, true, true), false, true);
+}
+
 /** Saves a confirmed card as a training sample. One sample per read; never throws. */
 export async function recordFeedback(token: number, passcode: number, source: FeedbackSource): Promise<{ ok: boolean; note: string }> {
   const raw = raws.get(token); if (!raw?.feedback) return { ok: false, note: "" };
@@ -394,12 +408,14 @@ function fallbackRead(priors: Priors, note: string): ReadResult {
   const ids = [...new Set([...priors.seen, ...priors.decklist])].slice(0, 5);
   return { guesses: ids.map(cardId => ({ cardId, name: "", score: null })), reader: ids.length ? "priors" : "none", frames: 0, note };
 }
-async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true): Promise<ReadResult> {
+async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true, tap = false): Promise<ReadResult> {
   const fallback = (note: string) => fallbackRead(priors, note);
   if (!track && !kept?.length && !(own && ownBuffer)) return fallback("No camera frame available. Showing cards from the decklist.");
   const epoch = recognizerEpoch;
   let frames: ImageBitmap[] = [];
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
   try {
+    signal.throwIfAborted();
     const [vision, found] = await Promise.all([loadRecognizer(), loadMeta()]);
     signal.throwIfAborted();
     if (epoch !== recognizerEpoch) throw new Error("The card reader restarted");
@@ -410,30 +426,50 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
       : own && ownBuffer ? await ownFeedFrames().catch(() => track ? sampleFrames(track, signal) : [])
       : await sampleFrames(track!, signal);
     if (!frames.length) return fallback("The camera gave no frames. Showing cards from the decklist.");
-    const byId = new Map(found.entries.map(entry => [entry.cardId, entry]));
-    const result = await vision.recognize(frames, { clickPoint: point, k: 5, regionFallback: false, maxFrames:1, ...(card ? { card: toQuad(card) } : {}), includeCrop: true,deferAICrop:true, ...(feedbackCapture ? { includeFeedback: true } : {}), priors: priorsFor(found, priors) });
+    signal.throwIfAborted();
+    const byId = entriesById.get(found)!;
+    const recognitionPriors = priorsFor(found, priors);
+    const keepCrop = !tap || own;
+    if (tap) watchdog = setTimeout(() => {
+      if (!signal.aborted || epoch !== recognizerEpoch) return;
+      releaseRecognizer();
+      void prewarmRecognizer();
+    }, TAP_WORKER_STALL_MS);
+    const result = await vision.recognize(frames, {
+      clickPoint: point, k: 5, regionFallback: false, maxFrames: 1,
+      ...(card ? { card: toQuad(card) } : {}),
+      ...(tap ? { region: { x: 0, y: 0, w: 1, h: 1 }, preferUpright: true } : {}),
+      ...(keepCrop ? { includeCrop: true, deferAICrop: true, includeFeedback: feedbackCapture } : {}),
+      priors: recognitionPriors,
+    });
     signal.throwIfAborted();
     if (result.timingsMs) reportReadTime(result.timingsMs.total);
     reportReaderRead(result.reader);
-    const { toRemoteRecognitionResult } = await import("@yugidraft/vision") as unknown as { toRemoteRecognitionResult(result: RawResult, entries: ReadonlyMap<string, Meta["entries"][number]>, requestId: string): WireResult };
     const wire = toRemoteRecognitionResult(result, byId, "local");
     const guesses = wire.faceDown ? [] : result.candidates.flatMap(candidate => {
       const entry = byId.get(candidate.cardId);
       return entry ? [{ cardId: entry.passcode, name: entry.name, score: candidate.score }] : [];
     }).slice(0, 5);
     const read: ReadResult = { guesses, reader: "vision", frames: frames.length, note: kept?.length ? `Sharpest of ${frames.length} buffered ${frames.length === 1 ? "frame" : "frames"}` : `Sharpest of ${frames.length} frames`, sharpness: result.quality?.sharpness, tier: wire.tier, faceDown: wire.faceDown, covered: wire.covered, aiToken: result.cropJpeg ? keep(result) : undefined, visionTimingsMs: result.timingsMs, readerDiagnostics:result.reader, backend: result.backend };
+    if (tap) {
+      read.outline = result.detectedCard;
+      read.noCard = !result.quality.detected && !read.guesses.length && !read.faceDown;
+    }
     // Auto-detect reads an unsure card once more before it accepts it. A click does the same, and only when this read could pass.
-    if (isBestMatch(read) && !result.quality?.fallback && !result.quality?.partial) {
+    if (!tap && isBestMatch(read) && !result.quality?.fallback && !result.quality?.partial) {
       // The first read stands even when time runs out here: the person is asked, and no decklist fallback replaces it.
-      read.agreed = await secondFrameAgrees(vision, result, point, priorsFor(found, priors), signal, card, kept, own);
+      read.agreed = await secondFrameAgrees(vision, result, point, recognitionPriors, signal, card, kept, own);
     }
     return read;
   } catch (error) {
     if (signal.aborted) throw error;
-    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false);
+    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false, tap);
     console.warn("[remote read] failed", error);
     return fallback("The card reader failed. Showing cards from the decklist.");
-  } finally { for (const frame of frames) frame.close(); }
+  } finally {
+    clearTimeout(watchdog);
+    for (const frame of frames) frame.close();
+  }
 }
 
 /** Reads one other frame. No other frame, an error, the end of the time limit or a different winner means no agreement, so the person is asked. */
