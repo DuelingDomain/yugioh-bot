@@ -314,8 +314,8 @@ const NARROW = "(max-width:1100px)";
 /** True while the preview panel is hidden by CSS (same breakpoint as `.pilePrev`). */
 function useNarrow() {
   return useSyncExternalStore(
-    notify => { const mq = window.matchMedia(NARROW); mq.addEventListener("change", notify); return () => mq.removeEventListener("change", notify); },
-    () => window.matchMedia(NARROW).matches, () => false);
+    notify => { if(typeof window.matchMedia!=="function")return () => {}; const mq = window.matchMedia(NARROW); mq.addEventListener("change", notify); return () => mq.removeEventListener("change", notify); },
+    () => typeof window.matchMedia === "function" && window.matchMedia(NARROW).matches, () => false);
 }
 
 /** Owner only: an unnamed face-up card in a pile. Search the catalog to name it, or remove it. */

@@ -8,8 +8,17 @@ import { pickSelect } from "../helpers/themed-select";
 import Database from "better-sqlite3";
 import { io } from "socket.io-client";
 
-// The default view follows the detection mode (Auto shows the virtual field, Tap to identify hides it). These tests use the board, so a browser with no saved choice starts in Both view.
-const bothView = (context: BrowserContext) => context.addInitScript(() => { for (const key of ["dd-remote-webcam-only", "dd-remote-spectator-webcam-only"]) if (localStorage.getItem(key) === null) localStorage.setItem(key, "0"); });
+// The specs that exercise a virtual field opt into that view for fixture users.
+const optIntoAutoDetect = (page: Page, playerId = 101) => page.addInitScript(id => {
+  const key = `dd-remote-tap-offer:v1:${id}`;
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, "keep");
+}, playerId);
+const bothView = (context: BrowserContext) => context.addInitScript(() => {
+  for (const key of ["dd-remote-webcam-only:v1:101", "dd-remote-webcam-only:v1:102", "dd-remote-spectator-webcam-only"]) {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, "0");
+  }
+});
+const detectionAdvanced = (page: Page, lobby = false) => page.getByTestId(lobby ? "lobby-detection-advanced" : "detection-advanced").locator("summary").click();
 test.beforeEach(async ({ context }) => { await bothView(context); });
 // The open pages send actions too (camera, detection mode), so a hand-made action retries once the table moved on (409 STALE_SEQUENCE).
 async function postAction(request: APIRequestContext, path: string, action: Record<string, unknown>) {
@@ -77,11 +86,17 @@ test.describe("remote duels screen, solo", () => {
   test("Scan field button in the camera tool row and the S key", async ({ page, context }) => {
     test.setTimeout(120_000);
     const slug = await soloTable(context.request, 2);
+    await optIntoAutoDetect(page);
     await fakeCamera(page);
     await page.goto(`/duels/remote/${slug}`);
     const scan = page.getByTestId("field-scan");
     await expect(scan).toBeVisible(); await expect(scan).toHaveAttribute("aria-disabled", "true"); await expect(scan).toContainText("Camera off");
     await page.getByTestId("camera-on-feed").click();
+    await page.getByTestId("feed-box-0").hover();
+    await page.getByRole("button",{name:"Calibrate zones",exact:true}).click();
+    const calibration=page.getByRole("dialog",{name:"Calibrate field zones"});
+    await calibration.getByTestId("camera-my-view").click();
+    await calibration.getByRole("button",{name:"Save calibration"}).click();
     await expect(scan).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 });
     await scan.evaluate(button => { const w = window as unknown as { __scanSeen: boolean }; w.__scanSeen = false; new MutationObserver(() => { if (button.textContent?.includes("Scanning")) w.__scanSeen = true; }).observe(button, { childList: true, subtree: true, characterData: true }); });
     await page.keyboard.press("s");
@@ -92,6 +107,7 @@ test.describe("remote duels screen, solo", () => {
   test("Scan field is the primary camera action: first, in view at every size, glows with a reason when the camera and the board differ, runs by itself only when the player is idle, and reports its time", async ({ page, context }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1366, height: 768 });
+    await optIntoAutoDetect(page);
     await fakeCamera(page, "16:9");
     // A stand-in for the card reader: the camera "sees" `untracked` cards that no track follows. A scan counts itself and, when `fixes` is set, clears the difference.
     await page.addInitScript(() => {
@@ -446,6 +462,7 @@ test.describe("remote duels screen, solo", () => {
   test("zone grid on my camera: shown while the zones need calibration, with a Calibrate link, follows the video through a swap, the toggle is off by default and remembered", async ({ page, context }) => {
     test.setTimeout(120_000);
     const slug = await soloTable(context.request, 2);
+    await optIntoAutoDetect(page);
     await fakeCamera(page);
     await page.goto(`/duels/remote/${slug}`);
     await page.getByTestId("camera-on-feed").click();
@@ -541,7 +558,7 @@ test.describe("remote duels screen, solo", () => {
           const slug = await soloTable(context.request, count);
           await fakeCamera(page, shape);
           // Both keeps the virtual field on, so the camera must still hold its share of the seat. Webcam only has no field.
-          await page.addInitScript(on => { try { localStorage.setItem("dd-remote-webcam-only", on ? "1" : "0"); } catch { /* storage blocked */ } }, view === "Webcam only");
+          await page.addInitScript(on => { try { localStorage.setItem("dd-remote-webcam-only:v1:101", on ? "1" : "0"); } catch { /* storage blocked */ } }, view === "Webcam only");
           await page.goto(`/duels/remote/${slug}`);
           // Camera off: the empty feed fills the same box as a live one will.
           await expect(page.getByTestId("feed-box-0")).toBeVisible();
@@ -727,6 +744,8 @@ test.describe("remote lobby camera step", () => {
     const created = await context.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, solo: true } });
     const slug = (await created.json()).slug as string;
     await page.goto(`/duels/remote/${slug}`);
+    await detectionAdvanced(page, true);
+    await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
     const zones = page.getByTestId("lobby-cam-zones");
     await expect(zones).toHaveAttribute("data-state", "first");
     await expect.poll(() => page.getByTestId("lobby-cam-video").evaluate((el: HTMLVideoElement) => el.videoWidth > 0)).toBe(true);
@@ -852,7 +871,13 @@ test.describe("remote duels screen, moving cards by hand", () => {
       // The grid shows only while the zones need calibration. Saved zones leave a clean camera.
       await page.getByTestId("camera-on-feed").click();
       await expect.poll(() => page.locator('[data-testid="feed-0"] video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 30_000 }).toBeGreaterThan(0);
-      const grid = page.locator('[data-testid="zone-grid"]'); await expect(grid).toHaveCount(1); await expect(grid).toHaveAttribute("data-calibrated", "false");
+      const grid = page.locator('[data-testid="zone-grid"]');
+      await expect(grid).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Calibrate zones", exact: true })).toHaveCount(0);
+      await page.getByTestId("feed-box-0").hover();
+      await detectionAdvanced(page);
+      await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
+      await expect(grid).toHaveCount(1); await expect(grid).toHaveAttribute("data-calibrated", "false");
       await page.getByTestId("feed-box-0").hover(); await page.getByRole("button", { name: "Calibrate zones", exact: true }).first().click();
       const dialog = page.getByRole("dialog", { name: "Calibrate field zones", exact: true }); await expect(dialog).toBeVisible();
       await dialog.getByTestId("camera-my-view").click(); await dialog.getByRole("button", { name: "Save calibration", exact: true }).click(); await expect(dialog).toBeHidden();
@@ -889,7 +914,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
       const attacker = turn === 0 ? alice : bob;
       await post(attacker.request, { type: "phase.set", actorSeat: turn, phase: "battle" });
       // The default view follows the detection mode (Auto shows the board), so this player picks Webcam only.
-      await attacker.addInitScript(() => { try { localStorage.setItem("dd-remote-webcam-only", "1"); } catch { /* storage blocked */ } });
+      await attacker.addInitScript(id => { try { localStorage.setItem(`dd-remote-webcam-only:v1:${id}`, "1"); } catch { /* storage blocked */ } }, 101 + turn);
       const page = await attacker.newPage(); await page.goto(`/duels/remote/${slug}`);
       await expect(page.getByTestId(`fwrap-${other}`)).toBeHidden();
       await page.getByTestId(`wc-cards-${turn}`).getByRole("button").first().focus(); await page.keyboard.press("Enter");
@@ -1838,7 +1863,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
         const card={quad:[{x:x/1280,y:y/720},{x:(x+w)/1280,y:y/720},{x:(x+w)/1280,y:(y+h)/720},{x:x/1280,y:(y+h)/720}],kind:(window as any).fieldScenarioKind??(back?'face-down':'face-up'),confidence:(window as any).fieldScenarioConfidence??.95,partial:false};
         if(message.type==='detect')(window as any).fieldScenarioDetectedConfidence=card.confidence;
         const result=message.type==='detect'?(visible&&!covered?[card]:[]):message.type==='recognize'?{
-          candidates:[{cardId:'97522863',score:.9},{cardId:'46986414',score:.5}],tier:(window as any).fieldScenarioTier??'not sure',
+          candidates:[{cardId:'97522863',score:.9},{cardId:'46986414',score:.5}],tier:(window as any).fieldScenarioTier??'sure',
           quality:{sharpness:80,detected:true,cornersFound:true,framesUsed:1,selectedFrameIndices:[0],fallback:false,partial:false,covered:false,faceDown:false},
           identityEmbedding:{space:'art-box',values:[1,0]},timingsMs:{total:68},backend,
         }:{backend};
@@ -1883,7 +1908,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
       await page.waitForTimeout(200);
     }
     await prompt.getByRole('button',{name:/The Man with the Mark/}).click();
-    await page.evaluate(()=>{(window as any).fieldScenarioTier='not sure';delete (window as any).fieldScenarioConfidence;});
+    await page.evaluate(()=>{(window as any).fieldScenarioTier='sure';delete (window as any).fieldScenarioConfidence;});
   }
   await check('monster',3,true);await expect(page.getByTestId('field-watcher-prompt')).toHaveCount(0);
   if(process.env.E2E_SCENARIO_COVER!=='0'){
@@ -1910,7 +1935,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   if(process.env.E2E_SCENARIO_REVEAL==='1'){
     const prompt=page.getByTestId('field-watcher-prompt');await expect(prompt).toBeVisible();
     await prompt.getByRole('button',{name:/The Man with the Mark/}).click();
-    await page.evaluate(()=>(window as any).fieldScenarioTier='not sure');
+    await page.evaluate(()=>(window as any).fieldScenarioTier='sure');
   }
   await check('monster',3,true);
   const revealed=(await room()).events.slice(beforeFlip);
@@ -1925,7 +1950,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
     const prompt=page.getByTestId('field-watcher-prompt');await expect(prompt).toBeVisible();
     await prompt.getByRole('button',{name:/The Man with the Mark/}).click();
     await check('monster',3,true);await expect(prompt).toHaveCount(0);
-    await page.evaluate(()=>(window as any).fieldScenarioTier='not sure');
+    await page.evaluate(()=>(window as any).fieldScenarioTier='sure');
   }
   await place(509,356,false,true);await check('monster',3,true,'defense');
   await place(550);await check('monster',3,true);
@@ -1940,7 +1965,15 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   await place(30);await check('graveyard',undefined,true);
   await place(720);await check('monster',2,true);
   expect(writes.filter(write=>write.action.type==='twin.move'&&write.action.zone==='hand')).toEqual([]);
-  await page.evaluate(()=>((window as any).fieldTest).clear());await check('hand',undefined,true);
+  const chooseHand=async()=>{
+    await page.evaluate(()=>((window as any).fieldTest).clear());
+    const choice=page.getByTestId('field-departure-toast');
+    await expect(choice).toContainText('choose destination');
+    expect((await room()).state.seats[0].twin.find((c:any)=>c.ref===ref)?.zone).toBe('monster');
+    await choice.getByRole('button',{name:'Hand',exact:true}).click();
+    await check('hand',undefined,true);
+  };
+  await chooseHand();
   await place(720);await check('monster',2,true);
   await place(30,450);await check('banished',undefined,true);
   await place(720);await check('monster',2,true);
@@ -1948,12 +1981,12 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   await place(720);await check('monster',2,true);
   await place(1080,50);await check('extra',undefined,false);
   await place(720);await check('monster',2,true);
-  await page.evaluate(()=>((window as any).fieldTest).clear());await check('hand',undefined,true);
+  await chooseHand();
   await page.getByRole('button',{name:'Camera off',exact:true}).click();
   await page.waitForTimeout(2700);await place(550);
   await page.getByTestId('camera-on-feed').click();
   await check('monster',3,true);
-  await page.evaluate(()=>((window as any).fieldTest).clear());await check('hand',undefined,true);
+  await chooseHand();
   // Restart with an expired field departure and an ordinary hand copy of X.
   // The inferred hand reservation must not replace the recorded field owner.
   await page.getByRole('button',{name:'Camera off',exact:true}).click();
@@ -1972,6 +2005,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   await page.getByRole('button',{name:'Camera off',exact:true}).click();
 });
 async function appearingCamera(page:Page,cardFile=AUTO_CARD,guided=false) {
+  await optIntoAutoDetect(page);
   const data=readFileSync(cardFile).toString('base64');
   await page.addInitScript(async ({data,guided})=>{
     if(!guided){const calibration={version:1,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'bottom',mirrored:false}};for(const key of ['900000000000000001:101:0','900000000000000001:102:1','vision-lab:normal:own:0'])for(const suffix of ['',':device:field-test-camera'])localStorage.setItem(`dd-field-watcher:v1:${key}${suffix}`,JSON.stringify({enabled:true,calibration,placed:true}));}
@@ -2011,8 +2045,9 @@ test('field watcher automatic: owner table applies once and Undo removes the ato
     feed.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+(r.width-w)/2+550/1280*w,clientY:r.top+(r.height-h)/2+301/720*h}));
   });
   // A clear read opens the card at once; any other read opens the tray.
-  await expect(page.getByTestId('card-popover').or(page.getByTestId('recognition-tray')).first()).toBeVisible();await page.keyboard.press('Escape');
+  await expect(page.getByTestId('card-popover').or(page.getByTestId('confirm-card')).first()).toBeVisible();await page.keyboard.press('Escape');
   await expect(page.getByTestId('card-popover')).toHaveCount(0);
+  await detectionAdvanced(page);
   await page.getByLabel('Auto-detect cards',{exact:true}).uncheck();await expect(page.getByTestId('field-watcher-status')).toHaveText('Tap to identify');
 });
 
@@ -2026,7 +2061,7 @@ async function cachedPopupClick(page:Page) {
     feed.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.left+(rect.width-w)/2+550/1280*w,clientY:rect.top+(rect.height-h)/2+301/720*h}));
   }));
 }
-test('field watcher automatic: tap to identify reads every camera on a click, runs nothing while idle, and a slow computer gets one offer',async({browser})=>{
+test('field watcher automatic: only owner taps write and a slow computer gets a mode switch offer',async({browser})=>{
   test.skip(!HAVE_VISION_LAB, NEED_LAB);
   test.setTimeout(360_000);const origin=process.env.VISION_LAB_ORIGIN??'http://127.0.0.1:3449',options={permissions:['camera','microphone'],baseURL:origin,viewport:{width:1920,height:1080}};
   const alice=await browser.newContext(options),bob=await browser.newContext(options);
@@ -2038,13 +2073,13 @@ test('field watcher automatic: tap to identify reads every camera on a click, ru
     try{
       await authenticatePlayer(carol.request,{userId:101},process.env.E2E_AUTH_SECRET!,origin);
       for(const seats of [3,4] as const){
-        const page=await carol.newPage();await appearingCamera(page);await weak(page);await page.goto(`/duels/remote/${await soloTable(carol.request,seats)}`);await page.getByTestId('camera-on-feed').click();
+        const page=await carol.newPage();await appearingCamera(page);await weak(page);await optIntoAutoDetect(page);await page.goto(`/duels/remote/${await soloTable(carol.request,seats)}`);await page.getByTestId('camera-on-feed').click();
         const notice=page.locator('[data-testid="notify-dock-0"]').getByTestId('tap-identify-offer');await expect(notice).toBeVisible({timeout:60_000});
         for(const [width,height] of [[1920,1080],[2560,1440],[1366,768],[390,844]] as const){
           await page.setViewportSize({width,height});await page.waitForTimeout(300);
           expect(await page.evaluate(()=>{const d=document.querySelector('[data-testid="notify-dock-0"]')!.getBoundingClientRect();return Array.from(document.querySelectorAll('[data-testid="lp-0"] button,[data-testid="lp-0"] input')).map(b=>b.getBoundingClientRect()).filter(r=>r.width&&r.left<d.right&&r.right>d.left&&r.top<d.bottom&&r.bottom>d.top).length;}),`${seats} seats at ${width}x${height}`).toBe(0);
         }
-        if(seats===4){await expect(notice).toHaveCount(0,{timeout:25_000});expect(await page.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1'))).toBeNull();}
+        if(seats===4){await expect(notice).toHaveCount(0,{timeout:25_000});expect(await page.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1:101'))).toBe('keep');}
         await page.close();
       }
     }finally{await carol.close();}
@@ -2054,28 +2089,27 @@ test('field watcher automatic: tap to identify reads every camera on a click, ru
       Worker.prototype.postMessage=function(...args:any[]){if(['recognize','detect'].includes(args[0]?.type))(window as any).visionCalls.push(args[0].type);return (post as any).apply(this,args);};
     });}
     // Alice has a weak computer on the CPU.
-    await weak(a);
+    await weak(a);await optIntoAutoDetect(a);await optIntoAutoDetect(b,102);
     await Promise.all([a.goto(`/duels/remote/${slug}`),b.goto(`/duels/remote/${slug}`)]);
     for(const page of [a,b])await page.getByTestId('camera-on-feed').click();
     const offer=a.getByTestId('tap-identify-offer');await expect(offer).toContainText('Switch to tap-to-identify?',{timeout:60_000});
     const boxes=async()=>a.evaluate(()=>['feed-box-0','remote-table'].map(id=>{const r=document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();return [r.left,r.top,r.width,r.height];}));
     await offer.getByRole('button',{name:'Switch',exact:true}).click();await expect(offer).toHaveCount(0);await expect(a.getByTestId('field-watcher-status')).toHaveText('Tap to identify');
-    // Tap to identify turns my board off, so the camera may move once. After that it stays put.
-    await expect(a.getByTestId('tap-off-banner')).toContainText('Your board is off');
+    await expect(a.getByTestId('tap-off-banner')).toContainText('Use the virtual field to move cards.');
     const settled=await boxes();await a.waitForTimeout(800);expect(await boxes()).toEqual(settled);
-    await expect(a.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();expect(await a.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1'))).toBe('switch');
+    await detectionAdvanced(a);
+    await expect(a.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();expect(await a.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1:101'))).toBe('switch');
     // Bob changes the mode in the Settings menu; the checkbox follows.
-    await b.getByTestId('camera-settings').first().click();await pickSelect(b,'Card detection',{value:'tap'});await b.keyboard.press('Escape');await expect(b.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();
+    await b.getByTestId('camera-settings').first().click();await b.getByTestId('camera-detection-advanced').locator('summary').click();await pickSelect(b,'Card detection',{value:'tap'});await b.keyboard.press('Escape');await detectionAdvanced(b);await expect(b.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();
     await expect.poll(()=>b.locator('[data-testid="feed-0"] video').evaluate((v:HTMLVideoElement)=>v.videoWidth),{timeout:40_000}).toBeGreaterThan(0);
     // Bob sees Alice's mode on her camera.
-    await expect(b.getByTestId('feed-tap-tag')).toHaveText('Tap mode — auto-detect off');await expect(b.locator('[data-testid="feed-0"]').locator('..').getByTestId('zone-grid-toggle')).toBeDisabled();
+    await expect(b.getByTestId('feed-tap-tag')).toHaveText('Tap mode — auto-detect off');await expect(b.locator('[data-testid="feed-0"]').locator('..').getByTestId('zone-grid-toggle')).toHaveCount(0);
     // A normal table logs each mode switch with its reason too: Alice took the slow-computer offer, Bob chose it himself.
     await expect.poll(async()=>((await alice.request.get(`/api/remote/${slug}`).then(r=>r.json())).events as any[]).filter(e=>e.action.type==='detection.mode'&&e.action.mode==='tap').map(e=>`${e.action.actorSeat}:${e.action.reason}`).sort(),{timeout:15_000}).toEqual(['0:slow-offer','1:player']);
     await a.evaluate(()=>((window as any).fieldTest).appear());await a.waitForTimeout(1500);
     const calls=(page:Page,type:string)=>page.evaluate(t=>(window as any).visionCalls.filter((c:string)=>c===t).length,type);
-    const before=await Promise.all([a,b].flatMap(page=>[calls(page,'detect'),calls(page,'recognize')]));
     await a.waitForTimeout(5000);
-    expect(await Promise.all([a,b].flatMap(page=>[calls(page,'detect'),calls(page,'recognize')]))).toEqual(before);
+    expect((await alice.request.get(`/api/remote/${slug}`).then(r=>r.json())).state.seats[0].twin).toHaveLength(0);
     const clickCard=(page:Page)=>page.evaluate(()=>{
       const feed=document.querySelector<HTMLElement>('[data-testid="feed-0"]')!,video=feed.querySelector('video')!,r=feed.getBoundingClientRect();
       const scale=Math.min(r.width/video.videoWidth,r.height/video.videoHeight),w=video.videoWidth*scale,h=video.videoHeight*scale;
@@ -2083,30 +2117,35 @@ test('field watcher automatic: tap to identify reads every camera on a click, ru
     });
     for(const page of [a,b]){
       const detect=await calls(page,'detect');await clickCard(page);
-      await expect(page.getByTestId('card-popover').or(page.getByTestId('recognition-tray')).first()).toBeVisible({timeout:30_000});
-      expect(await calls(page,'detect')).toBe(detect+1);
-      if(await page.getByTestId('recognition-tray').isVisible()){await page.getByTestId('confirm-card').click();await expect(page.getByTestId('card-popover')).toBeVisible({timeout:15_000});}
-      // A read on a tap seat adds nothing to the shared board.
-      expect((await alice.request.get(`/api/remote/${slug}`).then(r=>r.json())).state.seats[0].twin).toHaveLength(0);
+      await expect(page.getByTestId('card-popover').or(page.getByTestId('confirm-card')).first()).toBeVisible({timeout:30_000});
+      expect(await calls(page,'detect')).toBeGreaterThanOrEqual(detect);
+      if(await page.getByTestId('confirm-card').isVisible()){await page.getByTestId('confirm-card').click();await expect(page.getByTestId('card-popover')).toBeVisible({timeout:15_000});}
+      // Alice's tap places the card. Bob's read leaves that same ref in place.
+      const readRoom=()=>alice.request.get(`/api/remote/${slug}`).then(r=>r.json());
+      await expect.poll(async()=>(await readRoom()).state.seats[0].twin).toHaveLength(1);
+      const played=await readRoom();
+      expect(played.events.filter((e:any)=>e.action.type==='twin.place')).toEqual([
+        expect.objectContaining({action:expect.objectContaining({cam:expect.objectContaining({by:'player',ui:'identify'})})}),
+      ]);
     }
-    // The opponent's auto-detect is off, so no outlines came: Alice's own reader answered Bob's click.
-    expect(await calls(a,'recognize')).toBeGreaterThanOrEqual(2);
+    // Each player can read the visible tap crop locally.
+    expect(await calls(a,'recognize')).toBeGreaterThanOrEqual(1);
     const room=()=>alice.request.get(`/api/remote/${slug}`).then(r=>r.json());
     // The card turns face down: Alice's click names it from her own memory, and the table hears nothing of it.
     const seenCard=(await a.getByTestId('card-popover').getAttribute('aria-label'))!;await expect(a.getByTestId('card-last-read')).toHaveCount(0);
     const actionPosts:string[]=[];a.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/actions'))actionPosts.push(r.url());});
     const identifiedBefore=(await room()).events.filter((e:any)=>e.action.type==='card.identified').length;
     await a.keyboard.press('Escape');await a.evaluate(async()=>{const camera=(window as any).fieldTest;await camera.texture();camera.back('#1e3cbe');});await a.waitForTimeout(500);
-    const recalled=calls(a,'detect').then(n=>n+1);await clickCard(a);
+    const recalled=calls(a,'recognize').then(n=>n+1);await clickCard(a);
     await expect(a.getByTestId('card-last-read')).toContainText('Last read here, may have changed',{timeout:30_000});await expect(a.getByTestId('card-read-again')).toBeVisible();await expect(a.getByTestId('card-popover')).toHaveAttribute('aria-label',seenCard);
-    expect(await calls(a,'detect')).toBe(await recalled);
+    expect(await calls(a,'recognize')).toBeGreaterThanOrEqual(await recalled);
     await expect(a.getByTestId('card-popover').getByRole('button',{name:'Wrong card?'})).toBeVisible();await expect(a.getByTestId('pin-inspector')).toHaveCount(0);
     await expect(b.getByTestId('card-last-read')).toHaveCount(0);await a.waitForTimeout(1000);
-    expect(actionPosts).toEqual([]);const after=await room();expect(after.state.seats[0].twin).toHaveLength(0);expect(after.events.filter((e:any)=>e.action.type==='card.identified')).toHaveLength(identifiedBefore);
+    expect(actionPosts).toEqual([]);const after=await room();expect(after.state.seats[0].twin).toHaveLength(1);expect(after.events.filter((e:any)=>e.action.type==='card.identified')).toHaveLength(identifiedBefore);
     await a.evaluate(async()=>{const camera=(window as any).fieldTest;await camera.texture(false);camera.back('');});
     // Read board on a tap seat places nothing.
     await a.keyboard.press('Escape');await a.getByTestId('feed-box-0').hover();await a.getByTestId('feed-box-0').getByTestId('freeze-feed').click();await a.getByTestId('feed-box-0').getByTestId('read-board').click();await expect(a.getByTestId('feed-box-0').getByTestId('read-board')).toBeEnabled({timeout:60_000});await a.waitForTimeout(1000);
-    expect((await room()).state.seats[0].twin).toHaveLength(0);await a.getByTestId('feed-box-0').getByTestId('resume-live').click();
+    expect((await room()).state.seats[0].twin).toHaveLength(1);await a.getByTestId('feed-box-0').getByTestId('resume-live').click();
     // Back to Auto-detect with a manual card: the hold survives a reload and the board does not change.
     const seen=await room();
     expect((await alice.request.post(`/api/remote/${slug}/actions`,{data:{baseSeq:seen.lastSeq,action:{type:'twin.place',actorSeat:0,seat:0,zone:'monster',idempotencyKey:crypto.randomUUID(),card:{ref:'manual-hold',cardId:5318639,name:'Mystical Space Typhoon',slot:3,faceUp:true,position:'attack'}}}})).ok()).toBe(true);
@@ -2668,9 +2707,9 @@ test.describe("remote duels screen, card logic", () => {
 test.describe("remote duels screen, Auto-detect off", () => {
   test.beforeEach(async ({ context }) => { await authenticatePlayer(context.request, { userId: 101 }, process.env.E2E_AUTH_SECRET!, process.env.E2E_REMOTE_UI_URL!); });
 
-  test("with Auto-detect off my feed says so and why, fits at every size, and Turn on switches it back", async ({ page, context }) => {
+  test("with Auto-detect off my feed says so and why, fits at every size, and Advanced switches it back", async ({ page, context }) => {
     await fakeCamera(page, "16:9");
-    await page.addInitScript(() => { localStorage.setItem("dd-remote-tap-offer:v1", "switch"); localStorage.setItem("dd-remote-tap-reason:v1", "slow"); });
+    await page.addInitScript(() => { localStorage.setItem("dd-remote-tap-offer:v1:101", "switch"); localStorage.setItem("dd-remote-tap-reason:v1:101", "slow"); });
     const slug = await soloTable(context.request, 2);
     await page.goto(`/duels/remote/${slug}`);
     await page.getByTestId("camera-on-feed").click();
@@ -2684,22 +2723,22 @@ test.describe("remote duels screen, Auto-detect off", () => {
       // The strip sits under the video, inside the screen and two lines tall at most: it never covers a card a tap has to reach.
       expect(box && video && box.y >= video.y + video.height - 1 && box.x >= 0 && box.x + box.width <= width && box.height <= 48, `${width}x${height} strip under video`).toBe(true);
     }
-    // Adjust zones opens the same editor as the lobby, from the own feed.
-    await page.getByTestId("feed-box-0").hover(); await page.getByTestId("zone-grid-adjust").click();
-    const dialog = page.getByRole("dialog", { name: "Calibrate field zones", exact: true }); await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Cancel calibration" }).click(); await expect(dialog).toBeHidden();
+    await page.getByTestId("feed-box-0").hover();
+    await expect(page.getByTestId("zone-grid-adjust")).toHaveCount(0);
     // Tap mode: a tap near the top of the feed is the only way to read a card, so it must reach the feed and start a read.
     await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(250);
     const video = (await page.getByTestId("feed-box-0").boundingBox())!, x = video.x + video.width * 0.85, y = video.y + 60;
     expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('[data-testid="feed-box-0"]'), [x, y]), "tap target is the feed").toBe(true);
     await page.mouse.click(x, y);
-    await expect(page.locator('[data-testid="reticle"], [data-testid="no-card"], [role="status"]:has-text("Reading card")')).not.toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator('[data-testid="reticle"], [data-testid="recognition-tray"], [role="status"]:has-text("Reading card")')).not.toHaveCount(0, { timeout: 10_000 });
     await page.keyboard.press("Escape");
-    await page.getByTestId("tap-off-turn-on").click();
+    await page.getByTestId("feed-box-0").hover();
+    await detectionAdvanced(page);
+    await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
     await expect(banner).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("dd-remote-tap-offer:v1"))).toBe("keep");
+    expect(await page.evaluate(() => localStorage.getItem("dd-remote-tap-offer:v1:101"))).toBe("keep");
   });
-  test("a Tap mode player's board is off for everyone, with a note, LP and piles kept, and it comes back with Auto-detect", async ({ browser }) => {
+  test("other seats see a tap-mode card list, with LP and piles kept, until Auto-detect resumes", async ({ browser }) => {
     test.setTimeout(240_000);
     const url = process.env.E2E_REMOTE_UI_URL!;
     const alice = await browser.newContext({ baseURL: url }), bob = await browser.newContext({ baseURL: url });

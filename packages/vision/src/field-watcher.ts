@@ -1948,18 +1948,26 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         return {t,c,score:overlap+(1-d)*.1+(c.confidence>=.7?2:0),eligible:!lookBlocked(t,c)&&pileCanFollow(t,c)&&follows(t,c)&&ratio>.35&&ratio<2.85&&(overlap>=.12||d<.16)&&(!t.view.removed||((returningSource||t.view.state==='dismissed'||t.restoredAt!==undefined||sample.at-t.view.lastSeen<=2500)&&!handNear(evidence,c)&&t.view.card.kind===c.kind&&(c.kind==='face-up'||t.prompted&&t.view.state==='dismissed')&&(bound(t)?sameRotatedFieldAppearance(t.identityAppearance,appearance(c)):sameFieldAppearance(t.identityAppearance,appearance(c)))))&&(!needsLook||looks)&&(!bound(t)||!publicPile(t.view.zone)||followsAppearance(t,c))&&(!(bound(t)&&(overlap<.12||t.missed)&&d>.04)||clearOldSpot(t,c))};
       })).filter(p=>p.eligible&&!(detectorRan&&!region&&p.t.view.state==='identified'&&!p.t.view.removed&&fieldSlot(p.t.view.zone)&&ghostOutline(p.t,p.c,evidence))).sort((a,b)=>b.score-a.score);
       for(const {t,c} of pairs)if(!matched.has(t)&&!taken.has(c)){matched.set(t,c);taken.add(c);}
-      // A single recently hidden instance and a single new outline can be followed
-      // across the mat. Multiple unmatched cards remain ambiguous and are not guessed.
+      // Reserve a known physical copy before a new outline starts an identity read.
+      // With concurrent arrivals each match needs a clear old footprint and a unique look in both directions.
       const incoming=cards.filter(c=>!taken.has(c));
       const lost=tracks.filter(t=>!matched.has(t)&&(t.view.state==='identified'||t.prompted)&&(t.view.removed?
-        (t.view.state==='dismissed'||t.restoredAt!==undefined||sample.at-t.view.lastSeen<=2500)&&incoming.length===1&&t.view.card.kind===incoming[0].kind&&(incoming[0].kind==='face-up'||t.prompted&&t.view.state==='dismissed')&&(bound(t)?sameRotatedFieldAppearance(t.identityAppearance,appearance(incoming[0])):sameFieldAppearance(t.identityAppearance,appearance(incoming[0]))):
-        sample.at-t.view.lastSeen<=Math.max(2500,removalMs))).filter(t=>incoming.length!==1||pileCanFollow(t,incoming[0])&&followsAppearance(t,incoming[0])&&follows(t,incoming[0]));
-      if(lost.length===1&&incoming.length===1&&!(incoming[0].kind==='face-down'&&checkedCells.has(incoming[0]))) {
-        const [source]=lost,[target]=incoming,pileTarget=publicPile(zoneOf(target));
+        t.view.state==='dismissed'||t.restoredAt!==undefined||sample.at-t.view.lastSeen<=2500:
+        sample.at-t.view.lastSeen<=Math.max(2500,removalMs)));
+      const transfers=lost.flatMap(source=>incoming.flatMap(target=>{
+        if(source.view.card.kind!==target.kind||source.view.removed&&target.kind!=='face-up'&&!(source.prompted&&source.view.state==='dismissed')||
+          target.kind==='face-down'&&checkedCells.has(target)||!pileCanFollow(source,target)||!followsAppearance(source,target)||!follows(source,target))return [];
+        const zone=zoneOf(target),pileTarget=publicPile(zone);
         const pileConflict=pileTarget&&(fieldSlot(source.view.zone)||tracks.some(t=>t!==source&&publicPile(t.view.zone)&&quadIou(t.view.card,target)>.35));
         const a=boundsOf(source.view.card.quad),b=boundsOf(target.quad),ratio=a.w*a.h/(b.w*b.h||1);
-        if(!pileConflict&&ratio>.5&&ratio<2&&source.view.card.kind===target.kind&&followsAppearance(source,target)&&
-          (clearOldSpot(source,target)||!pileTarget&&bound(source))){
+        if(pileConflict||ratio<=.5||ratio>=2)return [];
+        return [{source,target,zone,clear:clearOldSpot(source,target)}];
+      }));
+      for(const {source,target,zone,clear} of transfers){
+        if(incoming.length===1&&transfers.length===1&&(clear||!publicPile(zone)&&bound(source))||
+          clear&&bound(source)&&!!source.view.cardId&&!source.view.faceDown&&fieldSlot(source.view.zone)&&fieldSlot(zone)&&
+          !target.partial&&!target.covered&&planeVerdict(target).ok&&!handNear(evidence,target)&&
+          transfers.filter(pair=>pair.source===source||pair.target===target).length===1){
           matched.set(source,target);taken.add(target);
         }
       }
@@ -2961,7 +2969,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
             // A Set this watcher placed moments ago that turns out to be a card
             // just lifted from the GY/banish is that pile card: move the pile ref
             // here and drop the provisional Set, so the pile count drops.
-            const lifted=winner&&!t.promptOnly&&t.binding.faceDown&&t.selfSetAt!==undefined&&sample.at-t.selfSetAt<=15000?[...(known??[])].reverse().find(k=>knownPileCard(k)&&k.zone!==t.view.zone&&k.cardId===winner&&pileExitCandidate(k,known,t.selfSetAt!)&&
+            const lifted=winner&&readable&&result?.tier==='sure'&&!t.promptOnly&&t.binding.faceDown&&t.selfSetAt!==undefined&&sample.at-t.selfSetAt<=15000?[...(known??[])].reverse().find(k=>knownPileCard(k)&&k.zone!==t.view.zone&&k.cardId===winner&&pileExitCandidate(k,known,t.selfSetAt!)&&
               (pileOutOfView(k.zone,t.selfSetAt!)||pileDisplaced(k,t.selfSetAt!)||(pileTouches.get(k.zone)??-Infinity)>=t.selfSetAt!-5000)&&
               !tracks.some(o=>o!==t&&o.view.id===k.id&&!o.view.removed&&o.view.visible&&o.view.zone===k.zone&&matchesLook(o,evidence.appearance?.(o.view.card)))):undefined;
             if(lifted){

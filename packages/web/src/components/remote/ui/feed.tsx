@@ -16,13 +16,14 @@ import { ZoneGridOverlay, FieldDebugOverlay } from "./zone-grid";
 import { HubFeedCards } from "./feed-cards";
 import {fieldCenter,fieldZoneCells,fieldZoneLocation,mapFieldZone,onMat,zoneCellAt} from '@yugidraft/vision';
 import { noteTapFrame } from "@/lib/remote/tap-memory";
-import { displayCalibration, useTapToIdentify, useZoneGrid, readGridPref, writeGridPref, currentZoneGrid, useFieldDebugEnabled, setFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
+import { useTapToIdentify, useZoneGrid, useGridPreference, currentZoneGrid, useFieldDebugEnabled, setFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
 import { saveFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
 import s from "./remote-ui.module.css";
 import { isTypingTarget } from "@/lib/typing-target";
 import { isThemedListOpen } from "@/components/ui/themed-select";
 import type { TournamentMode } from "@/lib/remote/tournament-detection";
 import { watchTapFeed } from "./tap-preread";
+import { captureTapCrop, type TapCrop } from "./tap-crop";
 import type { PublicPile } from "./pile-viewer";
 
 /** A card the table has identified on a feed. Normalized to the video frame (0..1). `quad` is set when it came from an outline. */
@@ -43,12 +44,12 @@ export type FeedHit = {
   live?: boolean;
   cached?:RemoteFieldCard;
   preread?: { cardId: number; name: string; invalidate(): void };
-  copyWitnesses?:(matches:readonly TwinCard[])=>Promise<RemoteFieldCard[]>;capturedAt?:number;
+  copyWitnesses?:(matches:readonly TwinCard[],tapRefAt?:(card:FeedCard)=>string|undefined)=>Promise<{ cards: RemoteFieldCard[]; capturedAt?: number }>;capturedAt?:number;
   frozenFrame?:HTMLCanvasElement;
 };
 /** Where a click landed, before the card under it is known. */
-export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect };
-export type FeedPoint = { anchor: Rect; feed: Rect; frames?: HTMLCanvasElement[]; live?: boolean };
+export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect; tap?: boolean; pressedAt?: number };
+export type FeedPoint = { anchor: Rect; feed: Rect; frames?: HTMLCanvasElement[]; live?: boolean; tap?: boolean; crop?: TapCrop; copyWitnesses?: FeedHit["copyWitnesses"] };
 type Box = { left: number; top: number; width: number; height: number };
 type Frozen = { capturedAt:number;pinned: boolean; status: "detecting" | "ready" | "unavailable" | "error"; cards: FeedCard[]; cached:RemoteFieldCard[]; note: string; ms: number; canvas: HTMLCanvasElement; pending: Pt | null };
 
@@ -89,9 +90,9 @@ function copyOf(canvas: HTMLCanvasElement) {
   copy.getContext("2d")?.drawImage(canvas, 0, 0); return copy;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLive, onAbort, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, onCardMenu, below, emptyText, emptyAction, prereadScope, announcedMode, tournament = false }: {
+export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLive, onAbort, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, onCardMenu, below, emptyText, emptyAction, prereadScope, announcedMode, playerId }: {
   seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
-  /** A click landed on the live feed, before the card is found. Returns the id of this read. No popup opens yet. */
+  /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
   /** False once Esc, another layer or a newer click stopped that read. */
   readLive?: (id: number) => boolean;
@@ -121,8 +122,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
   onCardMenu?: (seat: number, at: { x: number; y: number }, mouse: boolean) => void;
   /** A strip under the video box (camera controls). It never covers the video. */
   below?: ReactNode; emptyText: string; emptyAction?: ReactNode;
-  /** A tournament table: the Auto-detect off strip then gives no reason from this computer's own choice. */
-  tournament?: boolean;
+  playerId?: number;
   prereadScope?: string;
   announcedMode?: TournamentMode;
 }) {
@@ -166,11 +166,11 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
   const setFrozenHealth = hub.setFrozen;
 
   useEffect(() => { setAuto(readAuto()); }, []);
-  // "Show zone grid": off by default, remembered on this device.
+  // The grid preference applies only while this feed uses Auto-detect.
   const tapSeat = useTapSeat(seat) && !you;
   const zoneGrid = useZoneGrid(), canAdjust = you && !!box && !!video.current?.videoWidth && zoneGrid.ownSeat === seat && !!zoneGrid.calibrate;
-  const [gridOn, setGridOn] = useState(true); useEffect(() => { setGridOn(readGridPref(you)); }, [you]);
-  const toggleGrid = () => { const on = !gridOn; setGridOn(on); writeGridPref(you, on); };
+  const [gridOn, setGridOn] = useGridPreference(playerId, you);
+  const toggleGrid = () => setGridOn(!gridOn);
   const debugOn = useFieldDebugEnabled(), isDeveloper = useFieldDeveloper(), clipReady = useFieldClipReady();
   // "Saved to your computer" note after a clip download; it clears itself after a few seconds.
   const [clipNote, setClipNote] = useState(""); const clipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -219,35 +219,33 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     context.drawImage(element, 0, 0, w, h); return canvas;
   }, [you]);
   // The own feed has an always-on native-resolution ring (shared with remote reads), so it needs no hover ring.
-  // Tap to identify has no watcher to feed: the ring stops, and the own feed keeps frames only under the pointer, like other feeds.
+  // Tap to identify captures only the selected crop, so it needs no ring.
   const tapOwn = useTapToIdentify(seat) && you;
   const preread = useRef<ReturnType<typeof watchTapFeed> | null>(null);
   // The track stream can still say Tap while Auto rebuilds the board. Use the announced modes here.
-  const opponentTap = announcedMode !== "auto" && peerVision?.detect !== "auto" &&
-    (announcedMode === "tap" || peerVision?.detect === "tap");
-  const prereadEnabled = (you ? tapOwn : opponentTap) && !!prereadScope && health.label !== "Frozen" && health.label !== "Camera muted";
-  const { peek, trackedAt, trackedCalibration } = hub;
+  const opponentTap = announcedMode !== "auto" && peerVision?.detect !== "auto";
+  const tap = you ? tapOwn : opponentTap;
+  const showGridControls = you ? !tapOwn && !!zoneGrid.calibrate && zoneGrid.ownSeat === seat
+    : !tapSeat && !opponentTap && (announcedMode === "auto" || peerVision?.detect === "auto" || !!hub.trackedCalibration?.(seat));
+  const prereadEnabled = tap && !!prereadScope && health.label !== "Frozen" && health.label !== "Camera muted";
+  const { peek, trackedAt } = hub;
   useEffect(() => {
     const element = video.current;
     if (!prereadEnabled || !source || !element || frozen) return;
     const feed = watchTapFeed({
       video: element, capture: grab, format: zoneGrid.format,
-      calibration: () => {
-        const grid = currentZoneGrid();
-        return you ? (grid.placed && grid.ownSeat === seat ? grid.calibration : undefined) : trackedCalibration?.(seat);
-      },
       tracked: point => !!trackedAt(seat, point.x, point.y),
       peek: (frame, card, signal) => peek(seat, frame, card, [], signal, true),
     });
     preread.current = feed;
     return () => { preread.current = null; feed.stop(); };
-  }, [prereadEnabled, prereadScope, source, frozen, grab, seat, you, zoneGrid.format, peek, trackedAt, trackedCalibration]);
+  }, [prereadEnabled, prereadScope, source, frozen, grab, seat, you, zoneGrid.format, peek, trackedAt]);
   useEffect(() => {
     const element = video.current; if (!you || !source || !element || tapOwn) return;
     attachOwnFeed(element); return () => detachOwnFeed(element);
   }, [you, source, tapOwn]);
   useEffect(() => {
-    if (!hovered || !source || frozen || (you && !tapOwn)) return;
+    if (!hovered || !source || frozen || you || tap) return;
     const tick = () => {
       const list = ring.current; const reuse = list.length >= RING_SIZE ? list.shift()?.canvas : undefined;
       const canvas = grab(reuse); if (canvas) list.push({ canvas, at: performance.now() });
@@ -255,7 +253,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     tick(); const timer = setInterval(tick, RING_GAP_MS);
     // Frames from an earlier hover can show a card that has left.
     return () => { clearInterval(timer); ring.current = []; };
-  }, [hovered, source, frozen, you, tapOwn, grab]);
+  }, [hovered, source, frozen, you, tap, grab]);
   useEffect(() => { ring.current = []; return () => { ring.current = []; }; }, [source]);
   useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
   /** The two sharpest frames around a point, copied so the ring can go on. */
@@ -320,9 +318,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
 
   // Cached identity alone cannot prove a copy: verify the other outline in
   // the exact captured frame. These local reads only run for explicit clicks.
-  const copyWitnesses=async(selected:FeedCard,cards:FeedCard[],cached:RemoteFieldCard[],frame:HTMLCanvasElement|undefined,matches:readonly TwinCard[])=>{
+  const copyWitnesses=async(selected:FeedCard,cards:FeedCard[],cached:RemoteFieldCard[],frame:HTMLCanvasElement|undefined,matches:readonly TwinCard[],tapRefAt?:(card:FeedCard)=>string|undefined)=>{
     const result:RemoteFieldCard[]=[];if(!frame||!matches.length)return result;
-    const grid=currentZoneGrid(),calibration=hub.trackedCalibration?.(seat)??(grid.ownSeat===seat?grid.calibration:undefined);
+    const grid=currentZoneGrid(),calibration=tapRefAt?undefined:hub.trackedCalibration?.(seat)??(grid.ownSeat===seat?grid.calibration:undefined);
     const toRead=(card:FeedCard)=>({quad:card.quad,kind:card.kind,confidence:card.confidence,partial:!card.refined,covered:card.covered});
     for(const card of cards){
       if(card.id===selected.id||card.kind!=='face-up'||card.covered)continue;
@@ -331,8 +329,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
       if(overlap/Math.min((a.right-a.left)*(a.bottom-a.top),(b.right-b.left)*(b.bottom-b.top))>=.04)continue;
       const known=hitTrackedCards(cached,card.cx,card.cy);
       const location=calibration?.orientation?fieldZoneLocation(mapFieldZone({...toRead(card)},calibration,[],grid.format).zone):undefined;
-      const expected=matches.find(c=>location?c.zone===location.zone&&c.slot===location.slot:c.ref===known?.ref);
-      if(!expected)continue;
+      const tapRef=tapRefAt?.(card);
+      const expected=matches.find(c=>tapRefAt?c.ref===tapRef:location?c.zone===location.zone&&c.slot===location.slot:c.ref===known?.ref);
+      if(!expected||result.some(witness=>witness.ref===expected.ref))continue;
       const answer=await hub.peek(seat,frame,toRead(card),cards.map(toRead),new AbortController().signal);
       if(answer.status==='ready'&&answer.peek.tier==='sure'&&!answer.peek.faceDown&&!answer.peek.covered&&sameObservedCard(expected,answer.peek)&&answer.peek.cardId)result.push({ref:expected.ref,cardId:answer.peek.cardId,name:answer.peek.name??undefined,quad:card.quad});
     }
@@ -344,7 +343,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     // The card quad belongs to the frozen frame, so the reader gets that same frame.
     const frozenFrame=frozenRef.current,canvas=frozenFrame?.canvas;
     const cached=card.kind==='face-up'&&!card.covered?hitTrackedCards(frozenRef.current?.cached??[],card.cx,card.cy):undefined;
-    onSelect(seat, { x: card.cx, y: card.cy, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: card.refined, covered: card.covered, index, count, copyWitnesses:matches=>copyWitnesses(card,frozenFrame?.cards??[],frozenFrame?.cached??[],canvas,matches),capturedAt:frozenRef.current?.capturedAt,anchor: anchorOf(card.quad), feed: feedRect(), ...(cached?{cached,frozenFrame:canvas}:canvas ? { frames: [copyOf(canvas)] } : {}) });
+    onSelect(seat, { x: card.cx, y: card.cy, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: card.refined, covered: card.covered, index, count, copyWitnesses:async(matches,tapRefAt)=>({cards:await copyWitnesses(card,frozenFrame?.cards??[],frozenFrame?.cached??[],canvas,matches,tapRefAt),capturedAt:frozenFrame?.capturedAt}),capturedAt:frozenRef.current?.capturedAt,anchor: anchorOf(card.quad), feed: feedRect(), ...(cached?{cached,frozenFrame:canvas}:canvas ? { frames: [copyOf(canvas)] } : {}) });
   }, [anchorOf, feedRect, onSelect, seat,hub]);
 
   const freeze = useCallback(async (pinned: boolean, pending: Pt | null = null) => {
@@ -373,23 +372,43 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     if (hit) choose(hit, frozen.cards.length, frozen.cards.indexOf(hit)); else { onMiss(seat, p); showMiss(p); }
   }, [frozen, box, choose, onPoint, seat, around, feedRect]);
 
-  function selectPreread(p: Pt) {
+  // Duplicate placement needs simultaneous evidence. Keep this validation off the name
+  // path and only capture the scene if the identified card already has another copy on the board.
+  const tapWitnesses = (p: Pt): FeedHit["copyWitnesses"] => !you ? undefined : async (matches, tapRefAt) => {
+    if (!matches.length) return { cards: [] };
+    const frame = grab(), capturedAt = performance.now();
+    if (!frame) return { cards: [] };
+    const found = await createImageBitmap(frame).then(detectCards, () => undefined);
+    if (found?.status !== "ready") return { cards: [] };
+    const size = { w: frame.width, h: frame.height };
+    const outlines = readableCards(toFeedCards(found.cards), size);
+    const selected = hitTest(outlines, p, size);
+    if (selected?.kind !== "face-up" || selected.covered) return { cards: [] };
+    const toRead = (card: FeedCard) => ({ quad: card.quad, kind: card.kind, confidence: card.confidence, partial: !card.refined, covered: card.covered });
+    const answer = await hub.peek(seat, frame, toRead(selected), outlines.map(toRead), new AbortController().signal);
+    if (answer.status !== "ready" || answer.peek.tier !== "sure" || answer.peek.faceDown || answer.peek.covered ||
+      !matches.some(card => sameObservedCard(card, answer.peek))) return { cards: [] };
+    return { cards: await copyWitnesses(selected, outlines, [], frame, matches, tapRefAt), capturedAt };
+  };
+
+  function selectPreread(p: Pt, pressedAt = performance.now()) {
     const match = prereadEnabled ? preread.current?.hit(p) : undefined;
     if (!match) return false;
     ++run.current; setMiss(null);
     const { card, identity, invalidate } = match;
     const { x, y } = fieldCenter(card);
+    const anchor = anchorOf(card.quad), feed = feedRect();
+    if (onBegin(seat, { x, y, anchor, feed, tap: true, pressedAt }) === 0) return true;
     onSelect(seat, { x, y, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
-      index: 0, count: 1, anchor: anchorOf(card.quad), feed: feedRect(), preread: { ...identity, invalidate } });
+      index: 0, count: 1, anchor, feed, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
     return true;
   }
 
   function openTappedPile(p: Pt) {
-    if (!onTapPile || !(tapOwn || tapSeat || opponentTap)) return false;
+    if (!onTapPile || !showGridControls) return false;
     const own = zoneGrid.ownSeat === seat;
-    const saved = own ? zoneGrid.calibration : hub.trackedCalibration?.(seat);
-    if (!saved?.orientation && !(own && gridOn)) return false;
-    const calibration = displayCalibration(saved, zoneGrid.defaultSide);
+    const calibration = own ? zoneGrid.calibration : hub.trackedCalibration?.(seat);
+    if (!calibration?.orientation) return false;
     const cell = zoneCellAt(onMat(p, calibration), fieldZoneCells(zoneGrid.format, calibration.zoneSpacing, calibration.zones));
     const zone = cell?.zone === "GY" ? "graveyard" : cell?.zone === "BANISHED" ? "banished" : null;
     if (!zone) return false;
@@ -397,12 +416,20 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     return true;
   }
 
-  /** A cache miss searches the sharpest buffered frame for the card under the click. */
-  async function liveClick(p: Pt) {
+  /** Tap reads one crop. Auto-detect retains the full-scene selection path. */
+  async function liveClick(p: Pt, pressedAt = performance.now()) {
     if (!box) return;
     noteFrame();
+    if (tap) {
+      ++run.current; setMiss(null);
+      const anchor = around(p), feed = feedRect();
+      if (onBegin(seat, { ...p, anchor, feed, tap: true, pressedAt }) === 0) return;
+      setSay("Reading card.");
+      const crop = video.current ? captureTapCrop(video.current, p) : undefined;
+      onPoint(seat, p.x, p.y, { anchor, feed, live: true, tap: true, crop, copyWitnesses: tapWitnesses(p) });
+      return;
+    }
     if(hub.phones.some(phone=>phone.seat===seat&&phone.paired)) {
-      if (selectPreread(p)) return;
       ++run.current;const feed=feedRect();
       onBegin(seat,{x:p.x,y:p.y,anchor:around(p),feed});setSay("Reading card.");
       onPoint(seat,p.x,p.y,{anchor:around(p),feed,live:true});return;
@@ -422,9 +449,10 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     const hit = hitTest(cards, p, { w: box.width, h: box.height });
     if (!hit) { onMiss(seat, p); showMiss(p); return; }
     flashQuad(hit.quad);
-    onSelect(seat, { x: hit.cx, y: hit.cy, quad: hit.quad, kind: hit.kind, confidence: hit.confidence, refined: hit.refined, covered: hit.covered, index: cards.indexOf(hit), count: cards.length,copyWitnesses:matches=>copyWitnesses(hit,cards,hub.trackedCards(seat),frames[0],matches),capturedAt:performance.now(),anchor: anchorOf(hit.quad), feed, frames, live: true });
+    onSelect(seat, { x: hit.cx, y: hit.cy, quad: hit.quad, kind: hit.kind, confidence: hit.confidence, refined: hit.refined, covered: hit.covered, index: cards.indexOf(hit), count: cards.length,copyWitnesses:async(matches,tapRefAt)=>({cards:await copyWitnesses(hit,cards,hub.trackedCards(seat),frames[0],matches,tapRefAt)}),capturedAt:performance.now(),anchor: anchorOf(hit.quad), feed, frames, live: true });
   }
   function click(event: React.MouseEvent<HTMLDivElement>) {
+    const pressedAt = performance.now();
     if ((event.target as HTMLElement).closest("button")) return;
     if(closingPress.current){closingPress.current=false;return;}
     if(event.detail>0 && phonePointerHandled.current){phonePointerHandled.current=false;return;}
@@ -432,17 +460,17 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     wrap.current?.focus({ preventScroll: true }); noteFrame();
     const f = frozenRef.current;
     if (!f && onPick && onPick(seat, p.x, p.y)) return;
-    if (!f && openTappedPile(p)) return;
-    const cached=!f?hub.trackedAt(seat,p.x,p.y):undefined;
+    const cached=!f&&!tapOwn&&!tapSeat&&!opponentTap?hub.trackedAt(seat,p.x,p.y):undefined;
     if(cached){
       ++run.current; setMiss(null);
       onSelect(seat,{x:p.x,y:p.y,quad:cached.quad,kind:'face-up',confidence:1,refined:true,covered:false,index:0,count:1,anchor:anchorOf(cached.quad),feed:feedRect(),cached});
       return;
     }
+    if (!f && openTappedPile(p)) return;
     // A Tap seat's old virtual cells can still say Set after the paper card flips up.
-    if (!f && tapSeat && selectPreread(p)) return;
+    if (!f && tapSeat && selectPreread(p, pressedAt)) return;
     if (!f && onZoneCard && onZoneCard(seat, { x: p.x, y: p.y, anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect() })) { ++run.current; setMiss(null); return; }
-    if (!f) { if (tapSeat || !selectPreread(p)) void liveClick(p); return; }
+    if (!f) { if (tapSeat || !selectPreread(p, pressedAt)) void liveClick(p, pressedAt); return; }
     setFrozenState(old => old && { ...old, pinned: true });
     if (f.status === "detecting") { setFrozenState(old => old && { ...old, pending: p }); return; }
     const hit = hitTest(f.cards, p, { w: box.width, h: box.height });
@@ -572,7 +600,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     aria-label={`${name}'s field camera. ${you ? "Your" : "Their"} view. Click a card to read it. Press F to freeze the frame and outline every card. Then Tab moves between cards and Enter opens one.`}
     data-testid={`feed-box-${seat}`} data-frozen={isFrozen ? frozen.status : "live"}>
     <div className={`${s.fcam} ${isFrozen ? s.fcamFrozen : ""}`} ref={cam} onClick={click} onPointerMove={move}
-      onPointerDown={event=>{lastPointer.current=event.pointerType;phonePointerHandled.current=false;if(closingPress.current||event.button!==0||!event.isPrimary||frozenRef.current||(event.target as HTMLElement).closest("button")||!hub.phones.some(phone=>phone.seat===seat&&phone.paired))return;const p=point(event.clientX,event.clientY);if(p){phonePointerHandled.current=true;if(dwell.current){clearTimeout(dwell.current);dwell.current=null;}wrap.current?.focus({preventScroll:true});if(!openTappedPile(p))void liveClick(p);}}}
+      onPointerDown={event=>{lastPointer.current=event.pointerType;phonePointerHandled.current=false;if(closingPress.current||event.button!==0||!event.isPrimary||frozenRef.current||(event.target as HTMLElement).closest("button")||!hub.phones.some(phone=>phone.seat===seat&&phone.paired))return;const p=point(event.clientX,event.clientY);if(p){phonePointerHandled.current=true;if(dwell.current){clearTimeout(dwell.current);dwell.current=null;}wrap.current?.focus({preventScroll:true});if(!openTappedPile(p)&&!selectPreread(p))void liveClick(p);}}}
       onPointerCancel={()=>{phonePointerHandled.current=false;}}
       onContextMenu={event => {
         if (!onCardMenu || !source || event.shiftKey) return;
@@ -587,7 +615,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
       <div className={s.grain} />
       {tip && tipContent && !frozen ? <div className={s.peek2} ref={tipBox} data-testid="hover-tip" style={{ left: tip.left, top: tip.top, transform: tip.flip ? "translateX(calc(-100% - 28px))" : undefined }} aria-hidden="true">
         <b>{tipContent.label}</b>{tipContent.detail ? <em>{tipContent.detail}</em> : null}</div> : null}
-      {source && !frozen ? <ZoneGridOverlay seat={seat} box={box} visible={gridOn && !tapSeat} onControlsEnter={calmHover} /> : null}
+      {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} visible={gridOn} onControlsEnter={calmHover} /> : null}
       <HubFeedCards seat={seat} frame={source && !frozen && box ? boxStyle : null} />
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} /> : null}
       {flash && !frozen ? <svg key={flash.key} className={s.qflash} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="click-flash">
@@ -643,9 +671,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
         <button type="button" className={s.fzbtn} onClick={() => unfreeze("Live feed.")} data-testid="resume-live">Resume live <kbd>Esc</kbd></button>
       </> : <>
         <button type="button" className={s.fzbtn} onClick={() => void freeze(true)} data-testid="freeze-feed" aria-keyshortcuts="F">Freeze <kbd>F</kbd></button>
-        <button type="button" className={`${s.fzbtn} ${s.fzauto}`} aria-pressed={gridOn && !tapSeat} disabled={tapSeat} onClick={toggleGrid} data-testid="zone-grid-toggle" aria-describedby={you && !tapSeat ? `${maskId}-zone-hint` : undefined} title={tapSeat ? "This player uses Tap to identify: no zone grid" : you ? `Show zone grid on my camera${gridOn ? " (recommended: shows where your zones are)" : ""}` : "Show zone grid on this opponent camera"}>Show zone grid</button>
-        {you ? <button type="button" className={`${s.fzbtn} ${s.fzauto}`} disabled={!canAdjust} onClick={() => zoneGrid.calibrate?.()} data-testid="zone-grid-adjust" title={canAdjust ? "Move, resize or turn the zone grid to fit your mat" : "Available once your camera video is showing"}>Adjust zones</button> : null}
-        {you && !tapSeat ? <span className={s.gridHint} id={`${maskId}-zone-hint`} data-testid="zone-grid-hint">{gridOn ? "Recommended — shows where your zones are" : "Zones off"}</span> : null}
+        {showGridControls ? <button type="button" className={`${s.fzbtn} ${s.fzauto}`} aria-pressed={gridOn} onClick={toggleGrid} data-testid="zone-grid-toggle" aria-describedby={you ? `${maskId}-zone-hint` : undefined}>Show zone grid</button> : null}
+        {you && showGridControls ? <button type="button" className={`${s.fzbtn} ${s.fzauto}`} disabled={!canAdjust} onClick={() => zoneGrid.calibrate?.()} data-testid="zone-grid-adjust" title={canAdjust ? "Move, resize or turn the zone grid to fit your mat" : "Available once your camera video is showing"}>Adjust zones</button> : null}
+        {you && showGridControls ? <span className={s.gridHint} id={`${maskId}-zone-hint`} data-testid="zone-grid-hint">{gridOn ? "Recommended — shows where your zones are" : "Zones off"}</span> : null}
         {you && isDeveloper ? <button type="button" className={`${s.fzbtn} ${s.fzauto}`} aria-pressed={debugOn} onClick={() => setFieldDebugEnabled(!debugOn)} data-testid="field-debug-toggle" title="Show what the field watcher sees: detector boxes, scores, tracks and reasons">Debug</button> : null}
         {you && isDeveloper && clipReady ? <button type="button" className={`${s.fzbtn} ${s.fzauto}`} onClick={saveClip} data-testid="field-clip-save" title="Save the last 30 s of your mat camera and watcher events to a file on this computer. Nothing is uploaded. The recording restarts empty when the card reader restarts (backend switch, calibration on or off).">Save last 30 s</button> : null}
         <button type="button" className={`${s.fzbtn} ${s.fzauto}`} aria-pressed={auto} onClick={toggleAuto} title="Freeze the frame when the pointer rests on the feed">Hover freeze {auto ? "on" : "off"}</button>
@@ -655,5 +683,5 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     </div> : null}
     <div className={s.sr} aria-live="polite" role="status">{say}</div>
     {extra}
-  </div>{you && source ? <TapModeBanner tournament={tournament} /> : null}{below}</div>;
+  </div>{you && source ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
 }

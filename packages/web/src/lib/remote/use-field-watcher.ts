@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {useSetGuards,loadSetMemory,saveSetMemory} from './set-card-settings';
 import {recordSetDecision} from './set-card-diagnostics';
-import { readTapChoice } from './tap-offer';
+import { autoDetectOptedIn, saveTapChoice, type TapReason } from './tap-offer';
 import { e2eFieldHook } from './e2e-field-hook';
 import { defaultGridCalibration, fieldDebugEnabled, isPlacedCalibration } from './zone-grid';
 import { attachClipRecorder, detachClipRecorder, clipEvent, clipAction, clipCalibration } from './clip-capture';
@@ -14,8 +14,7 @@ const initial:FieldSnapshot={status:'stopped',tracks:[],metrics:{detectorMs:0,re
 export interface UseFieldWatcherOptions {
   owner:boolean; active:boolean; seatKey:string; duelKey?:string; sourceKey?:unknown; deviceKey?:string; deviceLabel?:string; captureSize?:CaptureSize;
   create():Promise<FieldWatcherOptions|null>; onEvent(event:FieldEvent):void;
-  /** Tournament table: Auto-detect is the default and the device preference is neither read nor written. `saved` gives this table's own choice, if any. */
-  tournament?:{saved():'auto'|'tap'|null};
+  playerId?:number;
 }
 export const fieldCalibrationKey=(seatKey:string,deviceKey?:string)=>`dd-field-watcher:v1:${seatKey}${deviceKey?`:device:${encodeURIComponent(deviceKey)}`:''}`;
 interface SavedRecord {enabled?:boolean;calibration?:FieldCalibration;cameraId?:string;cameraLabel?:string;placed?:boolean;captureSize?:CaptureSize}
@@ -106,7 +105,7 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
   useEffect(()=>{watcher.current?.setGuards(guards);},[guards]);
   const gallery=useRef<{key:string;value:FieldIdentityGallery}|null>(null);
   const galleryKey=`dd-field-gallery:v1:${options.seatKey}:${options.duelKey??'lab'}`;
-  const [enabled,setOn]=useState(true),[loaded,setLoaded]=useState('');
+  const [enabled,setOn]=useState(false),[loaded,setLoaded]=useState('');
   const [calibration,setGrid]=useState<FieldCalibration|undefined>();
   const [placed,setPlaced]=useState(false),[aspectChanged,setAspectChanged]=useState(false);
   const placedRef=useRef(placed);placedRef.current=placed;
@@ -120,23 +119,21 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
   // Ready = a side is saved AND the zones were placed on the mat (the lobby reads the same rule).
   const calibrationNeeded=options.owner&&options.active&&enabled&&loaded===storageKey&&!(hasCalibration&&placed);
   useEffect(()=>{
-    const value=readSaved(options.seatKey,options.deviceKey,options.deviceLabel),record=loadFieldCalibrationRecord(options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize);
-    // The player's answer holds on every seat and camera. With no answer, the saved record decides; the default is Auto-detect.
-    const tournament=latest.current.tournament,choice=readTapChoice();
-    setOn(tournament?tournament.saved()!=='tap':choice?choice==='keep':value.enabled!==false);
+    const record=loadFieldCalibrationRecord(options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize);
+    setOn(autoDetectOptedIn(options.playerId));
     setGrid(record.calibration);setPlaced(record.placed);setAspectChanged(!!record.aspectChanged);
     setLoaded(storageKey);
-  },[storageKey,options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize?.width,options.captureSize?.height]);
-  const save=useCallback((on:boolean,grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel);const value=JSON.stringify({...before,enabled:options.tournament?before.enabled:on,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize});localStorage.setItem(storageKey,value);
+  },[storageKey,options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize?.width,options.captureSize?.height,options.playerId]);
+  const save=useCallback((grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel);const value=JSON.stringify({...before,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize});localStorage.setItem(storageKey,value);
     // Same last-camera pointer the lobby writes, so a flip made at the table shows in the lobby and the reverse.
-    if(options.deviceKey&&!options.deviceKey.startsWith('phone:'))localStorage.setItem(fieldCalibrationKey(options.seatKey),value);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height,!!options.tournament]);
-  const setEnabled=useCallback((on:boolean)=>{setOn(on);save(on,calibration);},[save,calibration]);
+    if(options.deviceKey&&!options.deviceKey.startsWith('phone:'))localStorage.setItem(fieldCalibrationKey(options.seatKey),value);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height]);
+  const setEnabled=useCallback((on:boolean,reason?:TapReason)=>{setOn(on);saveTapChoice(on?'keep':'switch',options.playerId,reason);},[options.playerId]);
   // `placed` is true from the calibration dialog; a side flip keeps it, and a grid moved off the first guess counts too.
   const setCalibration=useCallback((grid?:FieldCalibration,markPlaced?:boolean)=>{
     const next=!!grid&&(markPlaced??(!aspectChanged&&(placedRef.current||isPlacedCalibration(grid))));
     if(markPlaced===true)setAspectChanged(false);
-    gridRef.current=grid;setGrid(grid);setPlaced(next);placedRef.current=next;watcher.current?.setCalibration(grid);clipCalibration(grid);save(enabled,grid,next,markPlaced===true);
-  },[enabled,save,aspectChanged]);
+    gridRef.current=grid;setGrid(grid);setPlaced(next);placedRef.current=next;watcher.current?.setCalibration(grid);clipCalibration(grid);save(grid,next,markPlaced===true);
+  },[save,aspectChanged]);
   useEffect(()=>{
     if(!options.owner||!options.active||!enabled||loaded!==storageKey){setSnapshot(initial);return;}
     let cancelled=false,reader:FieldWatcher|null=null;

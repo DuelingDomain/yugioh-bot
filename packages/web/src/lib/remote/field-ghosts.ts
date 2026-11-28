@@ -8,8 +8,7 @@ type TwinCard = RemoteState["seats"][number]["twin"][number];
 
 /**
  * The first look at a card on the virtual board. The watcher has a still outline in a zone, so the board shows a
- * placeholder card there at once. It is local to this browser and is the same card as the "Reading…" placeholder the
- * watcher saves a moment later (same ref, same look): when that twin arrives, the ghost is simply replaced by it.
+ * local outline there at once. When the watcher saves the identified card, the twin replaces the outline.
  */
 export interface FieldGhost { id: string; zone: string; slot?: number; faceDown: boolean; defense: boolean }
 

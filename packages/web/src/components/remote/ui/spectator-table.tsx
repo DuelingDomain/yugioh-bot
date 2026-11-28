@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { REMOTE_FORMATS, normalizeRemoteFormat, previousYgoPhase, type RemoteRoom } from "@yugidraft/shared/remote";
 import { fieldZoneAt, onMat, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
-import { readGridPref, writeGridPref } from "@/lib/remote/zone-grid";
+import { useGridPreference } from "@/lib/remote/zone-grid";
 import { isTypingTarget } from "@/lib/typing-target";
 import { ConnectionState } from "livekit-client";
 import { duelFontClasses } from "@/components/duel/fonts";
@@ -122,10 +122,10 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
 function SpectatorTable({ room }: { room: RemoteRoom }) {
   const layers = useLayers();
   const [webcamOnly, setWebcamOnlyState] = useState(true);
-  const [gridOn, setGridOn] = useState(true);
-  useEffect(() => { try { setWebcamOnlyState(localStorage.getItem(SPECTATOR_WEBCAM_KEY) !== "0"); } catch { /* storage blocked: the default, cameras only */ } setGridOn(readGridPref(false)); }, []);
+  const [gridOn, setGridOn] = useGridPreference(undefined, false);
+  useEffect(() => { try { setWebcamOnlyState(localStorage.getItem(SPECTATOR_WEBCAM_KEY) !== "0"); } catch { /* storage blocked: the default, cameras only */ } }, []);
   const setWebcamOnly = useCallback((next: boolean) => { setWebcamOnlyState(next); try { localStorage.setItem(SPECTATOR_WEBCAM_KEY, next ? "1" : "0"); } catch { /* not remembered */ } }, []);
-  const toggleGrid = () => { const next = !gridOn; setGridOn(next); writeGridPref(false, next); };
+  const toggleGrid = () => setGridOn(!gridOn);
   // W switches between Both and Webcam only, as for the players.
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.repeat || event.key.toLowerCase() !== "w" || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return; setWebcamOnly(!webcamOnly); };

@@ -1480,6 +1480,28 @@ test('owner live move: a stable slide follows the same ref in under one second w
  r.outlines=[card(.428,.3)];r.motion=.2;await r.tick(100);r.motion=0;for(let i=0;i<8&&!r.events.some(e=>e.type==='moved');i++)await r.tick(100);
  const move=r.events.find(e=>e.type==='moved');assert.ok(move);assert.ok(r.at-from<600,'known movement settles within a short detector burst');assert.equal(move.track.id,id);assert.equal(move.track.zone,'M3');assert.equal(r.reads,before);assert.equal(r.events.filter(e=>e.type==='prompt').length,0);r.watcher.dispose();
 });
+test('a far slide keeps its ref when another outline arrives in the same scan',async t=>{
+ const r=fieldRig();t.after(()=>r.watcher.dispose());
+ for(let i=0;i<8;i++)await r.tick();
+ const original=r.events.find(e=>e.type==='placed')!.track;
+ r.known=[{id:original.id,zone:original.zone,cardId:'A'}];
+ r.watcher.confirm(original.id,'A');
+ const from=r.at,reads=r.inputs.length;
+ r.decklist=['A','B'];
+ r.identityAt=card=>zones.fieldCenter(card).x>.63?'A':'B';
+ r.appearanceAt=card=>{
+   const x=zones.fieldCenter(card).x;
+   return x>.63?Array.from({length:12},(_,i)=>i%2?.6:.2):x<.39?Array(12).fill(.2):Array.from({length:12},(_,i)=>i%2?.1:.8);
+ };
+ r.outlines=[card(.65,.3),card(.43,.3)];
+ for(let i=0;i<10&&!r.events.some(e=>e.type==='moved');i++)await r.tick(100);
+ const moves=r.events.filter(e=>e.type==='moved'&&e.track.id===original.id);
+ assert.equal(moves.length,1);
+ assert.equal(moves[0].track.cardId,'A');
+ assert.ok(r.at-from<1000);
+ assert.ok(!r.inputs.slice(reads).some(input=>zones.fieldCenter(input.opts.card).x>.63),'the moved copy needs no identity read');
+ assert.equal(r.events.filter(e=>e.type==='placed'&&e.track.cardId==='A').length,1);
+});
 test('owner live move: two clean frames 100 ms apart settle an unchanged identity',async()=>{
  const r=fieldRig();for(let i=0;i<8;i++)await r.tick();const id=r.events[0].track.id,before=r.reads;r.watcher.confirm(id,'A');
  r.outlines=[card(.428,.3)];r.motion=.2;await r.tick(100);r.motion=0;await r.tick(100);

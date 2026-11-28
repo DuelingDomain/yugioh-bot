@@ -2,6 +2,28 @@ import {remoteActionError,type RoomMutation} from './room-mutations';
 import {OutageGaveUpError,retryThroughOutage,SKIPPED} from './outage';
 import {RemoteDuelError,REMOTE_TWIN_MOVE_WINDOW_MS,type RemoteActionProposal,type RemoteEvent,type RemoteSummonKind,type TwinCard} from '@yugidraft/shared/remote';
 import { FIELD_SET_RETURN_MS,fieldZoneLocation, type FieldEvent, type FieldSnapshot, type FieldTrack } from '@yugidraft/vision';
+
+/** An unread front stays an outline. A witnessed face-down Set has no public name by design. */
+export function fieldReadingOnly(action:RemoteActionProposal):boolean {
+  return action.type==='twin.place'&&action.card.faceUp&&!action.card.cardId&&!action.card.passcode&&!action.card.name;
+}
+
+/** A camera can observe a departure, but only the player can put a card in Hand. */
+export function fieldCameraWriteAllowed(action:RemoteActionProposal,enabled:boolean):boolean {
+  if(action.cam?.by!=='camera'||action.type==='detection.mode')return true;
+  return enabled&&action.type!=='pile.lift'&&!(action.type==='twin.move'&&action.zone==='hand');
+}
+
+export function fieldNeedsName(track:FieldTrack,result?:FieldEvent['result']):boolean {
+  return !track.faceDown&&!!(track.nameCandidates||track.bestMatch&&result?.tier!=='sure');
+}
+
+/** Keep local name choices while the watcher retries its tentative read. */
+export function fieldPromptCurrent(event:FieldEvent,current:FieldTrack|undefined):boolean {
+  return !!current&&!current.removed&&(current.revision??0)===(event.track.revision??0)&&
+    (current.state==='prompt'||event.reason==='uncertain'&&event.track.state==='identified'&&
+      current.state==='identified'&&current.cardId===event.track.cardId&&current.zone===event.track.zone&&fieldNeedsName(current,event.result));
+}
 // A manual read may finish before the watcher's first identity read. Preserve
 // its physical row even when card legality projects it into another virtual row.
 const observedZones=new Map<string,FieldTrack['zone']>();
@@ -90,7 +112,7 @@ export function heldFieldReadPending(tracks:readonly FieldTrack[],readAt:number)
     t.state!=='dismissed'&&(!t.cardId||t.state==='candidate'));
 }
 /**
- * Where a card goes when the camera saw no pile: a card taken off the field is assumed to be in the hand (Dueling Domain owner rule).
+ * When the camera sees no pile, a Hand proposal represents an unresolved departure for the player to confirm.
  * An Extra Deck monster (Fusion, Synchro, Xyz, Link) cannot be in the hand: it goes to the Extra Deck, face-down (face-up when it is
  * a Pendulum Monster the camera lost face-up). A face-up Normal or Quick-Play Spell leaves the field for the GY by rule once it has
  * resolved, so it goes there. Otherwise GY or banished only when the camera sees the card arrive there (or the player says
@@ -104,7 +126,7 @@ export function fieldDefaultDestination(card:Pick<TwinCard,'faceUp'>&Partial<Pic
 /** The destinations a player can pick for a card that left the field (the tag on the moved card). `down`: face-down. */
 export const FIELD_LEAVE_DESTINATIONS=[{zone:'graveyard',title:'GY'},{zone:'banished',title:'Banish'},{zone:'banished',down:true,title:'Banish face-down'},{zone:'hand',title:'Hand'},{zone:'deck',title:'Deck'},{zone:'extra',title:'Extra Deck'}] as const;
 export const fieldLeaveLabel=(zone:string,faceUp?:boolean)=>zone==='material'?'Under Xyz':FIELD_LEAVE_DESTINATIONS.find(d=>d.zone===zone&&(zone!=='banished'||(('down' in d)===(faceUp===false))))?.title??zone;
-/** `destination`: a pile the camera showed, or a choice. Without one, the card is assumed in the hand (fieldDefaultDestination). A card in a pile that leaves it goes to the hand too. */
+/** `destination`: a pile the camera showed, or a choice. A Hand proposal without a player stamp waits for a destination choice. */
 export function fieldDepartureProposal(card:TwinCard,seat:number,destination?:'deck'|'extra'|{zone:'graveyard'|'banished'|'extra';faceUp?:boolean},facts?:{type?:string|null;race?:string|null}):Extract<RemoteActionProposal,{type:'twin.move'}>|undefined {
   // A token and a card another seat controls have no paper card on this mat: the camera proposes nothing for them.
   if(card.token||card.ownerSeat!==undefined||!['monster','extra-monster','spell-trap','field','pendulum','graveyard','banished'].includes(card.zone))return;
@@ -256,7 +278,7 @@ export function fieldEvidenceMismatch(event:FieldEvent,current:FieldTrack|undefi
   if(current.faceDown!==event.track.faceDown)return 'face changed';
   // Glare choices can appear while the automatic reader is still working.
   if(human&&event.track.glare)return current.glare&&!current.cardId&&current.zone===event.track.zone&&current.position===event.track.position?undefined:'glare choice expired';
-  if(event.type==='reading'?current.state!=='candidate':event.type==='prompt'?current.state!=='prompt':current.state!=='identified'||current.cardId!==event.track.cardId)return `state ${current.state}${current.cardId!==event.track.cardId?` name ${current.cardId??'none'} is not ${event.track.cardId??'none'}`:''}`;
+  if(event.type==='reading'?current.state!=='candidate':event.type==='prompt'?!fieldPromptCurrent(event,current):current.state!=='identified'||current.cardId!==event.track.cardId)return `state ${current.state}${current.cardId!==event.track.cardId?` name ${current.cardId??'none'} is not ${event.track.cardId??'none'}`:''}`;
   return undefined;
 }
 /** Queue delays must not attach an old read to replacement pixels. */
@@ -518,7 +540,7 @@ export async function retryFieldMutation(act:RoomMutation,proposal:RemoteActionP
     const before=remoteActionError();
     let updated:Awaited<ReturnType<RoomMutation>>=null;
     try{
-      const sent=await retryThroughOutage(()=>act(proposal,id),{valid,patient:!options.quiet});
+      const sent=await retryThroughOutage(()=>act.whileValid?.(proposal,id,valid)??act(proposal,id),{valid,patient:!options.quiet});
       if(sent===SKIPPED)return null;
       updated=sent;
     }catch(error){
@@ -530,6 +552,7 @@ export async function retryFieldMutation(act:RoomMutation,proposal:RemoteActionP
       failed(error);reason=error instanceof Error?error.message:String(error);if(attempt===attempts-1)throw error;
     }
     if(updated)return updated;
+    if(!valid())return null;
     const server=remoteActionError();
     if(server&&server!==before){
       if(server.code==='ACTIVATION_LIMIT')throw new RemoteDuelError(server.message,409,server.code);
