@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import React, { useRef, useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import React, { useRef, useState, useSyncExternalStore } from 'react';
+import { writeFileSync } from 'node:fs';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { projectRemoteState, type RemoteActionProposal, type TwinCard } from '@yugidraft/shared/remote';
 import { createRoomMutationQueue } from '../src/lib/remote/room-mutations';
 import { createManualCorrections, correctionsFor, type CorrectionObservation } from '../src/lib/remote/manual-corrections';
@@ -11,36 +12,67 @@ import { RecentDepartures } from '../src/components/remote/ui/recent-departures'
 import { FieldWatcherUI } from '../src/components/remote/field-watcher-ui';
 import { InspectorBody, type CardActions } from '../src/components/remote/ui/card-view';
 import { PileViewer } from '../src/components/remote/ui/pile-viewer';
+import * as remoteRoom from '../src/components/remote/ui/use-remote-room';
+import * as recognition from '../src/components/remote/ui/recognizer';
+import * as tapPreread from '../src/components/remote/ui/tap-preread';
+import * as watcher from '../src/components/remote/field-watcher';
+import * as scanReview from '../src/components/remote/phone/scan-review';
+import { RemoteTableScreen } from '../src/components/remote/ui/table';
+import { loadCards } from '../src/components/remote/ui/catalog';
 import { Feed } from '../src/components/remote/ui/feed';
 import * as videoHub from '../src/components/remote/ui/video-hub';
-import { clearZoneGrid, publishFieldScan, publishZoneGrid } from '../src/lib/remote/zone-grid';
+import { clearZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference } from '../src/lib/remote/zone-grid';
 import { createFieldCalibration } from '@yugidraft/vision';
 import { useTokens } from '../src/components/remote/ui/token-ui';
 import { useLayers } from '../src/components/remote/ui/use-layers';
 import { createChangedZones } from '../src/lib/remote/changed-zones';
 import type { FieldTrack } from '@yugidraft/vision';
 import { tapRoom, applyTap } from './tap-room-fixture';
+import { autoDetectOptedIn, saveTapChoice } from '../src/lib/remote/tap-offer';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+
+it('defaults to Tap and restores only the signed-in player’s detection choice', () => {
+  expect(autoDetectOptedIn(4101)).toBe(false);
+  saveTapChoice('keep', 4101);
+  expect(autoDetectOptedIn(4101)).toBe(true);
+  expect(autoDetectOptedIn(4102)).toBe(false);
+  saveTapChoice('switch', 4101);
+  expect(autoDetectOptedIn(4101)).toBe(false);
+});
+
+it('restores each player’s own and opponent grid choices independently', () => {
+  const useGrids = (playerId:number) => [useGridPreference(playerId,true),useGridPreference(playerId,false)] as const;
+  const own = renderHook(() => useGrids(4101));
+  expect(own.result.current.map(([on]) => on)).toEqual([true,true]);
+  act(() => own.result.current[0][1](false));
+  own.unmount();
+  const next = renderHook(({playerId}) => useGrids(playerId),{initialProps:{playerId:4101}});
+  expect(next.result.current.map(([on]) => on)).toEqual([false,true]);
+  next.rerender({playerId:4102});
+  expect(next.result.current.map(([on]) => on)).toEqual([true,true]);
+  localStorage.removeItem('dd-zone-grid:v1:4101:own');
+});
 
 afterEach(() => { cleanup(); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const monster = (ref='paper'): TwinCard => ({ref,cardId:46986414,name:'Dark Magician',zone:'monster',slot:1,faceUp:true,position:'attack'});
 const placementCard=(ref='paper')=>{const {zone,...card}=monster(ref);return card;};
 const observed = (overrides: Partial<CorrectionObservation> = {}): CorrectionObservation => ({id:'outline',ref:'paper',zone:'monster',slot:1,faceDown:false,position:'attack',removed:false,resting:true,...overrides});
 
-it('a tap-mode GY click opens the pile viewer before a cached card read', () => {
-  vi.stubGlobal('matchMedia',vi.fn(()=>({matches:false,addEventListener:vi.fn(),removeEventListener:vi.fn()})));
+it('only auto-detect shows the grid and gives a calibrated GY click a pile action', async () => {
   vi.stubGlobal('ResizeObserver',class { observe() {} disconnect() {} });
   const noop=()=>{};
   const {result}=renderHookHub();
   const trackedAt=vi.fn(()=>({ref:'top',cardId:46986414,quad:[{x:.85,y:.4},{x:.95,y:.4},{x:.95,y:.6},{x:.85,y:.6}]}));
   const source={attach:()=>noop};
   const spy=vi.spyOn(videoHub,'useVideoHub').mockReturnValue({...result,sourceFor:()=>source as never,trackedAt});
-  const onSelect=vi.fn(),onBegin=vi.fn();
+  const onSelect=vi.fn(),onBegin=vi.fn(),onPoint=vi.fn();
   const calibration=createFieldCalibration([{x:0,y:0},{x:1,y:1}],{playerSide:'bottom',mirrored:false});
-  publishZoneGrid({ownSeat:0,format:'normal',calibration,tracks:[]});
+  publishZoneGrid({ownSeat:0,format:'normal',calibration,placed:true,tracks:[]});
   publishFieldScan({seat:0,scanning:false,enabled:false,ready:true,setDetection:noop});
   function Table() {
     const [zone,setZone]=useState<'graveyard'|'banished'|null>(null);
-    return <><Feed seat={0} name="Player" you health={result.health(0)} marks={[]} reticles={[]} onBegin={onBegin} onPoint={noop} onMiss={noop} onSearch={noop} onSelect={onSelect} onAdd={noop} onReset={noop} holdSelection={false} emptyText="Camera off" onTapPile={(_,pile:'graveyard'|'banished')=>setZone(pile)}/>
+    return <><Feed seat={0} name="Player" you health={result.health(0)} marks={[]} reticles={[]} onBegin={onBegin} onPoint={onPoint} onMiss={noop} onSearch={noop} onSelect={onSelect} onAdd={noop} onReset={noop} holdSelection={false} emptyText="Camera off" onTapPile={(_,pile:'graveyard'|'banished')=>setZone(pile)}/>
       {zone?<PileViewer seat={0} name="Player" mine twin={[{...monster('top'),zone}]} zone={zone} onZone={noop} info={()=>undefined} onOpenCard={noop} onClose={noop}/>:null}</>;
   }
   try {
@@ -48,6 +80,22 @@ it('a tap-mode GY click opens the pile viewer before a cached card read', () => 
     Object.defineProperties(feed,{clientWidth:{value:100},clientHeight:{value:100}});
     Object.defineProperties(video,{videoWidth:{value:100},videoHeight:{value:100}});
     fireEvent.loadedMetadata(video);
+    expect(screen.queryByTestId('zone-grid')).toBeNull();
+    expect(screen.queryByTestId('zone-grid-adjust')).toBeNull();
+    await act(async()=>{fireEvent.click(feed,{clientX:90,clientY:50});});
+    expect(screen.queryByRole('dialog',{name:"Player's Graveyard"})).toBeNull();
+    expect(onBegin).toHaveBeenCalledOnce();
+    expect(onBegin).toHaveBeenCalledWith(0,expect.objectContaining({tap:true}));
+    expect(onPoint).toHaveBeenCalledWith(0,.9,.5,expect.objectContaining({live:true,tap:true}));
+    expect(onSelect).not.toHaveBeenCalled();
+
+    onBegin.mockClear();
+    act(()=>{
+      publishFieldScan({seat:0,scanning:false,enabled:true,ready:true,setDetection:noop});
+      publishZoneGrid({ownSeat:0,format:'normal',calibration,placed:true,calibrate:noop,tracks:[]});
+    });
+    expect(screen.getByTestId('zone-grid')).toBeInTheDocument();
+    trackedAt.mockReturnValueOnce(undefined as never);
     fireEvent.click(feed,{clientX:90,clientY:50});
     expect(screen.getByRole('dialog',{name:"Player's Graveyard"})).toBeTruthy();
     expect(onSelect).not.toHaveBeenCalled();
@@ -129,6 +177,32 @@ it('a later manual click prevents an older queued camera write, even before the 
   const human=queue.action({type:'twin.move',actorSeat:0,seat:0,cardRef:'paper',zone:'monster',slot:3});
   release();await Promise.all([busy,camera,human]);
   expect(room.state.seats[0].twin).toEqual([expect.objectContaining({ref:'paper',slot:3})]);expect(room.lastSeq).toBe(1);
+});
+
+it('a camera write waiting for the network stops when the player switches to tap', async () => {
+  let room=tapRoom(), enabled=true;
+  room.state.seats[0].twin=[monster()];
+  const firstPost=Promise.withResolvers<void>(), release=Promise.withResolvers<void>(), queued=Promise.withResolvers<void>();
+  const post=vi.fn(async (proposal:RemoteActionProposal)=>{
+    firstPost.resolve();
+    await release.promise;
+    return room=applyTap(room,proposal);
+  });
+  const queue=createRoomMutationQueue(()=>room,post);
+  const note=queue.transaction((_,act)=>act({type:'log.note',actorSeat:0,text:'First write'}),['note']);
+  await firstPost.promise;
+  const camera=queue.transaction((_,act)=>{
+    const result=act.whileValid!({type:'twin.move',actorSeat:0,seat:0,cardRef:'paper',zone:'monster',slot:3},'camera-move',()=>enabled);
+    queued.resolve();
+    return result;
+  },['ref:paper']);
+  await queued.promise;
+  enabled=false;
+  release.resolve();
+  await expect(camera).resolves.toBeNull();
+  await note;
+  expect(post).toHaveBeenCalledOnce();
+  expect(room.state.seats[0].twin).toEqual([monster()]);
 });
 
 it('a player removal of a camera card sticks through a brief missing sample and a new track ref', async () => {
@@ -392,4 +466,196 @@ it.each(['generic','named'] as const)('the existing token dialog creates a %s to
   fireEvent.change(screen.getByTestId('token-zone'),{target:{value:'m5'}});fireEvent.click(screen.getByRole('button',{name:'Create token'}));
   await act(async()=>{await Promise.resolve();});
   expect(JSON.parse(screen.getByTestId('token-board').textContent!)).toEqual([expect.objectContaining({zone:'monster',slot:5,faceUp:true,position:kind==='generic'?'defense':'attack',token:kind==='generic'?{atk:0,def:0,artId:73915052}:{atk:100,def:200,artId:900001002}})]);
+});
+
+describe('remote table Tap reads', () => {
+  const detect = vi.fn();
+  const read = vi.fn();
+  const listeners = new Set<() => void>();
+
+  afterEach(() => {
+    cleanup();
+    listeners.clear();
+    publishFieldScan({ seat: null, enabled: false, scanning: false, ready: false });
+    vi.restoreAllMocks();
+  });
+
+  const card = { id: 900001101, name: "Tap latency fixture", type: "Normal Monster", level: 7, atk: 2500, def: 2100, effectText: "The ultimate wizard in terms of attack and defense." };
+  const quad = [{ x: .44, y: .35 }, { x: .56, y: .35 }, { x: .56, y: .65 }, { x: .44, y: .65 }];
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const source = { attach: () => () => undefined };
+  const setDetection = () => undefined;
+
+  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0 } : { detector?: number; reader?: number; write?: number | Promise<void> } = {}) {
+    vi.restoreAllMocks();
+    let room = tapRoom();
+    room.lastEventAt = room.startedAt = Date.now();
+    const post = vi.fn(async action => {
+      await (typeof write === 'number' ? pause(write) : write);
+      room = applyTap(room, action);
+      ctl = { ...ctl, room };
+      for (const listener of listeners) listener();
+      return room;
+    });
+    const queue = createRoomMutationQueue(() => room, post);
+    let ctl = { room, ...queue } as remoteRoom.RoomController;
+    detect.mockReset().mockImplementation(async () => {
+      await pause(detector);
+      return { status: "ready", cards: [{ quad, kind: "face-up", refined: true, confidence: .98 }], ms: detector };
+    });
+    read.mockReset().mockImplementation(async (): Promise<recognition.ReadResult> => {
+      await pause(reader);
+      return { reader: "vision", frames: 1, note: "", tier: "sure", guesses: [{ cardId: card.id, name: card.name, score: .98 }] };
+    });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/cards/resolve" ? { cards: [card] } : {})));
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: () => undefined, configurable: true });
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const { result } = renderHookHub();
+    vi.spyOn(videoHub, 'useVideoHub').mockReturnValue({ ...result, read, sourceFor: seat => seat === 0 ? source as never : null });
+    vi.spyOn(videoHub, 'VideoHubProvider').mockImplementation(({ children }) => <>{children}</>);
+    vi.spyOn(remoteRoom, 'useRemoteRoom').mockImplementation(() => useSyncExternalStore(listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    }, () => ctl));
+    vi.spyOn(watcher, 'AutoFieldWatcher').mockReturnValue(<></>);
+    vi.spyOn(scanReview, 'PhoneScanReview').mockReturnValue(<></>);
+    vi.spyOn(tapPreread, 'watchTapFeed').mockReturnValue({ hit: () => undefined, stop: () => undefined });
+    vi.spyOn(recognition, 'attachOwnFeed').mockImplementation(() => undefined);
+    vi.spyOn(recognition, 'detachOwnFeed').mockImplementation(() => undefined);
+    vi.spyOn(recognition, 'ownFeedFrames').mockResolvedValue([]);
+    vi.spyOn(recognition, 'detectCards').mockImplementation(detect);
+    publishFieldScan({ seat: 0, enabled: !tap, loaded: true, scanning: false, ready: true, setDetection });
+    await loadCards([card.id]);
+    const view = render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />);
+    const area = screen.getByTestId("feed-0");
+    const video = view.container.querySelector("video")!;
+    Object.defineProperties(area, { clientWidth: { value: 1280 }, clientHeight: { value: 720 } });
+    Object.defineProperties(video, { videoWidth: { value: 1280 }, videoHeight: { value: 720 }, readyState: { value: 2 } });
+    fireEvent.loadedMetadata(video);
+    return { area, drawImage, post, unmount: view.unmount };
+  }
+
+  it("opens the loading popup and shows full cached details before the board write finishes", async () => {
+    const write = Promise.withResolvers<void>();
+    const { area, drawImage, post } = await setup(true, { write: write.promise });
+    performance.clearMeasures("remote-tap-to-name");
+    performance.clearMeasures("remote-tap-to-card-data");
+    try {
+      fireEvent.click(area, { clientX: 640, clientY: 360 });
+      expect(screen.getByRole("dialog", { name: "Reading card" })).toHaveAttribute("aria-busy", "true");
+      expect(drawImage).toHaveBeenCalledWith(expect.any(HTMLVideoElement), 381, 101, 518, 518, 0, 0, 518, 518);
+      expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
+      expect(within(screen.getByTestId("card-popover")).getByText(card.effectText)).toBeInTheDocument();
+      expect(screen.getByTestId("big-art")).toHaveAttribute("src", expect.stringContaining(String(card.id)));
+      expect(detect).not.toHaveBeenCalled();
+      expect(performance.getEntriesByName("remote-tap-to-name")).toHaveLength(1);
+      expect(performance.getEntriesByName("remote-tap-to-card-data")).toHaveLength(1);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(within(screen.getByTestId("card-popover")).queryByRole("button", { name: "Wrong card?" })).toBeNull();
+    } finally {
+      await act(async () => { write.resolve(); await post.mock.results[0]?.value; });
+    }
+    expect(screen.getByTestId("popover-name")).toHaveTextContent(card.name);
+    expect(performance.getEntriesByName("remote-tap-to-name")).toHaveLength(1);
+  });
+
+  it.each([true, false])("keeps the agreed match on the appropriate read path (Tap: %s)", async tap => {
+    const { area, post } = await setup(tap);
+    read.mockResolvedValue({ reader: "vision", frames: 2, tier: "not sure", agreed: true, note: "",
+      guesses: [{ cardId: card.id, name: card.name, score: .98 }] });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    if (tap) {
+      expect(await screen.findByTestId("recognition-tray")).toBeInTheDocument();
+      expect(post).not.toHaveBeenCalled();
+      expect(detect).not.toHaveBeenCalled();
+    } else {
+      expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
+      expect(detect).toHaveBeenCalled();
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "twin.place", card: expect.objectContaining({
+        cardId: card.id, bestMatch: true,
+      }) }), undefined);
+    }
+  });
+
+  it("closing the loading popup cancels the tap and discards its late result", async () => {
+    const { area, post } = await setup(true, { reader: 35 });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel read" }));
+    await act(async () => { await pause(50); });
+    expect(screen.queryByTestId("popover-name")).toBeNull();
+    expect(screen.queryByTestId("recognition-tray")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("stops loading and offers manual search when the tap reader stalls", async () => {
+    const { area, post } = await setup(true, { reader: 1300 });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(screen.getByRole("dialog", { name: "Reading card" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Search any card" }, { timeout: 1150 })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Reading card" })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("keeps a search result for a face-down tap private", async () => {
+    const { area, post } = await setup(true);
+    read.mockResolvedValue({ reader: "vision", frames: 1, guesses: [], note: "", faceDown: true });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(await screen.findByText("Face-down card")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search any card" }), { target: { value: card.name } });
+    fireEvent.click(await screen.findByTestId("confirm-card"));
+    expect(await screen.findByTestId("card-last-read")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("restores the board preference on a new table for the same player", async () => {
+    const first = await setup(true);
+    const key = "dd-remote-webcam-only:v1:1";
+    try {
+      expect(screen.getByTestId("view-webcam")).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByTestId("view-both"));
+      expect(localStorage.getItem(key)).toBe("0");
+      first.unmount();
+      await setup(true);
+      expect(screen.getByTestId("view-both")).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByTestId("view-webcam"));
+      expect(localStorage.getItem(key)).toBe("1");
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it.runIf(Boolean(process.env.REMOTE_TAP_BENCHMARK))("compares the full-frame and cropped tap paths in jsdom", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+    const results: Record<string, number[]> = { before: [], after: [], details: [] };
+    for (let i = 0; i < 8; i++) {
+      for (const tap of [false, true]) {
+        const { area, post, unmount } = await setup(tap, { detector: 150, reader: 120, write: 180 });
+        performance.clearMeasures("remote-tap-to-name");
+        performance.clearMeasures("remote-tap-to-card-data");
+        const started = performance.now();
+        const name = new Promise<number>(resolve => {
+          const observer = new MutationObserver(() => {
+            if (screen.queryByTestId("popover-name")) { observer.disconnect(); resolve(performance.now()); }
+          });
+          observer.observe(document.body, { childList: true, subtree: true });
+        });
+        fireEvent.click(area, { clientX: 640, clientY: 360 });
+        const ended = await name;
+        results[tap ? "after" : "before"].push(ended - started);
+        expect(within(screen.getByTestId("card-popover")).getByText(card.effectText)).toBeInTheDocument();
+        if (tap) results.details.push(performance.getEntriesByName("remote-tap-to-card-data")[0]!.duration);
+        await act(async () => { await post.mock.results[0]!.value; });
+        unmount();
+      }
+    }
+    const stats = (samples: number[]) => {
+      const sorted = [...samples].sort((a, b) => a - b);
+      const median = (sorted[3]! + sorted[4]!) / 2;
+      return { medianMs: Math.round(median), minMs: Math.round(sorted[0]!), maxMs: Math.round(sorted[7]!) };
+    };
+    writeFileSync(process.env.REMOTE_TAP_BENCHMARK!, JSON.stringify({ before: stats(results.before), after: stats(results.after), afterCardDetails: stats(results.details) }, null, 2));
+  }, 15_000);
 });

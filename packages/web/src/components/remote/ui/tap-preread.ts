@@ -1,4 +1,4 @@
-import { createFieldAnalyzer, createTapPreread, fieldCenter, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
+import { createFieldAnalyzer, createTapPreread, fieldCenter, type FieldFormat } from "@yugidraft/vision";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
 import { detectCards, readerBusy, runUntilAbort, type PeekAnswer, type ReadCard } from "./recognizer";
 import type { Pt } from "./quads";
@@ -43,7 +43,6 @@ async function run() {
 export function watchTapFeed(options: {
   video: HTMLVideoElement;
   capture(): HTMLCanvasElement | null;
-  calibration(): FieldCalibration | undefined;
   format: FieldFormat;
   tracked(point: Pt): boolean;
   peek(frame: HTMLCanvasElement, card: ReadCard, signal: AbortSignal): Promise<PeekAnswer>;
@@ -62,37 +61,35 @@ export function watchTapFeed(options: {
     else retryAt = performance.now() + RETRY_MS;
   }
 
-  function syncCalibration() {
-    const calibration = options.calibration();
-    const key = calibration?.orientation && video.videoWidth && video.videoHeight
-      ? JSON.stringify([calibration, video.videoWidth, video.videoHeight]) : "";
+  function syncFrameSize() {
+    const key = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : "";
     if (key !== scope) {
       scope = key;
-      tracker = key && calibration ? createTapPreread(calibration, options.format) : undefined;
+      tracker = key ? createTapPreread(undefined, options.format) : undefined;
       analyze.reset();
       lastVideoTime = -1;
       lastSample = -Infinity;
       retryAt = -Infinity;
     }
-    return calibration;
   }
 
-  function sample(at: number, calibration?: FieldCalibration) {
+  function sample(at: number) {
     if (!context || video.readyState < 2 || document.hidden || !video.videoWidth || !video.videoHeight) return;
     const width = Math.min(320, video.videoWidth), height = Math.max(3, Math.round(video.videoHeight * width / video.videoWidth));
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
     context.drawImage(video, 0, 0, width, height);
-    return analyze(context.getImageData(0, 0, width, height), at, calibration?.corners);
+    return analyze(context.getImageData(0, 0, width, height), at);
   }
 
   async function tick(at: number) {
     const pace = visionPaceFactor();
     feed.nextAt = at + IDLE_SAMPLE_MS * pace;
     if (document.hidden) return false;
-    const calibration = syncCalibration(), current = tracker;
+    syncFrameSize();
+    const current = tracker;
     if (!current || video.currentTime === lastVideoTime) return false;
-    const pixels = sample(at, calibration);
+    const pixels = sample(at);
     if (!pixels) return false;
     lastSample = at;
     lastVideoTime = video.currentTime;
@@ -108,10 +105,10 @@ export function watchTapFeed(options: {
         if (next) {
           const answer = await options.peek(frame, next.card, signal);
           signal.throwIfAborted();
-          const latestCalibration = syncCalibration();
+          syncFrameSize();
           if (document.hidden || current !== tracker) return;
           if (answer.status !== "ready") { deferRetry(answer.timedOut); return; }
-          const latest = sample(performance.now(), latestCalibration);
+          const latest = sample(performance.now());
           if (!latest || !current.currentFront(next, latest)) return;
           const { peek } = answer;
           const identity = peek.tier === "sure" && !peek.faceDown && !peek.covered && peek.cardId
@@ -122,7 +119,7 @@ export function watchTapFeed(options: {
           if (signal.aborted || document.hidden || readerBusy()) { bitmap.close(); return; }
           const found = await detectCards(bitmap, { shadowPass: false }, signal);
           signal.throwIfAborted();
-          syncCalibration();
+          syncFrameSize();
           if (document.hidden || current !== tracker) return;
           if (found.status !== "ready") { deferRetry(found.timedOut); return; }
           pixels.scene?.mark();
@@ -144,9 +141,10 @@ export function watchTapFeed(options: {
 
   return {
     hit(point: Pt) {
-      const at = performance.now(), calibration = syncCalibration();
+      const at = performance.now();
+      syncFrameSize();
       if (!tracker || at - lastSample > 500 && video.currentTime === lastVideoTime) return;
-      const pixels = sample(at, calibration);
+      const pixels = sample(at);
       if (!pixels) return;
       const track = tracker.hit(point, pixels);
       if (!track?.identity) return;

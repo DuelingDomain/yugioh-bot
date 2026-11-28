@@ -22,7 +22,7 @@ type Track = {
 };
 
 /** Browser-local names for current face-up field tracks. Each new front gets one speculative read. */
-export function createTapPreread(calibration: FieldCalibration, format: FieldFormat) {
+export function createTapPreread(calibration: FieldCalibration | undefined, format: FieldFormat) {
   let tracks: Track[] = [];
   let sceneStillSince: number | undefined;
   const currentFront = (track: Track, frame: FieldAnalysis) => {
@@ -32,11 +32,11 @@ export function createTapPreread(calibration: FieldCalibration, format: FieldFor
   };
 
   const publicFront = (card: DetectedQuad, outlines: DetectedQuad[]) => {
-    if (!calibration.orientation || card.kind !== 'face-up' || card.confidence < .7 || card.partial || card.covered || card.kept) return false;
+    if (card.kind !== 'face-up' || card.confidence < .7 || card.partial || card.covered || card.kept || isCovered(card, outlines)) return false;
+    if (!calibration?.orientation) return true;
     const rest = matRestGeometry(card, calibration, format);
     return !!rest && /^(?:[MS][1-5]|EMZ[12]|FIELD)$/.test(rest.zone) && rest.size <= 1.2 &&
-      rest.cellShare >= .5 && rest.tilt <= 14 && rest.sides >= .78 &&
-      !isCovered(card, outlines);
+      rest.cellShare >= .5 && rest.tilt <= 14 && rest.sides >= .78;
   };
 
   return {

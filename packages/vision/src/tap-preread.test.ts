@@ -57,6 +57,14 @@ test('Tap prereads only settled public fronts and drops a cached name when the c
   assert.equal(discovery.sample(scene(10, 16), 3700), false);
   assert.equal(discovery.sample(scene(0, 16), 4050), false);
   assert.equal(discovery.sample(scene(0, 16), 4400), true);
+
+  const withoutGrid = createTapPreread(undefined, 'normal');
+  withoutGrid.sample(clean, 0, [card]);
+  withoutGrid.sample(clean, 180);
+  const uncached = withoutGrid.next()!;
+  assert.deepEqual(uncached.card, card);
+  withoutGrid.finish(uncached, {cardId:42,name:'Card'});
+  assert.equal(withoutGrid.hit(point, clean)?.identity?.cardId, 42);
 });
 
 function mockReader(t: TestContext) {
