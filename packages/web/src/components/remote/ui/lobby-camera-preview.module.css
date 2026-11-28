@@ -84,11 +84,9 @@
 
 /* The calibrate-zones step: plain row once done, highlighted card the first time. */
 .zones{display:grid;gap:8px;padding:12px;border:1px solid var(--duel-rule-lo);border-radius:6px;background:var(--duel-panel)}
-.zones[data-recommended]{border-color:var(--duel-chain);background:var(--duel-chain-soft);box-shadow:0 0 0 1px rgb(228 182 79/.18)}
 .zones p{margin:0}
 .zonesHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
-.badge{padding:2px 9px;border-radius:99px;border:1px solid var(--duel-chain);color:var(--duel-chain-ink);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase}
-.zonesWarn{font-size:14px;font-weight:500;color:var(--duel-chain-ink)}
+.zonesWarn{font-size:14px;font-weight:500;color:var(--duel-ink-2)}
 .zonesDone{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .zonesOk{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:500;color:var(--duel-ok)}
 .zonesActions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}

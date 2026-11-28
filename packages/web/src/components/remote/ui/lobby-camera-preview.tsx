@@ -17,7 +17,7 @@ import { useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid"
 import { defaultSideFor } from "@/lib/remote/zone-grid";
 import { FieldCalibrationControl } from "../field-calibration";
 import { FIELD_CAMERA_CONSTRAINTS, markCameraReady, readSavedCamera, saveCamera } from "./camera-choice";
-import { detectCards, prewarmRecognizer } from "./recognizer";
+import { cardReaderInstalled, detectCards, prewarmRecognizer } from "./recognizer";
 import { readableCards, toFeedCards } from "./quads";
 import { useVideoHub } from "./video-hub";
 import { RecognitionSetting } from "./recognition-setting";
@@ -344,7 +344,7 @@ function WebcamPanel({ room, voiceRecognition, onCheck }: { room: RemoteRoom; vo
         choices={devices.map((device, i) => ({ value: device.deviceId, label: device.label || `Camera ${i + 1}` }))}
         onChange={id => { saveCamera(id); void start(id); }} /> : null}
       <details className={s.advanced} data-testid="lobby-cam-advanced" open={calibrated || layoutChanged || undefined}>
-        <summary>Advanced: auto-detect zones (optional)</summary>
+        <summary>Optional: automatic card zones</summary>
         <LobbyZonesStep live={live} calibrated={calibrated} changed={live&&layoutChanged} onCheck={() => setChecking(true)} skipped={zonesSkipped} calibration={calibration}
           onCalibrate={() => setCalibrating(true)} onSkip={() => setZonesSkipped(true)} onChange={grid => saveCalibration(grid)} />
       </details>
@@ -543,13 +543,25 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     : mode === "phone" && pairedPhone && pairedPhone.mode !== "scan" ? { camera: true, zones: loadFieldCalibrationRecord(seatKeyOf(room), `phone:${pairedPhone.id}`).placed, detection: "auto" as const }
     : { camera: false, zones: false, detection: "manual" as const };
 
-  const phoneOn = !!pairedPhone;
+  // The phone counts as on only when its video has arrived: a phone in scan mode, or one that has not sent video yet, is not a camera.
+  const phoneOn = !!pairedPhone && pairedPhone.mode !== "scan" && !!hub.sourceFor(seat);
+  const phoneId = pairedPhone?.id ?? null;
+  // A test read belongs to one phone: a removed or replaced phone starts over.
+  useEffect(() => { setPhoneRead(false); }, [phoneId, mode]);
+  // Without the card reader the phone check cannot run, so it is skipped the way the webcam check is.
+  const [phoneSkipped, setPhoneSkipped] = useState(false);
+  useEffect(() => {
+    if (mode !== "phone" || !phoneOn) { setPhoneSkipped(false); return; }
+    let off = false;
+    void cardReaderInstalled().then(installed => { if (!off) setPhoneSkipped(!installed); });
+    return () => { off = true; };
+  }, [mode, phoneOn]);
   const { camera: webcamOn, cardCheck: webcamRead, cardSkipped: webcamSkipped } = webcamCheck;
   useEffect(() => {
     onSetup?.(mode === "webcam" ? { kind: "webcam", camera: webcamOn, cardCheck: webcamRead || webcamSkipped, cardSkipped: webcamSkipped && !webcamRead }
-      : mode === "phone" ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && phoneRead }
+      : mode === "phone" ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && (phoneRead || phoneSkipped), cardSkipped: phoneOn && phoneSkipped && !phoneRead }
       : { kind: "manual", camera: true, cardCheck: true });
-  }, [onSetup, mode, webcamOn, webcamRead, webcamSkipped, phoneOn, phoneRead]);
+  }, [onSetup, mode, webcamOn, webcamRead, webcamSkipped, phoneOn, phoneRead, phoneSkipped]);
 
   return <div className={cx(sheetRoot, s.root)} data-testid="lobby-camera-preview" data-mode={mode}>
     <SheetSegmented label="Camera source" hideLabel value={mode} disabled={busy || ended} full
@@ -557,7 +569,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     {error ? <p className={s.err} role="alert">{error}</p> : null}
     {mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} onCheck={setWebcamCheck} />
       : mode === "phone" ? <PhonePanel room={room} onRead={() => setPhoneRead(true)} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
-      : <p className={s.manual} data-testid="lobby-manual-note"><Keyboard size={18} strokeWidth={1.5} aria-hidden /> No camera. You play by typing and on the virtual field. Cards move when you type them or drag them.</p>}
+      : <p className={s.manual} data-testid="lobby-manual-note"><Keyboard size={18} strokeWidth={1.5} aria-hidden /> No camera. You play by tapping and typing on the virtual field. Cards move when you tap them, drag them or type them.</p>}
     {tournament ? <TournamentCheck {...precheck} /> : null}
     <OtherSeats room={room} />
   </div>;

@@ -458,6 +458,11 @@ async function secondFrameAgrees(vision: VisionRecognizer, first: RawResult, poi
   } catch { return false; }
 }
 
+/** True when the card reader and its card index are installed here. False means a card check cannot run (the lobby skips it). */
+export async function cardReaderInstalled(): Promise<boolean> {
+  try { return !!(await loadRecognizer()) && !!(await loadMeta()); } catch { return false; }
+}
+
 export type Detection = { status: "ready"; cards: DetectedQuad[]; ms: number } | { status: "unavailable" | "error"; cards: []; note: string; timedOut?: boolean };
 /** Finds every card in one frame. The bitmap is consumed. Without the card reader installed this answers "unavailable". */
 export async function detectCards(frame: ImageBitmap, opts?:import("@yugidraft/vision").DetectOptions, backgroundSignal?: AbortSignal): Promise<Detection> {
