@@ -1,8 +1,17 @@
 import {expect, test} from 'vitest';
+import {readFileSync,writeSync} from 'node:fs';
+import {join} from 'node:path';
+import {
+  applyRemoteFormat, applyRemoteOpening, getRemoteGame, initializeRemoteHandCounts,
+  REMOTE_REDUCTION_VERSIONS, remoteActionEventSchema, RemoteDuelError, type RemoteAction, type RemoteEvent,
+  type RemoteReductionContext, type TwinCard,
+} from '@yugidraft/shared/remote';
 import {createFieldWatcher, type FieldEvent} from '../../vision/src/field-watcher';
 import {yugioh} from '../../vision/src/games/yugioh';
 import {createFieldCalibration, fieldMatPoint} from '../../vision/src/field-zones';
 import type {DetectedQuad} from '../../vision/src/types';
+import {fieldCameraWriteAllowed,fieldReadingOnly} from '../src/lib/remote/field-proposals';
+import {tappedFieldCard} from '../src/components/remote/ui/model';
 
 function rig() {
   let at=0, touched=.3, occluded=true;
@@ -73,4 +82,178 @@ test('a sideways Set in a monster cell keeps the defense placement path',async()
     expect(placed?.track.zone).toBe('M3');
     expect(placed?.track.position).toBe('defense');
   } finally {r.watcher.dispose();}
+});
+
+type RecordedRoom = {
+  events: {seq:number; action_json:string; effects_json?:string}[];
+};
+const identity = (card:Pick<TwinCard,'cardId'|'passcode'|'name'>) => card.cardId ?? card.passcode ?? card.name;
+const location = (card:Pick<TwinCard,'zone'|'slot'>) => `${card.zone}:${card.slot ?? ''}`;
+const legacyTap = (action:RemoteEvent['action']) =>
+  action.type==='twin.place' && !action.card.ref.startsWith('fw-') &&
+  action.cam?.by==='camera' && !action.cam.v && action.cam.seenAt===undefined && !!identity(action.card);
+// The counterfactual can remove the referent of a later committed event.
+const replayDependencies=new Set([
+  'Unknown twin card',
+  'The chosen card origin is no longer available',
+  'Only a card on the field or in a Graveyard or banished pile can change control',
+  'Only the field owner can edit their twin',
+  'The order must list every card of the pile',
+  'Undo is limited to your last 20 recent actions in the current and previous turn',
+]);
+
+function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
+  const ordered=events.slice().sort((a,b)=>a.seq-b.seq).map(row=>({
+    seq:row.seq, action:JSON.parse(row.action_json) as RemoteEvent['action'],
+    effects:row.effects_json ? JSON.parse(row.effects_json) as RemoteReductionContext : {...REMOTE_REDUCTION_VERSIONS,
+      // The older export predates these gates and omits effects_json altogether.
+      playerIdentityLock:undefined,proxyPlacementGuard:undefined},
+  }));
+  const created=ordered[0].action;
+  if(created.type!=='table.created')throw new Error('The recording must start at table creation');
+  const game=getRemoteGame(created.gameId);
+  let state=game.initialState({seatCount:created.seatCount,bestOf:created.bestOf??1,tournament:created.tournament});
+  if(created.format)state=applyRemoteFormat(state,created.format);
+  state.showCardsSetFromDeck=created.showCardsSetFromDeck??false;
+  state.revealedHand=created.revealedHand??'until-played';
+  const unnamed=new Set<number>(), duplicate=new Set<number>(), churn=new Set<number>(), replacedMove=new Set<number>();
+  const readings=new Map<string,{seq:number;at:number;cell:string}>();
+  const removed=new Map<string,{seq:number;at:number}>();
+  const leftForHand=new Map<string,number>();
+  const pending=new Map<string,Extract<RemoteAction,{type:'twin.place'}>>();
+  const refs=new Map<string,string>();
+  const dependentEvents=new Map<string,number>();
+  let namedWrites=0,cameraWrites=0,automaticHandMoves=0;
+  for(const {seq,action,effects} of ordered.slice(1)){
+    if(action.type==='table.started'&&action.handCounts===1){
+      initializeRemoteHandCounts(state);
+      if(action.opening)applyRemoteOpening(state,action.opening);
+      continue;
+    }
+    const event=remoteActionEventSchema.safeParse(action);
+    if(!event.success)continue;
+    let input=event.data;
+    const at=input.at??state.updatedAt;
+    const playerTap=legacyTap(input);
+    if(current){
+      if(playerTap&&input.type==='twin.place'){
+        const {seat,card,cam}=input;
+        const stamp=cam&&{...cam,by:'player' as const,ui:'identify'};
+        const copy=tappedFieldCard(state.seats[seat].twin,card);
+        if(copy){
+          refs.set(card.ref,copy.ref);
+          input={type:'card.identified',actorSeat:input.actorSeat,seat,idempotencyKey:input.idempotencyKey,at,
+            cardRef:copy.ref,cardId:card.cardId,passcode:card.passcode,name:card.name,source:'click',cam:stamp};
+        }else input={...input,cam:stamp,confirmIdentity:true};
+      }
+      if(!fieldCameraWriteAllowed(input,!tap&&state.detection?.[input.actorSeat]?.mode!=='tap'))continue;
+      if('cardRef' in input&&input.cardRef){
+        const canonical=refs.get(input.cardRef);
+        if(canonical)input={...input,cardRef:canonical};
+      }
+      // A legacy reader created an unnamed ref, then identified it. The
+      // current reader would first publish that ref at the identity event.
+      if(input.type==='card.identified'&&input.cardRef){
+        const placeholder=pending.get(`${input.seat}:${input.cardRef}`);
+        if(placeholder&&!state.seats[input.seat].twin.some(card=>card.ref===placeholder.card.ref)){
+          const {idempotencyKey,at,cam,cardId,passcode,name,bestMatch,zone,slot}=input;
+          input={...placeholder,idempotencyKey,at,cam,zone:zone??placeholder.zone,...(cam?.by==='player'?{confirmIdentity:true}:{}),
+            card:{...placeholder.card,slot:slot??placeholder.card.slot,cardId,passcode,name,bestMatch}};
+        }
+      }
+      if(fieldReadingOnly(input)){
+        if(input.type==='twin.place')pending.set(`${input.seat}:${input.card.ref}`,input);
+        continue;
+      }
+    }
+    if(effects?.showCardsSetFromDeck!==undefined)state.showCardsSetFromDeck=effects.showCardsSetFromDeck;
+    const before=state;
+    try{state=game.reduce(state,input,{...effects,...(current?REMOTE_REDUCTION_VERSIONS:{}),replay:true});}
+    catch(error){
+      // The recording may edit or undo a write suppressed by the new policy, or
+      // expect a slot to have been vacated by a suppressed camera action.
+      if(current&&error instanceof RemoteDuelError&&replayDependencies.has(error.message)){
+        dependentEvents.set(error.message,(dependentEvents.get(error.message)??0)+1);
+        continue;
+      }
+      throw new Error(`Replay failed at event ${seq} (${action.type})`,{cause:error});
+    }
+    if(state===before)continue;
+    if(input.cam?.by==='camera'&&input.type!=='detection.mode')cameraWrites++;
+    if(!('seat' in input))continue;
+    const seat=input.seat, prior=before.seats[seat].twin, next=state.seats[seat].twin;
+    if(input.type==='twin.place'&&next.some(c=>c.ref===input.card.ref&&identity(c)))namedWrites++;
+    if(input.type==='twin.place')pending.delete(`${seat}:${input.card.ref}`);
+    if(input.type==='twin.remove')pending.delete(`${seat}:${input.cardRef}`);
+    if(input.type==='twin.place'){
+      const card=next.find(card=>card.ref===input.card.ref);
+      if(!card||prior.some(previous=>previous.ref===card.ref))continue;
+      const cell=`${seat}:${location(card)}`, code=identity(card);
+      // A Set is private by design. Count unnamed face-up camera writes, including public piles.
+      if(card.faceUp&&!code&&input.cam?.by==='camera'){
+        unnamed.add(seq);readings.set(`${seat}:${card.ref}`,{seq,at,cell});
+        if(at-(removed.get(cell)?.at??-Infinity)<=15_000)churn.add(seq);
+      }
+      // Same-name cards in separate cells are legal. A repeated click into a cell
+      // the camera just emptied to Hand is evidence of the writer conflict.
+      if(code&&card.faceUp&&!input.copyProof&&(prior.some(other=>other.faceUp&&next.some(remaining=>remaining.ref===other.ref)&&
+        location(other)===location(card)&&(other.slot!==undefined||card.zone==='field')&&identity(other)===code)||
+        playerTap&&at-(leftForHand.get(`${cell}:${code}`)??-Infinity)<=45_000))duplicate.add(seq);
+    }else if(input.type==='twin.remove'){
+      const key=`${seat}:${input.cardRef}`, read=readings.get(key);
+      if(read&&!next.some(card=>card.ref===input.cardRef)){
+        removed.set(read.cell,{seq:read.seq,at});readings.delete(key);
+      }
+    }else if(input.type==='twin.move'&&input.cam?.by==='camera'){
+      const old=prior.find(card=>card.ref===input.cardRef), card=next.find(card=>card.ref===input.cardRef);
+      if(!card||!old||location(old)===location(card))continue;
+      if(card.zone==='hand')automaticHandMoves++;
+      if(card.zone==='hand'&&identity(old))leftForHand.set(`${seat}:${location(old)}:${identity(old)}`,at);
+      const cell=`${seat}:${location(card)}`, read=removed.get(cell);
+      if(read&&at-read.at<=1000)replacedMove.add(read.seq);
+    }
+  }
+  return {
+    phantoms:new Set([...unnamed,...duplicate]).size,
+    unnamed:unnamed.size,duplicate:duplicate.size,churn:churn.size,replacedMove:replacedMove.size,
+    dependentEvents:Object.fromEntries(dependentEvents),namedWrites,cameraWrites,automaticHandMoves,
+  };
+}
+
+test('replay keeps named camera writes in Auto-detect and player writes in Tap',()=>{
+  const camera={by:'camera' as const,seenAt:1000,sentAt:1000};
+  const player={by:'player' as const,sentAt:1000,ui:'identify'};
+  const actions:RemoteEvent['action'][]=[
+    {type:'table.created',gameId:'ygo',seatCount:2},
+    {type:'twin.place',actorSeat:0,seat:0,zone:'monster',source:'auto',cam:camera,idempotencyKey:'reading',
+      card:{ref:'fw-reading',slot:1,faceUp:true,position:'attack'}},
+    {type:'twin.place',actorSeat:0,seat:0,zone:'monster',source:'auto',cam:camera,idempotencyKey:'named',
+      card:{ref:'fw-named',slot:2,faceUp:true,position:'attack',cardId:46986414,name:'Dark Magician'}},
+    {type:'twin.move',actorSeat:0,seat:0,cardRef:'fw-named',zone:'graveyard',source:'auto',cam:camera,idempotencyKey:'to-gy'},
+    {type:'twin.move',actorSeat:0,seat:0,cardRef:'fw-named',zone:'hand',source:'auto',cam:camera,idempotencyKey:'to-hand'},
+    {type:'twin.place',actorSeat:0,seat:0,zone:'monster',cam:player,idempotencyKey:'tap',
+      card:{ref:'tap-named',slot:3,faceUp:true,position:'attack',cardId:89631139,name:'Blue-Eyes White Dragon'}},
+  ];
+  const events=actions.map((action,index)=>({seq:index+1,action_json:JSON.stringify(action)}));
+  expect(replayPhantoms(events)).toMatchObject({unnamed:1,cameraWrites:4,automaticHandMoves:1});
+  expect(replayPhantoms(events,true)).toMatchObject({phantoms:0,namedWrites:2,cameraWrites:2,automaticHandMoves:0,dependentEvents:{}});
+  expect(replayPhantoms(events,true,true)).toMatchObject({phantoms:0,namedWrites:1,cameraWrites:0,automaticHandMoves:0,dependentEvents:{}});
+});
+
+// REMOTE_REPLAY_DIR points to the private directory containing the two room folders.
+const replayDirectory=process.env.REMOTE_REPLAY_DIR;
+test.skipIf(!replayDirectory)('replays production rooms and counts phantom board writes',()=>{
+  for(const [room,eventCount] of [['live-20261127-uqugocda',371],['live-20261125-6ldvtglo',77]] as const){
+    const {events}=JSON.parse(readFileSync(join(replayDirectory!,room,'room-events.json'),'utf8')) as RecordedRoom;
+    expect(events).toHaveLength(eventCount);
+    const before=replayPhantoms(events), after=replayPhantoms(events,true);
+    const tap=replayPhantoms(events,true,true);
+    writeSync(1,`[remote replay] ${room} ${JSON.stringify({before,after,tap})}\n`);
+    expect(before.unnamed).toBeGreaterThan(0);
+    expect(after).toMatchObject({unnamed:0,churn:0,replacedMove:0,automaticHandMoves:0});
+    expect(tap).toMatchObject({phantoms:0,cameraWrites:0});
+    expect(tap.namedWrites).toBeGreaterThan(0);
+    expect(after.phantoms).toBe(0);
+    expect(after.namedWrites).toBeGreaterThan(0);
+  }
 });
