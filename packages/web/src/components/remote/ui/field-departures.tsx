@@ -168,8 +168,8 @@ function FieldDepartureChip({ item, choose, destination }: { item: DepartureRow;
   return <div className={s.departureChip} role="group" aria-label={`${item.name} left - where?`}>
     <div className={s.departureHeading}>
       <b role="status">{item.name} left</b>
-      {countdown ? <span className={s.departureCountdown}>→ {primary[1]} in {item.secondsLeft} s</span>
-        : <span>{item.busy ? 'Saving…' : 'Choose where it went'}</span>}
+      {countdown ? <span className={s.departureStatus}>→ {primary[1]} in {item.secondsLeft} s</span>
+        : <span className={item.busy ? undefined : s.departureStatus}>{item.busy ? 'Saving…' : 'Choose where it went'}</span>}
     </div>
     {[primary, ...DESTINATIONS.filter(([choice]) => likely.includes(choice))].map(button)}
     <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Less' : 'More…'}</button>

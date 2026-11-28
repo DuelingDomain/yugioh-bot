@@ -2211,8 +2211,10 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
         </span> : undefined} />
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
-      <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
-        onOpenPile={zone => { cancelRead(); setPile({seat:mySeat, zone}); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin===true && feedbackPref.collectionEnabled} />
+      <div className={s.departureSlot}>
+        <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
+          onOpenPile={zone => { cancelRead(); setPile({seat:mySeat, zone}); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin===true && feedbackPref.collectionEnabled} />
+      </div>
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
         {firstPick}
         <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />
