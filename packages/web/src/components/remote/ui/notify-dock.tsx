@@ -108,7 +108,8 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
       const fixed = count > 0 && getComputedStyle(node).position === "fixed" && getComputedStyle(node).display !== "none";
       if (!fixed) { app.style.removeProperty(name); lift.current = false; return; }
       const box = node.getBoundingClientRect(); app.style.setProperty(name, `${Math.ceil(box.height)}px`);
-      if (lift.current) return; lift.current = true;
+      // Once per time the panel appears, and only for my own seat: another player's notice never moves my page, and a new toast never pulls me back.
+      if (lift.current || !node.closest(`.${s.mine}`)) return; lift.current = true;
       const field = app.querySelector<HTMLElement>(`[data-testid="field-${seat}"]`); const rect = field?.getBoundingClientRect(); if (!field || !rect?.height) return;
       const scroller = scrollParent(field);
       requestAnimationFrame(() => {
@@ -117,7 +118,7 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
       });
     };
     measure(); const observer = new ResizeObserver(measure); observer.observe(node);
-    return () => { observer.disconnect(); app.style.removeProperty(name); lift.current = false; };
+    return () => { observer.disconnect(); app.style.removeProperty(name); };
   }, [count, seat]);
   useLayoutEffect(() => {
     const node = root.current; const area = node?.parentElement; if (!node || !area || typeof ResizeObserver === "undefined") return;
