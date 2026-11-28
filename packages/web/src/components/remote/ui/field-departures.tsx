@@ -204,7 +204,7 @@ export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartu
     if (!choices || !slot?.classList.contains(s.departureSlot) || !shell || !app || !mobile) return;
     const bar = shell.querySelector(`.${s.bar}`);
     const ownSeat = `.${s.seat}.${s.mine}`;
-    const controls = shell.querySelectorAll(`.${s.lpstrip}, .${s.seat} .${s.sh}, ${ownSeat} .${s.lp}, ${ownSeat} .${s.ptrack}${collapsed ? `, ${ownSeat} .${s.fwrap}` : ''}`);
+    const controls = shell.querySelectorAll(`.${s.lpstrip}, .${s.seat} .${s.sh}, .${s.seat} .${s.lp}, ${ownSeat} .${s.ptrack}${collapsed ? `, ${ownSeat} .${s.fwrap}` : ''}`);
     const minRoom = collapsed ? 40 : compactOnPhone ? 104 : 72;
     const measure = () => {
       if (!mobile.matches) return;
