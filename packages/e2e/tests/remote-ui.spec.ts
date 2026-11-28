@@ -980,7 +980,7 @@ test.describe("remote lobby camera step", () => {
   });
 
   test("the setup checklist: steps tick off, the host sees who is on which step, it can be hidden and stays hidden, and auto-detect is an optional line", async ({ browser }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(150_000);
     const url = process.env.E2E_REMOTE_UI_URL!;
     const alice = await browser.newContext({ baseURL: url, viewport: { width: 1440, height: 900 }, permissions: ["camera", "microphone"] });
     const bob = await browser.newContext({ baseURL: url, viewport: { width: 1440, height: 900 } });
@@ -999,7 +999,7 @@ test.describe("remote lobby camera step", () => {
       // Hold the card reader's index request, so the card check is still running (step 2 is current). This stack has no reader, so releasing it answers "not installed".
       const held: (() => void)[] = [];
       await a.route("**/dev/vision-assets/yugioh-index.meta.json", route => { held.push(() => void route.fulfill({ status: 404, body: "" })); });
-      for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("lobby-checklist")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 150_000 });
+      for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("lobby-checklist")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 90_000 });
       // Bob has not turned his camera on: step 1 is where he is, and the host sees it.
       await expect(b.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "current");
       await expect(a.getByTestId("lobby-setup-1")).toHaveText("Setup 1/3", { timeout: 30_000 });
@@ -1008,6 +1008,12 @@ test.describe("remote lobby camera step", () => {
       await expect.poll(() => a.getByTestId("lobby-cam-video").evaluate((el: HTMLVideoElement) => el.videoWidth > 0)).toBe(true);
       await expect(a.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "done");
       await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "current");
+      // The open current step closes on a click and opens again on the next.
+      await expect(a.getByTestId("lobby-checklist-body")).toHaveAttribute("data-step", "2");
+      await a.getByTestId("lobby-step-2").click();
+      await expect(a.getByTestId("lobby-checklist-body")).toHaveCount(0);
+      await a.getByTestId("lobby-step-2").click();
+      await expect(a.getByTestId("lobby-checklist-body")).toHaveAttribute("data-step", "2");
       await expect(a.getByTestId("lobby-cam-advanced")).not.toHaveAttribute("open", "");
       await expect(a.getByTestId("lobby-cam-zone-chip")).toHaveCount(0);
       await sizes(a, "lobby-checklist-2-camera-check");
@@ -1017,8 +1023,12 @@ test.describe("remote lobby camera step", () => {
       await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
       await a.getByTestId("lobby-checklist-advanced").click();
       await expect(a.getByTestId("lobby-cam-advanced")).toHaveAttribute("open", "");
+      // The zone setup inside it reads as optional: no "Recommended" badge, no primary Calibrate button.
+      await expect(a.getByTestId("lobby-cam-zones")).not.toContainText("Recommended");
+      await expect(a.getByTestId("lobby-cam-zones")).toContainText("optional", { ignoreCase: true });
+      await sizes(a, "lobby-checklist-zones-optional");
       // With no camera there is nothing to check, so step 3 is next. Ready ticks it, and every old control still works.
-      await a.getByRole("radio", { name: "No camera" }).click({ force: true });
+      await a.getByTestId("lobby-camera-preview").locator("label", { hasText: "No camera" }).click();
       await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
       await expect(a.getByTestId("lobby-step-3")).toHaveAttribute("data-state", "current");
       await sizes(a, "lobby-checklist-3-deck-ready");
