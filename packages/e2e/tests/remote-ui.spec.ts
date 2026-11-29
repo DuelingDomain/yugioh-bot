@@ -209,6 +209,23 @@ test.describe("remote duels screen, solo", () => {
     }
   });
 
+  test("Rescan works in Tap mode: the button, S and Shift+R forget the local read and show Rescanning then Ready, with no Auto-detect", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2);
+    await fakeCamera(page);
+    await page.goto(`/duels/remote/${slug}`);
+    const rescan = page.getByTestId("rescan-0"), label = page.getByTestId("rescan-label-0");
+    await expect(rescan).toBeDisabled();
+    await page.getByTestId("camera-on-feed").click();
+    await expect(rescan).toBeEnabled({ timeout: 30_000 });
+    for (const run of [() => rescan.click(), () => page.keyboard.press("Shift+R"), () => page.keyboard.press("s")]) {
+      await run();
+      await expect(label).toHaveText("Rescanning…");
+      await expect(label).toHaveText("Ready", { timeout: 10_000 });
+      await expect(label).toHaveText("Rescan", { timeout: 10_000 });
+    }
+    expect((await (await context.request.get(`/api/remote/${slug}`)).json()).state.seats[0].twin).toHaveLength(0);
+  });
+
   test("one Settings drawer holds every setting: the Camera menu button opens it at Camera, section chips jump, search narrows the rows, hotkeys show", async ({ page, context }) => {
     const slug = await soloTable(context.request, 2);
     await page.goto(`/duels/remote/${slug}`);
@@ -219,6 +236,16 @@ test.describe("remote duels screen, solo", () => {
     for (const id of ["camera", "board", "detection", "cards"]) await expect(page.getByTestId(`settings-jump-${id}`)).toBeVisible();
     await page.getByTestId("settings-jump-cards").click();
     await expect(page.getByTestId("drawer-cards")).toBeInViewport();
+    // The sticky search and chips stay on top: no scrolled row draws over them.
+    const onTop = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="settings-find"]')!;
+      return ['[data-testid="settings-search"]', '[data-testid="settings-jump-cards"]'].every(query => {
+        const box = document.querySelector(query)!.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !!hit && bar.contains(hit);
+      });
+    });
+    expect(onTop).toBe(true);
     await expect(page.getByTestId("board-row").locator("kbd")).toHaveText("W");
     await page.getByTestId("settings-search").fill("rescan");
     await expect(page.getByTestId("drawer-cards")).toBeVisible(); await expect(page.getByTestId("drawer-board")).toBeHidden();
@@ -767,10 +794,9 @@ test.describe("remote duels screen, solo", () => {
     for (const zone of ["M1", "S5", "EMZ1"]) await expect(dialog.locator(`polygon[data-zone="${zone}"]`)).toHaveCount(1);
     await dialog.getByRole("button", { name: "Cancel calibration" }).click();
     await expect(dialog).toBeHidden();
-    // The zone grid rows in the Settings drawer need Auto-detect, so turn it on from the feed's Advanced control first.
-    await page.getByTestId("feed-box-0").hover(); await detectionAdvanced(page); await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
+    // The zone grid rows sit in the Advanced part of the Settings drawer.
+    await openDrawer(page, "settings"); await drawerAdvanced(page); await pickSelect(page, "Card detection", { value: "auto" });
     // The switch in the Settings drawer starts on and explains what the grid shows.
-    await openDrawer(page, "settings");
     const toggle = page.getByTestId("zone-grid-toggle");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("zone-grid-row")).toContainText(/shows where your zones are/i);
@@ -779,7 +805,7 @@ test.describe("remote duels screen, solo", () => {
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await page.getByTestId("drawer-close").click();
-    await page.getByTestId("camera-freeze-0").click();
+    await openCameraMenu(page); await page.getByTestId("camera-freeze-0").click();
     const feedToolbar = page.getByTestId("feed-box-0").locator("[data-feed-toolbar]");
     await expect(feedToolbar.getByTestId("resume-live")).toBeVisible();
     // The frozen camera toolbar only takes clicks on interactive controls.
@@ -789,7 +815,7 @@ test.describe("remote duels screen, solo", () => {
       for (let x = box.left + 1; x < box.right; x += 3) {
         for (let y = box.top + 1; y < box.bottom; y += 3) {
           const hit = document.elementFromPoint(x, y);
-          if (hit && bar.contains(hit) && !hit.closest("button,label,input,select,a")) stray++;
+          if (hit && bar.contains(hit) && !hit.closest("button,label,input,select,a,details")) stray++;
         }
       }
       return stray;
