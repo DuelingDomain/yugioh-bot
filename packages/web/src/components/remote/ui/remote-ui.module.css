@@ -1220,6 +1220,7 @@
 .ended b{font-weight:800}
 .ended span{font-weight:600;color:var(--ink2,var(--ink))}
 .ended a{text-decoration:none}
+.endedAction{min-height:40px;min-width:128px;font-size:14px}
 
 /* Hover peek, covered guard and board read */
 .qcov{stroke-dasharray:3 4;stroke:var(--warn);fill:rgb(240 178 79/.06)}

@@ -88,9 +88,10 @@
   display: grid; justify-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 32px);
   padding: 8px; border-radius: 16px; border: 1px solid var(--duel-rule-lo, rgb(181 153 99 / 0.22)); background: rgb(20 13 38 / 0.97);
 }
+.dockInline { display: grid; justify-items: center; gap: 8px; }
 .dockActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.dockActions > button { min-height: 40px; min-width: 128px; font-size: 14px; }
-@media (max-width: 480px) { .dockActions { flex-wrap: nowrap; gap: 8px; } .dockActions > button { min-width: 0; flex: 1 1 0; padding-inline: 8px; } .dock { width: calc(100vw - 32px); } }
+.dockActions > button, .dockActions > a { min-height: 40px; min-width: 128px; font-size: 14px; text-decoration: none; }
+@media (max-width: 480px) { .dockActions { flex-wrap: nowrap; gap: 8px; } .dockActions > button, .dockActions > a { min-width: 0; flex: 1 1 0; padding-inline: 8px; } .dock { width: calc(100vw - 32px); } }
 .dock .rematchLine { font-size: 14px; }
 
 /* ---- Ready and the first-player choice stay at the bottom on a phone, above the deck editor ---- */

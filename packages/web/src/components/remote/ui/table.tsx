@@ -81,6 +81,7 @@ import { RemoteResultSlot } from "@/components/tournament/matches/remote-result-
 import type { RemoteTournamentLink } from "@/lib/remote-tournament-link";
 import { PhoneScanReview } from "../phone/scan-review";
 import s from "./remote-ui.module.css";
+import resultStyles from "@/components/duel/duel-result.module.css";
 import matchStyles from "./match-ui.module.css";
 
 const WEBCAM_ONLY_KEY = "dd-remote-webcam-only";
@@ -2344,6 +2345,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   });
   // The result screen already says the match ended: the "table ended" banner waits until it is closed.
   const resultShown = (match.phase === "result" && room.status === "active") || (match.phase === "done" && !boardView);
+  // The finished match open on the board: the Rematch buttons sit in the "table has ended" banner when it shows, else in a bottom dock, never both.
+  const finishedOnBoard = match.phase === "done" && boardView;
+  const endedBanner = !resultShown && (room.status === "ended" || (state.ended && !state.match));
   const tournamentTable = isTournamentTable(room);
   const canEditTimer = room.status === "active" && mySeat >= 0 && !leftMatch && !state.seats[mySeat]?.eliminated &&
     match.phase !== "done" && !match.clock?.result;
@@ -2375,10 +2379,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
         {firstPick}
         <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />
-        {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? <div className={s.ended} role="status" data-testid="table-ended">
+        {endedBanner ? <div className={s.ended} role="status" data-testid="table-ended">
           <b>This table has ended.</b>
           <span>{matchTimeReason(match, name, { of: seat => state.seats[seat]?.resources.lp ?? 0, seats: seatCount, out: seat => !!state.seats[seat]?.eliminated }) ?? endedWhy(room, state.winnerSeat != null ? name(state.winnerSeat) : null)}</span>
-          <a className={`${s.btn} ${s.go} ${s.sm}`} href="/duels/new?type=remote" data-testid="new-table">New table</a>
+          {finishedOnBoard
+            ? <RematchDock inline room={room} mySeat={leftMatch ? -1 : mySeat} name={name} rematch={rematchControl} onShowResult={() => setBoardView(false)}
+                extra={<a className={resultStyles.btn} data-kind="secondary" href="/duels/new?type=remote" data-testid="new-table">New table</a>} />
+            : <a className={`${resultStyles.btn} ${s.endedAction}`} data-kind="secondary" href="/duels/new?type=remote" data-testid="new-table">New table</a>}
         </div> : null}
         {!solo && seatCount > 2 && mySeat >= 0 && live && state.seats[mySeat]?.eliminated ? <div className={s.ended} role="status" data-testid="out-watching">
           <b>You are out of this game.</b>
@@ -2526,7 +2533,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     })() : null}
     {live ? <DeclarePending match={match} mySeat={mySeat} seats={seatIds} name={name} /> : null}
     <DeclareConfirm match={match} mySeat={mySeat} name={name} busy={matchBusy} onAnswer={(declarationId, accept) => matchStep({ type: "match.confirm", actorSeat: mySeat, declarationId, accept })} />
-    {match.phase === "done" && boardView ? <RematchDock room={room} mySeat={leftMatch ? -1 : mySeat} name={name} rematch={rematchControl} onShowResult={() => setBoardView(false)} /> : null}
+    {finishedOnBoard && !endedBanner ? <RematchDock room={room} mySeat={leftMatch ? -1 : mySeat} name={name} rematch={rematchControl} onShowResult={() => setBoardView(false)} /> : null}
     {(match.phase === "result" && room.status === "active") || (match.phase === "done" && !boardView)
       ? <MatchResultScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} final={match.phase === "done"} busy={matchBusy} error={overlayError} matchTimeControl={matchTimeControl}
         tournamentResult={tournament ? <RemoteResultSlot tournamentSlug={tournament.tournamentSlug} tournamentMatchId={tournament.tournamentMatchId} pair={tournament.pair} viewerId={tournament.viewerPlayerId} /> : null}

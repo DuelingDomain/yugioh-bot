@@ -214,16 +214,19 @@ function RematchPanel({ room, mySeat, name, busy, onAnswer }: {
 }
 
 /** The same rematch, beside "Show result", while a finished match is open on the board. */
-export function RematchDock({ room, mySeat, name, rematch, onShowResult }: {
+export function RematchDock({ room, mySeat, name, rematch, onShowResult, inline, extra }: {
   room: RemoteRoom; mySeat: number; name: (seat: number) => string; rematch: RematchControl | null; onShowResult: () => void;
+  /** Sits in the page flow (inside the table-ended banner) instead of fixed at the bottom. */
+  inline?: boolean; extra?: ReactNode;
 }) {
   const view = rematchView(room, mySeat, name);
   const control = rematch && !("note" in rematch) && mySeat >= 0 ? rematch : null;
-  return <div className={s.dock} data-testid="match-dock" data-state={control ? view.state : "idle"}>
+  return <div className={inline ? s.dockInline : s.dock} data-testid="match-dock" data-state={control ? view.state : "idle"}>
     {control && view.line ? <p className={s.rematchLine} role="status" data-testid="rematch-status">{view.line}</p> : null}
     <div className={s.dockActions}>
       <button type="button" className={resultStyles.btn} data-kind="secondary" onClick={onShowResult} data-testid="match-show-result">Show result</button>
       {control ? <RematchButtons view={view} busy={control.busy} onAnswer={control.onAnswer} /> : null}
+      {extra}
     </div>
   </div>;
 }
