@@ -411,7 +411,8 @@ test('unrelated outlines never turn a missed explicit click into a different det
 });
 // A card lying sideways (Defense Position), its top to the left or to the right: the detector only sees an upright card,
 // so the scene shows a weak wrong outline and the quarter-turned look finds the card; the reader then tries both ways up.
-for(const top of ['left','right'] as const) test(`a card lying sideways with its top to the ${top} is found and read sure`,async()=>{
+// A turned look scoring only .70 still wins when its box is shaped like a card on its side over the weak outline.
+for(const [top,turnedScore] of [['left',.95],['right',.95],['right',.7]] as const) test(`a card lying sideways with its top to the ${top} is found and read sure (turned look scores ${turnedScore})`,async()=>{
   const image={width:1280,height:720,data:new Uint8ClampedArray(1280*720*4).fill(120)};
   const x0=538,x1=742,y0=290,y1=430;
   for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const along=(top==='left'?x-x0:x1-1-x)/(x1-x0),v=250-70*along,i=(y*1280+x)*4;image.data[i]=image.data[i+1]=image.data[i+2]=v;}
@@ -424,7 +425,7 @@ for(const top of ['left','right'] as const) test(`a card lying sideways with its
     const bw=maxX-minX+1,bh=maxY-minY+1,upright=bh>bw,cx=(minX+maxX+1)/2,cy=(minY+maxY+1)/2,col=Math.floor(cx/4),row=Math.floor(cy/4),cell=row*gw+col;
     const heat=new Float32Array(plane*2),box=new Float32Array(plane*6);
     // An upright card scores high; a sideways one only a weak, wrongly shaped outline (the real model's failure).
-    heat[cell]=upright?.95:.5;box[cell]=cx/4-col-.5;box[plane+cell]=cy/4-row-.5;
+    heat[cell]=upright?turnedScore:.5;box[cell]=cx/4-col-.5;box[plane+cell]=cy/4-row-.5;
     box[2*plane+cell]=Math.log((upright?bw:bh)/4);box[3*plane+cell]=Math.log((upright?bh:bw)/4);box[5*plane+cell]=1;
     return {heat:{dims:[1,2,gh,gw],data:heat},box:{dims:[1,6,gh,gw],data:box}};
   }} as unknown as ModelSession;

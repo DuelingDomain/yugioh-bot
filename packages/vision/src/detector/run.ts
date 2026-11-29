@@ -50,6 +50,9 @@ export const SIDEWAYS_CHECK_BELOW = 0.85;
 /** The turned view must score at least this, and beat the weak outline by `SIDEWAYS_GAIN`, to replace it (an upright card in shadow scores .5-.65, so a poor turned box must not replace it). */
 const SIDEWAYS_MIN = 0.78;
 const SIDEWAYS_GAIN = 0.12;
+/** A turned box that lies over the weak outline's centre with a landscape card's shape may win at this lower score and gain. */
+const SIDEWAYS_SHAPED_MIN = 0.62;
+const SIDEWAYS_SHAPED_GAIN = 0.06;
 
 /**
  * A card that lies sideways, found by turning the area around `near` a quarter turn. The detector scores a
@@ -74,8 +77,20 @@ export async function findSidewaysCard(session: SessionLike, Tensor: TensorCtor,
   const detector = createCardDetector({ session, Tensor });
   const cards = await detector.findCards(turned, { longSide: CARD_DETECTOR.cropLongSide, minScore: CARD_DETECTOR.minScore, enlarge: true });
   lastDetectTimings = detector.last;
+  // The box seen from the picture: a card lying on its side is wider than tall, and the weak outline's centre is on it.
+  const shaped = (c: DetectedCard) => {
+    const pts = c.pts.map(([x, y]) => back(x, y)), aspect = (c.h * sx) / (c.w * sy);
+    if (aspect < 1.2 || aspect > 1.8) return false;
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > near.cy) !== (yj > near.cy) && near.cx < (xj - xi) * (near.cy - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
   const found = cards
-    .filter(c => c.kind === 'face-up' && c.conf >= Math.max(SIDEWAYS_MIN, (weak ?? 0) + SIDEWAYS_GAIN) && away(c) <= long * (weak === undefined ? .5 : .35) && (weak === undefined || (c.h * sx >= long * .7 && c.h * sx <= long * 1.4)))
+    .filter(c => c.kind === 'face-up' && away(c) <= long * (weak === undefined ? .5 : .35) && (weak === undefined || (c.h * sx >= long * .7 && c.h * sx <= long * 1.4))
+      && (c.conf >= Math.max(SIDEWAYS_MIN, (weak ?? 0) + SIDEWAYS_GAIN) || (weak !== undefined && c.conf >= SIDEWAYS_SHAPED_MIN && c.conf >= weak + SIDEWAYS_SHAPED_GAIN && shaped(c))))
     .sort((a, b) => b.conf - a.conf)[0];
   if (!found) return;
   const [cx, cy] = back(found.cx, found.cy);
