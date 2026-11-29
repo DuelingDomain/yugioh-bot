@@ -158,7 +158,7 @@ export function syncRemoteSideStart(state: RemoteState, at: number): void {
   else delete siding.startAt;
 }
 
-function advance(state: RemoteState, at: number, initialState: GameModule["initialState"], legacyReplay: boolean, countdown: boolean): RemoteState {
+function advance(state: RemoteState, at: number, initialState: GameModule["initialState"], legacyReplay: boolean, countdown: boolean, resetClock: boolean): RemoteState {
   const match = state.match, siding = match.siding!;
   const allReady = state.seats.every(s => siding.ready.includes(s.seat));
   let startDue: boolean;
@@ -178,6 +178,8 @@ function advance(state: RemoteState, at: number, initialState: GameModule["initi
   const firstSeat = state.seats[chosen].accountDeleted ? state.seats.find(s=>!s.accountDeleted)!.seat : chosen;
   const next = initialState({ seatCount: state.seatCount, firstSeat, bestOf: match.bestOf, tournament: state.tournament });
   next.match = match; next.match.phase = "duel";
+  // The match timer counts each game from its start, so the new game begins with the full configured time.
+  if (resetClock && match.clock?.minutes && match.clock.offAt === undefined) match.clock.startedAt = at;
   startRemoteMatchClock(match, at);
   delete next.match.siding; delete next.match.firstChooser; delete next.match.firstSeat; delete next.match.opening; delete next.match.ownFirst;
   next.deckChecks = initialDeckChecks(structuredClone(state.deckChecks.format));
@@ -279,7 +281,11 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
     remoteAssert(match.phase === "result", "Continue requires a nonfinal game result", 409);
     const extendedFor = next.seats.filter(s => !!next.deckChecks.registrations[s.seat]).map(s => s.seat);
     match.phase = "siding";
-    const seatDeadlines = Object.fromEntries(next.seats.map(s => [s.seat, at + (extendedFor.includes(s.seat) ? REMOTE_SIDE_DECK_MS : REMOTE_SIDE_MS)]));
+    // One deadline for the table: a deck list needs the longer time to side, and Ready from every seat still ends siding sooner.
+    const sharedMs = extendedFor.length ? REMOTE_SIDE_DECK_MS : REMOTE_SIDE_MS;
+    const seatDeadlines = Object.fromEntries(next.seats.map(s => [s.seat, at + (context?.sharedSideClock === 1 ? sharedMs : extendedFor.includes(s.seat) ? REMOTE_SIDE_DECK_MS : REMOTE_SIDE_MS)]));
+    // The match timer waits during siding and starts again, from its full time, when the next game starts.
+    if (context?.matchTimerReset === 1 && match.clock) delete match.clock.startedAt;
     match.siding = { deadline: Math.max(...Object.values(seatDeadlines)), seatDeadlines, ready: next.seats.filter(s=>s.accountDeleted).map(s=>s.seat), extendedFor };
     return next;
   }
@@ -287,7 +293,7 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
   const siding = match.siding;
   if (action.type === "side.timeout") {
     for (const seat of next.seats) if (at >= remoteSideDeadline(siding, seat.seat) && !siding.ready.includes(seat.seat)) siding.ready.push(seat.seat);
-    return advance(next, at, initialState, legacyReplay, countdown);
+    return advance(next, at, initialState, legacyReplay, countdown, context?.matchTimerReset === 1);
   }
   remoteAssert(at < Math.min(siding.firstChoiceDeadline ?? Infinity, siding.startAt ?? Infinity,
     action.type === "match.first" ? siding.deadline : remoteSideDeadline(siding, action.actorSeat)), "Your siding deadline has elapsed", 409);
@@ -320,5 +326,5 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
       break;
     }
   }
-  return advance(next, at, initialState, legacyReplay, countdown);
+  return advance(next, at, initialState, legacyReplay, countdown, context?.matchTimerReset === 1);
 }

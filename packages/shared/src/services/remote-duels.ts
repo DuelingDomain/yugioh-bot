@@ -320,8 +320,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
 
   function writeSideTimeout(row: Row, before: RemoteState, at: number): RemoteState {
     const action: RemoteAction = { type: "side.timeout", actorSeat: 0, idempotencyKey: `sys:${randomUUID()}`, at };
-    const { matchFlowVersion, matchTimerEdits } = REMOTE_REDUCTION_VERSIONS;
-    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits };
+    const { matchFlowVersion, matchTimerEdits, matchTimerReset } = REMOTE_REDUCTION_VERSIONS;
+    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits, matchTimerReset };
     const state = getRemoteGame(row.game_id).reduce(before, action, effects);
     append(row, action, at, null, null, at >= row.last_event_at, effects);
     db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
@@ -333,6 +333,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const clock = before.match.clock;
     const deadline = remoteMatchDeadline(clock);
     if (deadline === undefined || deadline > now || clock?.called) return before;
+    // The timer counts each game on its own: the result screen waits, and Continue stops the clock until the next game starts.
+    if (before.match.phase === "result") return before;
     const calledAt = Math.max(deadline, restoredAt ?? deadline);
     // If the sweep was delayed, apply any earlier siding deadlines first so Turn 0 is attached to the correct game.
     let state = before;

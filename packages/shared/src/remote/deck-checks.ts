@@ -53,6 +53,9 @@ export type RemoteReductionContext = {
   matchFlowVersion?: 1 | 2;
   /** Timer edits can be undone. Historical turn-off events stay outside Undo history. */
   matchTimerEdits?: 1;
+  /** Siding gives every seat the same deadline, and the match timer restarts for each game. */
+  sharedSideClock?: 1;
+  matchTimerReset?: 1;
   /** Server-owned solo seats readied with the human; persisted for deterministic replay. */
   soloBotSeats?: number[];
   /** Versioned undo semantics for already accepted event replay. */
@@ -104,7 +107,7 @@ export type RemoteReductionContext = {
 };
 /** Persist current reducer semantics for live actions and account-deletion concessions. */
 export const REMOTE_REDUCTION_VERSIONS = {
-  undoVersion: 1, matchFlowVersion: 2, matchTimerEdits: 1, twinPlacementGuard: 11, fieldFaceState: 2, setReturnFaceState: 1,
+  undoVersion: 1, matchFlowVersion: 2, matchTimerEdits: 1, sharedSideClock: 1, matchTimerReset: 1, twinPlacementGuard: 11, fieldFaceState: 2, setReturnFaceState: 1,
   pileArrivalGuard: 2, handKnowledge: 1, handReview: 1, handCountCorrections: 1, quitGameOnly: 1, foreignTokens: 1, givenCards: 1, playerIdentityLock: 2, proxyPlacementGuard: 1,
   fieldDepartureVersion: 1, pileFanVersion: 1, nameInPlace: 1, namedPileDepartures: 1, provenDepartureDefaults: 1,
 } as const satisfies RemoteReductionContext;

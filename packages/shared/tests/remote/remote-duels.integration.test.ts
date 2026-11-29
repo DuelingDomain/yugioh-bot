@@ -274,6 +274,7 @@ describe("remote match timer", () => {
     expect(t.room.state.match.clock?.startedAt).toBeUndefined();
     t.act(0, { type: "side.timeout" }, startAt);
     expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 10, startedAt: startAt } });
+    expect(t.room.state.match.clock).not.toHaveProperty("called");
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
@@ -297,52 +298,45 @@ describe("remote match timer", () => {
     expect(ygoModule.reduce(state, { type: "time.set", minutes: 10, actorSeat: 0, idempotencyKey: "set" })).toBe(state);
   });
 
-  it.each(["siding", "duel"] as const)("ends a best-of-three when time is called in %s without playing a new game", phase => {
+  it("pauses the match timer in siding and gives the next game the full time", () => {
     const t = timedTable(2, 3);
     t.start();
     const deadline = 2_003 + 40 * 60_000;
     t.keepAlive(deadline - 20_000);
     t.act(1, { type: "player.concede" }, deadline - 15_000);
+    // The result screen does not run out the old game's time either.
+    expect(t.service.sweepMatchTime(deadline - 14_500)).toEqual([]);
     t.act(0, { type: "match.continue" }, deadline - 14_000);
-    if (phase === "duel") {
-      t.act(0, { type: "side.ready", seat: 0 }, deadline - 10_000);
-      t.act(1, { type: "side.ready", seat: 1 }, deadline - 9_000);
-      t.keepAlive(deadline - 1);
-      // The sweep missed the earlier next-game deadline and must apply it before calling time.
-      t.service.sweepMatchTime(deadline);
-      expect(t.refresh().state.match.clock?.called).toMatchObject({ turn: 1, seat: 1 });
-      expect(t.room.state.match.clock?.startedAt).toBe(2_003);
-      expect(t.room.lastEventAt).toBe(deadline - 1);
-      t.act(0, { type: "player.concede" }, deadline + 1);
-    } else {
-      const off = t.act(0, { type: "time.off" }, deadline - 13_000).events.at(-1)!;
-      t.act(1, { type: "side.ready", seat: 1 }, deadline - 12_000);
-      t.act(0, { type: "undo", targetActionId: off.id }, deadline - 11_000);
-      expect(t.room.state.match.siding?.ready).toEqual([1]);
-      // Expiry also wins the race against any side-deck action at the deadline.
-      t.act(0, { type: "side.ready", seat: 0 }, deadline);
-      expect(t.room.state.match.clock?.called).toMatchObject({ turn: null, seat: null });
-    }
-    expect(t.room).toMatchObject({ status: "ended", state: { match: { phase: "done", winnerSeat: phase === "duel" ? null : 0 } } });
-    expect(t.room.state.match.games.map(game => game.winnerSeat)).toEqual(phase === "duel" ? [0, 1] : [0]);
+    expect(t.room.state.match.clock?.startedAt).toBeUndefined();
+    expect(t.service.sweepMatchTime(deadline)).toEqual([]);
+    expect(t.refresh().state.match.clock?.called).toBeUndefined();
+    t.act(0, { type: "side.ready", seat: 0 }, deadline - 10_000);
+    t.act(1, { type: "side.ready", seat: 1 }, deadline - 9_000);
+    const startAt = t.room.state.match.siding!.startAt!;
+    t.act(0, { type: "side.timeout" }, startAt);
+    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 40, startedAt: startAt } });
+    const second = startAt + 40 * 60_000;
+    t.keepAlive(second - 1);
+    expect(t.service.sweepMatchTime(second - 1)).toEqual([]);
+    expect(t.service.sweepMatchTime(second)).toHaveLength(1);
+    expect(t.refresh().state.match.clock?.called).toMatchObject({ turn: 1, seat: 1 });
+    t.act(0, { type: "player.concede" }, second + 1);
+    expect(t.room).toMatchObject({ status: "ended", state: { match: { phase: "done", winnerSeat: null } } });
+    expect(t.room.state.match.games.map(game => game.winnerSeat)).toEqual([0, 1]);
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
-  it.each(["duel", "result"] as const)("settles expired time before an FFA account deletion in %s", phase => {
+  it("settles expired time before an FFA account deletion in a game", () => {
     const t = timedTable(3, 3);
     t.start();
     const deadline = 2_003 + 40 * 60_000;
     t.keepAlive(deadline - 10);
     t.act(2, { type: "player.concede" }, deadline - 2);
-    if (phase === "result") t.act(1, { type: "player.concede" }, deadline - 1);
     const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
-    try { deleteUserAccount(t.db, t.users[phase === "duel" ? 1 : 0]); }
+    try { deleteUserAccount(t.db, t.users[1]); }
     finally { clock.mockRestore(); }
-    const keeper = phase === "duel" ? 0 : 1;
-    expect(t.refresh(keeper)).toMatchObject({ status: "ended", state: { match: { winnerSeat: 0, clock: {
-      result: phase === "duel" ? "game-ended" : "between-games",
-    } } } });
-    expect(t.service.replay(t.room.slug, "g", t.users[keeper])).toEqual(t.room.state);
+    expect(t.refresh(0)).toMatchObject({ status: "ended", state: { match: { winnerSeat: 0, clock: { result: "game-ended" } } } });
+    expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.room.state);
   });
 });
 
@@ -2120,7 +2114,7 @@ describe("remote foundation", () => {
     expect(room.status).toBe("active");
     const concessionId = room.state.undo!.actionId;
     act({ type: "match.continue", actorSeat: 1 }, 3010);
-    expect(room.state.match.siding).toEqual({ deadline: 303010, seatDeadlines: { 0: 303010, 1: 183010 }, ready: [], extendedFor: [0] });
+    expect(room.state.match.siding).toEqual({ deadline: 303010, seatDeadlines: { 0: 303010, 1: 303010 }, ready: [], extendedFor: [0] });
     const before = room.state.deckChecks.registrations[0]!.deck;
     const deckChanges = { main: [41, ...before.main.slice(1)], extra: [101], side: [1] };
     expect(() => act({ type: "side.swap", deckChanges: { ...deckChanges, main: [42, ...before.main.slice(1)] } }, 3011)).toThrow(/same cards/i);
@@ -2138,10 +2132,13 @@ describe("remote foundation", () => {
     expect(service.replay(room.slug, "g", users[0])).toEqual(room.state);
     act({ type: "side.ready", seat: 0 }, 3014);
     act({ type: "side.unready", seat: 0 }, 3015);
-    expect(service.sweepIdle(183010).map(t => t.slug)).toContain(room.slug);
+    // One clock for the table: the 3-minute mark of the seat without a deck list ends nothing.
+    expect(service.sweepIdle(183010).map(t => t.slug)).not.toContain(room.slug);
     room = service.get(room.slug, "g", users[0]);
-    expect(room.state.match.siding!.ready).toEqual([1]);
-    expect(() => act({ type: "side.unready", actorSeat: 1, seat: 1 }, 183011)).toThrow(/deadline/i);
+    expect(room.state.match.siding!.ready).toEqual([]);
+    act({ type: "side.ready", actorSeat: 1, seat: 1 }, 183011);
+    expect(room.state.match.siding).toMatchObject({ ready: [1] });
+    expect(room.state.match.siding).not.toHaveProperty("startAt");
     const unchangedSeq = room.lastSeq, unchangedAt = room.lastEventAt;
     room = service.act(room.slug, "g", users[0], { baseSeq: 0, action: { type: "side.timeout", actorSeat: 0, idempotencyKey: "stale-timeout-noop" } }, 183011);
     expect(room.lastSeq).toBe(unchangedSeq);
