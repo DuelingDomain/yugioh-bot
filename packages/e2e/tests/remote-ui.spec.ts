@@ -950,6 +950,7 @@ test.describe("remote lobby camera step", () => {
 
   test("webcam preview plays, the card check runs, leaving the step releases the camera", async ({ page, context }) => {
     await fakeCamera(page, "16:9");
+    await optIntoAutoDetect(page);
     test.setTimeout(240_000);
     // A local camera with persistent UVC controls. Its pixels stay real browser video.
     await page.addInitScript(() => {
