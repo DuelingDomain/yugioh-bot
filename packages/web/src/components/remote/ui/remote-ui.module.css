@@ -924,8 +924,8 @@
   .seat[data-wc] .fside>.ptrack{order:0;display:flex;gap:6px}
   .seat[data-wc] .fside>.lp{order:1}
   .seat[data-wc] .fboard:not(:has(.scanbtn)){display:none}
-  .seat[data-wc] .htray{height:auto;flex:none;flex-direction:row;align-items:center;gap:10px;min-height:0;padding-top:6px}
-  .seat[data-wc] .htop{flex-direction:row;height:22px;gap:8px;flex:none}
+  .seat[data-wc] .htray{height:auto;flex:none;flex-direction:row;align-items:center;gap:10px;min-height:0;padding-top:10px}
+  .seat[data-wc] .htop{flex-direction:row;height:auto;min-height:22px;gap:8px;flex:none}
   .seat[data-wc] .htop .hcount{padding-right:0}
   .seat[data-wc] .htlist{flex:1 1 0;flex-direction:row;height:28px;min-height:0;overflow-x:auto;overflow-y:hidden;align-items:center}
   .seat[data-wc] .htlist li,.seat[data-wc] .htlist .hcard{width:auto}
@@ -2004,9 +2004,11 @@
   /* Surrender and Quit sit at the far left with a divider, away from Pass turn. */
   .bover>.bmenu{order:-1;padding-right:14px;border-right:1px solid var(--line)}
 }
-.hcount button{width:calc(28*var(--u));height:calc(28*var(--u));border-radius:8px}
-.hcount .hgive{height:calc(28*var(--u))}
-@media (pointer:coarse){.hcount button{width:calc(44*var(--u));height:calc(44*var(--u))}.hcount .hgive{height:calc(44*var(--u))}}
+/* --hb: the hand count buttons. The revealed-in-hand row sizes itself from it, so the row never clips them at a large scale or on a touch screen. */
+.app{--hb:calc(28*var(--u))}
+@media (pointer:coarse){.app{--hb:calc(44*var(--u))}}
+.hcount button{width:var(--hb);height:var(--hb);border-radius:8px}
+.hcount .hgive{height:var(--hb)}
 @media (pointer:coarse){.bar kbd,.vtog kbd,.fzbtn kbd,.btn kbd{display:none}}
 /* Status colours: grey = no picture, green = live. The camera tag dot is not red any more. */
 .cams .ctag i{background:var(--ink3);box-shadow:none}
