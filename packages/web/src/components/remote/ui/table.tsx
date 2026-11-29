@@ -706,14 +706,16 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     showRemembered(seat, entry, at); return true;
   };
 
-  const identify = useCallback(async (pick: Pick, source: "click" | "voice" | "typed" | "tap-read", replaceRef?:string) => {
+  // `chosen`: the player picked or confirmed this card in the tray, or chose Replace. Typed and voice names count too. That name is kept in the local memory.
+  const identify = useCallback(async (pick: Pick, source: "click" | "voice" | "typed" | "tap-read", replaceRef?:string, chosen?:boolean) => {
     const at = ctx.current; if (!at) return;
+    const named = !!chosen || source === "typed" || source === "voice";
     const { seat } = at;
     const revealSet = at.revealSet;
     if (at.hidden && (!revealSet || source === "tap-read" || source === "voice" && R.current.layer !== "tray")) {
       // A voice name with no open search is not an answer to this card.
       if (source === "voice" && R.current.layer !== "tray") { toast("Use Wrong card? to change this card."); return; }
-      if (at.spot) tapMemory(seat)?.remember(at.spot, { ...pick, ref: at.ref });
+      if (at.spot) tapMemory(seat)?.remember(at.spot, { ...pick, ref: at.ref, confirmed: named });
       showRemembered(seat, pick, at.at); return;
     }
     const zoneGrid = currentZoneGrid();
@@ -852,7 +854,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       ['monster','spell-trap','extra-monster','field','pendulum'].includes(card.zone));
     if (savedPaper) bindPaper?.(savedPaper);
     // A voice name with no open search is not an answer to this click.
-    if (at.spot && (source !== "voice" || R.current.layer === "tray")) tapMemory(seat)?.remember(at.spot, {...pick,ref});
+    if (at.spot && (source !== "voice" || R.current.layer === "tray")) tapMemory(seat)?.remember(at.spot, {...pick,ref,confirmed:named});
     if(owns&&ref)setFresh(ref);
     saveSample(at.token, pick.cardId, pick.feedback);
     const identified=updated.state.identified?.seat===seat&&(updated.state.identified.cardId??updated.state.identified.passcode)===pick.cardId?updated.state.identified:undefined;
@@ -1093,11 +1095,33 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const clear = !point?.tap && isClearRead(result);
     // A read for a named card (Wrong card? still open) must not rename it by itself: the person chooses.
     const targeted = !!(ctx.current?.ref || ctx.current?.cardRef);
+    // A card the player named keeps its name. Another weak read at the same cell never asks "This is it?" again; only a different sure read goes to Replace/Keep.
+    const keptEntry = !found?.force && !found?.compare && !targeted && result.reader === "vision" && !result.faceDown && !(hit?.quad && faceDownInFrame(extra?.frames?.[0], hit.quad)) && ctx.current?.id === id && ctx.current.spot ? tapMemory(seat)?.recall(ctx.current.spot) : undefined;
+    const keptTwin = keptEntry?.ref ? R.current.room.state.seats[seat].twin.find(card => card.ref === keptEntry.ref && card.identityConfirmed && onField(card)) : undefined;
+    const keptCard = keptTwin ? { cardId: cardCode(keptTwin) ?? keptEntry!.cardId, name: keptTwin.name ?? keptEntry!.name } : keptEntry?.confirmed ? keptEntry : undefined;
+    if (keptCard) {
+      const sureOther = !!top && !result.covered && !hit?.covered && (result.tier === "sure" || clear) && !sameObservedCard(keptCard, top);
+      if (!sureOther) {
+        reticle(seat, null, rid); inFlight.current = null;
+        if (keptTwin) {
+          ctx.current!.ref = keptTwin.ref;
+          setTray(null); setSubject({ from: "camera", cardId: keptCard.cardId, seat, ref: keptTwin.ref, name: keptCard.name, tapStarted, tier: "sure", notInDecklist: flagFor(seat, keptCard.cardId), addErrors: [], via: "tracked" });
+          setSelected({ seat, ref: keptTwin.ref }); setPopAt(at); layers.open("card");
+        } else showRemembered(seat, keptEntry!, at);
+        return;
+      }
+      if (!keptTwin) {
+        reticle(seat, null, rid); inFlight.current = null;
+        setDifferentTap({ pick: { cardId: top!.cardId, name: top!.name || cardInfo(top!.cardId)?.name || `Card ${top!.cardId}`, via: "click" }, ref: "memory", context: ctx.current! });
+        showRemembered(seat, keptEntry!, at);
+        return;
+      }
+    }
     if (extra?.live && !found?.force && !targeted && !tapBoundRef && !setClick && top && result.tier === "sure" &&
       result.reader === "vision" && !result.faceDown && !result.covered && !hit?.covered &&
       (point?.tap || tapToIdentifyNow(seat)) && openReadPile(seat, top.cardId)) return;
     const current = R.current.room;
-    const needsDeckPick = !tapBoundRef && !!top && hasDeck(current, seat) && !deckIdsOf(current, seat).includes(top.cardId);
+    const needsDeckPick = !tapBoundRef && !keptTwin && !!top && hasDeck(current, seat) && !deckIdsOf(current, seat).includes(top.cardId);
     const explicit = !!found?.force || targeted || needsDeckPick;
     if(found?.compare){
       reticle(seat,null,rid);inFlight.current=null;
@@ -1960,9 +1984,14 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       ...(differentTap && differentTap.ref===subject.ref && differentTap.context===ctx.current ? { replacement:{
         name:differentTap.pick.name,
         onKeep:()=>setDifferentTap(null),
-        onReplace:()=>{setDifferentTap(null);void identify(differentTap.pick,"click",differentTap.ref);},
+        onReplace:()=>{setDifferentTap(null);void identify(differentTap.pick,"click",differentTap.ref,true);},
       }} : {}),
     } : {}),
+    ...(subject?.remembered && differentTap?.ref === "memory" && differentTap.context === ctx.current ? { replacement: {
+      name: differentTap.pick.name,
+      onKeep: () => setDifferentTap(null),
+      onReplace: () => { setDifferentTap(null); void identify(differentTap.pick, "click", undefined, true); },
+    } } : {}),
     // A card sent away from the board popup closes it, so the board shows where the card went.
     quick: quickFor(subject?.seat ?? mySeat, subjectCard, subject?.from === "board").map(move => subject?.from === "board" && ["grave", "banish", "hand", "deck", "remove"].includes(move.id) ? { ...move, run: () => { move.run(); layers.close(); } } : move),
     // A face-down card with a known origin (Set by a trap): the Set candidate picker.
@@ -2438,7 +2467,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           return;
         }
         if (tray.intent === "hand") { addToHand(tray.seat, { cardId: pick.cardId, name: pick.name }, tray.originId ? tray.source ?? "deck" : "unknown", tray.by, tray.originId); closeTray(); return; }
-        void identify(pick, pick.via === "typed" ? "typed" : pick.via);
+        void identify(pick, pick.via === "typed" ? "typed" : pick.via, undefined, true);
       }} /> : null}
     {layers.layer==="effect" && effectOrigin ? (()=>{
       const origin=state.effectTracking?.origins.find(o=>o.id===effectOrigin);

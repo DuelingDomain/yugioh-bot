@@ -875,6 +875,7 @@ describe('remote table Tap reads', () => {
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     const first = await act(async () => await post.mock.results[0].value);
     expect(first.state.seats[0].twin[0].identityConfirmed).toBeDefined();
+    expect(Object.keys(sessionStorage).some(key => sessionStorage.getItem(key)?.includes('"confirmed":true'))).toBe(true);
     fireEvent.keyDown(document, { key: "Escape" });
     read.mockClear();
     fireEvent.click(area, { clientX: 640, clientY: 360 });

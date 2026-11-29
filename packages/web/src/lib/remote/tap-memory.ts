@@ -7,7 +7,8 @@ import { tapToIdentifyNow } from "./zone-grid";
  */
 /** `x` and `y` are 0..1 in the frame. `r` is in frame heights, so it means the same across and down. */
 export type TapSpot = { x: number; y: number; r: number };
-export type TapEntry = TapSpot & { cardId: number; name: string; ref?:string; at: number };
+/** `confirmed`: the player named this card (This is it, search, voice). A read never takes the name away. */
+export type TapEntry = TapSpot & { cardId: number; name: string; ref?:string; confirmed?: boolean; at: number };
 type SeatMemory = { camera?: string; entries: TapEntry[] };
 type TableMemory = Record<string, SeatMemory>;
 type Point = { x: number; y: number };
@@ -22,7 +23,7 @@ const pageMemory = new Map<string, TableMemory>();
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isEntry = (value: unknown): value is TapEntry => {
   const entry = value as Partial<TapEntry> | null;
-  return !!entry && typeof entry === "object" && finite(entry.x) && finite(entry.y) && finite(entry.r) && finite(entry.cardId) && finite(entry.at) && typeof entry.name === "string" && (entry.ref === undefined || typeof entry.ref === "string");
+  return !!entry && typeof entry === "object" && finite(entry.x) && finite(entry.y) && finite(entry.r) && finite(entry.cardId) && finite(entry.at) && typeof entry.name === "string" && (entry.ref === undefined || typeof entry.ref === "string") && (entry.confirmed === undefined || typeof entry.confirmed === "boolean");
 };
 /** Stored text can be anything: only well formed seats and entries are kept. */
 function parseMemory(raw: string | null): TableMemory {
@@ -87,9 +88,11 @@ export function tapMemoryFor(slug: string, seat: number, hub: { tapMode(seat: nu
     recall(spot: TapSpot): TapEntry | undefined {
       return memory.entries.filter(entry => sameSpot(entry, spot)).sort((a, b) => distance(a, spot) - distance(b, spot))[0];
     },
-    /** The card replaces what this spot held. The oldest entries go first. */
-    remember(spot: TapSpot, card: { cardId: number; name?: string; ref?:string }) {
-      memory.entries = [...memory.entries.filter(entry => !sameSpot(entry, spot)), { ...spot, cardId: card.cardId, name: card.name ?? `Card ${card.cardId}`, ...(card.ref?{ref:card.ref}:{}), at: Date.now() }].slice(-MAX_ENTRIES);
+    /** The card replaces what this spot held. The oldest entries go first. The same card seen again keeps its confirmed name. */
+    remember(spot: TapSpot, card: { cardId: number; name?: string; ref?:string; confirmed?: boolean }) {
+      const prior = memory.entries.find(entry => sameSpot(entry, spot));
+      const confirmed = card.confirmed || prior?.confirmed && prior.cardId === card.cardId;
+      memory.entries = [...memory.entries.filter(entry => !sameSpot(entry, spot)), { ...spot, cardId: card.cardId, name: card.name ?? `Card ${card.cardId}`, ...(card.ref?{ref:card.ref}:{}), ...(confirmed?{confirmed:true}:{}), at: Date.now() }].slice(-MAX_ENTRIES);
       write();
     },
     /** The click found no card here, so the card that was here left. */
