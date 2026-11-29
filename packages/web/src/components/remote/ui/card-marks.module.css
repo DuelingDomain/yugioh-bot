@@ -21,5 +21,8 @@
 /* On a virtual cell: the right edge, below the Equip pill when there is one. A rotated field turns the marks with the card: they face the card's controller. */
 .cell{position:absolute;right:3px;top:3px;z-index:4;flex-direction:column;align-items:flex-end}
 .cellLow{top:20px}
+/* On a turned field the plate is at the card's top edge: the marks go to the opposite corner. */
+[data-rotated] .cell{left:3px;right:auto;top:auto;bottom:3px;align-items:flex-start}
+[data-rotated] .cellLow{top:auto;bottom:20px}
 @media (max-width:700px){.big .mark{height:18px;min-width:18px;font-size:10px;line-height:18px;padding:0 4px}.big .mark[data-mark=inf]{font-size:13px}
 .mark{height:14px;min-width:14px;font-size:9px;line-height:14px;padding:0 3px}.mark[data-mark=inf]{font-size:12px}}

@@ -309,7 +309,7 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
       {give ? <Tile icon="swap" label={give.label} hotkey="C" onClick={give.run} testid={give.id} /> : null}
       {readAgain ? <Tile icon="refresh" label="Read again" hotkey="Z" onClick={readAgain} testid="card-read-again" /> : null}
       {wrong ? <Tile icon="eye" label="Wrong card?" onClick={wrong} testid="card-menu-wrong" /> : null}
-      {board && !readOnly && actions.onAddToHand ? <Tile icon="plus" label={"Add a card to my hand\u2026"} onClick={actions.onAddToHand} testid="add-to-hand" /> : null}
+      {board && !readOnly && actions.onAddToHand ? <Tile icon="plus" label={"Add to hand\u2026"} onClick={actions.onAddToHand} testid="add-to-hand" /> : null}
       {board && !readOnly && actions.onActivateFromHand ? <Tile icon="bolt" label={"Activate from hand\u2026"} onClick={actions.onActivateFromHand} testid="activate-from-hand" /> : null}
       {remove ? <Tile icon="trash" tone="danger" label={remove.label} hotkey="Del" onClick={remove.run} testid={remove.id} /> : null}
     </TileBlock> : null}
