@@ -80,6 +80,17 @@ export function seatDeadline(siding: MatchSiding, seat: number): number {
   return remoteSideDeadline(siding, seat);
 }
 
+/** Siding written before the shared clock gave each seat its own end. Newer siding has one end for the whole table. */
+export function sidingHasSeatDeadlines(siding: MatchSiding): boolean {
+  const ends = Object.values(siding.seatDeadlines ?? {});
+  return ends.length ? new Set(ends).size > 1 : siding.extendedFor.length > 0;
+}
+
+/** The full length of this seat's siding clock, for the bar. */
+export function sidingTotalMs(siding: MatchSiding, seat: number): number {
+  return siding.extendedFor.length > 0 && (!sidingHasSeatDeadlines(siding) || siding.extendedFor.includes(seat)) ? SIDE_DECK_MS : SIDE_MS;
+}
+
 /** "3:00". */
 export function clock(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));

@@ -18,7 +18,7 @@ import {
   hasMarks, isExtraDeckType, isMarkedIn, isMarkedOut, NO_MARKS, planSideDeck, toggleIn, toggleOut, type SideMarks, type SwapSection,
 } from "@/components/duel/side-deck-model";
 import {
-  attachedDeck, clock, HEADLINE, matchScore, matchTimeReason, outcomeFor, reasonLine, seatDeadline, SIDE_DECK_MS, SIDE_MS, winsBySeat, type Match,
+  attachedDeck, clock, HEADLINE, matchScore, matchTimeReason, outcomeFor, reasonLine, seatDeadline, SIDE_MS, sidingHasSeatDeadlines, sidingTotalMs, winsBySeat, type Match,
 } from "./match-model";
 import { MatchTimer } from "./chrome";
 import s from "./match-ui.module.css";
@@ -269,11 +269,11 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
   // A spectator has no seat: the clock shows the latest end of all seats.
   const myEnd = siding ? (readOnly ? Math.max(...room.seats.map(item => seatDeadline(siding, item.seat)), siding.deadline) : seatDeadline(siding, seatNo)) : 0;
   const left = siding ? myEnd - clockNow : 0;
-  const total = deck ? SIDE_DECK_MS : SIDE_MS;
+  const total = siding ? sidingTotalMs(siding, seatNo) : SIDE_MS;
   const expired = !!siding && left <= 0;
   // A room with a mix of physical and deck seats: a seat can be out of time while the next game still waits for the others.
   const finalLeft = siding ? siding.deadline - clockNow : 0;
-  const mixed = !!siding && siding.extendedFor.length > 0 && siding.extendedFor.length < room.seats.length;
+  const mixed = !!siding && sidingHasSeatDeadlines(siding) && siding.extendedFor.length < room.seats.length;
   const waitsForOthers = expired && finalLeft > 0;
   // Everyone is Ready and the first-player choice is open: the server runs a short choice clock.
   const choiceEnd = siding?.firstChoiceDeadline;
