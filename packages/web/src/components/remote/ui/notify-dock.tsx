@@ -75,6 +75,13 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
     const box = node.getBoundingClientRect(); const left = box.left - shown.current.dx, right = box.right - shown.current.dx;
     return left < bar.right && right > bar.left ? bar.bottom + 8 : 0;
   };
+  // The yellow Auto-detect banner sits under the feed. A stack that shares its columns ends 8 px above it: it moves up, or else its list scrolls inside.
+  const bannerCeiling = (area: HTMLElement) => {
+    const node = root.current; const banner = area.querySelector<HTMLElement>('[data-testid="tap-off-banner"]')?.getBoundingClientRect();
+    if (!node || !banner?.width || getComputedStyle(node).position === "fixed") return Infinity;
+    const box = node.getBoundingClientRect(); const left = box.left - shown.current.dx, right = box.right - shown.current.dx;
+    return left < banner.right && right > banner.left ? banner.top - 8 : Infinity;
+  };
   const headBottom = (area: HTMLElement) => Math.max(area.querySelector("header")?.getBoundingClientRect().bottom ?? area.getBoundingClientRect().top, toolsFloor(area));
   // The tallest the stack can be with the seat header and the LP buttons clear. It depends only on the seat and the stack width, so a resize cannot make it flip.
   const fitRoom = (node: HTMLElement, area: HTMLElement) => {
@@ -106,6 +113,13 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
     const floor = toolsFloor(node.parentElement!);
     if (floor) { const top = node.getBoundingClientRect().top + next.dy - shown.current.dy; if (top < floor) next = { dx: next.dx, dy: next.dy + floor - top }; }
     next = clearLp(next, shown.current);
+    const ceiling = bannerCeiling(node.parentElement!);
+    if (ceiling < Infinity) {
+      const box = node.getBoundingClientRect(); const head = headBottom(node.parentElement!) + 2;
+      let top = box.top + next.dy - shown.current.dy; const bottom = box.bottom + next.dy - shown.current.dy;
+      if (bottom > ceiling && anchorOf(node) === "bottom") { const up = Math.min(bottom - ceiling, Math.max(0, top - head)); next = { dx: next.dx, dy: next.dy - up }; top -= up; }
+      node.style.setProperty("--dock-cap", `${Math.max(96, Math.floor(ceiling - top))}px`); node.setAttribute("data-capped", "");
+    } else { node.style.removeProperty("--dock-cap"); node.removeAttribute("data-capped"); }
     setOffset(old => Math.abs(old.dx - next.dx) < .5 && Math.abs(old.dy - next.dy) < .5 ? old : next);
   };
   useLayoutEffect(() => { place.current(); }, [count, open, view, seat]);
@@ -133,6 +147,7 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
   useLayoutEffect(() => {
     const node = root.current; const area = node?.parentElement; if (!node || !area || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => place.current()); observer.observe(node); observer.observe(area);
+    const banner = area.querySelector('[data-testid="tap-off-banner"]'); if (banner) observer.observe(banner);
     // The tray grows when the first revealed card arrives; the stack steps clear of it.
     const tray = area.querySelector(`[data-tray="${seat}"]`); if (tray) observer.observe(tray);
     const tools = area.querySelector(`.${s.toolsBar}`); if (tools) observer.observe(tools);

@@ -765,7 +765,7 @@
 :root:has(.pileRoot[data-dragging=on]) .toastsTop{visibility:hidden}
 /* Notification stack: recognition prompts, notices and toasts live here. It floats over the seat, so it never moves the camera. A notice stays off the camera until it needs the room to show in full.
    Both views: one stack per seat panel, floating at its top right (draggable, minimizable). Webcam only: the same, at the bottom of that player's seat. */
-.seatDock{--dock-anchor:top;position:absolute;right:8px;top:42px;z-index:30;width:min(clamp(204px,30cqw,280px),calc(100% - 16px));max-height:min(62%,420px);display:flex;flex-direction:column;gap:4px;pointer-events:none;overscroll-behavior:contain}
+.seatDock{--dock-anchor:top;position:absolute;right:8px;top:42px;z-index:30;width:min(clamp(204px,30cqw,280px),calc(100% - 16px));max-height:min(62%,420px,var(--dock-cap,9999px));display:flex;flex-direction:column;gap:4px;pointer-events:none;overscroll-behavior:contain}
 /* Top right, above the field: no zone or the hand count sits under it, and new content grows away from the header. In a small seat it can cover the right edge of the camera (about 30 px at 1366x768). A card choice needs the full width. */
 .seatDock:has(.bigTray){width:min(280px,calc(100% - 20px))}
 /* Camera beside the field (4 seats): the top right is the field, so the stack sits over the hand row and LP in the field column. */
@@ -799,6 +799,8 @@
 @container seat (max-height:420px){.bigTray.docked .btext{-webkit-line-clamp:2;line-clamp:2}.bigTray.docked .bhint{display:none}.pop.big.show.bigTray.docked{--aw:72px;grid-template-columns:72px minmax(0,1fr);padding:8px;gap:6px 8px}.bigTray.docked .bstrip li{flex-basis:36px}.bigTray.docked .bbar{padding-top:6px}}
 /* Little room above the LP buttons: this is the only case where the card text scrolls. */
 .seatDock[data-tight] .ndSlot{overflow:hidden}
+/* Under the Auto-detect banner the list scrolls inside instead of running over it. */
+.seatDock[data-capped] .ndSlot{overflow:auto}
 @media (pointer:coarse){.ndSlot [data-testid="proxy-clash"] button{min-height:44px}}
 .seatDock[data-tight] .pop.big.show.bigTray.docked{flex:0 1 auto;min-height:0;grid-template-rows:minmax(0,1fr) auto}
 .seatDock[data-tight] .bigTray.docked .bmain{align-self:stretch;min-height:0;overflow:hidden}
@@ -979,9 +981,9 @@
 @container seat (max-width:700px){.vlong{display:none}}
 @container seat (max-width:420px){.vhide .vbeta{display:none}}
 @container seat (max-width:560px){:is(.hlt,.sul,.rslabel){display:none}.sh{gap:6px}.vhide{padding:0 6px}.wcpiles button{padding:0 5px}.sh .sundo{flex:none;padding:0 3px}}
-.seat[data-wc] .seatDock{--dock-anchor:bottom;top:auto;bottom:8px;width:min(280px,calc(100% - 20px));max-height:min(34%,240px);justify-content:flex-end}
+.seat[data-wc] .seatDock{--dock-anchor:bottom;top:auto;bottom:8px;width:min(280px,calc(100% - 20px));max-height:min(34%,240px,var(--dock-cap,9999px));justify-content:flex-end}
 /* One notice, or a card choice, shows in full. It may cover the camera and grows away from its anchor; only a longer list scrolls. */
-.seat .seatDock:is([data-count="1"],:has(.bigTray)){max-height:var(--dock-room,calc(100% - 44px))}
+.seat .seatDock:is([data-count="1"],:has(.bigTray)){max-height:min(var(--dock-room,calc(100% - 44px)),var(--dock-cap,9999px))}
 .seat .seatDock:has(.bigTray){width:min(340px,calc(100% - 16px))}
 @container seat (max-height:420px){.seat .seatDock:has(.bigTray){width:min(400px,calc(100% - 16px))}}
 @media (max-width:900px){
