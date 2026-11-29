@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { cardArt, cardInfo, searchCards, loadCards } from "./catalog";
 import { Icon } from "./icons";
 import { BigArt, CardText, PopupFrame, TierChip, type PopAt, type Tier } from "./popup";
-import type { Guess } from "./recognizer";
+import { useReaderLoading, type Guess } from "./recognizer";
 import { useVideoHub } from "./video-hub";
 import s from "./remote-ui.module.css";
 import { useTapTiming, type TapTiming } from "./tap-timing";
@@ -39,6 +39,7 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   onRemovePlaced?: (ref: string) => void; dock?: HTMLElement | null; tray: TrayState; aiAllowed: boolean; inDeck: (cardId: number) => boolean | null; onPick: (pick: Pick) => void; onClose: () => void; onSay?: () => void; saying: boolean;
   deckIds: number[];
 }) {
+  const loading = useReaderLoading();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<{ query: string; guesses: Guess[] } | null>(null);
   const [, tick] = useState(0);
@@ -134,7 +135,7 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   useTapTiming(tray.tapStarted, !found && !!(current?.name || info?.name || askName), !found && !!info);
   if (tray.status === "reading") return <PopupFrame at={tray.at} dock={dock} layer="tray" timing={tray.tapStarted} label="Reading card" testid="recognition-tray" busy className={`${s.bigTray} ${s.noArt}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Cancel read" onClick={onClose}><Icon name="x" /></button>
-    <div className={s.bmain}><p role="status" className={s.bname}>Reading card…</p></div>
+    <div className={s.bmain}><p role="status" className={s.bname}>{loading ? "The card reader is loading…" : "Reading card…"}</p></div>
   </PopupFrame>;
   const searchHint = `Search for the card below${onSay ? " or say its name" : ""}.`;
   // The reader's own debug text ("Sharpest of 5 frames") is for the plain popup only; the correction tray never shows it.

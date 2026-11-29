@@ -77,7 +77,9 @@ function load(): RecognitionBackendState {
 function lowEndDevice() {
   const nav = (globalThis as { navigator?: Navigator & { deviceMemory?: number; userAgentData?: { mobile?: boolean } } }).navigator;
   const mobile = nav?.userAgentData?.mobile ?? /Android|iPhone|iPad|Mobile/i.test(nav?.userAgent ?? "");
-  return mobile || (nav?.deviceMemory !== undefined && nav.deviceMemory < 4);
+  // iPadOS reports a Mac desktop agent; a touch screen tells it apart.
+  const ipad = /Macintosh/i.test(nav?.userAgent ?? "") && (nav?.maxTouchPoints ?? 0) > 1;
+  return mobile || ipad || (nav?.deviceMemory !== undefined && nav.deviceMemory < 4);
 }
 /** Hybrid is the default, except on a low-end device. Only a "current" the person chose after that change (marked by READER_CHOICE_KEY) keeps Current; a saved "hybrid" was always a choice. */
 function preferredReader(): CardReader {

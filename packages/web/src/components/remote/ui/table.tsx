@@ -46,7 +46,7 @@ import { RecognitionTray, type Pick, type TrayState } from "./recognition-tray";
 import { readableCards, toFeedCards } from "./quads";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
 import { markTapStart, type TapTiming } from "./tap-timing";
-import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, tapReadLimitMs, tapWasRetried, type FeedbackSource, type Guess } from "./recognizer";
+import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, readerLoading, tapReadLimitMs, tapWasRetried, type FeedbackSource, type Guess } from "./recognizer";
 import { SeatPanel } from "./seat-panel";
 import type { RescanResult } from "@/lib/remote/video-protocol";
 import { RemoteFx } from "./remote-fx";
@@ -906,7 +906,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     ctx.current = { seat, x: start.x, y: start.y, at, id, tapStarted, tap: start.tap };
     setTray({ seat, ownerName: name(seat), status: "reading", guesses: [], reader: "none", note: "", at, tapStarted });
     layers.open("tray");
-    reticle(seat, { id: BEGIN_RETICLE, x: start.x, y: start.y, state: "reading", text: "Reading…" }, BEGIN_RETICLE);
+    reticle(seat, { id: BEGIN_RETICLE, x: start.x, y: start.y, state: "reading", text: readerLoading() ? "Reader loading…" : "Reading…" }, BEGIN_RETICLE);
     return id;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers, toast, name]);
@@ -1017,7 +1017,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     }
     if (extra?.live) beginId.current = id;
     if (hit?.covered) toast("This card is partly covered by another card. The read may be wrong. Check the guess.", 4200);
-    const rid = `r${id}`; reticle(seat, { id: rid, x, y, state: "reading", text: "Reading…", quad: hit?.quad }, rid);
+    const rid = `r${id}`; reticle(seat, { id: rid, x, y, state: "reading", text: readerLoading() ? "Reader loading…" : "Reading…", quad: hit?.quad }, rid);
     const abort = extra?.live ? new AbortController() : undefined;
     inFlight.current = { seat, rid, abort, force: !!found?.force, ...(at.anchor && at.feed ? { start: { x, y, anchor: at.anchor, feed: at.feed, pressedAt: tapStarted?.at } } : {}) };
     if (!point?.local) setTimeout(() => { if (readCounter.current === id) stopLateRead(); }, READ_LIMIT_MS);

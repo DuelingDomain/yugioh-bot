@@ -3,6 +3,7 @@ import { zoneInstantOption } from "@/lib/remote/zone-instant-gate";
 import type { RecognizeRawFeed } from "@/lib/remote/video";
 import { pickZoneTier, relatedPriors, toRemoteRecognitionResult, type RelatedCards, type RecognitionPriors, type RecognitionResult } from '@yugidraft/vision';
 import { voiceHintFor, type Priors } from '@/lib/remote/recognition-priors';
+import { useSyncExternalStore } from "react";
 import { TAP_READ_LIMIT_MS } from "./tap-timing";
 import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, recognitionBackendNow, stopGpuRecovery, type EngineBackend } from "./recognition-backend";
 
@@ -99,7 +100,8 @@ export function prewarmRecognizer(): Promise<void> {
     }
     catch(error) { reason=error instanceof Error?error.message:"Initialization failed"; }
     if (epoch === recognizerEpoch) {
-      const detail = { ms: Math.round(performance.now() - started), ready, backend: recognitionBackendNow().backend, ...(reason ? { reason } : {}) };
+      if (ready) markReaderReady(epoch);
+      const detail = { ms: Math.round(performance.now() - started), ready, reader: cardReader(), backend: recognitionBackendNow().backend, ...(reason ? { reason } : {}) };
       console.debug("[tap] reader warmup", detail);
       window.dispatchEvent(new CustomEvent("remote-recognizer-warmup", { detail }));
       if (!ready) warming = null;
@@ -395,6 +397,14 @@ const RETRY_MARGIN_MS = 100;
 /** The reader has answered a read or finished its setup in this epoch. Until then a Hybrid tap waits for the models instead of failing. */
 let readerReadyEpoch = -1;
 export const readerReady = () => readerReadyEpoch === recognizerEpoch;
+const readyListeners = new Set<() => void>();
+function markReaderReady(epoch: number) { if (readerReadyEpoch === epoch) return; readerReadyEpoch = epoch; for (const listener of readyListeners) listener(); }
+/** True while a Hybrid reader is still loading its models: a tap waits for it, and the tray and reticle say so. */
+export const readerLoading = () => cardReader() === "hybrid" && !readerReady();
+/** Re-renders when the reader changes between loading and ready. */
+export const useReaderLoading = () => useSyncExternalStore(listener => { readyListeners.add(listener); return () => { readyListeners.delete(listener); }; }, () => `${readerLoading()}:${cardReader()}`, () => "false:current").startsWith("true");
+/** The tap reads a frame at least this old from a fresh grab: the press frame is stale after a wait. */
+const STALE_FRAME_MS = 1500;
 /** How long a tap may wait for a Hybrid reader that is still loading. The Current reader keeps TAP_READ_LIMIT_MS. */
 export const tapReadLimitMs = () => cardReader() === "hybrid" && !readerReady() ? COLD_TAP_WAIT_MS : TAP_READ_LIMIT_MS;
 const COLD_TAP_WAIT_MS = 20_000;
@@ -414,8 +424,10 @@ export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: num
     const deadline = (cold ? started : queuedAt) + TAP_READ_LIMIT_MS - RETRY_MARGIN_MS;
     let attempts = 1;
     try {
-      let read = await readCardNow(null, point, priors, signal, undefined, [frame], own, true, true, nextCrop);
-      if (!signal.aborted) readerReadyEpoch = recognizerEpoch;
+      // A tap that waited for the reader reads a new frame, not the one from the press.
+      const first = started - queuedAt > STALE_FRAME_MS ? fresh?.() ?? frame : frame;
+      let read = await readCardNow(null, point, priors, signal, undefined, [first], own, true, true, nextCrop);
+      if (!signal.aborted) markReaderReady(recognizerEpoch);
       // Hybrid already tries every turn on its first look, and a click with a next frame (not a tap) already tries every turn: a repeat would give the same read.
       const everyTurn = cardReader() !== "hybrid" && !nextCrop;
       for (const retry of everyTurn ? ["every turn", "newest frame"] as const : ["newest frame"] as const) {
@@ -608,7 +620,7 @@ export async function prepareOwnReader(priors?:Priors) {
   await holdGpuRetry((async () => {
     const [reader,found]=await Promise.all([loadRecognizer(),loadMeta()]);
     try {
-      if(reader&&found){await enqueue(()=>reader.prepare(priors?{priors:priorsFor(found,priors,false)}:undefined));if(epoch===recognizerEpoch)readerReadyEpoch=epoch;}
+      if(reader&&found){const began=performance.now();await enqueue(()=>reader.prepare(priors?{priors:priorsFor(found,priors,false)}:undefined));if(epoch===recognizerEpoch){markReaderReady(epoch);console.debug("[tap] reader warmup",{ms:Math.round(performance.now()-began),ready:true,reader:cardReader(),source:"prepare"});}}
       if (epoch === recognizerEpoch) finishGpuRestart(Boolean(reader && found));
     } catch (error) {
       if (epoch === recognizerEpoch) finishGpuRestart(false, error instanceof Error ? error.message : undefined);
