@@ -204,7 +204,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const seatIds = useMemo(() => room.seats.map(seat => seat.seat), [room.seats]);
   const name = useCallback((seat: number) => room.seats.find(item => item.seat === seat)?.displayName ?? `Seat ${seat + 1}`, [room.seats]);
   /** Another player's public face-up card, named from the table with no local read: the label says whose camera it is. Never for your own cards or a solo table. */
-  const knownFrom = (seat: number, card: TwinCard | undefined) => !solo && seat !== mySeat && seat >= 0 && card?.faceUp && cardCode(card) ? { knownFrom: name(seat) } : {};
+  // The camera owner's device named the card itself, unless a person confirmed the name (a viewer can do that too): then it is the table's name.
+  const knownFrom = (seat: number, card: TwinCard | undefined) => !solo && seat !== mySeat && seat >= 0 && card?.faceUp && cardCode(card) ? { knownFrom: card.identityConfirmed ? "the table" : name(seat) } : {};
   const lpOf = (seat: number) => state.seats[seat]?.resources.lp ?? 0;
   const startingLp = room.format?.settings.startingLP ?? 8000;
   const extraZones = hasExtraZones(room.format?.id);

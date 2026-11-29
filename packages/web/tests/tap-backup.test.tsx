@@ -403,6 +403,8 @@ it('a card named from another player\u2019s camera says whose camera it is', () 
   const actions:CardActions={canAdd:false,adding:false,onAdd:()=>{},canAttack:false,attackHint:'',onAttack:()=>{}};
   const view=render(<InspectorBody subject={{from:'camera',seat:1,ref:'paper',cardId:46986414,name:'Dark Magician',notInDecklist:null,addErrors:[],via:'tracked',knownFrom:'Yugi'}} info={undefined} actions={actions} sourceLine=""/>);
   expect(screen.getByText('Known from Yugi')).toBeInTheDocument();
+  view.rerender(<InspectorBody subject={{from:'camera',seat:1,ref:'paper',cardId:46986414,name:'Dark Magician',notInDecklist:null,addErrors:[],via:'tracked',knownFrom:'the table'}} info={undefined} actions={actions} sourceLine=""/>);
+  expect(screen.getByText('Known from the table')).toBeInTheDocument();
   view.rerender(<InspectorBody subject={{from:'camera',seat:1,ref:'paper',cardId:46986414,name:'Dark Magician',notInDecklist:null,addErrors:[],via:'field'}} info={undefined} actions={actions} sourceLine=""/>);
   expect(screen.queryByText(/Known from/)).toBeNull();
 });
