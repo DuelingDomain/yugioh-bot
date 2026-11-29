@@ -4,6 +4,10 @@ import type { GameProfile, ModelVariant } from './types';
 const MODEL_CACHE = 'vision-models-v1';
 export const hexSha256 = async (bytes: ArrayBuffer) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(x => x.toString(16).padStart(2, '0')).join('');
 const openModelCache = async () => { try { return typeof caches === 'undefined' ? undefined : await caches.open(MODEL_CACHE); } catch { return undefined; } };
+const absoluteUrl = (input: RequestInfo | URL): string => {
+  const text = input instanceof Request ? input.url : String(input);
+  try { return new URL(text, globalThis.location?.href).href; } catch { return text; }
+};
 /** One reader of a cached copy: undefined when there is none or it fails the check (and is then dropped). */
 async function cachedModel(cache: Cache | undefined, key: string, expected: string): Promise<Response | undefined> {
   if (!cache) return;
@@ -23,7 +27,8 @@ async function underModelLock<T>(key: string, signal: AbortSignal | null | undef
 }
 /** The model's bytes, from the cache or the network. Both routes check the pinned SHA-256; a cached copy that fails it is dropped and fetched again. */
 export async function fetchModelChecked(input: RequestInfo | URL, expected: string, init?: RequestInit): Promise<Response> {
-  const cache = await openModelCache(), key = `${String(input)}#${expected}`;
+  // The page passes absolute urls and the worker relative ones: both name one cache entry and one lock.
+  const cache = await openModelCache(), key = `${absoluteUrl(input)}#${expected}`;
   const hit = await cachedModel(cache, key, expected);
   if (hit) return hit;
   return underModelLock(key, init?.signal, async () => {
@@ -59,7 +64,7 @@ async function warmModels(models: { url: string; sha256: string }[]): Promise<vo
     try {
       const url = new URL(model.url, globalThis.location?.href).href;
       if (cache && await cache.match(`${url}#${model.sha256}`)) continue;
-      await fetchModelChecked(url, model.sha256);
+      await fetchModelChecked(url, model.sha256, { signal: AbortSignal.timeout(120_000) });
     } catch { /* the reader fetches it again when needed */ }
   }
 }

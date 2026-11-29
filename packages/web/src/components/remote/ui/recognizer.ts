@@ -5,7 +5,7 @@ import { pickZoneTier, relatedPriors, toRemoteRecognitionResult, type RelatedCar
 import { voiceHintFor, type Priors } from '@/lib/remote/recognition-priors';
 import { useSyncExternalStore } from "react";
 import { TAP_READ_LIMIT_MS } from "./tap-timing";
-import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, recognitionBackendNow, stopGpuRecovery, type EngineBackend } from "./recognition-backend";
+import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, recognitionBackendNow, stopGpuRecovery, subscribeRecognitionBackend, type EngineBackend } from "./recognition-backend";
 
 /** One guess shown in the tray. `score` is null for guesses that are not image matches. */
 export type Guess = { cardId: number; name: string; score: number | null; source?: "ai" };
@@ -252,7 +252,7 @@ export function readBoard(frame: HTMLCanvasElement, cards: ReadCard[], priors: P
 }
 
 function releaseRecognizer() {
-  const current = recognizer; recognizer = null; meta = null; warming = null;recognizerEpoch++;hybridCatalogFailed=false;
+  const current = recognizer; recognizer = null; meta = null; warming = null;recognizerEpoch++;hybridCatalogFailed=false;for (const listener of readyListeners) listener();
   void current?.then(value => value?.dispose());
 }
 export function disposeRecognizer() {
@@ -402,7 +402,7 @@ function markReaderReady(epoch: number) { if (readerReadyEpoch === epoch) return
 /** True while a Hybrid reader is still loading its models: a tap waits for it, and the tray and reticle say so. */
 export const readerLoading = () => cardReader() === "hybrid" && !readerReady();
 /** Re-renders when the reader changes between loading and ready. */
-export const useReaderLoading = () => useSyncExternalStore(listener => { readyListeners.add(listener); return () => { readyListeners.delete(listener); }; }, () => `${readerLoading()}:${cardReader()}`, () => "false:current").startsWith("true");
+export const useReaderLoading = () => useSyncExternalStore(listener => { readyListeners.add(listener); const unsubscribe = subscribeRecognitionBackend(listener); return () => { readyListeners.delete(listener); unsubscribe(); }; }, () => `${readerLoading()}:${cardReader()}`, () => "false:current").startsWith("true");
 /** The tap reads a frame at least this old from a fresh grab: the press frame is stale after a wait. */
 const STALE_FRAME_MS = 1500;
 /** How long a tap may wait for a Hybrid reader that is still loading. The Current reader keeps TAP_READ_LIMIT_MS. */
