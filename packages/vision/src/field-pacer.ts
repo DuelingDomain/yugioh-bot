@@ -9,9 +9,9 @@ export interface FieldPacer {
   /** Measured wall time for one zoom, or the startup estimate before sampling. */
   readonly priorityCost:number;
   /** Moving hands wait longer. Urgent first reads use the burst rest and may borrow one pass while backoff is off. */
-  check(at:number,moving?:boolean,sceneMoving?:boolean,urgent?:boolean):'ready'|'rest'|'budget';
+  check(at:number,moving?:boolean,sceneMoving?:boolean,urgent?:boolean,localizedChange?:boolean):'ready'|'rest'|'budget';
   /** Record wall time and rest. Urgent passes during backoff spend available tokens only. */
-  spend(wallMs:number,at:number,sceneMoving?:boolean,debt?:boolean|'urgent'):void;
+  spend(wallMs:number,at:number,sceneMoving?:boolean,debt?:boolean|'urgent'|'wake'):void;
   /** Charge the actual cell check, including any overrun beyond the preflight estimate. */
   spendPriority(wallMs:number,at:number):void;
   /** Estimated cost of a cell check must fit the current burst budget. */
@@ -57,9 +57,11 @@ export function createFieldPacer(device:FieldPacerDevice,start:number,backend:()
     tokens=Math.min(capacity(),tokens+elapsed*sustain());last=Math.max(last,at);
   };
   const prune=(at:number)=>{while(passes.length&&at-passes[0].end>WINDOW_MS)passes.shift();};
-  const check:FieldPacer['check']=(at,moving=false,sceneMoving=moving,urgent=false)=>{
+  const check:FieldPacer['check']=(at,moving=false,sceneMoving=moving,urgent=false,localizedChange=false)=>{
     refill(at);
     const gpu=backend()==='webgpu',burstRest=passMs*(gpu?BURST_REST:1);
+    // Spend the scene's existing wake credit on one localized discovery pass.
+    if(!gpu&&localizedChange&&fast&&wakePermit&&backoff===1&&at-lastEnd>=burstRest)return 'ready';
     const rest=urgent?burstRest:(moving?Math.max(MOVING_REST_MS,passMs*MOVING_REST):burstRest)*backoff;
     if(at-lastEnd<rest||!urgent&&moving&&!gpu&&at-movingSince<MOVING_REST_MS)return 'rest';
     // During backoff an urgent pass can spend any positive balance without incurring debt.
@@ -72,8 +74,8 @@ export function createFieldPacer(device:FieldPacerDevice,start:number,backend:()
     fast,
     check,
     spend(wallMs,at,sceneMoving=false,debt=true){
-      refill(at);if(!sceneMoving)wakePermit=false;
-      const allowDebt=debt===true||debt==='urgent'&&backoff===1;
+      refill(at);if(!sceneMoving||debt==='wake')wakePermit=false;
+      const allowDebt=debt===true||(debt==='urgent'||debt==='wake')&&backoff===1;
       tokens=allowDebt?tokens-wallMs:Math.max(Math.min(tokens,0),tokens-wallMs);
       passMs=passMs?passMs*.7+wallMs*.3:wallMs;lastEnd=at;record(wallMs,at);
     },

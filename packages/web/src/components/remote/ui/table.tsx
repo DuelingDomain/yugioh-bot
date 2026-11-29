@@ -110,7 +110,9 @@ type ReadCtx = { from?: CardSource; cardRef?: string; seat: number; x: number; y
   /** Tap to identify: the spot of this click in the local memory. */ spot?: TapSpot;
   tapStarted?: TapTiming; tap?: boolean;
   /** The open card comes from the local memory, so a correction stays in this browser too. */ hidden?: boolean;
-  /** The click was on a Set card of the table: nothing from this read may tell the table. */ setClick?: boolean };
+  setClick?: boolean;
+  /** The camera read a front at the spot of an existing face-down twin. */
+  revealSet?: { ref: string; zone: string; slot?: number } };
 type Pending = Proposal & { requestId?: string; run: () => void };
 
 /** The tapped cell, so the picker opens beside it and leaves the rest of the board in view. */
@@ -559,8 +561,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   }, [hub, toast]);
 
   const tapMemory = (seat: number) => tapMemoryFor(`${R.current.room.slug}:${R.current.state.match.games.length + 1}`, seat, hub);
-  /** A webcam-only click on a Set card that this browser remembers goes on to a read. That read must stay in this browser. */
-  const setCardClick = useRef<number | null>(null);
+  const setCardClick = useRef<{seat: number; ref: string} | null>(null);
   /** A card from the local memory: local state only. No action, no data message, no board change, and no tag for the other players. */
   const showRemembered = (seat: number, card: { cardId: number; name?: string; at?: number }, at: PopAt) => {
     setTray(null); layers.close("tray");
@@ -568,20 +569,21 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     setPopAt(at); layers.open("card");
   };
   /** Tap to identify: opens what this browser remembers at the spot of a card that shows no face now. */
-  const recallCard = (seat: number, x: number, y: number, quad: ReadCtx["quad"], at: PopAt, setClick: boolean, tapStarted?: TapTiming) => {
+  const recallCard = (seat: number, x: number, y: number, quad: ReadCtx["quad"], at: PopAt, setClick: boolean, tapStarted?: TapTiming, ref?: string) => {
     const memory = tapMemory(seat), spot = memory?.spot(x, y, quad), entry = spot && memory?.recall(spot);
     if (!entry) return false;
-    ctx.current = { seat, x, y, ...(quad ? { quad } : {}), at, id: ++readCounter.current, spot, hidden: true, tapStarted, ...(setClick ? { setClick } : {}) };
+    ctx.current = { seat, x, y, quad, at, id: ++readCounter.current, spot, hidden: true, tapStarted, ref: ref ?? entry.ref, ...(setClick ? { setClick } : {}) };
     showRemembered(seat, entry, at); return true;
   };
 
   const identify = useCallback(async (pick: Pick, source: "click" | "voice" | "typed" | "tap-read", replaceRef?:string) => {
     const at = ctx.current; if (!at) return;
     const { seat } = at;
-    if (at.hidden) {
+    const revealSet = at.revealSet;
+    if (at.hidden && (!revealSet || source === "tap-read" || source === "voice" && R.current.layer !== "tray")) {
       // A voice name with no open search is not an answer to this card.
       if (source === "voice" && R.current.layer !== "tray") { toast("Use Wrong card? to change this card."); return; }
-      if (at.spot) tapMemory(seat)?.remember(at.spot, pick);
+      if (at.spot) tapMemory(seat)?.remember(at.spot, { ...pick, ref: at.ref });
       showRemembered(seat, pick, at.at); return;
     }
     const zoneGrid = currentZoneGrid();
@@ -613,7 +615,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const tapRefAt=memory?(card:{cx:number;cy:number;quad:NonNullable<ReadCtx['quad']>})=>memory.recall(memory.spot(card.cx,card.cy,card.quad))?.ref:undefined;
     const [,verifiedWitnesses]=await Promise.all([
       loadCards([pick.cardId]),
-      !copies.some(c=>c.ref===remembered?.ref)?at.copyWitnesses?.(copies,tapRefAt).catch(() => undefined):undefined,
+      !revealSet&&!copies.some(c=>c.ref===remembered?.ref)?at.copyWitnesses?.(copies,tapRefAt).catch(() => undefined):undefined,
     ]);
     const found = cardInfo(pick.cardId);
     const outcome=await ctl.transaction(async(current,apply)=>{
@@ -621,8 +623,18 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       // Pending departures free a slot for the next paper card. The old
       // ref stays addressable for its one-tap move or default.
       const board = current.state.seats[seat].twin;
+      if (revealSet) {
+        const { ref, zone: row, slot } = revealSet;
+        const target = board.find(card => card.ref === ref);
+        if (!owns || !target || target.token || target.zone !== row || target.slot !== slot) return null;
+        const common = { actorSeat: current.solo ? seat : current.mySeat, seat, cardRef:ref, cardId:pick.cardId, name:pick.name, cam:playerStamp("identify") };
+        const updated = await apply(target.faceUp
+          ? { ...common, type:"card.identified", source: source === "tap-read" ? "click" : source, zone:row, slot }
+          : { ...common, type:"twin.flip", faceUp:true, confirmIdentity:true });
+        return { updated, owns, ref, row, slot };
+      }
       const pending = new Set(owns ? pendingFieldDepartureRefs(scope, seat) : []);
-      for(const c of board)if(c.identityConfirmed&&!pendingFieldDeparture(scope,seat,c.ref)?.removalProven)pending.delete(c.ref);
+      for(const c of board)if(onField(c)&&!pendingFieldDeparture(scope,seat,c.ref)?.removalProven)pending.delete(c.ref);
       let twins = pending.size ? board.filter(card => !pending.has(card.ref)) : board;
       const tap=owns&&(at.tap||tapToIdentifyNow(seat));
       const physical=!tap&&at.quad?.length===4&&zoneGrid.ownSeat===seat&&zoneGrid.calibration?.orientation?
@@ -640,24 +652,24 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       // Keep explicit private-origin targeting inside the shared mutation queue.
       const revealRef = owns ? remoteRecognitionRef(current.state, seat, pick.cardId, targetRef) : undefined;
       let same = owns ? twins.find(card => card.ref === targetRef) ?? twins.find(card => card.ref === revealRef) : undefined;
-      // Tap placement uses a free virtual slot. A repeat tap or a bound
-      // physical copy keeps its ref without using calibrated mat coordinates.
       const priorPaper=tap&&remembered?.ref&&pending.has(remembered.ref)?board.find(card=>card.ref===remembered.ref&&card.zone!=='departing'):undefined;
       const recovered=priorPaper&&sameObservedCard(priorPaper,pick)?priorPaper:undefined;
-      if(tap&&!same)same=recovered??tappedFieldCard(twins,pick,remembered?.ref,witnesses);
+      if(owns&&!same&&physicalCell)same=twins.find(c=>c.zone===physicalCell.zone&&c.slot===physicalCell.slot&&sameObservedCard(c,pick));
+      // Only another visible copy can make this click a new placement. Naming
+      // an existing copy does not establish that it moved to the clicked cell.
+      const matchedCopy=owns&&!same?(recovered??tappedFieldCard(twins,pick,tap?remembered?.ref:undefined,witnesses)):undefined;
+      same??=matchedCopy;
       const previous=conflict??priorPaper;
       const priorCell=previous&&cellKeyOf(previous,board);
       const preferred=priorCell==='f'?'FIELD':priorCell?.startsWith('e')?`EMZ${priorCell.slice(1)}` as FieldZone:priorCell?.toUpperCase() as FieldZone|undefined;
-      if(owns&&!same&&physical){const location=fieldZoneLocation(physical);same=current.state.seats[seat].twin.find(c=>c.zone===location.zone&&c.slot===location.slot&&sameObservedCard(c,{cardId:pick.cardId,name:pick.name}));}
-      const reading=owns&&!same&&physical?fieldReadingPlaceholder(current.state.seats[seat].twin,physical):undefined;
-      same??=reading;
+      if(owns&&!same&&physical)same=fieldReadingPlaceholder(twins,physical);
       const projected=physical?projectFieldZone({zone:physical,facts:found,twins,ref:same?.ref,format:current.state.deckChecks.format.id}):undefined;
       // A token holds that cell: no card is placed over it or moved aside. The player removes the token or picks another zone.
       if(owns&&!same&&projected?.zone&&tokenInCell(current.state.seats[seat].twin,projected.zone)){toast(`A token is in ${projected.zone}. Remove the token first, or choose another zone.`,5000);return {updated:null,owns,ref:undefined,row:undefined,slot:undefined};}
       const mapped=projected?.zone?fieldZoneLocation(projected.zone):undefined;
       // A read below "sure" adds a card only to the zone where it was seen. Any other zone may be a phantom, so the person chooses.
       if(owns&&at.bestMatch&&!same&&physical&&(projected?.zone!==physical||projected.moved))return {updated:null,owns,ref:undefined,row:undefined,slot:undefined,askFirst:true};
-      const spot=owns?(reading&&mapped?{row:mapped.zone,slot:mapped.slot,ref:reading.ref}:same?{row:same.zone,slot:same.slot,ref:same.ref}:mapped?{row:mapped.zone,slot:mapped.slot,ref:crypto.randomUUID()}:layoutFor(seat,pick.cardId,found,current,twins,preferred)):undefined;
+      const spot=owns?(same?{row:same.zone,slot:same.slot,ref:same.ref}:mapped?{row:mapped.zone,slot:mapped.slot,ref:crypto.randomUUID()}:layoutFor(seat,pick.cardId,found,current,twins,preferred)):undefined;
       if(owns&&!spot){toast('Card type or a free legal zone is unavailable. Check the card before placing it.',5000);return {updated:null,owns,ref:undefined,row:undefined,slot:undefined};}
       if(conflict&&(!spot||same||spot.row!==conflict.zone||spot.slot!==conflict.slot))return null;
       const vacated = spot && board.find(card => card.zone === spot.row && card.slot === spot.slot &&
@@ -668,11 +680,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       const copyProof=witnesses.length?{simultaneousQuads:witnesses.length+1,at:Math.floor(serverNow()-999-Math.max(0,performance.now()-(verifiedWitnesses?.capturedAt??at.capturedAt??performance.now())))}:undefined;
       if(owns&&spot&&!same)updated=await apply({type:'twin.place',source:'auto',...(autoRead?{}:{confirmIdentity:true}),cam,actorSeat:current.solo?seat:current.mySeat,seat,zone:spot.row,...(vacated?{vacatedRef:vacated.ref}:{}),...(copyProof?{copyProof}:{}),card:{ref:spot.ref,cardId:pick.cardId,name:pick.name,...(spot.slot?{slot:spot.slot}:{}),...(at.bestMatch?{bestMatch:true}:{}),faceUp:true,position:physical&&(spot.row==='monster'||spot.row==='extra-monster')&&at.quad?.length===4&&zoneGrid.calibration?fieldOrientation({quad:at.quad,kind:'face-up',confidence:1,partial:false},1,1,zoneGrid.calibration):'attack'}});
       else updated=await apply({type:'card.identified',actorSeat:current.mySeat,seat,cardId:pick.cardId,name:pick.name,source:autoRead?'auto':source,cam,...(autoRead?{nameCandidates:null}:{}),...(at.bestMatch?{bestMatch:true}:{}),...(spot?{cardRef:spot.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})}:{})});
-      const savedReading=reading&&updated?.state.seats[seat].twin.find(card=>card.ref===reading.ref);
-      if(savedReading&&spot&&(savedReading.zone!==spot.row||savedReading.slot!==spot.slot))updated=await apply({type:'twin.move',actorSeat:current.solo?seat:current.mySeat,seat,cardRef:savedReading.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})});
-      const ref=updated&&owns&&spot ? placedTwin(updated.state.seats[seat].twin,{...spot,zone:spot.row,cardId:pick.cardId})?.ref : spot?.ref;
+      const ref=updated&&owns&&spot ? (same?.ref ?? placedTwin(updated.state.seats[seat].twin,{...spot,zone:spot.row,cardId:pick.cardId})?.ref) : spot?.ref;
       if(updated&&recovered&&recovered.ref===ref)confirmTapFieldPresence(scope,seat,recovered.ref);
-      if(updated&&owns&&ref&&physical)rememberFieldObservation(current.slug,seat,ref,physical);
+      if(updated&&owns&&ref&&physical&&!matchedCopy)rememberFieldObservation(current.slug,seat,ref,physical);
       return {updated,owns,ref,row:spot?.row,slot:spot?.slot,requestRef:spot?.ref,placed:!!(owns&&spot&&!same)};
     }).catch(error => {
       console.warn("[remote] Card identification transaction failed", error);
@@ -750,7 +760,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     inFlight.current = { seat, start };
     const at: PopAt = { anchor: start.anchor, feed: start.feed };
     const tapStarted = markTapStart(start.pressedAt);
-    ctx.current = { seat, x: start.x, y: start.y, at, id, tapStarted, tap: start.tap, ...(!start.tap && ctx.current?.seat===seat && ctx.current.cardRef ? {cardRef:ctx.current.cardRef} : {}) };
+    ctx.current = { seat, x: start.x, y: start.y, at, id, tapStarted, tap: start.tap };
     setTray({ seat, ownerName: name(seat), status: "reading", guesses: [], reader: "none", note: "", at, tapStarted });
     layers.open("tray");
     reticle(seat, { id: BEGIN_RETICLE, x: start.x, y: start.y, state: "reading", text: "Reading…" }, BEGIN_RETICLE);
@@ -776,6 +786,27 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers, name, hub]);
 
+  const [pile, setPile] = useState<{ seat: number; zone: PileZone } | null>(null);
+  const openPile = useCallback((seat: number, zone: PileZone, opener: HTMLElement | null) => {
+    if (pile?.seat === seat && pile.zone === zone && layers.layer === "pile") { layers.close("pile"); return; }
+    setPile({ seat, zone }); layers.open("pile", opener);
+  }, [layers, pile]);
+  const openReadPile = useCallback((seat: number, cardId: number) => {
+    const grid = currentZoneGrid();
+    const calibration = grid.ownSeat === seat ? grid.calibration : hub.trackedCalibration?.(seat);
+    if (calibration?.orientation) return false;
+    const twins = R.current.room.state.seats[seat].twin;
+    const zones = (["graveyard", "banished"] as const).filter(zone => {
+      const top = twins.findLast(card => card.zone === zone);
+      return top?.faceUp && cardCode(top) === cardId;
+    });
+    // A read alone cannot distinguish two copies in public view.
+    if (zones.length !== 1 || twins.some(card =>
+      card.faceUp && card.zone !== "graveyard" && card.zone !== "banished" && cardCode(card) === cardId)) return false;
+    cancelRead(); setTray(null); openPile(seat, zones[0], null);
+    return true;
+  }, [cancelRead, hub, openPile]);
+
   const startRead = useCallback(async (seat: number, x: number, y: number, found?: { hit?: FeedHit; point?: FeedPoint; force?:boolean;ref?:string;hidden?:boolean;compare?:boolean }) => {
     // An older read with its own mark is stopped. A click still at its first step is this read, so only its mark goes.
     const old = inFlight.current;
@@ -784,7 +815,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     let hit = found?.hit; const extra = hit ?? found?.point;
     const point = found?.point;
     const tapStarted = extra?.live ? ctx.current?.tapStarted : hit?.pressedAt === undefined ? undefined : markTapStart(hit.pressedAt);
-    const setClick = !!found?.hidden || setCardClick.current === seat; setCardClick.current = null;
+    const setRef = setCardClick.current?.seat === seat ? setCardClick.current.ref : undefined;
+    setCardClick.current = null;
+    const targetRef = found?.ref ?? setRef;
+    const currentRoom = R.current.room;
+    const setTwin = targetRef && (currentRoom.solo || seat === currentRoom.mySeat) ? currentRoom.state.seats[seat].twin.find(card =>
+      card.ref === targetRef && !card.faceUp && !card.token && onField(card)) : undefined;
+    const setClick = !!(found?.hidden || setRef || setTwin);
     { const now = R.current.room; if (now.status !== "active" || now.state.ended) { if (!extra?.live) toast("The table is closed. Cards cannot be read here.", 4200); return; } }
     const cached=hit?.cached&&!found?.force?publicTrackedTwin(hit.cached,R.current.room.state.seats[seat].twin):undefined;
     // A stale transport quad must not steer a fresh read or bind its old ref.
@@ -796,7 +833,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         ctx.current={seat,x,y,quad:hit.quad,at:{anchor:hit.anchor,feed:hit.feed},id:++readCounter.current};
         return;
       }
-      if ((!extra?.live || readCounter.current === beginId.current) && faceDownInFrame(extra?.frames?.[0], hit.quad) && recallCard(seat, x, y, hit.quad, { anchor: hit.anchor, feed: hit.feed }, setClick)) return;
+      if ((!extra?.live || readCounter.current === beginId.current) && faceDownInFrame(extra?.frames?.[0], hit.quad) && recallCard(seat, x, y, hit.quad, { anchor: hit.anchor, feed: hit.feed }, setClick, tapStarted, targetRef)) return;
       toast(origins.length ? origins.map(o=>"Face-down · Set by "+o.source.name).join("; ") : "Face-down card"); layers.close(); return;
     }
     // A live click that was closed (Esc, outside press) while the card was being found is dropped.
@@ -806,6 +843,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const spot = tapMemory(seat)?.spot(x, y, hit?.quad);
     if (hit?.preread && !found?.force) {
       const { cardId, name, invalidate } = hit.preread;
+      if (!setClick && openReadPile(seat, cardId)) return;
       const room=R.current.room;
       if ((room.solo || seat === room.mySeat) && tapToIdentifyNow(seat) && !setClick) {
         const guess = { cardId, name, score: null };
@@ -827,7 +865,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       layers.open("card");
       return;
     }
-    ctx.current = { seat, x, y, quad: hit?.quad, ...(spot ? { spot } : {}), ...(setClick ? { hidden: true, setClick } : {}), tapStarted,tap:point?.tap,copyWitnesses:hit?.copyWitnesses??point?.copyWitnesses,capturedAt:hit?.capturedAt??tapStarted?.at??performance.now(),at, id,...(ctx.current?.seat===seat && ctx.current.cardRef ? {cardRef:ctx.current.cardRef} : {}),ref:found?.ref??hit?.cached?.ref,frozenFrame:hit?.frozenFrame, ...(hit?.covered ? { covered: true } : {}) };
+    ctx.current = { seat, x, y, quad: hit?.quad, ...(spot ? { spot } : {}), ...(setClick ? { hidden: true, setClick } : {}), tapStarted,tap:point?.tap,copyWitnesses:hit?.copyWitnesses??point?.copyWitnesses,capturedAt:hit?.capturedAt??tapStarted?.at??performance.now(),at, id,...(ctx.current?.seat===seat && ctx.current.cardRef ? {cardRef:ctx.current.cardRef} : {}),ref:targetRef??hit?.cached?.ref,frozenFrame:hit?.frozenFrame, ...(hit?.covered ? { covered: true } : {}) };
     if(cached){
       setTray(null);setSubject({from:'camera',cardId:cached.cardId,seat,ref:cached.ref,name:cached.name,tapStarted,bestMatch:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch,tier:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch?'not sure':'sure',notInDecklist:flagFor(seat,cached.cardId),addErrors:[],via:'tracked'});
       setSelected({seat,ref:cached.ref});setPopAt(at);layers.open('card');return;
@@ -885,7 +923,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           reticle(seat, null, rid); inFlight.current = null; setTray(null);
           setEffectOrigin(origins[0].id); setPopAt(at); layers.open("effect"); return;
         }
-        if (faceDownInFrame(point.crop.frame, result.outline.quad) && recallCard(seat, center.x, center.y, quad, at, setClick, tapStarted)) {
+        if (faceDownInFrame(point.crop.frame, result.outline.quad) && recallCard(seat, center.x, center.y, quad, at, setClick, tapStarted, targetRef)) {
           reticle(seat, null, rid); inFlight.current = null; return;
         }
       }
@@ -904,10 +942,17 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       return;
     }
     const top = result.guesses[0];
+    if (ctx.current?.id === id && setTwin && top && result.reader === "vision" && !result.faceDown && !result.covered && !hit?.covered &&
+        result.outline?.kind !== "face-down" && (result.tier === "sure" || result.outline?.kind === "face-up")) {
+      ctx.current.revealSet = { ref: setTwin.ref, zone: setTwin.zone, slot: setTwin.slot };
+    }
     if (ctx.current && ctx.current.id === id) { if (result.tier) ctx.current.tier = result.tier; ctx.current.token = result.aiToken; ctx.current.guesses = result.guesses; }
     const clear = !point?.tap && isClearRead(result);
     // A read for a named card (Wrong card? still open) must not rename it by itself: the person chooses.
     const targeted = !!(ctx.current?.ref || ctx.current?.cardRef);
+    if (extra?.live && !found?.force && !targeted && !setClick && top && result.tier === "sure" &&
+      result.reader === "vision" && !result.faceDown && !result.covered && !hit?.covered &&
+      (point?.tap || tapToIdentifyNow(seat)) && openReadPile(seat, top.cardId)) return;
     const current = R.current.room;
     const needsDeckPick = !!top && hasDeck(current, seat) && !deckIdsOf(current, seat).includes(top.cardId);
     const explicit = !!found?.force || targeted || needsDeckPick;
@@ -919,7 +964,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       return;
     }
     // The reader saw a back or found no real match, and the pixels agree it shows no face: the card this browser saw here, if any.
-    if (result.tier !== "sure" && !isClearRead(result) && !found?.force && !targeted && !hit?.covered && !result.covered && result.reader === "vision" && (result.faceDown || !result.guesses.length || result.tier === "low match") && hit?.quad && faceDownInFrame(extra?.frames?.[0], hit.quad) && recallCard(seat, x, y, hit.quad, at, setClick, tapStarted)) {
+    if (result.tier !== "sure" && !isClearRead(result) && !found?.force && !targeted && !hit?.covered && !result.covered && result.reader === "vision" && (result.faceDown || !result.guesses.length || result.tier === "low match") && hit?.quad && faceDownInFrame(extra?.frames?.[0], hit.quad) && recallCard(seat, x, y, hit.quad, at, setClick, tapStarted, targetRef)) {
       reticle(seat, null, rid); inFlight.current = null; return;
     }
     // "Wrong card?" always asks: an own webcam read can return the same wrong card as sure.
@@ -943,7 +988,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const guesses = result.guesses;
     ask({ status: guesses.length ? "guesses" : "empty", guesses, note: result.note, reader: result.reader, tier: result.tier, correction: explicit, ...(setClick ? {} : { aiToken: result.aiToken }), ...(best ? { best: true } : {}), ...(hit?.covered || result.covered ? { covered: true } : {}), ...(result.faceDown ? { faceDown: true } : {}) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hub, identify, layers, name, toast]);
+  }, [hub, identify, layers, name, openReadPile, toast]);
   const closeTray = () => { cancelRead(); if(ctx.current) { delete ctx.current.cardRef; delete ctx.current.from; } readCounter.current++; setTray(null); layers.close("tray"); };
   useEffect(() => { if (layers.layer !== "tray" && tray) { if(ctx.current) { delete ctx.current.cardRef; delete ctx.current.from; } readCounter.current++; setTray(null); } }, [layers.layer, tray]);
   // Esc stops a read in progress.
@@ -956,7 +1001,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   useEffect(() => {
     const before = lastLayer.current; const now = layers.layer; lastLayer.current = now;
     // The local-only state ends with its popup. A read that was just started keeps its own.
-    if ((before === "card" || before === "tray") && now !== "card" && now !== "tray" && !inFlight.current && ctx.current) { delete ctx.current.hidden; delete ctx.current.setClick; }
+    if ((before === "card" || before === "tray") && now !== "card" && now !== "tray" && !inFlight.current && ctx.current) {
+      delete ctx.current.hidden; delete ctx.current.setClick; delete ctx.current.revealSet;
+    }
     const read = inFlight.current; if (before === now || !read) return;
     if (read.start?.pressedAt !== undefined && now === "tray") return;
     if (!now) { if (before === "tray" || (before === "card" && read.force)) cancelRead(); return; }
@@ -1716,7 +1763,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   /** Local camera identities open with the correction and reread actions. */
   const shownActions: CardActions = subject?.savingTap ? { canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined } : subject && (subject.remembered || subject.via === "preread") ? { canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined, onWrong: actions.onWrong,
     // A new read from the camera. A face-up card that took this spot reaches the table through it.
-    onReadAgain: () => { const at = ctx.current; if (!at || !at.at.anchor || !at.at.feed) return; at.invalidatePreread?.(); cancelRead(); const hidden = !!at.setClick || subject.via === "preread"; void startRead(subject.seat, at.x, at.y, { point: { anchor: at.at.anchor, feed: at.at.feed }, force: true, ...(hidden ? { hidden } : {}) }); } } : actions;
+    onReadAgain: () => { const at = ctx.current; if (!at || !at.at.anchor || !at.at.feed) return; at.invalidatePreread?.(); cancelRead(); const hidden = !!at.setClick || subject.via === "preread"; void startRead(subject.seat, at.x, at.y, { point: { anchor: at.at.anchor, feed: at.at.feed }, force: true, ...(hidden ? { hidden, ref: at.setClick ? at.ref : undefined } : {}) }); } } : actions;
   /** "Equipped to" choices: every monster on any field. One twin.equip action, one Undo. */
   function equipChoice(seat: number, card: TwinCard): NonNullable<CardEdit["equip"]> {
     const options = state.seats.flatMap(other => other.eliminated ? [] : other.twin.filter(c => c.zone === "monster" || c.zone === "extra-monster").map(c => ({
@@ -1743,13 +1790,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     if (at) { setPopAt({ anchor: at, feed: null }); layers.open("card"); } else if (from === "board") layers.open("insp");
   };
   // ---- Graveyard and Banished piles ----
-  const [pile, setPile] = useState<{ seat: number; zone: PileZone } | null>(null);
   const reviewingPile = useRef<PublicPile | null>(null);
   const reviewPile = useCallback((zone: PublicPile | null) => { reviewingPile.current = zone; }, []);
-  const openPile = (seat: number, zone: PileZone, opener: HTMLElement | null) => {
-    if (pile && pile.seat === seat && pile.zone === zone && layers.layer === "pile") { layers.close("pile"); return; }
-    setPile({ seat, zone }); layers.open("pile", opener);
-  };
   // The viewer stays while its card popup is open. Any other layer, Esc or a press outside closes it.
   useEffect(() => { if (pile && layers.layer !== "pile" && layers.layer !== "card") setPile(null); }, [pile, layers.layer]);
   // In a match break my Deck and Extra are not mine to read: close a viewer open on them.
@@ -1889,7 +1931,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     if (!card) { const pile = pileAt(zoneAtPoint(seat, at.x, at.y)); if (!pile) return false; cancelRead(); openPile(seat, pile, null); return true; }
     // A Set card this browser remembers takes the click read, which ends in the local popup. No name shows until then.
     if (card.faceUp) return false;
-    if (memory?.recall(memory.spot(at.x, at.y))) { setCardClick.current = seat; return false; }
+    if (memory?.recall(memory.spot(at.x, at.y))) { setCardClick.current = {seat, ref:card.ref}; return false; }
     cancelRead(); toast("Set card"); layers.close(); return true;
   };
   /** While a target is picked for an attack: a click on a monster of another seat declares it. */

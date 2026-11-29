@@ -367,15 +367,15 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     return true;
   }
 
-  function openTappedPile(p: Pt) {
-    if (!onTapPile || !showGridControls) return false;
+  function openTappedPile(p: Pt, tracked: RemoteFieldCard | undefined) {
+    if (!onTapPile) return false;
+    const trackedZone = tracked && twin?.find(card => card.ref === tracked.ref)?.zone;
     const own = zoneGrid.ownSeat === seat;
     const calibration = own ? zoneGrid.calibration : hub.trackedCalibration?.(seat);
-    if (!calibration?.orientation) return false;
-    const cell = zoneCellAt(onMat(p, calibration), fieldZoneCells(zoneGrid.format, calibration.zoneSpacing, calibration.zones));
-    const zone = cell?.zone === "GY" ? "graveyard" : cell?.zone === "BANISHED" ? "banished" : null;
-    if (!zone) return false;
-    ++run.current; setMiss(null); onTapPile(seat, zone);
+    const cell = calibration?.orientation ? zoneCellAt(onMat(p, calibration), fieldZoneCells(zoneGrid.format, calibration.zoneSpacing, calibration.zones)) : undefined;
+    const zone = trackedZone ?? cell?.zone;
+    if (zone !== "GY" && zone !== "BANISHED" && zone !== "graveyard" && zone !== "banished") return false;
+    ++run.current; setMiss(null); onTapPile(seat, zone === "GY" || zone === "graveyard" ? "graveyard" : "banished");
     return true;
   }
 
@@ -407,13 +407,14 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     wrap.current?.focus({ preventScroll: true }); noteFrame();
     const f = frozenRef.current;
     if (!f && onPick && onPick(seat, p.x, p.y)) return;
-    const cached=!f&&!tapOwn&&!tapSeat&&!opponentTap?hub.trackedAt(seat,p.x,p.y):undefined;
+    const tracked = !f ? hub.trackedAt(seat, p.x, p.y) : undefined;
+    if (!f && openTappedPile(p, tracked)) return;
+    const cached=!tapOwn&&!tapSeat&&!opponentTap?tracked:undefined;
     if(cached){
       ++run.current; setMiss(null);
       onSelect(seat,{x:p.x,y:p.y,quad:cached.quad,kind:'face-up',confidence:1,refined:true,covered:false,index:0,count:1,anchor:anchorOf(cached.quad),feed:feedRect(),cached,pressedAt});
       return;
     }
-    if (!f && openTappedPile(p)) return;
     // A Tap seat's old virtual cells can still say Set after the paper card flips up.
     if (!f && tapSeat && selectPreread(p, pressedAt)) return;
     if (!f && onZoneCard && onZoneCard(seat, { x: p.x, y: p.y, anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect(), pressedAt })) { ++run.current; setMiss(null); return; }
@@ -547,7 +548,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     aria-label={`${name}'s field camera. ${you ? "Your" : "Their"} view. Click a card to read it. Press F to freeze the frame and outline every card. Then Tab moves between cards and Enter opens one.`}
     data-testid={`feed-box-${seat}`} data-frozen={isFrozen ? frozen.status : "live"}>
     <div className={`${s.fcam} ${isFrozen ? s.fcamFrozen : ""}`} ref={cam} onClick={click} onPointerMove={move}
-      onPointerDown={event=>{lastPointer.current=event.pointerType;phonePointerHandled.current=false;if(closingPress.current||event.button!==0||!event.isPrimary||frozenRef.current||(event.target as HTMLElement).closest("button")||!hub.phones.some(phone=>phone.seat===seat&&phone.paired))return;const p=point(event.clientX,event.clientY);if(p){phonePointerHandled.current=true;if(dwell.current){clearTimeout(dwell.current);dwell.current=null;}wrap.current?.focus({preventScroll:true});if(!openTappedPile(p)&&!selectPreread(p))void liveClick(p);}}}
+      onPointerDown={event=>{lastPointer.current=event.pointerType;phonePointerHandled.current=false;if(closingPress.current||event.button!==0||!event.isPrimary||frozenRef.current||(event.target as HTMLElement).closest("button")||!hub.phones.some(phone=>phone.seat===seat&&phone.paired))return;const p=point(event.clientX,event.clientY);if(p){phonePointerHandled.current=true;if(dwell.current){clearTimeout(dwell.current);dwell.current=null;}wrap.current?.focus({preventScroll:true});if(!openTappedPile(p,hub.trackedAt(seat,p.x,p.y))&&!selectPreread(p))void liveClick(p);}}}
       onPointerCancel={()=>{phonePointerHandled.current=false;}}
       onContextMenu={event => {
         if (!onCardMenu || !source || event.shiftKey) return;

@@ -2111,13 +2111,14 @@ test('a Set keeps its ref on a quick return even after a proven vacancy',async()
   r.known=[{id:ref,zone:'S4',faceDown:true}];
   r.outlines=[];r.appearanceAt=()=>Array(288).fill(.2);
   for(let i=0;i<10&&!r.events.some(e=>e.type==='removed');i++)await r.tick(100);
-  const unproven=r.events.find(e=>e.type==='removed');
-  assert.equal(unproven?.track.id,ref);
-  assert.equal(unproven.evidence?.emptyProofAt,undefined);
+  const removed=r.events.find(e=>e.type==='removed');
+  assert.equal(removed?.track.id,ref);
+  assert.equal(typeof removed.evidence?.emptyProofAt,'number');
   r.events.length=0;
   r.outlines=[back];r.appearanceAt=()=>sleeve;
   for(let i=0;i<10;i++)await r.tick(100);
   assert.equal(r.events.find(e=>e.type==='moved')?.track.id,ref);
+  assert.equal(r.watcher.getSnapshot().tracks.find(t=>t.id===ref)?.emptyProofAt,undefined);
   assert.ok(!r.events.some(e=>e.type==='placed'));
   r.outlines=[];r.appearanceAt=()=>mat;
   // A palm can look like the mat inside the outline but cover much more of the cell.
@@ -2533,6 +2534,25 @@ test('GPU hand bursts use a short throttle after a long paced idle gap',async()=
  r.watcher.dispose();
 });
 
+test('a clean CPU front settles within a second while there is nearby hand motion',async()=>{
+ const r=fieldRig('sure',20,undefined,{width:160,height:90});
+ try{
+  r.backend='wasm';r.detectorCost=250;
+  r.outlines=[];r.scene={moving:0,sinceMark:0,mark(){}};
+  await r.tick(100);
+  r.outlines=[card(.3,.3,.15,.25)];
+  r.scene={moving:.1,sinceMark:.1,mark(){}};
+  r.motionRegion={x:.3,y:.3,w:.15,h:.25};
+  r.skinNearAt=()=>.1; // Nearby skin, with no edge grip or occlusion of the card.
+  const firstSeen=r.at;
+  for(let i=0;i<20&&!r.events.some(event=>event.type==='placed');i++)await r.tick(66);
+  const placed=r.events.filter(event=>event.type==='placed');
+  assert.equal(placed.length,1);
+  assert.ok(r.at-firstSeen<=1000,`placed after ${r.at-firstSeen} ms`);
+  assert.equal(r.reads,1);
+ }finally{r.watcher.dispose();}
+});
+
 test('an actual lifted GPU pass consumes the three-second shadow cooldown',async()=>{
  const r=fieldRig();r.backend='webgpu';r.shadowPasses=1;
  await r.tick(333);assert.notEqual(r.detectOptions[0].shadowPass,false);
@@ -2635,15 +2655,14 @@ test('one presence prompt survives missed detections at the same spot and never 
  assert.deepEqual(all.map(e=>e.type),['prompt']);assert.equal(r.watcher.getSnapshot().tracks.filter(t=>t.state==='prompt').length,1);assert.equal(r.watcher.getSnapshot().tracks.find(t=>t.state==='prompt')?.id,prompt.track.id);r.watcher.dispose();
 });
 
-test('the real near-uniform red sleeve has positive boundary evidence even when face pixels abstain',async()=>{
+test('the real near-uniform red sleeve asks for confirmation when face pixels abstain',async()=>{
  const trace=JSON.parse(readFileSync(new URL('./fixtures/set-red-sleeve.json',import.meta.url),'utf8'));
  const crop={width:trace.crop.width,height:trace.crop.height,data:new Uint8ClampedArray(inflateSync(Buffer.from(trace.crop.rgbaDeflate,'base64')))};
  for(const boundary of [true,false]){
-  const r=fieldRig('sure',20,undefined,undefined,{setGuards:{startup:boundary}});r.outlines=[{...card(.3,.3,.17,.25),kind:'face-down',confidence:trace.detector}];r.cropAt=()=>crop;r.appearance=Array.from({length:288},(_,i)=>i%3===0?.76:.07);r.halo=boundary?Array(288).fill(.2):Array.from({length:288},(_,i)=>i%3===0?.76:.07);
+  const r=fieldRig('sure',20,undefined,undefined,{setGuards:{startup:false}});r.outlines=[{...card(.3,.3,.17,.25),kind:'face-down',confidence:trace.detector}];r.cropAt=()=>crop;r.appearance=Array.from({length:288},(_,i)=>i%3===0?.76:.07);r.halo=boundary?Array(288).fill(.2):Array.from({length:288},(_,i)=>i%3===0?.76:.07);
   for(let i=0;i<20;i++)await r.tick(100);
-  const placed=r.events.find(e=>e.type==='placed');assert.equal(!!placed,boundary);
-  if(placed){assert.equal(placed.track.setEvidence?.pixel,'unknown');assert.equal(placed.track.setEvidence?.basis,'uniform');assert.ok((placed.track.setEvidence?.sd??255)<=8);assert.equal(placed.track.lastSeen-placed.track.firstSeen,100);}
-  else assert.equal(r.events.filter(e=>e.type==='prompt').length,1);
+  assert.equal(r.events.filter(e=>e.type==='placed').length,0);
+  assert.equal(r.events.filter(e=>e.type==='prompt').length,1);
   assert.equal(r.reads,0);r.watcher.dispose();
  }
 });

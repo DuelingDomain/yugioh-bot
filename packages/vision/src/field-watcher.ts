@@ -977,8 +977,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
     if(!vacantFront&&shadowOver(card)&&at-t.clearWindowAt<DEPARTURE_HOLD_MS){note(t,shadowNote());return;}
     t.view.removed=true;t.restoredAt=undefined;
     if(fieldSlot(t.view.zone))t.view.removedFrameAt=t.clearWindowAt;
-    const confirmed=options.getKnownCards?.().some(k=>k.identityConfirmed&&k.id===t.view.id&&k.zone===t.view.zone);
-    if(t.view.state==='identified'||t.placeholder)emit('removed',t,{reason:'empty',...(vacantSet||confirmed?{evidence:{basis:'pixel',emptyProofAt:at}}:{})});
+    if(t.view.state==='identified'||t.placeholder)emit('removed',t,{reason:'empty',evidence:{basis:'pixel',emptyProofAt:at}});
     // A candidate lost from view is dismissed softly: it reads again when it shows again.
     if(t.view.state!=='identified'){t.softDismiss=t.view.state==='candidate';t.view.state='dismissed';}
   }
@@ -1144,7 +1143,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
     // Keep a bounded retry so a stationary card recovers from a detector miss.
     const light=busy||(!heldReader.hasVisibleCard()&&!faceBurst&&(tracked||empty)&&!reading&&!tracks.some(t=>t.needsRead||t.read||t.view.state==='candidate')&&
       now()-lastDetectionAt<(empty&&!tracks.length&&!piles.size&&!suppressed.length?Math.max(2000,metrics.intervalMs):metrics.intervalMs));
-    const generation=epoch;inFlight=true;const start=now();let detectorRan=false,detectorWasMoving=false,priorityPass=false,detectorDebt:boolean|'urgent'=true,zoomMs=0,current:FieldFrame|undefined,detectFrame:FieldFrame|undefined;
+    const generation=epoch;inFlight=true;const start=now();let detectorRan=false,detectorWasMoving=false,priorityPass=false,detectorDebt:boolean|'urgent'|'wake'=true,zoomMs=0,current:FieldFrame|undefined,detectFrame:FieldFrame|undefined;
     try {
       const captureAt=now(),sample=await options.buffer.sample({maxAgeMs:pacedStill?200:30,...(urgent?{urgent:true}:{})}),captureMs=now()-captureAt;current=sample.frame;
       if(generation!==epoch||disposed)return;
@@ -1193,18 +1192,20 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       // Both backends follow scene changes, with periodic full scans for cards
       // below the motion noise floor and burst room for pending placements.
       const scene=evidence.scene,liveCards=tracks.some(t=>!t.view.removed);
+      const difference=evidence.motionRegion,localizedDifference=!!difference&&difference.w*difference.h>=.001&&difference.w*difference.h<=.35;
       pacing=!!scene;
       const urgentScan=scanRequested||scanFollowUp;
       const sceneMoving=pacing&&scene!.moving>0,sceneDirty=pacing&&scene!.sinceMark>0;
       if(sceneMoving)pacer.changed(sample.at);if(sceneMoving||sceneDirty)lastSceneChangeAt=sample.at;
       const pacedPending=pacing&&(forcePass||pacingPending(sample.at,evidence)),handOnly=sceneMoving&&!pacedPending;
+      const localDiscovery=options.recognizer.detectorBackend!=='webgpu'&&pacer.fast&&handOnly&&localizedDifference;
       pacedStill=pacing&&!sceneMoving&&!sceneDirty&&!pacedPending;
       // Paced: a still scene waits for the slow timer. A changed one takes one full pass as soon as it stops moving, so the
       // detector always has the final scene. A settling card (rest test, read, removal check) needs samples soon, so it takes
       // the burst room too; while a hand moves, passes run in budget.
       const pacedFullEvery=pacedStill?pacer.stillEvery(sample.at,liveCards):urgent||sceneDirty&&!sceneMoving||pacedPending&&!sceneMoving?0:Math.max(CPU_FULL_SCAN_MS,Math.min(1500,Math.max(ema,metrics.detectorMs)*2));
       const fullEvery=pacing?pacedFullEvery:options.recognizer.detectorBackend==='webgpu'?Math.max(FULL_SCAN_MS,Math.min(1500,Math.max(ema,metrics.detectorMs)/.5)):Math.max(CPU_FULL_SCAN_MS,Math.min(1500,Math.max(ema,metrics.detectorMs)/budget));
-      let pacingDecision=pacing?pacer.check(sample.at,handOnly,sceneMoving,urgent):'ready';
+      let pacingDecision=pacing?pacer.check(sample.at,handOnly,sceneMoving,urgent,localDiscovery):'ready';
       const periodicFullDue=(pacing||liveCards||twinMisses.size>0)&&sample.at-lastFullDetectionAt>=fullEvery;
       debugPath('sample',sample.at);
       // Local stillness: the card's own art window, not motion elsewhere or a hand at its edge.
@@ -1274,7 +1275,6 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
           if(zone==='DECK'&&options.zoomSets&&!zoomDeckGone){zoomDeckAt=sample.at;zoomDeckGone=true;}
         }
       }
-      const difference=evidence.motionRegion,localizedDifference=!!difference&&difference.w*difference.h>=.001&&difference.w*difference.h<=.35;
       if(difference)lastMotionAt=sample.at;
       if(difference)recentMotion={region:difference,at:sample.at,since:recentMotion&&sample.at-recentMotion.at<=250?recentMotion.since:sample.at};
       for(const t of [...tracks]){
@@ -1541,7 +1541,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       const localFronts=new Set(cachedTracks.filter(t=>{
         const q=t.view.card;
         if(t.view.state!=='candidate'||t.missed||t.view.removed||t.promptOnly||q.kind!=='face-up'||q.confidence<.8||q.partial||q.covered||
-          now()-Math.max(detectionDoneAt,t.setRealAt??-Infinity)>=confirmationAge||!freshOutline(t)||blurHold||handNear(evidence,q)||evidence.motion(q)>.025||!planeVerdict(q).ok||
+          now()-Math.max(detectionDoneAt,t.setRealAt??-Infinity)>=confirmationAge||!freshOutline(t)||blurHold||handContact(evidence,q)||evidence.motion(q)>.025||!planeVerdict(q).ok||
           !sameFieldAppearance(t.face?.outlineAppearance??t.read?.appearance??t.appearance,evidence.appearance?.(q))||
           isCovered(q,cachedTracks.filter(o=>!o.view.removed&&quadIou(q,o.view.card)>.1).map(o=>o.view.card)))return false;
         const crop=evidence.crop?.(q),front=crop?classifyFaceState(crop):undefined;
@@ -1679,9 +1679,10 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
             const face=classifyFaceState(tight);
             if(face.state==='up')continue;
             measured=measureSetEvidence(tight,c,face,setMemory,edged||flat,false,true);
-            if(face.state!=='down'&&!measured.evidence.positive)continue;
+            if(!measured.evidence.positive)continue;
             crop=tight;observation=face;
           }
+          if(!measured.evidence.positive)continue;
           measured.evidence={...measured.evidence,positive:true,basis:'zoom'};
           state.missedLook=undefined;
           checkedCells.set(c,{zone,since,crop,observation,measured,owner});break;
@@ -1695,7 +1696,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       // Zoom and the regular detector share a budget. Recheck after a zoom
       // spends tokens, including when it found no back to use this tick.
       if(pacing&&zoomMs>0){
-        pacingDecision=pacer.check(now(),handOnly,sceneMoving,urgent);
+        pacingDecision=pacer.check(now(),handOnly,sceneMoving,urgent,localDiscovery);
         regularFullDue=regularDue();
         fullDue=regularFullDue||setFollowUp;
       }
@@ -1713,8 +1714,10 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         if(!c||zoneInstant?.movedSince(r.zone,r.frameAt)||!sameZoneLook(r.look,zoneLook(current,c.quad)))continue;
         if(!handNear(evidence,c)&&evidence.motion(c)<=.025&&planeVerdict(c).ok)zoneCards.set(c,r);
       }
-      // A sure read on a held outline commits now; a due full pass waits one tick.
-      if(checkedCells.size||zoneCards.size||readyRead||!regularFullDue&&(faceSamples||recentReveals.size>0||localFronts.size>0||localSets.size>0)){
+      // A fresh front can read and settle on this sample even if a regular
+      // detector pass is due. The age limit still forces a fresh outline.
+      const settleFront=pacing&&!manualFullDue&&localFronts.size>0;
+      if(checkedCells.size||zoneCards.size||readyRead||settleFront||!regularFullDue&&(faceSamples||recentReveals.size>0||localSets.size>0)){
         debugPath('cached outlines',sample.at);
         // Retain only outlines whose current pixels still agree. A new outline
         // or changed/occluded pixels must go through detection as usual.
@@ -1755,7 +1758,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       }
       detectorRan=true;detectorWasMoving=!!sceneMoving;
       priorityPass=setFollowUp&&!regularFullDue;
-      detectorDebt=priorityPass?false:urgent&&!urgentScan?'urgent':true;
+      detectorDebt=priorityPass?false:urgent&&!urgentScan?'urgent':localDiscovery&&!urgentScan?'wake':true;
       detectFrame=await clone(current);
       // Discover new outlines in the recent motion crop, including all live
       // tracks so association and overlap checks still see the whole field.
@@ -2111,17 +2114,19 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         if(emptySince!==undefined&&emptyPasses>=3&&sample.at-emptySince>=EMPTY_MAT_MS){
           // A hand resting on a card is not an empty spot: its pixels must read as clear mat.
           const clearSpot=(t:InternalTrack)=>{const pixels=evidence.background?.(t.view.card)??evidence.appearance?.(t.view.card);
-            return !removalHold(t.view.card)&&!shadedKeeps(t,evidence)&&!evidence.occluded?.(t.view.card)&&!sameFieldAppearance(t.identityAppearance??t.appearance,pixels)&&clearFieldBackground(pixels,evidence.halo?.(t.view.card));};
+            return !removalHold(t.view.card)&&!shadedKeeps(t,evidence)&&!handNear(evidence,t.view.card)&&!sameFieldAppearance(t.identityAppearance??t.appearance,pixels)&&clearFieldBackground(pixels,evidence.halo?.(t.view.card));};
           for(const t of tracks)if(!t.view.removed&&fieldZone(t.view.zone)&&clearSpot(t)){
             t.view.removed=true;t.view.removedFrameAt=emptySince;t.view.visible=false;t.missed=true;t.read=undefined;t.needsRead=false;t.best=undefined;resetAbsence(t);
-            if(t.view.state==='identified'||t.placeholder)emit('removed',t,{reason:'empty'});
+            if(t.view.state==='identified'||t.placeholder)emit('removed',t,{reason:'empty',evidence:{basis:'pixel',emptyProofAt:sample.at}});
             if(t.view.state!=='identified'){t.softDismiss=t.view.state==='candidate';t.view.state='dismissed';}
           }
           for(const k of options.getKnownCards?.()??[])if(k.zone!=='HAND'&&fieldZone(k.zone)&&!tracks.some(t=>t.view.id===k.id||t.binding?.id===k.id)){
-            const card=k.card??mat,position=k.position??'attack';
+            const box=cellOf(k.zone),card=k.card??box??mat,position=k.position??'attack';
+            if(!box||handNear(evidence,box)||removalHold(box)||!cellEmpty(evidence,k.zone)&&
+              !clearFieldBackground(evidence.appearance?.(box),evidence.halo?.(box)))continue;
             const ghost:InternalTrack={view:{id:k.id,card,zone:k.zone,position,faceDown:!!k.faceDown,cardId:k.cardId,state:'identified',firstSeen:sample.at,lastSeen:sample.at,removed:true,removedFrameAt:emptySince,visible:false},
               anchor:card,missed:true,stableSince:NaN,observations:0,missingSamples:0,kind:card.kind,position,needsRead:false,resolvedAt:sample.at};
-            tracks.push(ghost);emit('removed',ghost,{reason:'empty'});
+            tracks.push(ghost);emit('removed',ghost,{reason:'empty',evidence:{basis:'pixel',emptyProofAt:sample.at}});
           }
         }
       }
@@ -2142,7 +2147,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
           const box=cellQuad(cell),cellBounds=boundsOf(box.quad);
           const seen=outlines.some(c=>!tooBig(c)&&planeVerdict(c).ok&&(zoneOf(c)===k.zone||overlapFraction(boundsOf(c.quad),cellBounds)>=.5));
           const covered=handNear(evidence,box)||evidence.motion(box)>.06;
-          const confirmedVacant=k.identityConfirmed&&clearFieldBackground(evidence.appearance?.(box),evidence.halo?.(box),true)&&!flatSleeveQuad(box,evidence);
+          const confirmedVacant=clearFieldBackground(evidence.appearance?.(box),evidence.halo?.(box),true)&&!flatSleeveQuad(box,evidence);
           if(seen||covered||k.identityConfirmed&&!confirmedVacant){twinMisses.delete(k.id);missingTwins.delete(k.id);continue;}
           if(removalBlurred||blurHold){twinMisses.delete(k.id);continue;}
           const miss=twinMisses.get(k.id)??{misses:0,at:sample.at,emits:0};miss.misses++;twinMisses.set(k.id,miss);
@@ -2152,7 +2157,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
           if(removalHold(box)||miss.emits>=2||miss.emittedAt!==undefined&&sample.at-miss.emittedAt<3000)continue;
           miss.emits++;miss.emittedAt=sample.at;
           const old=own[0];
-          const removal={reason:'empty' as const,...(confirmedVacant?{evidence:{basis:'pixel' as const,emptyProofAt:sample.at}}:{})};
+          const removal=confirmedVacant?{reason:'empty' as const,evidence:{basis:'pixel' as const,emptyProofAt:sample.at}}:{};
           if(old){old.view.removed=true;old.view.removedFrameAt??=miss.at;old.view.visible=false;note(old,`no outline on ${k.zone} in ${miss.misses} full scans`);emit('removed',old,removal);continue;}
           const card=k.card??box,position=k.position??'attack';
           const ghost:InternalTrack={view:{id:k.id,card,zone:k.zone,position,faceDown:!!k.faceDown,cardId:k.cardId,state:'identified',firstSeen:sample.at,lastSeen:sample.at,removed:true,removedFrameAt:miss.at,visible:false},
@@ -2265,7 +2270,8 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
             }
             if(t.view.state==='identified'||t.placeholder){
               t.view.removed=true;t.view.visible=false;t.missed=true;t.read=undefined;t.needsRead=false;t.best=undefined;resetAbsence(t);
-              note(t,phantom?'Scan field: phantom (no box on the mat plane)':'Scan field: no box and its spot shows the empty mat');emit('removed',t,phantom?{reason:'phantom'}:{});
+              note(t,phantom?'Scan field: phantom (no box on the mat plane)':'Scan field: no box and its spot shows the empty mat');
+              emit('removed',t,phantom?{reason:'phantom'}:{reason:'empty',evidence:{basis:'pixel',emptyProofAt:sample.at}});
             }else expireCandidate(t,'Scan field: nothing on its spot');
           }
           for(const zone of ['DECK','EXTRA'] as const){
@@ -2421,7 +2427,10 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
               else if(removalHold(t.view.card)&&t.fullMisses<DEPARTURE_SCANS)note(t,shadowNote());
               else if(t.fullMisses>=2&&sample.at-t.fullMissAt>=250&&!stackWaiting.has(t.view.id)&&(!pendingNew||weak)){
                 note(t,`${phantom?'phantom (no box on the mat plane)':empty?'its cell shows the empty mat':'no outline'} in ${t.fullMisses} full passes over ${Math.round(sample.at-t.fullMissAt)} ms`);
-                t.view.removed=true;t.view.removedFrameAt=t.fullMissAt;t.restoredAt=undefined;t.fullMisses=0;t.fullMissAt=undefined;emit('removed',t,phantom?{reason:'phantom'}:confirmed?{reason:'empty',evidence:{basis:'pixel',emptyProofAt:sample.at}}:empty?{reason:'empty'}:{});
+                const provenEmpty=!phantom&&!handNear(evidence,spot)&&!removalHold(spot)&&evidence.motion(spot)<=.01&&
+                  (empty||confirmed&&clearFieldBackground(look,ring));
+                t.view.removed=true;t.view.removedFrameAt=t.fullMissAt;t.restoredAt=undefined;t.fullMisses=0;t.fullMissAt=undefined;
+                emit('removed',t,phantom?{reason:'phantom'}:provenEmpty?{reason:'empty',evidence:{basis:'pixel',emptyProofAt:sample.at}}:{});
                 // A candidate lost from view is dismissed softly: it reads again when it shows again.
                 if(t.view.state!=='identified'){t.softDismiss=t.view.state==='candidate';t.view.state='dismissed';}
               }

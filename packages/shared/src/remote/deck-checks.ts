@@ -95,12 +95,16 @@ export type RemoteReductionContext = {
   fieldDepartureVersion?: 1;
   /** A fan read can name an unread pile member in its existing position. */
   pileFanVersion?: 1;
+  /** A name confirmation keeps the card in its existing zone. */
+  nameInPlace?: 1;
+  namedPileDepartures?: 1;
+  provenDepartureDefaults?: 1;
 };
 /** Persist current reducer semantics for live actions and account-deletion concessions. */
 export const REMOTE_REDUCTION_VERSIONS = {
   undoVersion: 1, matchFlowVersion: 2, twinPlacementGuard: 11, fieldFaceState: 2, setReturnFaceState: 1,
   pileArrivalGuard: 2, handKnowledge: 1, handReview: 1, handCountCorrections: 1, quitGameOnly: 1, foreignTokens: 1, givenCards: 1, playerIdentityLock: 2, proxyPlacementGuard: 1,
-  fieldDepartureVersion: 1, pileFanVersion: 1,
+  fieldDepartureVersion: 1, pileFanVersion: 1, nameInPlace: 1, namedPileDepartures: 1, provenDepartureDefaults: 1,
 } as const satisfies RemoteReductionContext;
 
 export function initialDeckChecks(format = normalizeRemoteFormat()): RemoteDeckChecks {

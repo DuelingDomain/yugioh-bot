@@ -128,6 +128,7 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
   const refs=new Map<string,string>();
   const dependentEvents:Record<'camera'|'player'|'unstamped',DependentCounts>={camera:{},player:{},unstamped:{}};
   let namedWrites=0,cameraWrites=0,automaticHandMoves=0;
+  let glareSets=0,namingMoves=0,unprovenDefaults=0;
   for(const {seq,action,effects} of ordered.slice(1)){
     if(action.type==='table.started'&&action.handCounts===1){
       initializeRemoteHandCounts(state);
@@ -188,10 +189,13 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
     if(input.cam?.by==='camera'&&input.type!=='detection.mode')cameraWrites++;
     if(!('seat' in input))continue;
     const seat=input.seat, prior=before.seats[seat].twin, next=state.seats[seat].twin;
+    if(input.cam?.by==='player'&&input.cam.ui==='identify')
+      namingMoves+=prior.filter(old=>next.some(card=>card.ref===old.ref&&location(card)!==location(old))).length;
     if(input.type==='twin.place'&&next.some(c=>c.ref===input.card.ref&&identity(c)))namedWrites++;
     if(input.type==='twin.place')pending.delete(`${seat}:${input.card.ref}`);
     if(input.type==='twin.remove')pending.delete(`${seat}:${input.cardRef}`);
     if(input.type==='twin.place'){
+      if(!input.card.faceUp&&input.cam?.by==='camera'&&input.cam.set?.pixel==='unknown'&&input.cam.set.basis==='uniform')glareSets++;
       const card=next.find(card=>card.ref===input.card.ref);
       if(!card||prior.some(previous=>previous.ref===card.ref))continue;
       const cell=`${seat}:${location(card)}`, code=identity(card);
@@ -213,6 +217,8 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
     }else if(input.type==='twin.move'&&input.cam?.by==='camera'){
       const old=prior.find(card=>card.ref===input.cardRef), card=next.find(card=>card.ref===input.cardRef);
       if(!card||!old||location(old)===location(card))continue;
+      if(input.cam.ui==='departure-default'&&!input.cam.departureProven)unprovenDefaults++;
+      if(card.faceUp&&!identity(card)&&['graveyard','banished'].includes(card.zone))unnamed.add(seq);
       if(card.zone==='hand')automaticHandMoves++;
       if(card.zone==='hand'&&identity(old))leftForHand.set(`${seat}:${location(old)}:${identity(old)}`,at);
       const cell=`${seat}:${location(card)}`, read=removed.get(cell);
@@ -222,7 +228,7 @@ function replayPhantoms(events:RecordedRoom['events'],current=false,tap=false) {
   return {
     phantoms:new Set([...unnamed,...duplicate]).size,
     unnamed:unnamed.size,duplicate:duplicate.size,churn:churn.size,replacedMove:replacedMove.size,
-    dependentEvents,namedWrites,cameraWrites,automaticHandMoves,
+    dependentEvents,namedWrites,cameraWrites,automaticHandMoves,glareSets,namingMoves,unprovenDefaults,
   };
 }
 
@@ -325,6 +331,16 @@ test('a replacement frees the field while the original ref waits for an undoable
   expect(check('material')).toMatchObject({zone:'material',materialOf:'xyz'});
 });
 
+test('a camera field departure only writes a face-up pile card once its identity is known',()=>{
+  const game=getRemoteGame('ygo');
+  const room=game.reduce(game.initialState({seatCount:2}),{type:'twin.place',idempotencyKey:'put-set',actorSeat:0,seat:0,zone:'spell-trap',
+    card:{ref:'set',slot:2,faceUp:false,position:'attack'}});
+  const move={type:'twin.move' as const,idempotencyKey:'send-set',actorSeat:0,seat:0,cardRef:'set',zone:'graveyard',faceUp:true,source:'auto' as const,fieldDeparture:true as const};
+  expect(game.reduce(room,move)).toBe(room);
+  const named=game.reduce(room,{...move,confirmed:true,cardId:46986414,name:'Dark Magician'});
+  expect(named.seats[0].twin).toMatchObject([{ref:'set',zone:'graveyard',faceUp:true,cardId:46986414,name:'Dark Magician'}]);
+});
+
 // REMOTE_REPLAY_DIR points to the private directory containing the two room folders.
 const replayDirectory=process.env.REMOTE_REPLAY_DIR;
 test.skipIf(!replayDirectory)('replays production rooms and counts phantom board writes',()=>{
@@ -350,4 +366,22 @@ test.skipIf(!replayDirectory)('replays production rooms and counts phantom board
         expect(count,`${room} ${mode}: player ${type} dependent events`).toBeLessThanOrEqual(max[type]??0);
     }
   }
+});
+
+const ownerReplay=process.env.REMOTE_REPLAY_5UD12WZ4_EVENTS;
+test.skipIf(!ownerReplay)('replays the 5ud12wz4 glare, naming and departure regressions',()=>{
+  const {events}=JSON.parse(readFileSync(ownerReplay!,'utf8')) as RecordedRoom;
+  expect(events).toHaveLength(50);
+  const normalized=events.map(row=>{
+    // The owner build recorded experimental latency diagnostics outside the
+    // current action schema. They have no effect on the board.
+    const action=JSON.parse(row.action_json);
+    if(action.cam)delete action.cam.timing;
+    return {...row,action_json:JSON.stringify(action)};
+  });
+  const before=replayPhantoms(normalized),after=replayPhantoms(normalized,true);
+  writeSync(1,`[remote replay] 5ud12wz4 ${JSON.stringify({before,after})}\n`);
+  expect(before).toMatchObject({glareSets:1,namingMoves:2,unprovenDefaults:10,unnamed:1});
+  expect(after).toMatchObject({glareSets:0,namingMoves:0,unprovenDefaults:0,unnamed:0,phantoms:0});
+  expect(after.namedWrites).toBeGreaterThan(0);
 });

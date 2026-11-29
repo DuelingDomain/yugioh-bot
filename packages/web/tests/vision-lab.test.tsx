@@ -1680,7 +1680,7 @@ describe('typed watcher zone projection',()=>{
     blindSleeveAt:evidence==='sleeve'?{S4:removedAt+100}:{}});
    const candidate=evidence==='candidate'?fixture.addTrack({id:'pending-back',removed:false,state:'candidate',firstSeen:removedAt,card:{...fixture.track.card,kind:'face-down'}}):undefined;
    fixture.refresh();
-   await fixture.emit({type:'removed',removedAt});
+   await fixture.emit({type:'removed',removedAt,reason:'empty'});
    await advance(1999);
    expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 4 s');
    expect(fixture.post).not.toHaveBeenCalled();
@@ -1797,7 +1797,7 @@ describe('typed watcher zone projection',()=>{
    }),expect.anything());
   }finally{fixture.dispose();vi.useRealTimers();}
  });
- it('defaults a face-down departure after its slide window while the other row keeps moving',async()=>{
+ it('keeps an unnamed Set departure available for a choice while the other row keeps moving',async()=>{
   const old={ref:'lifted-set',zone:'spell-trap',slot:4,faceUp:false,position:'attack'};
   const fixture=await typedWatcherFixture(zoneEntries[0],'S4',[old],'moved');
   vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
@@ -1817,14 +1817,25 @@ describe('typed watcher zone projection',()=>{
     await advance(100);
    }
    expect(fixture.post).not.toHaveBeenCalled();
-   await advance(100);
-   expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    type:'twin.move',cardRef:old.ref,zone:'graveyard',faceUp:true,source:'auto',
-   }),expect.any(String));
-   fixture.refresh();
-   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Undo'}));});
+   await advance(1000);
+   expect(fixture.post).not.toHaveBeenCalled();
+   expect(screen.getByTestId('field-departures')).not.toHaveTextContent(/GY in/);
    expect(fixture.room().state.seats[0].twin).toEqual([old]);
+   await chooseHand(fixture,old.ref);
   }finally{fixture.dispose();vi.useRealTimers();}
+ });
+ it('names an unnamed departure as it moves the bound card to the GY',async()=>{
+  const entry=cards[0],old={ref:'lifted-set',zone:'monster',slot:1,faceUp:false,position:'defense'};
+  const fixture=await typedWatcherFixture(entry,'M1',[old],'moved');
+  try{
+   Object.assign(fixture.track,{zone:'GY',faceDown:false,restSince:performance.now()});
+   await fixture.emit({result:undefined});
+   await waitFor(()=>expect(fixture.post).toHaveBeenCalledOnce());
+   expect(fixture.post.mock.calls[0][0]).toMatchObject({type:'twin.move',zone:'graveyard',cardRef:old.ref,faceUp:true,cardId:entry.passcode});
+   expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({
+    ref:old.ref,zone:'graveyard',faceUp:true,cardId:entry.passcode,name:entry.name,
+   })]);
+  }finally{fixture.dispose();}
  });
  it.each([false,true])('keeps the Set ref when row activity extends the departure deadline (empty proof: %s)',async emptyProof=>{
   const old={ref:'sliding-set',zone:'spell-trap',slot:4,faceUp:false,position:'attack'};
@@ -1923,7 +1934,7 @@ describe('typed watcher zone projection',()=>{
    fixture.refresh();
    await fixture.emit({type:'removed',removedAt,reason:'empty'});
    await advance(1900);
-   expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 4 s');
+   expect(screen.getByTestId('field-departures')).not.toHaveTextContent(/GY in/);
    expect(fixture.post).not.toHaveBeenCalled();
    Object.assign(watch.snapshot,{zoomDeparturePending:[],zoomCheckedAt:{S4:performance.now()}});
    await advance(100);
@@ -1946,7 +1957,7 @@ describe('typed watcher zone projection',()=>{
    fixture.refresh();
    await fixture.emit({type:'removed',removedAt});
    await advance(700);
-   expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 5 s');
+   expect(screen.getByTestId('field-departures')).not.toHaveTextContent(/GY in/);
    expect(fixture.post).not.toHaveBeenCalled();
    if(scenario==='fresh zoom'){
     Object.assign(watch.snapshot,{zoomDeparturePending:[],zoomCheckedAt:{S4:performance.now()}});
@@ -2073,7 +2084,7 @@ describe('typed watcher zone projection',()=>{
   try{
    fixture.track.zone='BANISHED';
    await fixture.emit({result:undefined});
-   expect(screen.getByRole('group',{name:`${old.name} left the field - where did it go?`})).toHaveTextContent('→ GY in 5 s');
+   expect(screen.getByRole('group',{name:`${old.name} left the field - where did it go?`})).not.toHaveTextContent(/GY in/);
    expect(fixture.post).not.toHaveBeenCalled();
    fireEvent.click(screen.getByRole('button',{name:'Banished'}));
    await waitFor(()=>expect(fixture.room().state.seats[0].twin[0].zone).toBe('banished'));
@@ -2092,6 +2103,12 @@ describe('typed watcher zone projection',()=>{
    watch.isRemoved=(id:string)=>id===old.ref&&fixture.track.removed;
    Object.assign(fixture.track,{removed:true,visible:false,removedAt,lastSeen:removedAt-100});
    fixture.refresh();
+   // Loss of an outline alone can be a hand or glare. Let a whole default
+   // window pass before the camera gets a clear view of the old spot.
+   await fixture.emit({type:'removed',removedAt});
+   expect(screen.queryByText(/GY in/)).toBeNull();
+   await act(async()=>{await vi.advanceTimersByTimeAsync(5000);});
+   expect(fixture.post).not.toHaveBeenCalled();
    await fixture.emit({type:'removed',reason:'empty',removedAt,evidence:{basis:'pixel',emptyProofAt:removedAt}});
    await act(async()=>{await vi.advanceTimersByTimeAsync(4999);});
    expect(screen.getByTestId('field-departures')).toHaveTextContent('→ GY in 1 s');

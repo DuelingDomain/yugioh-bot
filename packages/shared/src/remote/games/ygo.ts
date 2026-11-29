@@ -120,6 +120,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   remoteAssert(parsed.success, "Invalid remote action");
   const action = parsed.data;
   const fieldDeparturesOn = !context?.replay || context.fieldDepartureVersion === 1;
+  const nameInPlace = !context?.replay || context.nameInPlace === 1;
   if ((action.type === "twin.place" && action.vacatedRef) ||
       (action.type === "twin.move" && (action.vacatedRef || action.fieldDeparture || action.deckPlacement)))
     remoteAssert(fieldDeparturesOn, "Field departure rules are unavailable");
@@ -354,7 +355,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
           if (keepsConfirmedIdentity(action.seat, target, card)) continue;
           if (action.type === "card.identified" && target.faceUp && remoteFieldZone(target.zone)) {
             if (!cardKnown(target)) activate(action.seat);
-            if (play?.field && target.zone !== "field") {
+            if (!nameInPlace && play?.field && target.zone !== "field") {
               replaceFieldSpell(holder, target.ref);
               target.zone = "field"; delete target.slot; target.position = "attack";
               deckAction = { ...action, zone: "field", slot: undefined };
@@ -428,6 +429,9 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         : !context?.replay || context.twinPlacementGuard !== undefined ? guardTwinPlacement(next, placement, context) : undefined;
       if (reuse && "noop" in reuse) return cameraTwinGuardOn(context) ? state : next;
       if (reuse && "pending" in reuse) return next;
+      if (nameInPlace && action.cam?.by === "player" && ["identify", "tap-read", "replace-card"].includes(action.cam.ui ?? "") &&
+          reuse?.card && remoteFieldZone(reuse.card.zone) &&
+          (reuse.card.zone !== placement.zone || reuse.card.slot !== placement.card.slot)) return state;
       let observation = placement.card;
       if (cameraIdentity && !action.confirmIdentity && reuse?.card?.identityConfirmed) {
         // The reused twin owns the name. The camera can still update its face and position.
@@ -522,6 +526,8 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         validZone(action.zone);
         if (action.fieldDeparture) {
           remoteAssert(FIELD_ZONES.has(beforeZone), "The card has already left the field", 409);
+          if ((!context?.replay || context.provenDepartureDefaults === 1) && action.source === "auto" &&
+              action.cam?.by === "camera" && action.cam.ui === "departure-default" && !action.cam.departureProven) return state;
           remoteAssert(FIELD_ZONES.has(action.zone) || ["graveyard", "banished", "hand", "deck", "extra"].includes(action.zone),
             "Unknown field departure destination");
           if (action.pendulum) {
@@ -532,6 +538,15 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         }
         if (action.deckPlacement) remoteAssert(action.zone === "deck", "Deck placement requires the Deck destination");
         const faceUp = action.faceUp ?? card.faceUp;
+        const publicPile = action.zone === "graveyard" || action.zone === "banished" && faceUp;
+        if (action.cardId !== undefined) {
+          remoteAssert(action.fieldDeparture && action.source === "auto" && action.confirmed && publicPile &&
+            faceUp && !cardKnown(card), "A pile identity requires a witnessed unnamed field departure", 409);
+          card.cardId = action.cardId;
+          card.name = context?.facts?.[action.cardId]?.name ?? action.name;
+        }
+        if ((!context?.replay || context.namedPileDepartures === 1) && FIELD_ZONES.has(beforeZone) &&
+            action.source === "auto" && publicPile && !cardKnown(card)) return state;
         const fieldSpell = play?.field && (action.zone === "field" || action.source === "auto" && faceUp && remoteFieldZone(action.zone));
         const zone = fieldSpell ? "field" : action.zone;
         const slot = fieldSpell ? undefined : action.slot ?? (beforeZone === zone ? beforeSlot : undefined);
@@ -580,7 +595,8 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         const clearsIdentity = !fieldFaceVersion || (fieldFaceVersion === 1 && cameraSet) ||
           (action.identityUncertain && (card.faceUp || !card.setBy));
         const ignoredIdentity = !!action.cardId && !action.confirmIdentity && keepsConfirmedIdentity(action.seat, card, action);
-        const fieldSpell = action.faceUp && !ignoredIdentity && play?.field && remoteFieldZone(card.zone);
+        const namingFront = nameInPlace && action.confirmIdentity && action.cam?.by === "player" && action.cam.ui === "identify";
+        const fieldSpell = action.faceUp && !ignoredIdentity && !namingFront && play?.field && remoteFieldZone(card.zone);
         if (action.faceUp && remoteFieldZone(card.zone) && !card.faceUp) {
           activate(action.seat);
           if (fieldSpell) {

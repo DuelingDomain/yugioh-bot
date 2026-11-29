@@ -23,7 +23,7 @@ import { loadCards } from '../src/components/remote/ui/catalog';
 import { Feed } from '../src/components/remote/ui/feed';
 import * as videoHub from '../src/components/remote/ui/video-hub';
 import { clearZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference } from '../src/lib/remote/zone-grid';
-import { createFieldCalibration } from '@yugidraft/vision';
+import { createFieldCalibration, fieldZoneCells } from '@yugidraft/vision';
 import { useTokens } from '../src/components/remote/ui/token-ui';
 import { useLayers } from '../src/components/remote/ui/use-layers';
 import { createChangedZones } from '../src/lib/remote/changed-zones';
@@ -89,7 +89,7 @@ const monster = (ref='paper'): TwinCard => ({ref,cardId:46986414,name:'Dark Magi
 const placementCard=(ref='paper')=>{const {zone,...card}=monster(ref);return card;};
 const observed = (overrides: Partial<CorrectionObservation> = {}): CorrectionObservation => ({id:'outline',ref:'paper',zone:'monster',slot:1,faceDown:false,position:'attack',removed:false,resting:true,...overrides});
 
-it('only auto-detect shows the grid and gives a calibrated GY click a pile action', async () => {
+it('only Auto-detect shows the grid, and both modes open the GY from the camera', async () => {
   vi.stubGlobal('ResizeObserver',class { observe() {} disconnect() {} });
   const noop=()=>{};
   const {result}=renderHookHub();
@@ -102,7 +102,7 @@ it('only auto-detect shows the grid and gives a calibrated GY click a pile actio
   publishFieldScan({seat:0,scanning:false,enabled:false,ready:true,setDetection:noop});
   function Table() {
     const [zone,setZone]=useState<'graveyard'|'banished'|null>(null);
-    return <><Feed seat={0} name="Player" you health={result.health(0)} marks={[]} reticles={[]} onBegin={onBegin} onPoint={onPoint} onMiss={noop} onSearch={noop} onSelect={onSelect} onAdd={noop} onReset={noop} holdSelection={false} emptyText="Camera off" onTapPile={(_,pile:'graveyard'|'banished')=>setZone(pile)}/>
+    return <><Feed seat={0} name="Player" you twin={[{...monster('top'),zone:'graveyard'}]} health={result.health(0)} marks={[]} reticles={[]} onBegin={onBegin} onPoint={onPoint} onMiss={noop} onSearch={noop} onSelect={onSelect} onAdd={noop} onReset={noop} holdSelection={false} emptyText="Camera off" onTapPile={(_,pile:'graveyard'|'banished')=>setZone(pile)}/>
       {zone?<PileViewer seat={0} name="Player" mine twin={[{...monster('top'),zone}]} zone={zone} onZone={noop} info={()=>undefined} onOpenCard={noop} onClose={noop}/>:null}</>;
   }
   try {
@@ -112,11 +112,15 @@ it('only auto-detect shows the grid and gives a calibrated GY click a pile actio
     fireEvent.loadedMetadata(video);
     expect(screen.queryByTestId('zone-grid')).toBeNull();
     expect(screen.queryByTestId('zone-grid-adjust')).toBeNull();
-    await act(async()=>{fireEvent.click(feed,{clientX:90,clientY:50});});
-    expect(screen.queryByRole('dialog',{name:"Player's Graveyard"})).toBeNull();
+    await act(async()=>{publishZoneGrid({ownSeat:0,format:'normal',tracks:[]});});
+    fireEvent.click(feed,{clientX:90,clientY:50});
+    expect(screen.getByRole('dialog',{name:"Player's Graveyard"})).toBeTruthy();
+    expect(onBegin).not.toHaveBeenCalled();
+    trackedAt.mockReturnValueOnce(undefined as never);
+    fireEvent.click(feed,{clientX:50,clientY:50});
     expect(onBegin).toHaveBeenCalledOnce();
     expect(onBegin).toHaveBeenCalledWith(0,expect.objectContaining({tap:true}));
-    expect(onPoint).toHaveBeenCalledWith(0,.9,.5,expect.objectContaining({live:true,tap:true}));
+    expect(onPoint).toHaveBeenCalledWith(0,.5,.5,expect.objectContaining({live:true,tap:true}));
     expect(onSelect).not.toHaveBeenCalled();
 
     onBegin.mockClear();
@@ -386,7 +390,7 @@ it('queues departures immediately and resolves a choice or five-second pile defa
   function Queue() {
     const queue = useFieldDepartures('departure-test', 0, save);
     return <><button onClick={() => {
-      for(const card of paper)queue.add(card,0);
+      for(const card of paper)queue.add(card,0,undefined,undefined,true);
       expect(noteFieldPileArrival('departure-test',0,'banished',46986414,true)).toBe(true);
     }}>Observe</button><FieldDepartureList queue={queue} /></>;
   }
@@ -745,6 +749,60 @@ describe('remote table Tap reads', () => {
     }
     expect(screen.getByTestId("popover-name")).toHaveTextContent(card.name);
     expect(performance.getEntriesByName("remote-tap-to-name")).toHaveLength(1);
+  });
+
+  it.each(['graveyard','banished'] as const)("opens the %s from a sure camera tap without a grid or a board write", async zone => {
+    const { area, post } = await setup(true, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone,
+      card: { ...placementCard(), cardId: card.id, name: card.name } } });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(await screen.findByRole("dialog", { name: new RegExp(zone, 'i') })).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("saves a confirmed front read for the existing face-down S5 twin", async () => {
+    const { area, post } = await setup(false, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "spell-trap",
+      card: { ref: "glare", slot: 5, faceUp: false, position: "attack" } } });
+    const calibration = createFieldCalibration([{x:0,y:0},{x:1,y:1}], {playerSide:'bottom',mirrored:false});
+    const cell = fieldZoneCells().find(cell => cell.zone === "S5")!;
+    act(() => publishZoneGrid({ ownSeat: 0, format: "normal", calibration, placed: true, tracks: [] }));
+    try {
+      fireEvent.click(area, {clientX: (cell.x + cell.w / 2) * 1280, clientY: (cell.y + cell.h / 2) * 720});
+      fireEvent.click(await screen.findByRole("button", { name: "Wrong card?" }));
+      fireEvent.click(await screen.findByRole("option", { name: new RegExp(card.name) }));
+      await waitFor(() => expect(post).toHaveBeenCalledOnce());
+      expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.flip", cardRef: "glare", cardId: card.id, faceUp: true, confirmIdentity: true });
+      const saved = await act(async () => await post.mock.results[0].value);
+      expect(saved.state.seats[0].twin).toEqual([expect.objectContaining({
+        ref: "glare", zone: "spell-trap", slot: 5, faceUp: true, cardId: card.id, name: card.name,
+        identityConfirmed: expect.objectContaining({ slot: 5 }),
+      })]);
+    } finally { clearZoneGrid(); }
+  });
+
+  it("keeps an Auto-detect name click on the existing copy when the camera position is uncalibrated", async () => {
+    const twin = { ref: "paper", cardId: card.id, name: card.name, slot: 3, faceUp: true, position: "attack" as const };
+    const { area, post } = await setup(false, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster", source: "auto", card: twin } });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post.mock.calls[0][0]).toMatchObject({ type: "card.identified", cardRef: twin.ref, zone: "monster", slot: 3 });
+    const saved = await act(async () => await post.mock.results[0].value);
+    expect(saved.state.seats[0].twin).toEqual([expect.objectContaining(twin)]);
+  });
+
+  it("brings back the destination board for give-control from the Tap camera view", async () => {
+    const { post } = await setup(true, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster",
+      card: { ...placementCard(), cardId: card.id, name: card.name } } });
+    const destination = screen.getByTestId("seat-1");
+    expect(destination).toHaveAttribute("data-wc");
+    fireEvent.click(within(screen.getByTestId("wc-cards-0")).getByRole("button", { name: new RegExp(card.name) }));
+    fireEvent.click(await screen.findByRole("button", { name: "Give to opponent" }));
+    expect(destination).not.toHaveAttribute("data-wc");
+    const slot = destination.querySelector<HTMLElement>('[data-zone="m2"][data-token-slot]');
+    expect(slot).not.toBeNull();
+    fireEvent.click(slot!);
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({
+      type: "twin.control", cardRef: "paper", toSeat: 1, zone: "monster", slot: 2,
+    }), expect.any(String)));
   });
 
   it("keeps background reads local, uses the cached name immediately and reports a departure within one second", async () => {

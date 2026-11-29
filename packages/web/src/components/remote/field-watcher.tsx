@@ -104,6 +104,7 @@ type Entry={cardId:string;passcode:number;name:string;frameClass?:string};
 type FieldMutation=(proposal:Parameters<RoomMutation>[0],key?:string,evidence?:FieldEvent,pileTrack?:FieldTrack,verify?:()=>boolean)=>ReturnType<RoomMutation>;
 /** Camera proof that a departed card lies on a pile: an unread stand-in the board holds, or a pile track the board has no card for yet. */
 type PileSeen=NonNullable<ReturnType<typeof fieldPileEvidence>>|NonNullable<ReturnType<typeof fieldPileTrackEvidence>>;
+const knownDepartureName = (card:TwinCard) => !!(cardCode(card)||card.name);
 type PileArrival={id:string;zone:PublicPile;faceDown:boolean;cardId?:string};
 type Departure={ref:string;name:string;zone:string;pile?:PublicPile;/** Face-down: only a banished card (Banish face-down). */down?:boolean};
 const destinations=FIELD_LEAVE_DESTINATIONS;
@@ -240,15 +241,14 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const setDeparture=(value:Departure|null)=>{departureRef.current=value;setDepartureState(value);};
   function askDeparture(card: TwinCard, observedAt=performance.now(), track?:FieldTrack, arrived?:PileArrival, tentative=false, removal?:FieldEvent) {
     if(!publicField(card.zone)||undoKept.current.has(card.ref)||card.token||card.ownerSeat!==undefined)return;
-    const proof=tentative||!!arrived||!!removal?.uncoveredRef||track?.emptyProofAt!==undefined||
+    const proof=!!arrived||!!removal?.uncoveredRef||removal?.reason==='empty'||track?.emptyProofAt!==undefined||
       removal?.evidence?.emptyProofAt!==undefined||!!confirmedDeparture(card);
-    if(card.identityConfirmed&&!proof)return;
     if(track){
       const previous=departureReads.current.get(card.ref);
       departureReads.current.set(card.ref,{id:track.id,lastSeen:track.lastSeen,cardId:track.cardId,arrived:arrived??previous?.arrived,tentative,removal:removal??previous?.removal});
       if(card.faceUp&&['monster','extra-monster'].includes(card.zone))pendingLeft.current.set(track.id,{ref:card.ref,at:track.lastSeen});
     }
-    fieldDepartures.add(card,observedAt,undefined,undefined,proof);
+    fieldDepartures.add(card,observedAt,proof&&knownDepartureName(card)?undefined:null,undefined,proof);
   }
   const fieldDepartureMissing=(value:Departure)=>outOfView(value.ref);
   // A monster the camera took off the field can go under an Xyz Monster (hint order: Xyz that attach cards first); not once it is on a pile.
@@ -1075,11 +1075,14 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const proofAt=fieldEmptyProofs(watch.getSnapshot())?.[knownZone(stale)??track.zone];
       const key=`stale:${event.track.id}`;
       clearTimeout(departureTimers.current.get(key));departureTimers.current.delete(key);
-      if(!missing&&proofAt===undefined&&!fieldDepartures.items.has(stale.ref)&&attempt<6){
-        departureTimers.current.set(key,setTimeout(()=>{
-          departureTimers.current.delete(key);if(live())void queue(act=>apply(event,act,chosen,attempt+1,undefined,factsWaited),event,humanChoice);
-        },200));
-        return;
+      if(!confirmedDeparture(stale)){
+        if(attempt<6){
+          departureTimers.current.set(key,setTimeout(()=>{
+            departureTimers.current.delete(key);if(live())void queue(act=>apply(event,act,chosen,attempt+1,undefined,factsWaited),event,humanChoice);
+          },200));
+          return;
+        }
+        if(!humanChoice){abstain(event,'Waiting for a clear view of the previous card’s zone.');return;}
       }
       askDeparture(stale,proofAt??missing?.removedFrameAt??performance.now(),missing);
       vacated=stale;
@@ -1625,7 +1628,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     if(!card)return;
     if(event.present){if(card.zone!=='departing')cancelDepartureRef(card.ref);return;}
     if(card.identityConfirmed&&!event.clearMatSince)return;
-    if(publicField(card.zone))fieldDepartures.add(card,event.at,event.clearMatSince?undefined:null,event.clearMatSince);
+    if(publicField(card.zone))fieldDepartures.add(card,event.at,event.clearMatSince&&knownDepartureName(card)?undefined:null,event.clearMatSince);
   }),[departureScope,seat,fieldDepartures.items]);
   useEffect(()=>{
     if(room.status!=='active'||room.state.ended||room.state.seats[seat].eliminated){fieldDepartures.clear();return;}
@@ -1649,7 +1652,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     for(const card of twins){
       if(card.zone!=='departing'||fieldDepartures.items.has(card.ref))continue;
       const now=performance.now(),elapsed=Math.max(0,serverNow()-(card.departedFrom?.at??serverNow()));
-      fieldDepartures.add(card,now-elapsed,card.departedFrom?.needsChoice?null:Math.max(0,5000-elapsed));
+      fieldDepartures.add(card,now-elapsed,card.departedFrom?.needsChoice||!knownDepartureName(card)?null:Math.max(0,5000-elapsed),
+        undefined,!card.departedFrom?.needsChoice);
     }
   },[room.state,room.status,seat,watch.snapshot,fieldDepartures.items]);
   const checkDepartures=useRef(()=>{});
@@ -1662,7 +1666,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(!card||departureNeedsChoice(card))continue;
       const seen=departurePileEvidence(item,card);
       // Keep the chip interactive while the pile editor owns this arrival.
-      if(!seen||pileDepartureInReview(seen))continue;
+      if(!seen||pileDepartureInReview(seen)||seen.faceUp&&!knownDepartureName(card)&&!departurePileName(receivingTrack(seen)))continue;
       fieldDepartures.settleSeen(item.ref);
     }
   };
@@ -1915,6 +1919,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     if(seen)return 'track' in seen?watch.getTrack(seen.track.id):watch.getTracks().find(t=>t.zone===(seen.zone==='graveyard'?'GY':'BANISHED')&&
       t.visible&&!t.removed&&(bindings.current.get(t.id)??t.id)===seen.twin.ref);
   }
+  function departurePileName(track:FieldTrack|undefined):{cardId:number; name:string}|undefined {
+    if(!track?.visible||track.removed||track.state!=='identified'||track.bestMatch||
+      track.nameCandidates?.length||track.faceDown||!track.cardId)return;
+    const entry=entries.current.get(track.cardId),cardId=entry&&catalogCardId(entry);
+    if(cardId&&entry)return {cardId,name:entry.name};
+  }
   /** The pile card the camera showed is the departed card: its pile track follows the card, the stand-in is removed, one Undo reverts both. */
   async function adoptPileCard(act:RoomMutation,seen:PileSeen,cardRef:string,movedId:string) {
     // A pile track with no stand-in yet: it follows the card from here on (Undo dismisses it with the card); nothing to remove.
@@ -1950,7 +1960,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(!choice&&departureNeedsChoice(card))return seenOnly?'waiting':'blocked';
       const evidence=departureReads.current.get(item.ref);
       const seen=watch.enabled&&!item.tapDefault?departurePileEvidence(item,card):undefined;
-      if(!choice&&card.identityConfirmed&&card.zone!=='departing'&&!seen&&!item.removalProven)return seenOnly?'waiting':'blocked';
+      if(!choice&&card.zone!=='departing'&&!seen&&!item.removalProven)return seenOnly?'waiting':'blocked';
       if(seenOnly&&(!seen||!live()||document.hidden||pileDepartureInReview(seen)))return 'waiting';
       const arrival=seen??item.arrival;
       const destination=choice??fieldDepartureDefault(arrival);
@@ -1971,15 +1981,23 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       }
       const move=fieldDepartureMove(item,currentCard,seat,destination,choice===undefined);
       const receiving=receivingTrack(seen);
-      const proposal=!choice&&seen?stampPileTrack({...move,confirmed:true,cam:fieldCameraStamp(undefined,'camera','departure-pile',receiving?.lastSeen??item.observedAt)},receiving):move;
+      const needsName=!choice&&!knownDepartureName(currentCard)&&(move.zone==='graveyard'||move.zone==='banished'&&move.faceUp);
+      const pileName=needsName?departurePileName(receiving):undefined;
+      if(needsName&&!pileName)return seenOnly?'waiting':'blocked';
+      const proposal=!choice&&seen?stampPileTrack({...move,confirmed:true,...pileName,
+        cam:fieldCameraStamp(undefined,'camera','departure-pile',receiving?.lastSeen??item.observedAt)},receiving):move;
       const autoAllowed=()=>!document.hidden&&cameraWriteAllowed(proposal,item.tapDefault)&&!pileDepartureInReview(seen);
+      const originReturned=()=>card.zone!=='departing'&&watch.getTracks().some(track=>
+        ownsTrack(track)===item.ref&&track.visible&&!track.removed&&!piles.has(track.zone)&&track.lastSeen>item.observedAt);
+      const originStillHere=()=>{
+        if(originReturned())return true;
+        if(card.zone==='departing'||arrival)return false;
+        const track=evidence&&watch.getTrack(evidence.id);
+        return !!(evidence?.removal&&fieldDepartureHasBack(evidence.removal,watch.getSnapshot())||evidence?.tentative&&!track?.removed);
+      };
       if(!choice){
         if(!autoAllowed())return seenOnly?'waiting':'blocked';
-        const originTrack=evidence&&watch.getTrack(evidence.id);
-        if(card.zone!=='departing'&&!arrival&&(
-          originTrack?.visible&&!originTrack.removed&&!piles.has(originTrack.zone)&&originTrack.lastSeen>item.observedAt||
-          evidence?.removal&&fieldDepartureHasBack(evidence.removal,watch.getSnapshot())||
-          evidence?.tentative&&!originTrack?.removed)){clearDepartureRead(item.ref);return true;}
+        if(originStillHere()){clearDepartureRead(item.ref);return true;}
         correctionsFor(latest,seat).releaseForDeparture(item.ref);
       }
       const currentDeparture=()=>validRoom(current.current.room)&&fieldDepartures.items.get(item.ref)===item;
@@ -1987,14 +2005,17 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(!seen)return true;
         const latest=departurePileEvidence(item,card);
         return latest?.zone===seen.zone&&latest.faceUp===seen.faceUp&&
-          ('track' in seen?'track' in latest&&latest.track.id===seen.track.id:'twin' in latest&&latest.twin.ref===seen.twin.ref);
+          ('track' in seen?'track' in latest&&latest.track.id===seen.track.id:'twin' in latest&&latest.twin.ref===seen.twin.ref)&&
+          (!pileName||departurePileName(receivingTrack(latest))?.cardId===pileName.cardId);
       };
-      const stillValid=()=>currentDeparture()&&(!!choice||autoAllowed()&&sameArrival());
+      const stillValid=()=>currentDeparture()&&(!!choice||!originStillHere()&&autoAllowed()&&sameArrival());
       const updated=await retryFieldMutation(act,proposal,crypto.randomUUID(),stillValid,()=>undefined);
       if(!updated){
         if(!currentDeparture())return true;
+        if(!choice&&originStillHere()){clearDepartureRead(item.ref);return true;}
         return stillValid()?false:seenOnly?'waiting':'blocked';
       }
+      if(!choice&&updated.state.seats[seat].twin.find(c=>c.ref===item.ref)?.zone!==move.zone)return 'blocked';
       current.current.room=updated;
       let undoTarget=updated.state.undo?.actionId??'';
       if(destination==='keep'||destination==='set')holdDepartureChoice(item.ref);
@@ -2741,7 +2762,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const card=st.seats[seat].twin.find(card=>card.ref===item.ref);
       if(!card||!live(item.tapDefault?'tap':'auto')||departureNeedsChoice(card))return;
       const seen=!item.tapDefault?departurePileEvidence(item,card):undefined;
-      if(pileDepartureInReview(seen))return;
+      if(pileDepartureInReview(seen)||!knownDepartureName(card))return;
       return fieldDepartureDefault(seen??item.arrival);
     }} />
     <FieldWatcherUI keepUnresolved zoneSeat={seat} changes={syncHold?[]:changes} onChanged={zone=>requestManualZone({seat,zone,actions:true})} onWrong={id=>{const event=activePrompts.find(p=>p.track.id===id);if(event)requestManualZone({seat,zone:event.track.zone,ref:bindings.current.get(id)??event.bindRef??id,faceDown:event.track.faceDown});}} onNotACard={id=>{

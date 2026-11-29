@@ -55,7 +55,8 @@ export function fieldDepartureDefault(arrival?: PendingFieldDeparture['arrival']
 export function fieldDepartureMove(item: PendingFieldDeparture, card: TwinCard, seat: number, choice: FieldDepartureChoice, automatic: boolean): Extract<RemoteActionProposal, { type: 'twin.move' }> {
   const move = { type: 'twin.move' as const, actorSeat: seat, seat, cardRef: item.ref, fieldDeparture: true as const,
     ...(card.faceUp && card.name ? { name: item.name } : {}),
-    ...(automatic ? { source: 'auto' as const, cam: fieldCameraStamp(undefined, 'camera', 'departure-default', item.observedAt) }
+    ...(automatic ? { source: 'auto' as const, cam: { ...fieldCameraStamp(undefined, 'camera', 'departure-default', item.observedAt),
+      ...(item.removalProven ? { departureProven: true as const } : {}) } }
       : { confirmed: true, cam: playerStamp('departure-choice') }) };
   switch (choice) {
     case 'keep': return { ...move, ...item.origin, faceUp: card.faceUp, position: card.position };
