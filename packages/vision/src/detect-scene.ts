@@ -79,7 +79,7 @@ export async function detectScene(frame:RGBAImage,profile:GameProfile,detector:M
       const due:{i:number;weak:DetectedQuad;at:number}[]=[];
       result.forEach((c,i)=>{
         if(c.kind!=='face-up'||c.confidence>=SIDEWAYS_CHECK_BELOW||(c as {pile?:boolean}).pile)return;
-        const seen=memory?.find(c.quad);
+        const seen=memory?.find(c.quad,c.confidence);
         if(seen)apply(i,seen.found);
         if(!seen||!memory!.fresh(seen))due.push({i,weak:c,at:seen?.at??-1});
       });
@@ -88,7 +88,7 @@ export async function detectScene(frame:RGBAImage,profile:GameProfile,detector:M
         const area=pixels?{width,height,sample:(x:number,y:number,w:number,h:number)=>pixels.sample({x:x/width,y:y/height,w:w/width,h:h/height},448)}:frameArea(frame);
         const card=await findSidewaysCard(detector,Tensor,area,{cx:b.x+b.w/2,cy:b.y+b.h/2,w:Math.min(b.w,b.h),h:Math.max(b.w,b.h)},weak.confidence);
         const found=card?{quad:card.pts.map(([x,y])=>({x:x/width,y:y/height})),confidence:card.conf}:undefined;
-        memory?.set(weak.quad,found);
+        memory?.set(weak.quad,weak.confidence,found);
         // A stale look that finds nothing now drops its earlier replacement.
         if(!found&&result[i]!==weak){const at=scene.indexOf(result[i]);if(at>=0)scene[at]=weak;result[i]=weak;}
         apply(i,found);

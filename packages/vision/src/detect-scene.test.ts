@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { detectScene } from './detect-scene';
-import { SceneRefiner } from './scene-refiner';
+import { SceneRefiner, SidewaysMemory } from './scene-refiner';
 import { yugioh } from './games/yugioh';
 import type { ModelSession } from './runtime';
 import type { TensorCtor } from './embed';
@@ -99,4 +99,11 @@ test('a weak outline is checked for a sideways card once, not on every pass',asy
  assert.ok(first>1,'the first pass looks at the weak outline');
  assert.equal(second,1,'later passes only run the full detector');assert.equal(third,1);
  assert.ok(await runs()>1,'without memory every pass looks again');
+});
+test('a sideways look is forgotten when the outline score in the same box moves by more than .1',()=>{
+ const memory=new SidewaysMemory(()=>0),box=[{x:.4,y:.2},{x:.6,y:.2},{x:.6,y:.8},{x:.4,y:.8}];
+ memory.set(box,.5);
+ assert.ok(memory.find(box,.58),'a small change keeps the look');
+ assert.equal(memory.find(box,.7),undefined,'a new card in the same box is looked at again');
+ memory.set(box,.7);assert.equal(memory.find(box,.5),undefined);assert.ok(memory.find(box,.7),'one look per box');
 });
