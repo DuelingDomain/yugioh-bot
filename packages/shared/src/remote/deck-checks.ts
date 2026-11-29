@@ -53,8 +53,9 @@ export type RemoteReductionContext = {
   matchFlowVersion?: 1 | 2;
   /** Timer edits can be undone. Historical turn-off events stay outside Undo history. */
   matchTimerEdits?: 1;
-  /** Siding gives every seat the same deadline, and the match timer restarts for each game. */
+  /** Siding gives every seat the same deadline. */
   sharedSideClock?: 1;
+  /** Casual tables time each game on its own: the timer waits in siding and restarts with the next game, and time ends only that game. Tournament tables keep one match timer. */
   matchTimerReset?: 1;
   /** Server-owned solo seats readied with the human; persisted for deterministic replay. */
   soloBotSeats?: number[];

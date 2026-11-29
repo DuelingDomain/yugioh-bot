@@ -26,7 +26,7 @@ import { REMOTE_DEFAULT_VISIBILITY, getRemoteGame, remoteActionSchema, remoteAss
 
 import { applyRemoteOpening, applyRemoteOwnFirst, ensureRemoteMatch, initialRemoteMatch, remoteFirstPending, remoteSideTimeoutAt, remoteSideTimeoutDue, rollRemoteOpening, validateRemoteSideChange } from "../remote/match.js";
 import { DEFAULT_REMOTE_MATCH_MINUTES, REMOTE_MATCH_MINUTES, remoteMatchMinutesSchema, type RemoteBestOf, type RemoteFirstPlayerMode, type RemoteMatch, type RemoteTimeEvent } from "../remote/match-contract.js";
-import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
+import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteGameTimed, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
 
 export const REMOTE_IDLE_WARNING_MS = 8 * 60_000;
 export const REMOTE_IDLE_CLOSE_MS = 10 * 60_000;
@@ -333,8 +333,9 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const clock = before.match.clock;
     const deadline = remoteMatchDeadline(clock);
     if (deadline === undefined || deadline > now || clock?.called) return before;
-    // The timer counts each game on its own: the result screen waits, and Continue stops the clock until the next game starts.
-    if (before.match.phase === "result") return before;
+    // A casual game has its own timer: the result screen and siding wait, and the next game starts the clock again.
+    // A tournament table keeps one timer for the whole match, so time can run out between games.
+    if (before.match.phase !== "duel" && remoteGameTimed(before)) return before;
     let calledAt = Math.max(deadline, restoredAt ?? deadline);
     // If the sweep was delayed, apply any earlier siding deadlines first so Turn 0 is attached to the correct game.
     let state = before;
@@ -370,7 +371,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       and json_extract(state_json,'$.match.clock.minutes') > 0
       and json_extract(state_json,'$.match.clock.offAt') is null
       and json_extract(state_json,'$.match.clock.called') is null
-      and coalesce(json_extract(state_json,'$.match.phase'),'')!='result'
+      and (t.tournament_match_id is not null or coalesce(json_extract(state_json,'$.match.phase'),'')!='result')
       and json_extract(state_json,'$.match.clock.startedAt') + json_extract(state_json,'$.match.clock.minutes') * 60000 <= ?`)
       .all(now - REMOTE_MATCH_MINUTES[1] * 60_000, ...(seatedUserId === undefined ? [] : [seatedUserId]), now) as { slug: string; guild_id: string }[];
   }

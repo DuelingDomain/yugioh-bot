@@ -173,10 +173,9 @@ describe("remote match timer", () => {
     t.act(turn(), { type: "phase.set", phase: "end" }, deadline + 5);
     t.act(turn(), { type: "phase.advance" }, deadline + 6);
     const winnerSeat = tied ? null : 0;
-    expect(t.room).toMatchObject({ status: "ended", state: { turn: 4, match: { phase: "done", winnerSeat, games: [{ winnerSeat, reason: "timeout" }] } } });
-    expect(t.room.events.filter(event => event.action.type === "time.result").map(event => event.action)).toEqual([
-      { type: "time.result", reason: "lp", winnerSeat, ...(seatCount === 4 ? { tiedSeats: [0, 1] } : {}) },
-    ]);
+    // A casual game ends alone on time: the match goes on to siding and the next game, with no match result.
+    expect(t.room).toMatchObject({ status: "active", state: { turn: 4, match: { phase: "result", games: [{ winnerSeat, reason: "timeout" }] } } });
+    expect(t.room.events.filter(event => event.action.type === "time.result")).toEqual([]);
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
@@ -321,8 +320,18 @@ describe("remote match timer", () => {
     expect(t.service.sweepMatchTime(second)).toHaveLength(1);
     expect(t.refresh().state.match.clock?.called).toMatchObject({ turn: 1, seat: 1 });
     t.act(0, { type: "player.concede" }, second + 1);
-    expect(t.room).toMatchObject({ status: "ended", state: { match: { phase: "done", winnerSeat: null } } });
+    // Time called in game 2 decides nothing by itself: the concede ends that game at one game each, and the match goes on.
+    expect(t.room).toMatchObject({ status: "active", state: { match: { phase: "result", clock: { called: { turn: 1 } } } } });
     expect(t.room.state.match.games.map(game => game.winnerSeat)).toEqual([0, 1]);
+    expect(t.room.events.filter(event => event.action.type === "time.result")).toEqual([]);
+    t.act(0, { type: "match.continue" }, second + 2_000);
+    expect(t.room.state.match.clock).toEqual({ minutes: 40, tie: "draw" });
+    const third = second + 60_000;
+    t.act(0, { type: "side.ready", seat: 0 }, third - 2_000);
+    t.act(1, { type: "side.ready", seat: 1 }, third - 1_000);
+    t.act(0, { type: "side.timeout" }, t.room.state.match.siding!.startAt!);
+    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 40, startedAt: expect.any(Number) } });
+    expect(t.room.state.match.clock?.called).toBeUndefined();
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
@@ -335,7 +344,8 @@ describe("remote match timer", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
     try { deleteUserAccount(t.db, t.users[1]); }
     finally { clock.mockRestore(); }
-    expect(t.refresh(0)).toMatchObject({ status: "ended", state: { match: { winnerSeat: 0, clock: { result: "game-ended" } } } });
+    // Time is called in that game and the game ends with the deletion; the match is not decided, so it goes to the result screen.
+    expect(t.refresh(0)).toMatchObject({ status: "active", state: { match: { phase: "result", games: [{ winnerSeat: 0 }], clock: { called: { turn: 1 } } } } });
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.room.state);
   });
 });
@@ -4426,6 +4436,18 @@ it("rebuilds tournament rules from table.created before an opponent changes LP t
 });
 
 it("a quit between games of a tournament match is a forfeit that finalizes by itself, without a game score", async () => {
+  const t = await tournamentResultSession("single_elim", 3);
+  try {
+    // A tournament table keeps one timer for the whole match: siding does not pause it and game 2 does not restart it, so game 2 is the game that gets Turn 0 at the old deadline.
+    const clock = t.room.state.match.clock!;
+    expect(clock.minutes).toBeGreaterThan(0);
+    t.act(1,{type:"player.concede"}); t.act(1,{type:"match.continue"});
+    expect(t.refresh().state.match).toMatchObject({phase:"siding",clock:{startedAt:clock.startedAt}});
+    const end = clock.startedAt! + clock.minutes*60_000;
+    for (let at = t.room.lastEventAt + 300_000; at < end; at += 300_000) t.remote.touch(t.room.slug,"g",t.two.userId,at);
+    expect(t.remote.sweepMatchTime(end)).toHaveLength(1);
+    expect(t.refresh().state.match).toMatchObject({phase:"duel",clock:{startedAt:clock.startedAt,called:{at:end,turn:1}}});
+  } finally {vi.unstubAllEnvs();}
   const s = await tournamentResultSession("single_elim", 3);
   try {
     s.act(1,{type:"player.concede"}); s.act(1,{type:"match.continue"});
