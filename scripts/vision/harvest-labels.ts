@@ -3,7 +3,7 @@
  *    [--out data/vision-harvest/<room>] [--room <name>] [--fps 2] [--agree-seconds 20] [--max-crops 8] [--empty-cap 12] [--min-sharpness 40]
  *    [--format normal] [--data data/vision] [--threads 2] [--from 0] [--duration s] [--holdout] [--allow-partial]
  *  Writes (git-ignored) crops/*.jpg, labels.jsonl, hard.jsonl, summary.json and, with --holdout, a HOLDOUT file. No network, no upload, no training, no index change.
- *  Use it only on recordings of people who agreed (the allowlisted test users, REMOTE_RECORD_USERS). A saved fixed test set must stay out of training and tuning: harvest it with --holdout.
+ *  Use it only on recordings of people who agreed (the recorded test tables, REMOTE_RECORD_ALL or REMOTE_RECORD_USERS). A saved fixed test set must stay out of training and tuning: harvest it with --holdout.
  *
  *  Event list: it must be COMPLETE (seqs exactly 1..lastSeq; GET /api/remote/<slug> alone returns only the last 50, so save the list with export-room-events.ts). An incomplete list is refused
  *  unless --allow-partial, which then writes only corrections with a second source and hard crops. When unsure the tool writes NO label: a wrong label is worse than a missing one.
