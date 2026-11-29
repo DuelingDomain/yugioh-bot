@@ -1548,6 +1548,8 @@
 
 /* Card recognition: where it runs (GPU or CPU) and the last read time */
 @container feed (max-height:200px){.cams .backendBadge{display:none}}
+/* A small feed (3 or 4 seats, a phone) keeps the badge to 140 px; the full text stays in its tooltip. */
+@container feed (max-width:400px){.cams :is(.backendBadge,.peerBadge){max-width:140px}}
 .backendBadge{display:block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--line2);border-radius:4px;padding:3px 6px;background:rgb(7 4 14/.85);color:var(--ink2);font:600 calc(10*var(--u))/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
 .recBadge{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:4px;padding:3px 6px;background:rgb(7 4 14/.85);color:var(--ink2);font:700 calc(10*var(--u))/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.12em;cursor:default;pointer-events:auto}
 .recBadge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--lossd,#e5484d);animation:recdot 1.6s ease-in-out infinite}
