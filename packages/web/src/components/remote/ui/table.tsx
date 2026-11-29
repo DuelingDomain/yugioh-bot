@@ -88,11 +88,12 @@ const SEAT_BOARD_KEY = "dd-remote-board-hidden";
 import {publicTrackedTwin, trackedRereadTarget} from '@/lib/remote/field-track-cache';
 import { AutoFieldWatcher } from "../field-watcher";
 import { captureTapFieldCard } from "./tap-preread";
+import { rescanField } from "./rescan-field";
 import { confirmTapFieldPresence, noteFieldPileArrival, pendingFieldDepartureRefs } from "./field-departures";
 import { isTournamentTable, stateMode, seatBoardOff } from "@/lib/remote/tournament-detection";
 import {manualFieldZoneWarning,projectFieldZone,tokenInCell,becomesTrapMonster,equipSourceOnField,fieldZoneCheck} from '@/lib/remote/field-legality';
 import {fieldCenter,fieldOrientation,fieldZoneAt,fieldZoneLocation,isCovered,mapFieldZone,onMat,publicPileOutlines,type FieldFormat,type FieldZone} from '@yugidraft/vision';
-import {resolveWebcamOnly,useZoneGrid,useTapToIdentify,tapToIdentifyNow,currentZoneGrid,setFieldDeveloper,runFieldScan,useFieldWatcherError,readGridPref,writeGridPref} from '@/lib/remote/zone-grid';
+import {resolveWebcamOnly,useZoneGrid,useTapToIdentify,tapToIdentifyNow,currentZoneGrid,setFieldDeveloper,useFieldWatcherError,readGridPref,writeGridPref} from '@/lib/remote/zone-grid';
 import {distinctFieldQuads,fieldReadingPlaceholder,rememberFieldObservation} from '@/lib/remote/field-proposals';
 import {SUMMON_WINDOW_MS} from '@/lib/remote/field-summons';
 import { useCardMenu } from "./card-menu";
@@ -1594,9 +1595,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         if (event.key === " " && L.ok && !control) { event.preventDefault(); L.ok(); return; }
       }
       // Shift+R is the Rescan button's second key (S stays). It never reaches the plain R (Read board) and it is not a browser reload key.
-      if (event.shiftKey && (event.key === "R" || event.key === "r") && !event.repeat && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (runFieldScan()) event.preventDefault(); return; }
+      if (event.shiftKey && (event.key === "R" || event.key === "r") && !event.repeat && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (rescanField(mySeat)) event.preventDefault(); return; }
       // S scans the field like the button beside the board. A confirm prompt or a modal dialog keeps the key (open popups set the layer above).
-      if ((event.key === "s" || event.key === "S") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (runFieldScan()) event.preventDefault(); return; }
+      if ((event.key === "s" || event.key === "S") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (rescanField(mySeat)) event.preventDefault(); return; }
       // G shows or hides the zone grid on my own webcam (the same switch as "Show zone grid" in the camera "..." menu). Without my camera it does nothing.
       if ((event.key === "g" || event.key === "G") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !modal) { if (currentZoneGrid().ownSeat !== null && !tapToIdentifyNow(mySeat)) { event.preventDefault(); writeGridPref(true, !readGridPref(true, playerId), playerId); } return; }
       // W switches between Both and Webcam only (the focused element keeps Enter and Space).
@@ -2271,7 +2272,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         feeds: healthRows.map(row => ({ ...row, color: row.color, mode: isTournamentTable(room) && row.seat !== mySeat ? stateMode(room.state, row.seat) ?? "unknown" : undefined })), extras,
         declare: declareResult,
         extra: !solo && !adminAccess ? <VisionFeedbackSetting promptOnly onChange={onFeedbackPref} /> : undefined }}
-      settings={<SettingsTab room={room} matchTimeControl={matchTimeControl} setup={cameraSetup} jump={settingsJump} onJumped={() => setSettingsJump(null)} board={!multi ? { on: !webcamOnly, onChange: on => setWebcamOnly(!on) } : undefined}
+      settings={<SettingsTab room={room} onClose={() => layers.close("log")} matchTimeControl={matchTimeControl} setup={cameraSetup} jump={settingsJump} onJumped={() => setSettingsJump(null)} board={!multi ? { on: !webcamOnly, onChange: on => setWebcamOnly(!on) } : undefined}
         voice={voiceRecognition ? { mics: mic.devices, micId: mic.micId, onMic: mic.pickMic, ptt, onPtt: on => { setPtt(on); setHeld(false); }, recognition: voiceRecognition,
           method: <VoiceControls method={voice.method} onMethod={method => { setProposal(null); voice.pickMethod(method); }} logging={room.voiceDiagnosticsEnabled === true && !muted && live} last={diagnostics.last} recentIds={diagnostics.recentIds} onMark={diagnostics.mark} /> } : null} />}
       adminPanel={<AdminTab room={room} isAdmin={adminAccess === true} />} />

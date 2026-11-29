@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { TwinCard } from "@yugidraft/shared/remote";
 import { createFieldAnalyzer, createTapPreread, fieldCenter, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
@@ -28,6 +29,25 @@ const captures = new Map<string, Capture>();
 const scopeKey = (scope: string, seat: number) => `${scope}:${seat}`;
 /** Capture at the tap. The saved ref can arrive later, after the paper card moved. */
 export const captureTapFieldCard = (scope: string, seat: number, quad: Pt[]) => captures.get(scopeKey(scope, seat))?.(quad);
+
+/** Rescan in Tap mode: forget this camera's local read cache and run one pre-scan pass. Local only; it never writes the board. */
+type TapRescan = { state: "idle" | "scanning" | "ready" };
+let rescanState: TapRescan = { state: "idle" };
+const rescanListeners = new Set<() => void>();
+const rescanners = new Map<number, () => void>();
+let rescanTimer: ReturnType<typeof setTimeout> | undefined;
+const setRescan = (state: TapRescan["state"]) => { if (rescanState.state === state) return; rescanState = { state }; for (const listener of rescanListeners) listener(); };
+/** The seat's Tap rescan state: idle, scanning ("Rescanning…") or ready (shown for a moment after). */
+export const useTapRescanState = () => useSyncExternalStore(listener => { rescanListeners.add(listener); return () => { rescanListeners.delete(listener); }; }, () => rescanState.state, () => "idle" as const);
+/** Starts a Tap-mode rescan for my seat's pre-read feed. False when no such feed is running (camera off, muted or no table). */
+export function rescanTapField(seat: number): boolean {
+  const rescan = rescanners.get(seat);
+  if (!rescan || rescanState.state === "scanning") return false;
+  setRescan("scanning"); rescan();
+  clearTimeout(rescanTimer);
+  rescanTimer = setTimeout(() => { setRescan("ready"); rescanTimer = setTimeout(() => setRescan("idle"), 1500); }, 1200);
+  return true;
+}
 
 type FieldPresence = {
   origin: CardOrigin;
@@ -240,6 +260,15 @@ export function watchTapFeed(options: {
     }).catch(() => { retryAt = performance.now() + RETRY_MS; }).finally(() => { jobRunning = false; });
   }
 
+  /** Tap Rescan: a fresh tracker, no cached frame, and no wait before the next detection job. */
+  function rescan() {
+    syncFrameSize();
+    tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
+    analyze.reset();
+    lastVideoTime = -1; lastSample = -Infinity; lastFrame = undefined;
+    retryAt = -Infinity; retryAfterTimeout = -Infinity; nextJobAt = -Infinity;
+    feed.nextAt = 0; schedule();
+  }
   const visibility = () => {
     if (!document.hidden) return;
     tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
@@ -250,6 +279,7 @@ export function watchTapFeed(options: {
   };
   document.addEventListener("visibilitychange", visibility);
   if (key) captures.set(key, capture);
+  if (field) rescanners.set(field.seat, rescan);
   feeds.add(feed);
   schedule();
 
@@ -268,6 +298,7 @@ export function watchTapFeed(options: {
     stop() {
       stop.abort();
       if (key && captures.get(key) === capture) captures.delete(key);
+      if (field && rescanners.get(field.seat) === rescan) rescanners.delete(field.seat);
       feeds.delete(feed);
       schedule();
       document.removeEventListener("visibilitychange", visibility);
