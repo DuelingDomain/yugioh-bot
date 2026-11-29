@@ -350,7 +350,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
-      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh);
+      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh, click.deadline);
       // Time left for the decklist check and the owner fallback together: the caller's deadline minus a margin, else the shared budget after the local read.
       const until = click.deadline !== undefined ? click.deadline - DEADLINE_MARGIN_MS : performance.now() + OWNER_BUDGET_MS;
       if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
