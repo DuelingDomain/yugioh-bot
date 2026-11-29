@@ -200,7 +200,7 @@ export function SeatPanel(p: SeatPanelProps) {
       <div className={s.fside}>
         {splitOn ? <SeatSplitter seat={p.seat} name={p.name} seatRef={seatRef} box={splitBox} split={splitShown} onMeasure={setSplitBox} onSplit={setSplit} onGrab={() => { if (!fieldView) return; setFieldView(false, false); return () => setFieldView(true, false); }} /> : null}
         {p.track}
-        {p.boardOff && !p.you ? <TapBoardNote /> : null}
+        {p.boardOff && !p.you ? <TapBoardNote underLp /> : null}
         {targeting ? null : cardList}
         <div className={s.fboard}>
         <div className={s.fwrap} data-testid={`fwrap-${p.seat}`}>
