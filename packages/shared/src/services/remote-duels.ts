@@ -335,13 +335,19 @@ export function createRemoteDuelService(db: Database.Database, options: {
     if (deadline === undefined || deadline > now || clock?.called) return before;
     // The timer counts each game on its own: the result screen waits, and Continue stops the clock until the next game starts.
     if (before.match.phase === "result") return before;
-    const calledAt = Math.max(deadline, restoredAt ?? deadline);
+    let calledAt = Math.max(deadline, restoredAt ?? deadline);
     // If the sweep was delayed, apply any earlier siding deadlines first so Turn 0 is attached to the correct game.
     let state = before;
     let sideAt: number;
     while ((sideAt = Math.max(remoteSideTimeoutAt(state), state.updatedAt)) < calledAt) {
       state = writeSideTimeout(row, state, sideAt);
       row = load(row.slug, row.guild_id);
+    }
+    // A game that started in that sweep restarted the timer: the old deadline no longer applies.
+    if (state !== before) {
+      const current = remoteMatchDeadline(state.match.clock);
+      if (current === undefined || current > now || state.match.clock?.called) return state;
+      calledAt = Math.max(current, restoredAt ?? current);
     }
     const playing = state.match.phase === "duel";
     const call: RemoteTimeEvent = { type: "time.called", turn: playing ? state.turn : null, seat: playing ? state.turnSeat : null };
@@ -364,6 +370,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       and json_extract(state_json,'$.match.clock.minutes') > 0
       and json_extract(state_json,'$.match.clock.offAt') is null
       and json_extract(state_json,'$.match.clock.called') is null
+      and coalesce(json_extract(state_json,'$.match.phase'),'')!='result'
       and json_extract(state_json,'$.match.clock.startedAt') + json_extract(state_json,'$.match.clock.minutes') * 60000 <= ?`)
       .all(now - REMOTE_MATCH_MINUTES[1] * 60_000, ...(seatedUserId === undefined ? [] : [seatedUserId]), now) as { slug: string; guild_id: string }[];
   }
