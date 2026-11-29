@@ -20,7 +20,7 @@ import { obsoleteCameraTwinAction, remoteFieldZone } from "../remote/twin-placem
 import type { RemoteHistoryItem, RemoteHistoryOptions, RemoteHistoryPage, RemoteReplay, RemoteReplayStep } from "../remote/history.js";
 import type Database from "better-sqlite3";
 import { isOwnerUser } from "../access/owner-access.js";
-import { isRemoteRecordUser } from "../access/remote-record-users.js";
+import { isRemoteTableRecorded } from "../access/remote-record-users.js";
 import { generateWebSlug } from "../util/web-slug.js";
 import { REMOTE_DEFAULT_VISIBILITY, getRemoteGame, remoteActionSchema, remoteAssert, type RemoteAction, type RemoteEvent, type RemoteRematch, type RemoteRoom, type RemoteSeat, type RemoteState, type RemotePosition, type RemoteStatus, type RemoteSystemAction, type RemoteTable, type SeatCount } from "../remote/index.js";
 
@@ -104,7 +104,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
       where v.table_id=? and v.last_seen_at>? order by v.last_seen_at,v.user_id`).all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { userId: number; name: string }[])
       .filter(watcher => isOwnerUser(watcher.userId));
   }
-  const liveTable = (row: TableRow, now = Date.now()): RemoteTable => ({ ...table(row), adminWatchers: adminWatchers(row, now), spectatorCount: spectatorCount(row, now), ...rematchOf(row) });
+  const liveTable = (row: TableRow, now = Date.now()): RemoteTable => {
+    const base = table(row);
+    return { ...base, adminWatchers: adminWatchers(row, now), spectatorCount: spectatorCount(row, now), ...rematchOf(row), ...(isRemoteTableRecorded(base.seats.map(s => s.userId)) ? { recorded: true } : {}) };
+  };
   /** The rematch of a finished match, for the end screen. Nothing for a table that is not over (an Undo can reopen a finished match). */
   function rematchOf(row: Pick<TableRow, "id" | "status">): { rematch: RemoteRematch } | undefined {
     if (row.status !== "ended") return undefined;
@@ -265,7 +268,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       .all(row.id, afterSeq ?? Math.max(0, row.last_seq - 50)) as EventRow[];
     const metadata = liveTable(row);
     const projected=projectRemoteSnapshot({table:metadata,state:knownState ?? readState(row),events:events.map(e=>event(e,metadata.seats))}, privateSeats(row,userId));
-    return {...projected.table,mySeat:viewer.seat,state:projected.state,events:projected.events,isDeveloper:isOwnerUser(userId),...(isRemoteRecordUser(userId)?{recordingEnabled:true}:{}),spectatorCount:spectatorCount(row)};
+    return {...projected.table,mySeat:viewer.seat,state:projected.state,events:projected.events,isDeveloper:isOwnerUser(userId),...(metadata.recorded?{recordingEnabled:true}:{}),spectatorCount:spectatorCount(row)};
   }
   function privateSeats(row:Row,userId:number):Set<number> {
     return new Set(seats(row).filter(s=>s.userId===userId || (!!row.solo && row.created_by===userId && s.bot)).map(s=>s.seat));
@@ -649,11 +652,12 @@ export function createRemoteDuelService(db: Database.Database, options: {
     /** For the video and socket routes: the seat, null for a spectator with a live slot, a refusal for anyone else. */
     connectionAccess(slug: string, guildId: string, userId: number, now = Date.now()) {
       const row = loadTable(slug, guildId);
-      const seat = seats(row).find(s => s.userId === userId);
+      const rows = seats(row), seat = rows.find(s => s.userId === userId);
       if (!seat) {
         remoteAssert((row.visibility === "public" || isOwnerUser(userId)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       }
-      return { slug: row.slug, status: row.status, solo: !!row.solo, lastEventAt: row.last_event_at, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator" };
+      // `recorded`: some seated player is a record user, so every seated player's own camera is recorded (the recording route asks this, not only the actor's own listing).
+      return { slug: row.slug, status: row.status, solo: !!row.solo, lastEventAt: row.last_event_at, lastSeq: row.last_seq, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator", recorded: isRemoteTableRecorded(rows.map(s => s.userId)) };
     },
     /**
      * Who may hold LiveKit media now, for non-solo tables that are live or ended in the last 15 minutes: the seated users and the live spectator slots.

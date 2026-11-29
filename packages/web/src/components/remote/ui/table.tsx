@@ -8,7 +8,7 @@ import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVE
 import { useSeatFocus } from "./seat-focus";
 import { cardInfo, isLinkInfo, isMonsterInfo, loadCards, searchCards, useCardInfo, warmCardArt } from "./catalog";
 import { EffectControls, EffectPicker } from "./effect-controls";
-import { DuelTimer, MatchTimer, LpStrip, TopBar, AdminWatchStrip, type Player } from "./chrome";
+import { DuelTimer, MatchTimer, LpStrip, TopBar, AdminWatchStrip, RecordingNotice, type Player } from "./chrome";
 import { BottomBar } from "./bottom-bar";
 import { PhaseTrack, usePhaseAsk } from "./phase-track";
 import { CardPopover, InspectorBody, liveCardSubject, type CardActions, type CardEdit, type CardSource, type Subject } from "./card-view";
@@ -68,7 +68,7 @@ import { VideoHubProvider, useVideoHub } from "./video-hub";
 import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, useRecognitionBackend } from "./recognition-backend";
 import { cameraPermissionGranted, cameraWanted, rememberCameraWanted, takeCameraReady } from "./camera-choice";
 import { RemoteLobbyRoom } from "./lobby";
-import { REMOTE_RETENTION_NOTICE } from "./retention-notice";
+import { REMOTE_LOAD_ERROR_NOTICE } from "./retention-notice";
 import { SpectatorScreen } from "./spectator-table";
 import { duelFontClasses } from "@/components/duel/fonts";
 import type { FeedbackPreference } from "@/components/settings/vision-feedback-setting";
@@ -162,7 +162,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   useEffect(() => { setFieldDeveloper(isDeveloper); return () => setFieldDeveloper(false); }, [isDeveloper]);
   if (!room) return <div className={`${duelFontClasses} ${s.app}`} data-mode="1v1"><div className={s.shell} style={{ display: "grid", placeItems: "center", alignContent: "center", gap: 12 }}>
     <p role="status" data-testid="remote-load-note" style={{ color: "var(--ink2)", maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{ctl.loadError ? `${ctl.loadError.message.replace(/\.$/, "")}. Join an open seat to enter.` : "Loading table…"}</p>
-    {ctl.loadError ? <p style={{ color: "var(--ink2)", fontSize: 13, lineHeight: 1.55, maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{REMOTE_RETENTION_NOTICE}</p> : null}
+    {ctl.loadError ? <p style={{ color: "var(--ink2)", fontSize: 13, lineHeight: 1.55, maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{REMOTE_LOAD_ERROR_NOTICE}</p> : null}
     {ctl.loadError ? <button type="button" className={`${s.btn} ${s.go}`} disabled={ctl.busy} onClick={() => void ctl.operation("seat")}>Join available seat</button> : null}
     {ctl.error ? <p role="alert" style={{ color: "var(--loss)" }}>{ctl.error}</p> : null}</div></div>;
   // No VideoHubProvider for a spectator: it holds the camera and the card reader.
@@ -2362,6 +2362,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
         </span> : undefined} />
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
+      <RecordingNotice recorded={!!room.recordingEnabled && room.status !== "ended"} />
       <div className={s.departureSlot}>
         <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
           compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)}

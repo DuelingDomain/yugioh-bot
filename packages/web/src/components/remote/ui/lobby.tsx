@@ -17,7 +17,7 @@ import { matchTimeRule } from "./match-model";
 import { LobbyDeckList } from "./lobby-deck-list";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
 import { useVideoHub } from "./video-hub";
-import { REMOTE_RETENTION_NOTICE } from "./retention-notice";
+import { remoteRetentionNotice } from "./retention-notice";
 import { EMPTY_SETUP, LobbyChecklist, SetupBadge, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
 import r from "./lobby-room.module.css";
 
@@ -136,7 +136,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         </div>
       </header>
 
-      <p className={ui.hint}>{REMOTE_RETENTION_NOTICE}</p>
+      <p className={ui.hint} {...(room.recordingEnabled ? { role: "status", "data-testid": "lobby-recording-notice" } : {})}>{remoteRetentionNotice(!!room.recordingEnabled)}</p>
 
       {alert ? <div className={cx(ui.banner, ui.bannerBad, r.alert)} role="alert"><AlertTriangle size={16} strokeWidth={1.7} aria-hidden /><div className={ui.bannerBody}>{alert}</div></div> : null}
 

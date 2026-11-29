@@ -557,6 +557,22 @@ it('preserves a tournament LP request when another FFA seat is eliminated and re
   }
 });
 
+it('records the whole table when any seated player is a record user (or REMOTE_RECORD_ALL is on), for seated players only', () => {
+  const { service, table, users } = setup(); service.join(table.slug, 'g', users[1], 'B', 1, 1001);
+  const flags = () => ({ a: service.get(table.slug, 'g', users[0]).recordingEnabled, b: service.get(table.slug, 'g', users[1]).recordingEnabled, access: service.connectionAccess(table.slug, 'g', users[1]).recorded });
+  vi.stubEnv('REMOTE_RECORD_USERS', ''); vi.stubEnv('REMOTE_RECORD_ALL', '');
+  try {
+    expect(flags()).toEqual({ a: undefined, b: undefined, access: false });
+    vi.stubEnv('REMOTE_RECORD_USERS', String(users[0])); // only seat A is listed: B is recorded too
+    expect(flags()).toEqual({ a: true, b: true, access: true });
+    expect(service.get(table.slug, 'g', users[1]).recorded).toBe(true); // socket snapshots carry it, so the browser needs no env
+    vi.stubEnv('REMOTE_RECORD_USERS', String(users[3])); // listed but not seated: off
+    expect(flags()).toEqual({ a: undefined, b: undefined, access: false });
+    vi.stubEnv('REMOTE_RECORD_ALL', '1'); expect(flags()).toEqual({ a: true, b: true, access: true });
+    expect(service.spectatorSnapshot(table.slug, 'g').table.recorded).toBe(true);
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it('rolls a public opening die for game 1: the winner chooses who goes first, and a missed choice means the winner goes first', () => {
   for (const choice of ['second', 'timeout'] as const) {
     const s = deckSession('normal', false, { openingRoll: true });

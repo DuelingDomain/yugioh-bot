@@ -14,6 +14,7 @@ import { PhonePairing } from "../phone/pairing";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
 import { remoteFormatName } from "./create";
 import { CARD_READERS, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode } from "./recognition-backend";
+import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import { RecognitionBadge, RecordingBadge, useRecognitionGpuStatus } from "./recognition-setting";
 import type { CameraMenuSetup } from "./camera-tools-menu";
 import { useVideoHub } from "./video-hub";
@@ -170,7 +171,7 @@ function AdminSection({ setup }: { setup: CameraMenuSetup }) {
     {developer && clipReady ? <Row label="Save last 30 s" note="The last 30 s of your mat camera and watcher events, saved on this computer. Nothing is uploaded.">
       <button type="button" className={d.mini} data-testid="field-clip-save" onClick={saveClip}>Save</button></Row> : null}
     {clip ? <Hint role="status"><span data-testid="field-clip-note" title={clip.detail}>{clip.text}{clip.detail ? ` ${clip.detail}` : ""}</span></Hint> : null}
-    {recording ? <Row label="Test recording" note="Your table camera is saved for recognition tests (video only, no sound)."><RecordingBadge /></Row> : null}
+    {recording ? <Row label="Test recording" note={REMOTE_RECORDING_NOTICE}><RecordingBadge /></Row> : null}
     {isAdmin ? <div className={d.pad} data-row=""><VisionFeedbackSetting onChange={setup.onFeedbackPref} /></div> : null}
     {isAdmin ? <Row label="Field diagnostics"><b className={d.ro} data-testid="field-diagnostics">{setup.collecting ? "collecting" : "off"}</b></Row> : null}
   </Group>;

@@ -83,6 +83,8 @@ export interface TournamentDetail {
   canManageInvite?: true;
   /** The server can post to Discord (the bot is enabled). Absent or false hides the Announce button and the /event hint. */
   discordEnabled?: boolean;
+  /** The server records table cameras for card-reader tests, so the join notice says video is recorded. Absent or false keeps the "not recorded" text. */
+  remoteRecorded?: boolean;
 }
 
 export interface StandingsRow {
