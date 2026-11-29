@@ -8,11 +8,18 @@ export type LayerId = "log" | "insp" | "health" | "hist" | "tray" | "card" | "fl
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 const FIRST = 'li[role=option],input[type=text]';
 
+/** A sticky layer (the table drawer) does not trap Tab or close on an outside press when the page is wide enough to push the table. */
+const pushed = (root: HTMLElement | null) => !!root && root.dataset.sticky === "true" && window.matchMedia("(min-width: 1100px)").matches;
+
+/** True while the open layer is a sticky drawer that pushes the table. It does not block the table keys. */
+export const isPushedLayer = (id: LayerId | null) => !!id && pushed(document.querySelector<HTMLElement>(`[data-layer="${id}"]`));
+
 /**
  * Focus goes into the layer when it opens, Tab stays inside, Esc closes, a press outside closes
  * (a press on a camera feed keeps a card popup open, because that click starts the next read), and focus returns to whatever opened it.
+ * `keepEscape` says a pick or a prompt on the table owns Escape while a pushed drawer is open.
  */
-export function useLayers() {
+export function useLayers(keepEscape?: () => boolean) {
   const [layer, setLayer] = useState<LayerId | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const layerRef = useRef<LayerId | null>(null); layerRef.current = layer;
@@ -47,8 +54,11 @@ export function useLayers() {
     });
     function key(event: KeyboardEvent) {
       const root = document.querySelector<HTMLElement>(`[data-layer="${layerRef.current}"]`); if (!root) return;
+      // A pushed drawer leaves Escape to a pick or a prompt that is active on the table.
+      if (event.key === "Escape" && pushed(root) && keepEscape?.()) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (root.dataset.modal !== "true") close(); return; }
       if (event.key !== "Tab") return;
+      if (pushed(root)) return;
       const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.offsetParent !== null || el === document.activeElement);
       if (!items.length) { event.preventDefault(); return; }
       const first = items[0]; const last = items[items.length - 1]; const active = document.activeElement as HTMLElement | null;
@@ -61,6 +71,8 @@ export function useLayers() {
       const id = layerRef.current;
       // A press on a camera feed starts a new read, which replaces the popup. Anywhere else outside closes it.
       if ((id === "tray" || id === "card") && target.closest("[data-remote-seat]")) return;
+      // A drawer that pushes the table stays open while the player works on the table.
+      if (id && pushed(document.querySelector<HTMLElement>(`[data-layer="${id}"]`))) return;
       // A modal layer closes only through its own button.
       if (document.querySelector(`[data-layer="${id}"][data-modal="true"]`)) return;
       if (target.closest(`[data-layer="${id}"]`) || (opener.current && opener.current.contains(target)) || target.closest("[data-layer-opener]")) return;

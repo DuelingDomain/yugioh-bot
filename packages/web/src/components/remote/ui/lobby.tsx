@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DUEL_BANLIST_OPTIONS } from "@yugidraft/shared/duels";
-import { REMOTE_FORMATS, REMOTE_OPEN_FORMATS, normalizeRemoteFormat, type RemoteRoom } from "@yugidraft/shared/remote";
+import { REMOTE_FORMATS, REMOTE_OPEN_FORMATS, normalizeRemoteFormat, remoteConfiguredMatchMinutes, type RemoteFirstPlayerMode, type RemoteMatchMinutes, type RemoteRoom } from "@yugidraft/shared/remote";
 import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Link2, Swords, UserPlus } from "lucide-react";
 import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
@@ -12,11 +12,13 @@ import { COLORS } from "./model";
 import { isTournamentTable } from "@/lib/remote/tournament-detection";
 import type { RemoteTournamentLink } from "@/lib/remote-tournament-link";
 import type { RoomController } from "./use-remote-room";
-import { deckFailedKey, remoteFormatName, remoteTableHref, useSavedDecks } from "./create";
+import { deckFailedKey, remoteFormatName, remoteMatchTimeLabel, remoteTableHref, REMOTE_MATCH_TIME_CHOICES, useSavedDecks } from "./create";
+import { MATCH_TIME_RULE } from "./match-model";
 import { LobbyDeckList } from "./lobby-deck-list";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
 import { useVideoHub } from "./video-hub";
 import { REMOTE_RETENTION_NOTICE } from "./retention-notice";
+import { EMPTY_SETUP, LobbyChecklist, SetupBadge, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
 import r from "./lobby-room.module.css";
 
 const formatName = remoteFormatName;
@@ -42,16 +44,16 @@ function CopyInvite({ slug }: { slug: string }) {
 }
 
 /** The camera step. It mounts only after the room's saved camera choice has loaded, so no camera starts by mistake. */
-function CameraStep({ room, voiceRecognition }: { room: RemoteRoom; voiceRecognition: boolean }) {
+function CameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
   if (!hub.rosterReady) return <p className={ui.hint} role="status" data-testid="lobby-camera-loading">Loading camera choice…</p>;
-  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} />;
+  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
-function ReadyCameraStep({ room, voiceRecognition }: { room: RemoteRoom; voiceRecognition: boolean }) {
+function ReadyCameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
   const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : hub.phones.some(item => item.seat === room.mySeat) ? "phone" : "webcam");
-  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} />;
+  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
 /** The setup room of a table that has not started: seats, decks, rules, camera, ready, start. */
@@ -80,6 +82,12 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   const [lp, setLp] = useState(current.settings.startingLP);
   const [publicityDraft,setPublicityDraft]=useState<boolean|null>(null);
   const showCardsSetFromDeck=publicityDraft ?? room.showCardsSetFromDeck ?? true;
+  // The host's pick waits for Apply rules; everyone else (and the host after applying) sees the table's saved setting, which follows live changes.
+  const [firstPlayerDraft, setFirstPlayerDraft] = useState<RemoteFirstPlayerMode | null>(null);
+  const firstPlayer = firstPlayerDraft ?? room.firstPlayer ?? "dice";
+  const [matchTimeDraft, setMatchTimeDraft] = useState<RemoteMatchMinutes | null>(null);
+  const savedMatchTime = remoteConfiguredMatchMinutes(room.state.match?.clock) ?? 0;
+  const matchTime = matchTimeDraft ?? savedMatchTime;
   const me = room.seats.find(seat => seat.seat === room.mySeat);
   const host = me?.userId === room.createdBy;
   const decks = saved.data?.decks ?? [];
@@ -95,6 +103,15 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   const canClose = host && !tournament;
   const guests = room.seats.filter(seat => seat.userId !== room.createdBy && !seat.bot).length;
   const seatNames = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
+  // The setup checklist: what the camera step reports, and the step each other player is on.
+  // null until the camera step has reported, so a step 1 is never sent before the saved camera choice has loaded.
+  const [reported, setReported] = useState<LobbySetup | null>(null);
+  const setup = reported ?? EMPTY_SETUP;
+  const setupStep = setupStepOf(setup, !!me?.ready);
+  const stepOf = useSetupSteps(room, setupStep, reported !== null);
+  // Until the player is past the camera, the camera panel sits right under the checklist. It stays put once the camera is on, so nothing jumps.
+  const [cameraFirst, setCameraFirst] = useState(true);
+  useEffect(() => { if (reported?.kind === "manual" || me?.ready) setCameraFirst(false); }, [reported?.kind, me?.ready]);
   return <div className={sheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
@@ -104,6 +121,8 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
             {tournament ? <a className={cx(ui.chip, r.tourneyChip)} href={`/tournament/${encodeURIComponent(tournament.tournamentSlug)}`} data-testid="lobby-tournament" title="Back to the tournament">Tournament · {tournament.tournamentName}</a> : null}
             <span className={cx(ui.chip, ui.chipAccent)}>{formatName(current.id)}</span>
             <span className={ui.chip}>{room.seatCount === 2 ? "1v1" : `${room.seatCount}-way`}</span>
+            <span className={ui.chip} data-testid="room-match-time-chip">Match time · {remoteMatchTimeLabel(savedMatchTime)}</span>
+            {room.firstPlayer === "own" ? <span className={ui.chip} data-testid="room-first-player-chip">Own dice</span> : null}
             <span className={ui.chip}>Code <b className={r.code}>{room.slug}</b></span>
             {room.solo ? null : <span className={ui.chip} data-testid="room-visibility">{room.visibility === "private" ? "Private" : "Public"}</span>}
             {room.spectatorCount ? <span className={ui.chip} data-testid="room-watching">{room.spectatorCount} watching</span> : null}
@@ -113,6 +132,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         <div className={room_.headActions}>
           {room.solo ? null : <CopyInvite slug={room.slug} />}
           <a href="/duels" className={sheetButtonClass("quiet", "sm")}>All tables</a>
+          {canClose && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
         </div>
       </header>
 
@@ -120,7 +140,10 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
 
       {alert ? <div className={cx(ui.banner, ui.bannerBad, r.alert)} role="alert"><AlertTriangle size={16} strokeWidth={1.7} aria-hidden /><div className={ui.bannerBody}>{alert}</div></div> : null}
 
-      <div className={r.layout}>
+      {me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
+        onReady={next => void operation("ready", { ready: next })} /> : null}
+
+      <div className={r.layout} data-camera-first={cameraFirst && !!me ? "" : undefined}>
         <section className={cx(room_.panel, r.seatsPanel)} aria-label="Seats and decks">
           <h2 className={ui.sectionTitle}>Seats and decks</h2>
           <ul className={room_.seats}>{Array.from({ length: room.seatCount }, (_, index) => {
@@ -140,7 +163,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
                 <span className={room_.seatName}>{seat.displayName}</span>
                 <span className={room_.seatMeta}><i className={r.dot} style={{ background: `rgb(${COLORS[seat.seat]})` }} aria-hidden />{seatNames[index]}{mine ? " · You" : seat.bot ? " · Test opponent" : ""}</span>
               </span>
-              <span className={room_.seatActions}><span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span></span>
+              <span className={room_.seatActions}><span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>{!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={stepOf(seat.seat)} /> : null}</span>
               <div className={r.deck}>
                 <SheetSelect label="Deck" ariaLabel={`Deck for ${seat.displayName}`} value={seat.deck?.savedDeckId ?? ""} disabled={busy || !editable} testId={`deck-${seat.seat}`}
                   choices={[{ value: "", label: !editable && seat.deckRegistered ? "Deck registered (private)" : "No deck" },
@@ -158,8 +181,8 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         </section>
 
         <section className={cx(room_.panel, r.cameraPanel)} aria-label="Camera setup">
-          <div className={r.camHead}><h2 className={ui.sectionTitle}>Field camera</h2><p className={ui.hint}>Check your field camera before you get ready.</p></div>
-          <CameraStep room={room} voiceRecognition={voiceRecognition} />
+          <div className={r.camHead}><h2 className={ui.sectionTitle}>Field camera</h2></div>
+          <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setReported} />
         </section>
 
 
@@ -187,17 +210,29 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
                       <SheetButton kind="secondary" size="lg" block disabled={busy} onClick={() => setConfirmClose(false)}>Keep table</SheetButton>
                     </div>
                   </div>
-                  : <SheetButton kind="danger" size="lg" block disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</SheetButton>
+                  : null
                 : <SheetButton kind="quiet" size="lg" block disabled={busy} data-testid="leave-table" onClick={() => void operation("leave")}>Leave table</SheetButton>}
             </div>
           </div>
           <form className={cx(room_.panel, r.rulesPanel)} aria-label="Rules" onSubmit={e => { e.preventDefault();
-            void operation("format", { format, bestOf: Number(bestOf), showCardsSetFromDeck, rules: { banlist, startingLP: lp, ...(format.includes("genesys") ? { genesys: { pointCap: points } } : {}) } }).then(()=>setPublicityDraft(null)); }}>
+            void operation("format", { format, bestOf: Number(bestOf), showCardsSetFromDeck, firstPlayer, matchTimeMinutes: matchTime, rules: { banlist, startingLP: lp, ...(format.includes("genesys") ? { genesys: { pointCap: points } } : {}) } }).then(saved => {
+              setPublicityDraft(null); setFirstPlayerDraft(null);
+              if (saved) setMatchTimeDraft(null);
+            }); }}>
             <h2 className={ui.sectionTitle}>Rules</h2>
             <fieldset disabled={busy || !host || rulesLocked} className={r.fieldset}>
               <SheetSelect label="Match length" value={bestOf} testId="room-best-of"
                 choices={[{ value: "1", label: "Best of 1 (one game)" }, { value: "3", label: "Best of 3 (side decking between games)" }]}
                 onChange={setBestOf} />
+              {host && !rulesLocked
+                ? <div><SheetSelect label="Match time" value={String(matchTime)} choices={REMOTE_MATCH_TIME_CHOICES} onChange={value => setMatchTimeDraft(Number(value) as RemoteMatchMinutes)} testId="room-match-time" />
+                  <p className={cx(ui.hint, r.below)} data-testid="room-match-time-hint">{matchTime > 0 ? MATCH_TIME_RULE : "No match timer. The table plays as long as it needs."}</p></div>
+                : <div data-testid="room-match-time-readonly"><span className={ui.label}>Match time</span>
+                  <p className={r.readValue}>{remoteMatchTimeLabel(savedMatchTime)}</p>
+                  <p className={cx(ui.hint, r.below)}>{savedMatchTime > 0 ? MATCH_TIME_RULE : "No match timer."}</p></div>}
+              <SheetSelect label="Who goes first" value={firstPlayer} testId="room-first-player"
+                choices={[{ value: "dice", label: "Digital dice (the table rolls)" }, { value: "own", label: "Roll your own dice (on camera)" }]}
+                onChange={value => setFirstPlayerDraft(value as RemoteFirstPlayerMode)} />
               {formatChoices.length > 1 ? <SheetSelect label="Duel format" value={format} testId="room-format"
                 choices={formatChoices.map(item => ({ value: item.value as string, label: remoteFormatName(item.value) }))}
                 onChange={value => { setFormat(value); setBanlist(normalizeRemoteFormat(value).settings.banlist); }} /> : null}

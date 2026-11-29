@@ -55,7 +55,7 @@ export type {SetGuards,SetEvidence,SetDecision,SetCardMemory} from './set-card-e
 export {pickZoneTier} from './zone-events';
 export type {GrayFrame,ZoneTier,TierProbe} from './zone-events';
 export {createZoneInstant} from './zone-instant';
-export {createTapPreread} from './tap-preread';
+export {createTapPreread,tapFieldPresence} from './tap-preread';
 export {createFieldAnalyzer} from './field-motion';
 export {fieldCenter} from './field-zones';
 export {isCovered} from './board';

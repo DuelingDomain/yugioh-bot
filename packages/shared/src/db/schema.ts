@@ -1433,6 +1433,7 @@ export function migrate(db: Database.Database) {
 
   // After the legacy identity rebuild so existing and fresh rows default to online.
   addColumnIfMissing(db, "tournaments", "duel_type", "text not null default 'online' check (duel_type in ('online','remote'))");
+  addColumnIfMissing(db, "tournaments", "remote_detection_default", "text not null default 'tap' check (remote_detection_default in ('tap','auto','player'))");
 
   // After identity migration, which rebuilds legacy saved_decks with its original columns.
   addColumnIfMissing(db, "saved_decks", "genesys_json", "text");
@@ -1877,6 +1878,7 @@ function migrateRemoteDuels(db: Database.Database) {
       begin select raise(abort, 'remote_events is append-only'); end;
   `);
   addColumnIfMissing(db, "remote_tables", "tournament_match_id", "integer references tournament_matches(id)");
+  addColumnIfMissing(db, "remote_tables", "detection_default", "text not null default 'tap' check (detection_default in ('tap','auto','player'))");
   // Ended tables may be replaced, but two live rooms can never own the same pairing.
   db.exec(`
     create unique index if not exists remote_tables_tournament_live_idx
@@ -1973,6 +1975,15 @@ function migrateRemoteDuels(db: Database.Database) {
     ending_at integer,
     primary key (table_id,user_id)
   ) without rowid`);
+  // One rematch request for an ended table: who asked, which seats agreed, who declined, and the new table once all agreed.
+  db.exec(`create table if not exists remote_rematches (
+    table_id integer primary key references remote_tables(id) on delete cascade,
+    requested_by integer not null,
+    accepted_json text not null,
+    declined_by integer,
+    new_slug text,
+    updated_at integer not null
+  )`);
   for (const table of ["remote_seats", "remote_bot_seats"]) {
     addColumnIfMissing(db, table, "saved_deck_id", "integer");
     addColumnIfMissing(db, table, "deck_json", "text");

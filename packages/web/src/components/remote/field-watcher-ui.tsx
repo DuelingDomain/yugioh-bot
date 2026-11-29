@@ -82,6 +82,8 @@ function ZonePrompt({prompt,first,zone,pending,onChoose,onWrong,onNotACard}:{pro
   </>;
 }
 
+/** The chip colour: grey = off, green = live, amber = weak. */
+const chipTone=(label:string)=>/camera off|reader off|tap to identify|paused|preparing/i.test(label)?'off':/calibrate|choose your side|cpu guard|shape changed|scan field/i.test(label)?'weak':'live';
 /** Feed watcher presentation, independent of recognition and table actions. */
 export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusTitle,statusExtra,attention,onStatusAction,calibrated,calibrationDisabled,onCalibrate,prompts,pending,onChoose,onDismiss,pileDeck=[],onPileChoose,onPileOpen,notice,noticeTestId,kept=[],onNoticeHold,dock,zoneSeat,keepUnresolved=false,onWrong,onNotACard,changes=[],onChanged}:FieldWatcherUIProps) {
   const [collapsed,setCollapsed]=useState<ReadonlySet<string>>(new Set());
@@ -141,10 +143,12 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
       return createPortal(<ZonePrompt prompt={p} first={first} zone={zoneName(p.zone)} pending={pending} onChoose={onChoose} onWrong={onWrong} onNotACard={onNotACard??onDismiss}/>,cell,p.id);
     }):null}
     {controls?createPortal(<div className={s.controls} onClick={stop} onPointerDown={stop} onKeyDown={keepControlKey}>
-      <label className={`${table.fzbtn} ${s.toggle}`}><input type="checkbox" checked={enabled} onChange={event=>onEnabledChange(event.target.checked)}/>Auto-detect cards</label>
-      <button type="button" className={table.fzbtn} disabled={calibrationDisabled} onClick={onCalibrate}>{calibrated?'Recalibrate':'Calibrate zones'}</button>
+      <details data-testid="detection-advanced"><summary className={table.fzbtn}>Advanced</summary>
+        <label className={`${table.fzbtn} ${s.toggle}`}><input type="checkbox" checked={enabled} onChange={event=>onEnabledChange(event.target.checked)}/>Auto-detect cards</label>
+      </details>
+      {enabled?<button type="button" className={table.fzbtn} disabled={calibrationDisabled} onClick={onCalibrate}>{calibrated?'Recalibrate':'Calibrate zones'}</button>:null}
     </div>,controls):null}
-    {status?createPortal(<div className={table.statusRow}>{attention&&onStatusAction?<button type="button" className={s.chip} data-attention="" title={`${tooltip} · Click to ${statusLabel.startsWith('Auto-detect paused')?'sync the board and resume':statusLabel.endsWith('Scan field')?'scan the field now':'open the card notices'}`} data-testid="field-watcher-status" onClick={event=>{event.stopPropagation();onStatusAction();}} onPointerDown={stop}>{statusLabel}</button>:<span className={s.chip} role="status" title={tooltip} data-attention={attention?'':undefined} data-testid="field-watcher-status">{statusLabel}</span>}{statusExtra}</div>,status):null}
+    {status?createPortal(<div className={table.statusRow}>{attention&&onStatusAction?<button type="button" className={s.chip} data-attention="" title={`${tooltip} · Click to ${statusLabel.startsWith('Auto-detect paused')?'sync the board and resume':statusLabel.endsWith('Scan field')?'scan the field now':'open the card notices'}`} data-testid="field-watcher-status" onClick={event=>{event.stopPropagation();onStatusAction();}} onPointerDown={stop}>{statusLabel}</button>:<span className={s.chip} data-tone={chipTone(statusLabel)} role="status" title={tooltip} data-attention={attention?'':undefined} data-testid="field-watcher-status">{statusLabel}</span>}{statusExtra?<span className={table.statusExtra}>{statusExtra}</span>:null}</div>,status):null}
     {createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.announcement}`} role="status" aria-label="Card detection updates" aria-atomic="true">{prompt?`New card needs a choice in ${zoneName(prompt.zone)}. ${prompts.length>1?`${prompts.length-1} more waiting.`:''}`:''}</div>,document.body)}
     {prompt?createPortal(<div ref={bubble} className={`${duelFontClasses} ${s.theme} ${s.prompt} ${dock?s.docked:''}`} style={dock?undefined:promptStyle} role="group" tabIndex={prompt.pile?0:undefined} aria-label={prompt.title??'New card?'} aria-describedby={description} aria-busy={pending} data-testid="field-watcher-prompt" onClick={stop} onPointerDown={stop} onKeyDown={event=>{event.stopPropagation();if(event.key==='Enter'&&prompt.pile&&event.target===event.currentTarget&&!pending){event.preventDefault();event.currentTarget.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Enter"]')?.click();}if(event.key==='Escape'&&!pending&&!prompt.presence){event.preventDefault();ignore(prompt.id);}}}>
       <header><strong>{prompt.title??'New card?'}</strong>{visible.length>1?<span className={s.queue}>+{visible.length-1} more</span>:null}</header>

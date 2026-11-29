@@ -30,6 +30,14 @@ test('a fresh hand waits briefly for landing, and repeated wake credits stay wit
  for(;at<120_000;at+=10){if(at%2000===0)p.changed(at);if(p.check(at)==='ready'){at+=100;p.spend(100,at);busy+=100;}}
  assert.ok(busy/at<=.25,`duty with repeated wakes ${busy/at}`);
 });
+test('one localized change can wake the CPU detector without waiting for motion elsewhere',()=>{
+ const p=createFieldPacer({cores:8},0,()=> 'wasm');
+ p.spend(250,2500);
+ p.changed(2800);
+ assert.equal(p.check(2800,true,true,false,true),'ready');
+ p.spend(250,3050,true,'wake');
+ assert.equal(p.check(3300,true,true,false,true),'rest');
+});
 test('a zoom can spend only the tokens currently available and still counts toward duty',()=>{
  const p=createFieldPacer({cores:2},0);
  for(let i=0;i<4;i++){
@@ -62,6 +70,7 @@ test('GPU and single-worker layouts preserve read thread counts',async()=>{
   assert.deepEqual(await chooseWorkerLayout('split','auto'),{split:true,threads:2});
   Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hardwareConcurrency:4,userAgent:'Safari'}});
   assert.deepEqual(await chooseWorkerLayout('auto','wasm'),{split:false,threads:2});
+  assert.deepEqual(await chooseWorkerLayout('interactive','wasm'),{split:true,threads:1,readThreads:2});
  }finally {if(original)Object.defineProperty(globalThis,'navigator',original);else delete (globalThis as any).navigator;}
 });
 

@@ -138,7 +138,7 @@ async function initialize(profile: GameProfile, backend: 'auto' | 'wasm', runtim
     }
     // Compile kernels outside placement/click latency. Never use this warm-up as evidence.
     await embedImages(embedder,Tensor,profile.embedding,[{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
-    if(role!=='read')await detect(detector,Tensor,{width:448,height:448,data:new Uint8ClampedArray(448*448*4).fill(114)},448);
+    await detect(detector,Tensor,{width:448,height:448,data:new Uint8ClampedArray(448*448*4).fill(114)},448);
     prepareSearch(index);if(fullArtIndex)prepareSearch(fullArtIndex);
     clearInterval(learningTimer);
     learningCache=new LearningCache(async()=>{

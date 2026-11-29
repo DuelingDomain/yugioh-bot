@@ -92,6 +92,7 @@ export function warmCardArt(ids: Iterable<number | undefined>, sizes: readonly (
       warmed.add(key);
       const picture = new Image();
       picture.decoding = "async";
+      picture.fetchPriority = "low";
       picture.onerror = () => { warmed.delete(key); };
       picture.src = cardArt(id, size);
     }

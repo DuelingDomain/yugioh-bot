@@ -3,16 +3,23 @@ import type { AttackHints, AttackResolution } from "./attack-resolver.js";
 import type { RemoteDeckChecks, RemoteDeckRegistration, RemoteFormat, RemoteReductionContext } from "./deck-checks.js";
 
 import type { RemoteEffectTracking } from "./effect-tracking.js";
-import type { RemoteBestOf, RemoteMatch, RemoteOpening } from "./match-contract.js";
+import type { RemoteBestOf, RemoteFirstPlayerMode, RemoteMatch, RemoteMatchMinutes, RemoteOpening, RemoteTimeEvent } from "./match-contract.js";
 
 export type SeatCount = 2 | 3 | 4;
 export type RemoteRevealedHand = 'until-played' | 'one-turn';
 export type RemoteVisibility = 'public' | 'private';
+export const REMOTE_DETECTION_DEFAULT = "tap";
+export const REMOTE_DETECTION_DEFAULTS = ["tap", "auto", "player"] as const;
+export type RemoteDetectionDefault = typeof REMOTE_DETECTION_DEFAULTS[number];
+export const isRemoteDetectionDefault = (value: unknown): value is RemoteDetectionDefault =>
+  REMOTE_DETECTION_DEFAULTS.some(mode => mode === value);
 export type RemoteKnownHandCard = {
   id: string; cardId: number; source: 'deck' | 'gy' | 'banish' | 'extra' | 'field' | 'unknown';
   by?: {cardId: number; name: string}; at: number; revealed: true;
   /** An explicit owner reveal can publish a Deck addition even when automatic Deck publicity is off. */
   publicIdentity?: true;
+  /** The one-turn reveal has expired, while its linked physical discard is still pending. */
+  revealExpired?: true;
 };
 export type RemoteSeatState = {
   /** An FFA privacy concession survives the next game of a match. */
@@ -49,12 +56,16 @@ export type RemotePosition = {
   /** Older JSON snapshots omit this default-on table rule. */
   showCardsSetFromDeck?: boolean;
   revealedHand?: RemoteRevealedHand;
+  /** Table option "Who goes first". Absent on older tables: digital dice. */
+  firstPlayer?: RemoteFirstPlayerMode;
   /** Pending physical origin choice. No pile is changed until the owner answers. */
   twinConfirmation?: RemoteTwinConfirmation;
   twinConfirmationQueue?: RemoteTwinConfirmation[];
 };
 export type RemoteUndoEntry = {
   actionId: string; actorSeat: number; at: number; turn: number; order: number; action: RemoteAction; cards: string[];
+  /** Both actions are reversed atomically when the linked placement is undone. */
+  handPlacementId?: string; undoWith?: string; handKnownId?: string;
   /** Server-only snapshots and dependency tracking; omitted from client history. */
   before?: RemotePosition; after?: RemotePosition; blockedBy?: string[]; blocked?: boolean;
   undone?: boolean; reason?: string;
@@ -88,27 +99,32 @@ export interface GameModule {
 export type RemoteStatus = "lobby" | "active" | "ended";
 export type RemoteSeat = { seat: number; userId: number | null; bot: boolean; displayName: string; ready: boolean; deckRegistered?: boolean; deck?: RemoteDeckRegistration | null };
 export type RemoteSystemAction =
-  | { type: "table.created"; gameId: string; seatCount: SeatCount; tournament?: boolean; bestOf?: RemoteBestOf; solo?: boolean; format?: RemoteFormat; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand }
-  | { type: "table.configured"; format: RemoteFormat; bestOf?: RemoteBestOf; registrations: RemoteDeckChecks["registrations"]; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand }
+  | { type: "table.created"; gameId: string; seatCount: SeatCount; tournament?: boolean; bestOf?: RemoteBestOf; solo?: boolean; format?: RemoteFormat; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; firstPlayer?: RemoteFirstPlayerMode; matchTimeMinutes?: RemoteMatchMinutes }
+  | { type: "table.configured"; format: RemoteFormat; bestOf?: RemoteBestOf; registrations: RemoteDeckChecks["registrations"]; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; firstPlayer?: RemoteFirstPlayerMode; matchTimeMinutes?: RemoteMatchMinutes }
   | { type: "seat.deck"; seat: number; registration: RemoteDeckRegistration | null }
   | { type: "seat.joined"; seat: number; userId: number | null; bot?: boolean }
   | { type: "seat.left"; seat: number; userId: number | null }
   | { type: "seat.ready"; seat: number; ready: boolean }
-  | { type: "table.started"; handCounts?: 1; opening?: RemoteOpening }
+  | { type: "table.started"; handCounts?: 1; opening?: RemoteOpening; ownFirst?: 1 }
   | { type: "idle.warning"; closesAt: number }
   /** An admin started or stopped watching. A public fact: who and when, never camera data. */
   | { type: "admin.watching"; userId: number | null; name: string; watching: boolean }
-  | { type: "table.ended"; reason: "idle" | "account-deleted" | "creator-left" | "tournament-closed" | "match-completed" | "match-voided" };
+  | { type: "table.ended"; reason: "idle" | "account-deleted" | "creator-left" | "tournament-closed" | "match-completed" | "match-voided" }
+  | RemoteTimeEvent;
 export type RemoteEvent = {
   id: string; seq: number; actorSeat: number | null; userId: number | null; at: number;
   action: RemoteAction | RemoteSystemAction;
   effects?: RemoteReductionContext;
   messages?: string[];
 };
+/** A rematch asked for after a finished match. Seats, not user ids; `slug` is the new table once every player agreed. */
+export type RemoteRematch = { requestedBy: number; accepted: number[]; declinedBy?: number; slug?: string };
 export type RemoteTable = {
+  /** Only on a table read for a room view, after the match ended and someone asked for a rematch. */
+  rematch?: RemoteRematch;
   tournamentMatchId?: number;
-  /** Tournament default overrides the device preference; U4 applies it per table. */
-  detectionDefault?: "auto";
+  /** Starting mode chosen for this tournament table. Player's choice uses each player's saved preference. */
+  detectionDefault?: RemoteDetectionDefault;
   bestOf?: RemoteBestOf;
   slug: string; guildId: string; gameId: string; seatCount: SeatCount; status: RemoteStatus; solo: boolean;
   createdBy: number | null; createdAt: number; startedAt: number | null; endedAt: number | null;
@@ -117,6 +133,8 @@ export type RemoteTable = {
   format?: RemoteFormat;
   showCardsSetFromDeck?: boolean;
   revealedHand?: RemoteRevealedHand;
+  /** "dice" (default) or "own": the players roll their own dice on camera. */
+  firstPlayer?: RemoteFirstPlayerMode;
   /** Same words as normal duels. Public tables can be watched; private tables take no spectators. */
   visibility?: RemoteVisibility;
   /** Admins who watch now. Shown to the players as "Admin watching". Only on a table read for a room view. */

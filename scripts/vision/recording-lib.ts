@@ -225,7 +225,11 @@ export function buildTimeline(actions: LiveAction[], seat: number | undefined, s
     if (other && other.ref !== ref) { close(other, from, 'replaced'); other.overlap = true; s.overlap = true; gaps.push(`${zone}: ${ref} was put there while ${other.ref} was still open (no remove or move between): both are dropped`); }
     spans.push(s); open.set(ref, s); return s;
   };
-  const addName = (ref: string, a: LiveAction) => { if (a.cardId === undefined && !a.name) return; namesOf(ref).push({ t: a.t, cardId: a.cardId, name: a.name, origin: a.origin, bestMatch: a.bestMatch, key: a.key }); };
+  const addName = (ref: string, a: LiveAction) => {
+    if (a.cardId === undefined && !a.name) return;
+    const origin = a.ui === 'tap-read' ? 'auto' : a.origin;
+    namesOf(ref).push({ t: a.t, cardId: a.cardId, name: a.name, origin, bestMatch: a.bestMatch, key: a.key });
+  };
   for (const a of mine) {
     if (a.key) byKey.set(a.key, [...(byKey.get(a.key) ?? []), a]);
     if (a.unnamedTargets) { taintAll(`${a.type} by instance id: the cards it touches are not named`, a.t); gaps.push(`${a.type} at ${Math.round(a.t / 100) / 10} s names its cards by instance id: every open card is dropped`); continue; }

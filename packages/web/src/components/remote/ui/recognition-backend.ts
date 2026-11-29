@@ -87,7 +87,6 @@ function update(patch: Partial<RecognitionBackendState>) {
 export function engineBackend(): "auto" | "wasm" {
   return forcedCpu || load().mode === "cpu" ? "wasm" : "auto";
 }
-export const isGpuDeviceRecovery = () => recoveringDevice;
 export const cardReader=():CardReader=>load().reader;
 function restartReader(patch: Partial<RecognitionBackendState>, eager = false) {
   endGpuRun();

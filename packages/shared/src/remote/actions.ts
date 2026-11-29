@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { straightenCardQuotes } from "../services/card-name-match.js";
 import { remoteActionMeta as meta, remoteSeatSchema } from "./action-meta.js";
-import { remoteMatchActionSchemas } from "./match-contract.js";
+import { remoteMatchActionSchemas, remoteTimerMinutesSchema } from "./match-contract.js";
 import type { RemotePosition } from "./types.js";
 export { remoteSetEvidenceSchema, remoteSeatSchema, remoteCameraStampSchema, type RemoteCameraStamp } from "./action-meta.js";
 
@@ -55,7 +56,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     value: z.number().int().min(0).max(999999).optional() })
     .refine(a => (a.delta !== undefined) !== (a.value !== undefined), "Choose either a hand count delta or value"),
   /** `fromHand`: a card the player held up from the hand. The card stays in the hand; it becomes public and the log says so. */
-  z.strictObject({ ...meta, type: z.literal("effect.activated"), source: effectSource, fromHand: z.literal(true).optional() }),
+  z.strictObject({ ...meta, type: z.literal("effect.activated"), source: effectSource, fromHand: z.literal(true).optional(),
+    respondsTo: id.optional(), handDestination: z.enum(["graveyard", "banished"]).optional() }),
   z.strictObject({ ...meta, type: z.literal("effect.choose"), originId: z.string().min(1).max(110), cardId }),
   z.strictObject({ ...meta, type: z.literal("effect.announce"), originId: z.string().min(1).max(110) }),
   z.strictObject({ ...meta, type: z.literal("effect.context.clear") }),
@@ -63,6 +65,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...meta, type: z.literal("phase.set"), phase: zone }),
   z.strictObject({ ...meta, type: z.literal("phase.advance") }),
   z.strictObject({ ...meta, type: z.literal("turn.end") }),
+  z.strictObject({ ...meta, type: z.literal("time.off") }),
+  z.strictObject({ ...meta, type: z.literal("time.set"), minutes: remoteTimerMinutesSchema }),
   /** The actor reports their own device mode. This public fact changes no board state. */
   z.strictObject({ ...meta, type: z.literal("detection.mode"), mode: z.enum(["auto", "tap", "manual"]), reason: z.enum(["player", "slow-offer", "start"]) }),
   z.strictObject({ ...meta, type: z.literal("lp.change"), seat: remoteSeatSchema, delta: z.number().int().min(-999999).max(999999).refine(n => n !== 0), reason: z.string().trim().min(1).max(200) }),
@@ -80,12 +84,13 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     .refine(a => (!!a.keepInstanceId && !!a.removeInstanceId && !a.keepRef && !a.removeRef) ||
       (!!a.keepRef && !!a.removeRef && !a.keepInstanceId && !a.removeInstanceId), "Choose two instance IDs or two twin refs"),
   z.strictObject({ ...meta, type: z.literal("twin.place"), seat: remoteSeatSchema, zone, card: twinCardSchema, source: z.literal("auto").optional(),
-    /** Legacy action history only. */
-    pendulum: z.literal(true).optional(),
     /** A player picked the name while placing a camera-tracked card. */
     confirmIdentity: z.literal(true).optional(),
-    /** The camera already showed this activation from the hand. */
+    /** Legacy action history only. */
+    pendulum: z.literal(true).optional(),
+    /** Links a physical placement or a timed pile move to an accepted hand activation. */
     fromActivation: id.optional(),
+    handFallback: z.literal(true).optional(),
     /** A camera card that the zone rules put in another row than seen ("Trap → S3"). Log text only. */ zoneRule: z.string().trim().min(1).max(80).optional(),
     /** Same-identity physical cards visible together in one camera frame, in epoch milliseconds. */
     copyProof: z.strictObject({ simultaneousQuads: z.number().int().min(2).max(100), at: z.number().int().nonnegative() }).optional(),
@@ -96,6 +101,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     originRequestRef: id.optional(),
     /** Explicit copy override, also retained for recorded origin answers. */
     anotherCopy: z.boolean().optional(),
+    /** A witnessed departure frees this destination without deciding where its card went. */
+    vacatedRef: id.optional(),
     /** An Extra Deck summon: the camera saw these monsters go under the card or leave the field just before it. */
     summon: summon.optional() }),
   /** The player moves GY or banished cards to the hand or Deck. Legacy events without a destination preserve pile inspection behavior. */
@@ -107,13 +114,15 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   /** Orders a public pile (oldest first). Extra Deck orders are retained for replay. */
   z.strictObject({ ...meta, type: z.literal("pile.order"), seat: remoteSeatSchema, zone: z.enum(["graveyard", "banished", "extra"]), cardRefs: z.array(id).min(1).max(120)
     .refine(refs => new Set(refs).size === refs.length, "Duplicate pile card"), source: z.literal("auto").optional() }),
-  /** Replaces a public pile, oldest first. A ref-only entry keeps the existing card. */
+  /** Updates a public pile, oldest first. A ref-only entry keeps the card. A face-up read may name an unread member. */
   z.strictObject({ ...meta, type: z.literal("pile.set"), seat: remoteSeatSchema, zone: z.enum(["graveyard", "banished"]),
     entries: z.array(z.strictObject({ ref: id, cardId: cardId.optional(), name: sighting.name, faceUp: z.boolean().optional() })
       .refine(entry => entry.faceUp !== undefined || (entry.cardId === undefined && entry.name === undefined), "A retained pile entry takes only its ref")).max(100)
       .refine(entries => new Set(entries.map(entry => entry.ref)).size === entries.length, "Duplicate pile card"),
     expectedRefs: z.array(id).max(100).optional(), source: z.literal("auto").optional() }),
   z.strictObject({ ...meta, type: z.literal("twin.move"), seat: remoteSeatSchema, zone, cardRef: id, slot: slot.optional(), position: z.enum(["attack", "defense"]).optional(), faceUp: z.boolean().optional(), source: z.literal("auto").optional(), name: z.string().trim().min(1).max(200).optional(),
+    /** A camera-confirmed public pile arrival can identify a previously unknown departure in the same write. */
+    cardId: cardId.optional(),
     /** Fresh public ref for a camera-confirmed face-down return from the hand. */
     setRef: id.optional(),
     /** The card moved between physical cells, even if its virtual slot stays the same. */
@@ -122,6 +131,11 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     pendulum: z.boolean().optional(),
     /** The camera or the player chose this destination (not a rule default): the card keeps no field origin. */
     confirmed: z.boolean().optional(),
+    /** The table is resolving a pending field departure. */
+    fieldDeparture: z.literal(true).optional(),
+    /** A witnessed departure frees this destination without deciding where its card went. */
+    vacatedRef: id.optional(),
+    deckPlacement: z.enum(["top", "shuffle"]).optional(),
     zoneRule: z.string().trim().min(1).max(80).optional(),
     /** A Trap that becomes a monster (Trap Monster) keeps its Spell & Trap Zone occupied while it is a monster. */
     trapMonster: z.boolean().optional() }),
@@ -147,6 +161,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     .refine(a=>a.faceUp||a.cardId===undefined&&a.name===undefined&&a.bestMatch===undefined,'Only a reveal can carry identity')
     .refine(a=>!a.identityUncertain||a.source==='auto'&&!a.faceUp,'Uncertain identity requires a camera Set'),
   z.strictObject({ ...meta, type: z.literal("twin.remove"), seat: remoteSeatSchema, cardRef: id, source: z.literal("auto").optional() }),
+  /** Add or remove counters on a card on the field (one generic kind). The count never goes below 0 or above 99, and the card loses them when it leaves the field. */
+  z.strictObject({ ...meta, type: z.literal("twin.counters"), seat: remoteSeatSchema, cardRef: id, delta: z.number().int().min(-99).max(99).refine(n => n !== 0, "A counter change needs a step") }),
   z.strictObject({ ...meta, type: z.literal("log.note"), text: z.string().trim().min(1).max(500) }),
   /** A player chains or responds ("response", "I chain"). Public room signal only: it changes nothing on the board. */
   z.strictObject({ ...meta, type: z.literal("chain.respond") }),
@@ -154,7 +170,9 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...meta, type: z.literal("chain.thinking"), on: z.boolean() }),
   /** "OK, no response". Clears this player's Thinking and shows a short OK on every screen. Public signal only. */
   z.strictObject({ ...meta, type: z.literal("chain.ok") }),
-  z.strictObject({ ...meta, type: z.literal("undo"), targetActionId: id }),
+  /** A coin flip or a die roll for a card effect. The server picks `result` (coin: 1 Heads, 2 Tails; die: 1-6) and stores it, so a replay never rolls again. A client sends no result. Public signal only. */
+  z.strictObject({ ...meta, type: z.literal("random.roll"), kind: z.enum(["coin", "die"]), result: z.number().int().min(1).max(6).optional() }),
+  z.strictObject({ ...meta, type: z.literal("undo"), targetActionId: id, alsoUndid: z.array(id).min(1).max(2).optional() }),
   z.strictObject({ ...meta, type: z.literal("player.concede") }),
   /** Quit the match. 1v1: the opponent wins the match. FFA: only this seat leaves for good. It cannot be undone. */
   z.strictObject({ ...meta, type: z.literal("player.leave") }),
@@ -164,15 +182,20 @@ export const remoteActionSchema = remoteActionEventSchema.refine(action =>
   "Automatic Extra Deck pile tracking is no longer available");
 export type RemoteAction = z.infer<typeof remoteActionEventSchema>;
 // Distribute over the union so parser proposals retain phase/LP/card-specific fields.
-type Proposal<T> = T extends unknown ? Omit<T, "idempotencyKey" | "at"> : never;
+type Proposal<T> = T extends unknown ? Omit<T, "idempotencyKey" | "at" | "respondsTo" | "handDestination" | "alsoUndid"> : never;
 export type RemoteActionProposal = Proposal<RemoteAction>;
 
 export const remoteActivationKey = (name: string) => `card:${name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase()}`;
 
-/** Only a printed limit on activating this named card counts. */
-export function remoteActivationLimit(name: string, text?: string | null): string | undefined {
-  const clauses = (text ?? "").matchAll(/\bYou can only activate 1\s+["“]([^"”]+)["”]\s+per turn\b/gi);
-  for (const [, named] of clauses) if (remoteActivationKey(named) === remoteActivationKey(name)) return name;
+/** Only printed limits for this named card count. Hand activations also check effect-use limits. */
+export function remoteActivationLimit(name: string, text?: string | null, fromHand = false): string | undefined {
+  const printed = straightenCardQuotes(text ?? "");
+  const key = remoteActivationKey(straightenCardQuotes(name));
+  const clauses = [
+    ...printed.matchAll(/\byou can only activate 1\s+"(.+?)"\s+per turn\b/gi),
+    ...(fromHand ? printed.matchAll(/\byou can only use(?: this effect of)?\s+"(.+?)"\s+once per turn\b/gi) : []),
+  ];
+  if (clauses.some(([, named]) => remoteActivationKey(named) === key)) return name;
 }
 
 export function remoteActivationNotice(state: RemotePosition, seat: number, name: string | undefined, fromActivation?: string): string | undefined {
@@ -183,9 +206,20 @@ export function remoteActivationNotice(state: RemotePosition, seat: number, name
 export type TwinCard = z.infer<typeof twinCardSchema> & {
   /** A pile held for inspection is not part of the hand until confirmed. */
   inspectionFrom?: 'graveyard' | 'banished';
-  zone: string; departedFrom?: { zone: string; slot?: number; at?: number; /** The camera moved it (default for a card out of view). */ auto?: boolean; /** A known face-up field card before the camera moved it to Hand. */ wasKnownFaceUp?: true }; setBy?: import("./effect-filters.js").RemoteEffectSource;
+  zone: string;
+  departedFrom?: {
+    zone: string; slot?: number; at?: number;
+    /** The camera moved it (default for a card out of view). */ auto?: boolean;
+    /** A known face-up card when it left the field. */ wasKnownFaceUp?: true;
+    /** A destination was undone. Wait for a player choice before moving this parked card again. */ needsChoice?: true;
+  };
+  setBy?: import("./effect-filters.js").RemoteEffectSource;
+  /** Server-authored private Deck order, oldest known top return first in the twin list. */
+  deckTop?: true;
   /** Server-authored: the Spell & Trap Zone a Trap Monster still occupies. Cleared when it leaves the Monster Zones. */
   trapZone?: number;
+  /** Counters on a card on the field (1 to 99). Cleared when the card leaves the field. */
+  counters?: number;
   /** A face-up Pendulum Monster in the Extra Deck: the one Extra card the opponent sees. */
   pendulumUp?: true;
   /** Server-authored: the monster this Equip Card equips. Cleared when either card leaves the field. */

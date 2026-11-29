@@ -36,7 +36,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     try { return newest(await remoteApi<RemoteRoom>(`/${slug}`)); }
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
   }, [slug, newest, watchAsAdmin]);
-  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. */ refreshWhenHidden: watching });
+  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && latest.endReason === "game" && latest.mySeat >= 0 && !latest.solo && !latest.tournamentMatchId ? 2000 : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. */ refreshWhenHidden: watching });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if(room&&(!roomRef.current||room.slug!==roomRef.current.slug||room.lastSeq>=roomRef.current.lastSeq))roomRef.current = room;
@@ -224,7 +224,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
       const path = `/${slug}/actions`;
       const http = remoteApi<RemoteRoom>(path, input, stop?.signal).catch(async error => {
         const playerRemove = payload.type === "twin.remove" && payload.source !== "auto" && payload.cam?.by !== "camera";
-        const signal = payload.type === "log.note" || payload.type === "chain.respond" || payload.type === "chain.thinking" || payload.type === "chain.ok";
+        const signal = payload.type === "match.first" || payload.type === "log.note" || payload.type === "chain.respond" || payload.type === "chain.thinking" || payload.type === "chain.ok";
         if (error?.code !== "STALE_SEQUENCE" || (!signal && !playerRemove) || tableKey.current !== slug || !mounted.current) throw error;
         if ((roomRef.current?.lastSeq ?? 0) <= input.baseSeq) {
           try { await refreshAfterWrite(); } catch { throw error; }
@@ -233,7 +233,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
         if (stop?.signal.aborted || !mounted.current || !held || held.slug !== slug || held.status !== "active" || held.lastSeq <= input.baseSeq ||
           held.state.gameId !== current.state.gameId || held.state.match.games.length !== current.state.match.games.length ||
           (signal && (hasPendingTwinConfirmation(current) || hasPendingTwinConfirmation(held)))) throw error;
-        // The removal addresses the same ref even if another client advanced the sequence.
+        // Retry signals with their original stamp and player removals by card ref.
         attemptedSeq = held.lastSeq;
         return remoteApi<RemoteRoom>(path, { ...input, baseSeq: attemptedSeq }, stop?.signal);
       });

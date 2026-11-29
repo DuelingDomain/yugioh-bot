@@ -3,17 +3,18 @@ import { assertRemoteTournamentEntrants, assertRemoteTournamentUser } from "./to
 import { readRemoteState, writeRemoteState, readRemoteEffects, writeRemoteEffects } from "../remote/storage.js";
 import { remoteActionEventSchema, REMOTE_RESPOND_COOLDOWN_MS, REMOTE_SIGNAL_COOLDOWN_MS } from "../remote/actions.js";
 import { freezeRemoteValue } from "../remote/position.js";
-import type { RemoteRevealedHand, RemoteVisibility } from "../remote/types.js";
-import { remoteUndoLabel } from "../remote/undo.js";
+import { REMOTE_DETECTION_DEFAULT, type RemoteDetectionDefault, type RemoteRevealedHand, type RemoteVisibility } from "../remote/types.js";
+import { remoteUndoLabel, remoteUndoLinkedIds } from "../remote/undo.js";
 import { projectRemoteSnapshot, projectRemoteSpectator, projectRemoteState, projectRemoteTable } from "../remote/privacy.js";
 import { randomInt, randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { applyRemoteFormat, REMOTE_REDUCTION_VERSIONS, initialDeckChecks, isInRemoteDeck, normalizeRemoteFormat, proposeRemoteDeckAddition, REMOTE_OPEN_FORMATS, type RemoteDeckRegistration, type RemoteFormat, type RemoteReductionContext } from "../remote/deck-checks.js";
 import { createSavedDeckService } from "./saved-decks.js";
 import { createRemoteDeckRules } from "./remote-deck-rules.js";
+import { openRemoteChainLink, remoteAliveSeats, REMOTE_CHAIN_EVENT_WINDOW } from "../remote/chain.js";
 import { deleteRemoteRooms, pruneRemoteSessions } from "./remote-cleanup.js";
 import { captureRemoteTournamentEvidence } from "./tournament-remote-evidence.js";
-import { initializeRemoteHandCounts } from "../remote/hand.js";
+import { HAND_ACTIVATION_FALLBACK_MS, initializeRemoteHandCounts, pendingRemoteHandActivations } from "../remote/hand.js";
 import { diffView } from "../remote/delta.js";
 import { obsoleteCameraTwinAction, remoteFieldZone } from "../remote/twin-placement.js";
 import type { RemoteHistoryItem, RemoteHistoryOptions, RemoteHistoryPage, RemoteReplay, RemoteReplayStep } from "../remote/history.js";
@@ -21,10 +22,11 @@ import type Database from "better-sqlite3";
 import { isOwnerUser } from "../access/owner-access.js";
 import { isRemoteRecordUser } from "../access/remote-record-users.js";
 import { generateWebSlug } from "../util/web-slug.js";
-import { REMOTE_DEFAULT_VISIBILITY, getRemoteGame, remoteActionSchema, remoteAssert, type RemoteAction, type RemoteEvent, type RemoteRoom, type RemoteSeat, type RemoteState, type RemotePosition, type RemoteStatus, type RemoteSystemAction, type RemoteTable, type SeatCount } from "../remote/index.js";
+import { REMOTE_DEFAULT_VISIBILITY, getRemoteGame, remoteActionSchema, remoteAssert, type RemoteAction, type RemoteEvent, type RemoteRematch, type RemoteRoom, type RemoteSeat, type RemoteState, type RemotePosition, type RemoteStatus, type RemoteSystemAction, type RemoteTable, type SeatCount } from "../remote/index.js";
 
-import { applyRemoteOpening, ensureRemoteMatch, initialRemoteMatch, remoteSideTimeoutDue, rollRemoteOpening, validateRemoteSideChange } from "../remote/match.js";
-import type { RemoteBestOf, RemoteMatch } from "../remote/match-contract.js";
+import { applyRemoteOpening, applyRemoteOwnFirst, ensureRemoteMatch, initialRemoteMatch, remoteFirstPending, remoteSideTimeoutAt, remoteSideTimeoutDue, rollRemoteOpening, validateRemoteSideChange } from "../remote/match.js";
+import { DEFAULT_REMOTE_MATCH_MINUTES, REMOTE_MATCH_MINUTES, remoteMatchMinutesSchema, type RemoteBestOf, type RemoteFirstPlayerMode, type RemoteMatch, type RemoteTimeEvent } from "../remote/match-contract.js";
+import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
 
 export const REMOTE_IDLE_WARNING_MS = 8 * 60_000;
 export const REMOTE_IDLE_CLOSE_MS = 10 * 60_000;
@@ -34,13 +36,13 @@ export const REMOTE_SPECTATOR_CAP = 10;
 export const REMOTE_SPECTATOR_SLOT_MS = 90_000;
 /** After an admin's last tab leaves, the "stopped watching" line waits this long. A reload returns within it and adds no lines. */
 export const REMOTE_ADMIN_WATCH_GRACE_MS = 15_000;
-type TableRow = { tournament_match_id: number | null; id: number; slug: string; guild_id: string; game_id: string; seat_count: SeatCount; status: RemoteStatus; solo: number;
+type TableRow = { tournament_match_id: number | null; detection_default: RemoteDetectionDefault; id: number; slug: string; guild_id: string; game_id: string; seat_count: SeatCount; status: RemoteStatus; solo: number;
   created_by: number | null; privacy_revision: number; best_of: RemoteBestOf | null; last_seq: number; created_at: number; started_at: number | null; ended_at: number | null;
-  last_event_at: number; idle_warning_at: number | null; end_reason: string | null; format_json: string | null; show_cards_set_from_deck: number; visibility: RemoteVisibility; revealed_hand?: RemoteRevealedHand | null };
+  last_event_at: number; idle_warning_at: number | null; end_reason: string | null; format_json: string | null; show_cards_set_from_deck: number; visibility: RemoteVisibility; revealed_hand?: RemoteRevealedHand | null; first_player?: RemoteFirstPlayerMode | null };
 type Row = TableRow & { state_json: string };
 // Lists and idle notifications need metadata, never board/undo snapshots or event replay.
-const tableColumns = "tournament_match_id,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility"
-  .split(",").map(column => `t.${column}`).join(",") + ",json_extract(t.state_json,'$.match.bestOf') as best_of,json_extract(t.state_json,'$.revealedHand') as revealed_hand";
+const tableColumns = "tournament_match_id,detection_default,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility"
+  .split(",").map(column => `t.${column}`).join(",") + ",json_extract(t.state_json,'$.match.bestOf') as best_of,json_extract(t.state_json,'$.revealedHand') as revealed_hand,json_extract(t.state_json,'$.firstPlayer') as first_player";
 const REPLAY_CACHE_SIZE = 6;
 /** One small cache per database: the web makes a new service for each request. */
 const replayCaches = new WeakMap<Database.Database, Map<string, RemoteReplay>>();
@@ -65,7 +67,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     remoteAssert(id === undefined || id === current || openFormats.includes(id as string), "This duel format is not open for Remote Duels yet");
   const transaction = <T>(work: () => T): T => db.transaction(work).immediate();
   function load(slug: string, guildId: string): Row {
-    const row = db.prepare("select *,json_extract(state_json,'$.match.bestOf') as best_of,json_extract(state_json,'$.revealedHand') as revealed_hand from remote_tables where slug=? and guild_id=?").get(slug, guildId) as Row | undefined;
+    const row = db.prepare("select *,json_extract(state_json,'$.match.bestOf') as best_of,json_extract(state_json,'$.revealedHand') as revealed_hand,json_extract(state_json,'$.firstPlayer') as first_player from remote_tables where slug=? and guild_id=?").get(slug, guildId) as Row | undefined;
     remoteAssert(row, "Remote table not found", 404, "REMOTE_NOT_FOUND"); return row;
   }
   function loadTable(slug: string, guildId: string): TableRow {
@@ -102,7 +104,13 @@ export function createRemoteDuelService(db: Database.Database, options: {
       where v.table_id=? and v.last_seen_at>? order by v.last_seen_at,v.user_id`).all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { userId: number; name: string }[])
       .filter(watcher => isOwnerUser(watcher.userId));
   }
-  const liveTable = (row: TableRow, now = Date.now()): RemoteTable => ({ ...table(row), adminWatchers: adminWatchers(row, now), spectatorCount: spectatorCount(row, now) });
+  const liveTable = (row: TableRow, now = Date.now()): RemoteTable => ({ ...table(row), adminWatchers: adminWatchers(row, now), spectatorCount: spectatorCount(row, now), ...rematchOf(row) });
+  /** The rematch of a finished match, for the end screen. Nothing for a table that is not over (an Undo can reopen a finished match). */
+  function rematchOf(row: Pick<TableRow, "id" | "status">): { rematch: RemoteRematch } | undefined {
+    if (row.status !== "ended") return undefined;
+    const r = db.prepare("select requested_by,accepted_json,declined_by,new_slug from remote_rematches where table_id=?").get(row.id) as { requested_by: number; accepted_json: string; declined_by: number | null; new_slug: string | null } | undefined;
+    return r ? { rematch: { requestedBy: r.requested_by, accepted: JSON.parse(r.accepted_json) as number[], ...(r.declined_by !== null ? { declinedBy: r.declined_by } : {}), ...(r.new_slug ? { slug: r.new_slug } : {}) } } : undefined;
+  }
   /**
    * Writes the "stopped watching" line of every admin watch that is over: the last tab left more than the grace ago, or the slot ran out.
    * Returns how many lines it wrote, so the caller reloads its row (each line moves last_seq).
@@ -130,9 +138,9 @@ export function createRemoteDuelService(db: Database.Database, options: {
     return { type: "admin.watching", userId, name: user?.display_name ?? "Admin", watching };
   }
   function table(row: TableRow): RemoteTable {
-    return { ...(row.tournament_match_id ? { tournamentMatchId: row.tournament_match_id, detectionDefault: "auto" as const } : {}), bestOf: row.best_of ?? 1, slug: row.slug, guildId: row.guild_id, gameId: row.game_id, seatCount: row.seat_count, status: row.status, solo: !!row.solo, createdBy: row.created_by,
+    return { ...(row.tournament_match_id ? { tournamentMatchId: row.tournament_match_id, detectionDefault: row.detection_default } : {}), bestOf: row.best_of ?? 1, slug: row.slug, guildId: row.guild_id, gameId: row.game_id, seatCount: row.seat_count, status: row.status, solo: !!row.solo, createdBy: row.created_by,
       createdAt: row.created_at, startedAt: row.started_at, endedAt: row.ended_at, lastEventAt: row.last_event_at,
-      lastSeq: row.last_seq, endReason: row.end_reason, idleWarningAt: row.idle_warning_at, seats: seats(row), format: format(row), showCardsSetFromDeck: !!row.show_cards_set_from_deck, revealedHand: row.revealed_hand ?? "until-played", visibility: row.visibility };
+      lastSeq: row.last_seq, endReason: row.end_reason, idleWarningAt: row.idle_warning_at, seats: seats(row), format: format(row), showCardsSetFromDeck: !!row.show_cards_set_from_deck, revealedHand: row.revealed_hand ?? "until-played", firstPlayer: row.first_player ?? "dice", visibility: row.visibility };
   }
   const format = (row: TableRow): RemoteFormat => row.format_json ? JSON.parse(row.format_json) : normalizeRemoteFormat();
   function applyTableRule(state:RemoteState,row:Row):RemoteState {
@@ -150,7 +158,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     state.deckChecks ??= initialDeckChecks(format(row));
     return state.undo && (!state.undoHistory || state.undoHistory.some(e=>!e.undone && !e.before)) ? replayState(row) : applyTableRule(state,row);
   }
-  function replayEvent(row: Row, state: RemoteState, action: RemoteEvent["action"], effects?: RemoteReductionContext): RemoteState {
+  function replayEvent(row: Row, state: RemoteState, action: RemoteEvent["action"], at: number, effects?: RemoteReductionContext): RemoteState {
     const game = getRemoteGame(row.game_id);
     if (remoteActionEventSchema.safeParse(action).success) {
       if(effects?.showCardsSetFromDeck!==undefined) state.showCardsSetFromDeck=effects.showCardsSetFromDeck;
@@ -159,17 +167,27 @@ export function createRemoteDuelService(db: Database.Database, options: {
     else if (action.type === "table.created") {
       if (action.tournament ?? (row.tournament_match_id != null)) state.tournament = true;
       state.match = initialRemoteMatch(row.seat_count, action.bestOf ?? 1);
+      if (action.matchTimeMinutes !== undefined) state.match.clock = { minutes: action.matchTimeMinutes, tie: "draw" };
       if(action.format) state = applyRemoteFormat(state, action.format);
       state.showCardsSetFromDeck = action.showCardsSetFromDeck ?? false;
       state.revealedHand = action.revealedHand ?? "until-played";
+      state.firstPlayer = action.firstPlayer ?? "dice";
     }
     else if (action.type === "table.configured") {
       state = applyRemoteFormat(state, action.format); state.deckChecks.registrations = action.registrations;
       if (action.bestOf !== undefined) state.match = initialRemoteMatch(row.seat_count, action.bestOf);
+      if (action.matchTimeMinutes !== undefined) state.match.clock = { minutes: action.matchTimeMinutes, tie: "draw" };
       state.showCardsSetFromDeck = action.showCardsSetFromDeck ?? state.showCardsSetFromDeck ?? true;
       state.revealedHand = action.revealedHand ?? state.revealedHand ?? "until-played";
+      state.firstPlayer = action.firstPlayer ?? state.firstPlayer ?? "dice";
     }
-    else if (action.type === "table.started" && action.handCounts===1) { initializeRemoteHandCounts(state); if (action.opening) applyRemoteOpening(state, action.opening); }
+    else if (action.type === "table.started" && action.handCounts===1) {
+      initializeRemoteHandCounts(state);
+      if (action.opening) applyRemoteOpening(state, action.opening);
+      if (action.ownFirst) applyRemoteOwnFirst(state);
+      if (!remoteFirstPending(state.match)) startRemoteMatchClock(state.match, at);
+    }
+    else if (action.type === "time.called" || action.type === "time.result") state = applyRemoteTimeEvent(state, action, at);
     else if (action.type === "seat.deck") { state.deckChecks.registrations[action.seat] = action.registration; state.undo = null; delete state.undoHistory; }
     else if (action.type === "seat.left") delete state.deckChecks.registrations[action.seat];
     return state;
@@ -178,7 +196,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const game = getRemoteGame(row.game_id);
     let state = game.initialState({ seatCount: row.seat_count, bestOf: 1, tournament: row.tournament_match_id != null });
     for (const e of db.prepare("select * from remote_events where table_id=? order by seq").all(row.id) as EventRow[]) {
-      state = replayEvent(row, state, JSON.parse(e.action_json), readRemoteEffects(db, e.effects_json, e.facts_hash));
+      state = replayEvent(row, state, JSON.parse(e.action_json), e.created_at, readRemoteEffects(db, e.effects_json, e.facts_hash));
     }
     return applyTableRule(state,row);
   }
@@ -216,7 +234,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     let previous = initial;
     const steps: RemoteReplayStep[] = [];
     for (const event of events) {
-      state = replayEvent(row, state, event.action, event.effects);
+      state = replayEvent(row, state, event.action, event.at, event.effects);
       const view = project(state, [event]);
       steps.push({ seq: event.seq, at: event.at, turn: view.state.turn, event: view.events[0]!, ops: diffView(previous, view.state) });
       previous = view.state;
@@ -290,7 +308,115 @@ export function createRemoteDuelService(db: Database.Database, options: {
     remoteAssert(row.status !== "ended", "Remote table has ended", 409, "TABLE_ENDED");
     remoteAssert(!idleExpired(row, now), "Remote table expired from inactivity", 409, "TABLE_IDLE");
   }
+  function saveMatchState(row: Row, state: RemoteState, at: number, left = false): void {
+    const matchDone = state.match.phase === "done";
+    db.prepare("update remote_tables set state_json=?,status=?,ended_at=?,end_reason=? where id=?")
+      .run(writeRemoteState(db,row.id,state), matchDone ? "ended" : "active", matchDone ? at : null, matchDone ? left ? "forfeit" : "game" : null, row.id);
+    if (!matchDone) db.prepare("delete from remote_rematches where table_id=? and new_slug is null").run(row.id);
+    if (matchDone && row.tournament_match_id && state.match.winnerSeat != null) createTournamentRemoteResultService(db).propose(row.id,state,at,left);
+    else if (matchDone) captureRemoteTournamentEvidence(db, row.id, at);
+    else if (row.status === "ended") db.prepare("delete from tournament_remote_evidence where table_id=?").run(row.id);
+  }
+
+  function writeSideTimeout(row: Row, before: RemoteState, at: number): RemoteState {
+    const action: RemoteAction = { type: "side.timeout", actorSeat: 0, idempotencyKey: `sys:${randomUUID()}`, at };
+    const { matchFlowVersion, matchTimerEdits } = REMOTE_REDUCTION_VERSIONS;
+    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits };
+    const state = getRemoteGame(row.game_id).reduce(before, action, effects);
+    append(row, action, at, null, null, at >= row.last_event_at, effects);
+    db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
+    return state;
+  }
+
+  /** Called under the same write lock as player actions. At equal deadlines the match clock takes priority. */
+  function settleMatchTime(row: Row, before: RemoteState, now: number, restoredAt?: number): RemoteState {
+    const clock = before.match.clock;
+    const deadline = remoteMatchDeadline(clock);
+    if (deadline === undefined || deadline > now || clock?.called) return before;
+    const calledAt = Math.max(deadline, restoredAt ?? deadline);
+    // If the sweep was delayed, apply any earlier siding deadlines first so Turn 0 is attached to the correct game.
+    let state = before;
+    let sideAt: number;
+    while ((sideAt = Math.max(remoteSideTimeoutAt(state), state.updatedAt)) < calledAt) {
+      state = writeSideTimeout(row, state, sideAt);
+      row = load(row.slug, row.guild_id);
+    }
+    const playing = state.match.phase === "duel";
+    const call: RemoteTimeEvent = { type: "time.called", turn: playing ? state.turn : null, seat: playing ? state.turnSeat : null };
+    append(row, call, calledAt, null, null, false);
+    state = applyRemoteTimeEvent(state, call, calledAt);
+    if (!playing) {
+      const result = remoteTimeResult(state, "between-games");
+      append(loadTable(row.slug, row.guild_id), result, calledAt, null, null, false);
+      state = applyRemoteTimeEvent(state, result, calledAt);
+      saveMatchState(row, state, calledAt);
+    } else {
+      db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
+    }
+    return state;
+  }
+
+  function dueMatchTimes(now: number, seatedUserId?: number): { slug: string; guild_id: string }[] {
+    return db.prepare(`select slug,guild_id from remote_tables t where status='active' and started_at <= ?
+      ${seatedUserId === undefined ? "" : "and exists(select 1 from remote_seats s where s.table_id=t.id and s.user_id=?)"}
+      and json_extract(state_json,'$.match.clock.minutes') > 0
+      and json_extract(state_json,'$.match.clock.offAt') is null
+      and json_extract(state_json,'$.match.clock.called') is null
+      and json_extract(state_json,'$.match.clock.startedAt') + json_extract(state_json,'$.match.clock.minutes') * 60000 <= ?`)
+      .all(now - REMOTE_MATCH_MINUTES[1] * 60_000, ...(seatedUserId === undefined ? [] : [seatedUserId]), now) as { slug: string; guild_id: string }[];
+  }
+
+  function settleDueMatchTimes(candidates: ReturnType<typeof dueMatchTimes>, now: number): RemoteTable[] {
+    const changed: RemoteTable[] = [];
+    for (const candidate of candidates) {
+      const row = load(candidate.slug, candidate.guild_id);
+      if (row.status !== "active" || idleExpired(row, now)) continue;
+      const before = readState(row);
+      if (settleMatchTime(row, before, now) !== before) changed.push(table(loadTable(row.slug, row.guild_id)));
+    }
+    return changed;
+  }
   function name(value: string) { remoteAssert(typeof value === "string" && value.trim().length > 0 && value.length <= 100, "Invalid display name"); return value.trim(); }
+  /** The table of a rematch: same players and seats, format, settings and deck choices. Returns its slug. */
+  function openRematchTable(old: Row, all: RemoteSeat[], now: number): string {
+    const game = getRemoteGame(old.game_id);
+    const before = readState(old);
+    const chosenFormat = format(old);
+    const host = all.find(s => s.userId === old.created_by) ?? all[0]!;
+    const initial = applyRemoteFormat(game.initialState({ tournament: false, seatCount: old.seat_count, bestOf: old.best_of ?? 1 }), chosenFormat);
+    initial.showCardsSetFromDeck = !!old.show_cards_set_from_deck;
+    initial.revealedHand = old.revealed_hand ?? "until-played";
+    initial.firstPlayer = old.first_player ?? "dice";
+    const matchTimeMinutes = remoteConfiguredMatchMinutes(before.match.clock) ?? 0;
+    initial.match.clock = { minutes: matchTimeMinutes, tie: "draw" };
+    const slug = generateWebSlug();
+    db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id) values(?,?,?,?,'lobby',?,?,?,?,0,?,?,?,null)")
+      .run(slug, old.guild_id, old.game_id, old.seat_count, host.userId, JSON.stringify(initial), now, now, JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), old.visibility);
+    const created = load(slug, old.guild_id);
+    for (const s of all) db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,?,?,?)").run(created.id, s.seat, s.userId, s.displayName);
+    append(created, { type: "table.created", gameId: old.game_id, seatCount: old.seat_count, tournament: false, bestOf: initial.match.bestOf, solo: false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes }, now, host.userId, host.seat);
+    for (const s of all) append(load(slug, old.guild_id), { type: "seat.joined", seat: s.seat, userId: s.userId }, now, s.userId, s.seat);
+    // Deck choices carry over, checked again against the format. A seat with a deck that fails waits in the lobby.
+    const state = readState(load(slug, old.guild_id));
+    let allReady = true;
+    for (const s of all) {
+      const kept = before.deckChecks.registrations[s.seat];
+      if (kept) state.deckChecks.registrations[s.seat] = { ...structuredClone(kept), validation: deckRules.inspect(chosenFormat, kept.deck) };
+    }
+    const target = load(slug, old.guild_id);
+    db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db, target.id, state), target.id);
+    syncDecks(target, state);
+    for (const s of all) {
+      const registration = state.deckChecks.registrations[s.seat] ?? null;
+      if (registration) append(load(slug, old.guild_id), { type: "seat.deck", seat: s.seat, registration }, now, s.userId, s.seat);
+      if (registration?.validation.issues.length) { allReady = false; continue; }
+      db.prepare("update remote_seats set ready=1 where table_id=? and seat=?").run(target.id, s.seat);
+      append(load(slug, old.guild_id), { type: "seat.ready", seat: s.seat, ready: true }, now, s.userId, s.seat);
+    }
+    // Everyone ready: skip the lobby. The same start as a normal table, so the opening roll and the start event are the usual ones.
+    if (allReady) api.start(slug, old.guild_id, host.userId!, now);
+    return slug;
+  }
   const api = {
     /** Explicit retention cap, or only abandoned lobbies: at most `limit` rooms per transaction.
      * Started tables and their replay/Undo facts are kept by default by the hourly caller. */
@@ -304,7 +430,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       });
     },
     pruneSessions(now = Date.now()): void { transaction(() => pruneRemoteSessions(db, now)); },
-    create(input: { tournamentMatchId?: number; guildId: string; userId: number; displayName: string; gameId: string; seatCount: SeatCount; bestOf?: RemoteBestOf; solo?: boolean; format?: unknown; rules?: unknown; maxLiveRooms?: number; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; visibility?: RemoteVisibility;
+    create(input: { tournamentMatchId?: number; detectionDefault?: RemoteDetectionDefault; guildId: string; userId: number; displayName: string; gameId: string; seatCount: SeatCount; bestOf?: RemoteBestOf; solo?: boolean; format?: unknown; rules?: unknown; maxLiveRooms?: number; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; firstPlayer?: RemoteFirstPlayerMode; visibility?: RemoteVisibility; matchTimeMinutes?: unknown;
       /** Ends the host's own empty lobbies in the same transaction, as a new online table does. Called with the slugs it ended, after the create committed. */
       replaceEmptyLobbies?: (slugs: string[]) => void }, now = Date.now()): RemoteRoom {
       const replaced: string[] = [];
@@ -332,6 +458,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(game.seatsAllowed.includes(input.seatCount) && input.guildId, "Invalid table settings");
         remoteAssert(input.solo === undefined || typeof input.solo === "boolean", "Invalid solo setting");
         remoteAssert(input.revealedHand === undefined || input.revealedHand === 'until-played' || input.revealedHand === 'one-turn', 'Invalid revealed hand setting');
+        remoteAssert(input.firstPlayer === undefined || input.firstPlayer === "dice" || input.firstPlayer === "own", "Invalid first player setting");
         remoteAssert(input.showCardsSetFromDeck === undefined || typeof input.showCardsSetFromDeck === "boolean", "Invalid Deck publicity setting");
         const displayName = name(input.displayName);
         remoteAssert(db.prepare("select 1 from users where id=?").get(input.userId), "User not found", 404);
@@ -339,14 +466,19 @@ export function createRemoteDuelService(db: Database.Database, options: {
         assertFormatOpen(input.format);
         const chosenFormat = normalizeRemoteFormat(input.format, input.rules,input.seatCount);
         const initial = applyRemoteFormat(game.initialState({ tournament: input.tournamentMatchId != null, seatCount: input.seatCount, bestOf: input.bestOf ?? (input.solo ? 1 : input.seatCount === 2 ? 3 : 1) }), chosenFormat);
+        const matchTime = remoteMatchMinutesSchema.optional().safeParse(input.matchTimeMinutes);
+        remoteAssert(matchTime.success, "Invalid match time");
+        const matchTimeMinutes = matchTime.data ?? DEFAULT_REMOTE_MATCH_MINUTES;
+        initial.match.clock = { minutes: matchTimeMinutes, tie: "draw" };
         initial.showCardsSetFromDeck = input.showCardsSetFromDeck ?? true;
         initial.revealedHand = input.revealedHand ?? "until-played";
-        db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id) values(?,?,?,?,'lobby',?,?,?,?,?,?,?,?,?)")
+        initial.firstPlayer = input.firstPlayer ?? "dice";
+        db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id,detection_default) values(?,?,?,?,'lobby',?,?,?,?,?,?,?,?,?,?)")
           // The default is private (REMOTE_DEFAULT_VISIBILITY). A solo test table is always private, as a test duel is.
-          .run(slug, input.guildId, input.gameId, input.seatCount, input.userId, JSON.stringify(initial), now, now, Number(input.solo ?? false), JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), input.solo ? "private" : input.visibility ?? REMOTE_DEFAULT_VISIBILITY, input.tournamentMatchId ?? null);
+          .run(slug, input.guildId, input.gameId, input.seatCount, input.userId, JSON.stringify(initial), now, now, Number(input.solo ?? false), JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), input.solo ? "private" : input.visibility ?? REMOTE_DEFAULT_VISIBILITY, input.tournamentMatchId ?? null, input.detectionDefault ?? REMOTE_DETECTION_DEFAULT);
         const row = load(slug, input.guildId);
         db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,0,?,?)").run(row.id, input.userId, displayName);
-        append(row, { type: "table.created", gameId: input.gameId, seatCount: input.seatCount, tournament: input.tournamentMatchId != null, bestOf: initial.match.bestOf, solo: input.solo ?? false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand }, now, input.userId, 0);
+        append(row, { type: "table.created", gameId: input.gameId, seatCount: input.seatCount, tournament: input.tournamentMatchId != null, bestOf: initial.match.bestOf, solo: input.solo ?? false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes }, now, input.userId, 0);
         append(load(slug, input.guildId), { type: "seat.joined", seat: 0, userId: input.userId }, now, input.userId, 0);
         if (input.solo) for (let seat = 1; seat < input.seatCount; seat++) {
           db.prepare("insert into remote_bot_seats(table_id,seat,display_name) values(?,?,?)").run(row.id, seat, `Test Bot ${seat}`);
@@ -357,26 +489,32 @@ export function createRemoteDuelService(db: Database.Database, options: {
       if (replaced.length) input.replaceEmptyLobbies?.(replaced);
       return created;
     },
-    configure(slug: string, guildId: string, userId: number, input: { format?: unknown; bestOf?: RemoteBestOf; rules?: unknown; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand }, now = Date.now()): RemoteRoom {
+    configure(slug: string, guildId: string, userId: number, input: { format?: unknown; bestOf?: RemoteBestOf; rules?: unknown; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; firstPlayer?: RemoteFirstPlayerMode; matchTimeMinutes?: unknown }, now = Date.now()): RemoteRoom {
       return transaction(() => {
         const row = load(slug, guildId); const viewer = member(row, userId); assertOpen(row, now);
         remoteAssert(!row.tournament_match_id, "Tournament table rules are locked", 409, "TOURNAMENT_RULES_LOCKED");
         remoteAssert(row.created_by === userId, "Only the host can choose rules", 403);
         remoteAssert(row.status === "lobby", "Rules can only change in the lobby", 409);
         remoteAssert(input.revealedHand === undefined || input.revealedHand === 'until-played' || input.revealedHand === 'one-turn', 'Invalid revealed hand setting');
+        remoteAssert(input.firstPlayer === undefined || input.firstPlayer === "dice" || input.firstPlayer === "own", "Invalid first player setting");
         remoteAssert(input.showCardsSetFromDeck === undefined || typeof input.showCardsSetFromDeck === "boolean", "Invalid Deck publicity setting");
         assertFormatOpen(input.format, format(row).id);
         const chosenFormat = input.format === undefined && input.rules === undefined ? format(row) : normalizeRemoteFormat(input.format ?? format(row).id, input.rules,row.seat_count);
         const state = applyRemoteFormat(readState(row), chosenFormat);
+        const matchTime = remoteMatchMinutesSchema.optional().safeParse(input.matchTimeMinutes);
+        remoteAssert(matchTime.success, "Invalid match time");
+        const minutes = matchTime.data ?? remoteConfiguredMatchMinutes(state.match.clock);
         if (input.bestOf !== undefined) state.match = initialRemoteMatch(row.seat_count, input.bestOf);
+        if (minutes !== undefined) state.match.clock = { minutes, tie: "draw" };
         state.showCardsSetFromDeck = input.showCardsSetFromDeck ?? !!row.show_cards_set_from_deck;
         state.revealedHand = input.revealedHand ?? state.revealedHand ?? "until-played";
+        state.firstPlayer = input.firstPlayer ?? state.firstPlayer ?? "dice";
         for (const registration of Object.values(state.deckChecks.registrations))
           if (registration) registration.validation = deckRules.inspect(chosenFormat, registration.deck);
         db.prepare("update remote_tables set format_json=?,state_json=?,show_cards_set_from_deck=? where id=?").run(JSON.stringify(chosenFormat), writeRemoteState(db,row.id,state), Number(state.showCardsSetFromDeck), row.id);
         db.prepare("update remote_seats set ready=0 where table_id=?").run(row.id);
         syncDecks(row, state);
-        append(row, { type: "table.configured", format: chosenFormat, bestOf: state.match.bestOf, registrations: state.deckChecks.registrations, showCardsSetFromDeck: state.showCardsSetFromDeck, revealedHand: state.revealedHand }, now, userId, viewer.seat);
+        append(row, { type: "table.configured", format: chosenFormat, bestOf: state.match.bestOf, registrations: state.deckChecks.registrations, showCardsSetFromDeck: state.showCardsSetFromDeck, revealedHand: state.revealedHand, firstPlayer: state.firstPlayer, matchTimeMinutes: minutes }, now, userId, viewer.seat);
         return room(load(slug, guildId), userId);
       });
     },
@@ -567,42 +705,110 @@ export function createRemoteDuelService(db: Database.Database, options: {
         for (const seat of all) assertDeckReady(row, seat);
         const state=readState(row);initializeRemoteHandCounts(state);
         // The server rolls with crypto randomness and writes the dice into the public start event, so a replay or undo never re-rolls.
-        const opening = options.openingRoll ? rollRemoteOpening(row.seat_count, now, () => randomInt(1, 7)) : undefined;
+        // "Roll your own dice": no dice here. The players roll on camera and a seated player says who goes first (match.first).
+        const ownDice = state.firstPlayer === "own";
+        const opening = options.openingRoll && !ownDice ? rollRemoteOpening(row.seat_count, now, () => randomInt(1, 7)) : undefined;
         // A bot cannot choose: its roll decides the first player at once.
         if (opening && all.find(s => s.seat === opening.winnerSeat)?.bot) { opening.chosenSeat = opening.winnerSeat; opening.auto = true; }
         if (opening) applyRemoteOpening(state, opening);
+        if (ownDice) applyRemoteOwnFirst(state);
+        if (!remoteFirstPending(state.match)) startRemoteMatchClock(state.match, now);
         db.prepare("update remote_tables set status='active',started_at=?,state_json=? where id=?").run(now, writeRemoteState(db,row.id,state), row.id);
-        append(row, { type: "table.started", handCounts:1, ...(opening ? { opening } : {}) }, now, userId, member(row, userId).seat);
+        append(row, { type: "table.started", handCounts:1, ...(opening ? { opening } : {}), ...(ownDice ? { ownFirst: 1 as const } : {}) }, now, userId, member(row, userId).seat);
         return room(load(slug, guildId), userId);
       });
     },
-    act(slug: string, guildId: string, userId: number, input: { baseSeq: number; action: RemoteAction; onTiming?:(stage:'reducer',ms:number)=>void }, now = Date.now()): RemoteRoom {
+    /**
+     * A rematch after a finished match: one player asks, the others accept or decline. When every player agreed, a new table opens with the same
+     * players in the same seats, the same format and settings, and the same deck choices. It starts at once when every deck passes, else it waits in its lobby
+     * with everyone seated. The vote is kept in remote_rematches, because an ended table takes no more game actions.
+     */
+    rematch(slug: string, guildId: string, userId: number, answer: "request" | "accept" | "decline", now = Date.now()): RemoteRoom {
+      return transaction(() => {
+        remoteAssert(answer === "request" || answer === "accept" || answer === "decline", "Invalid rematch answer");
+        const row = load(slug, guildId); const viewer = member(row, userId);
+        remoteAssert(row.status === "ended" && row.end_reason === "game", "A rematch can only be asked for after a finished match", 409, "REMATCH_UNAVAILABLE");
+        remoteAssert(!row.solo && !row.tournament_match_id, "This table has no rematch", 409, "REMATCH_UNAVAILABLE");
+        const all = seats(row);
+        remoteAssert(all.length === row.seat_count && all.every(s => !s.bot && s.userId !== null), "Every seat needs a player for a rematch", 409, "REMATCH_UNAVAILABLE");
+        const held = db.prepare("select requested_by,accepted_json,declined_by,new_slug from remote_rematches where table_id=?").get(row.id) as { requested_by: number; accepted_json: string; declined_by: number | null; new_slug: string | null } | undefined;
+        // The new table exists: every answer is settled, and a repeat only returns the room with its link.
+        if (held?.new_slug) return room(row, userId);
+        const pending = held && held.declined_by === null ? { requestedBy: held.requested_by, accepted: JSON.parse(held.accepted_json) as number[] } : undefined;
+        let accepted: number[];
+        if (answer === "decline") {
+          remoteAssert(pending && !pending.accepted.includes(viewer.seat), "There is no rematch to decline", 409, "REMATCH_UNAVAILABLE");
+          db.prepare("update remote_rematches set declined_by=?,updated_at=? where table_id=?").run(viewer.seat, now, row.id);
+          return room(load(slug, guildId), userId);
+        }
+        if (pending && !pending.accepted.includes(viewer.seat)) accepted = [...pending.accepted, viewer.seat];
+        else if (pending) accepted = pending.accepted;
+        else {
+          remoteAssert(answer === "request", "There is no rematch to accept", 409, "REMATCH_UNAVAILABLE");
+          accepted = [viewer.seat];
+        }
+        const requestedBy = pending?.requestedBy ?? viewer.seat;
+        db.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,updated_at) values(?,?,?,null,null,?) on conflict(table_id) do update set requested_by=excluded.requested_by,accepted_json=excluded.accepted_json,declined_by=null,updated_at=excluded.updated_at")
+          .run(row.id, requestedBy, JSON.stringify(accepted), now);
+        if (all.every(s => accepted.includes(s.seat))) {
+          const next = openRematchTable(row, all, now);
+          db.prepare("update remote_rematches set new_slug=? where table_id=?").run(next, row.id);
+        }
+        return room(load(slug, guildId), userId);
+      });
+    },
+    act(slug: string, guildId: string, userId: number, input: { baseSeq: number; action: RemoteAction; postStartedAt?:number; onTiming?:(stage:'reducer',ms:number)=>void }, now = Date.now()): RemoteRoom {
       return transaction(() => {
         const first = loadTable(slug, guildId); if (first.status === "active") settleAdminWatch(first, now);
-        const row = load(slug, guildId); const s = member(row, userId);
+        let row = load(slug, guildId); const s = member(row, userId);
         const parsed = remoteActionSchema.safeParse(input.action); remoteAssert(parsed.success, "Invalid remote action");
-        const command = parsed.data;
+        // A coin or die result is the server's: whatever the client sent is replaced.
+        const command = parsed.data.type === "random.roll" ? { ...parsed.data, result: parsed.data.kind === "coin" ? randomInt(1, 3) : randomInt(1, 7) } : parsed.data;
+        if (command.type === "effect.activated") { delete command.respondsTo; delete command.handDestination; }
+        if (command.type === "undo") delete command.alsoUndid;
         const delegatedBot = row.solo && row.created_by === userId && seats(row).some(seat => seat.seat === command.actorSeat && seat.bot && seat.userId === null);
         remoteAssert(command.actorSeat === s.seat || delegatedBot, "Actor seat does not match session or an owned solo bot", 403, "ACTOR_SEAT_MISMATCH");
+        const timerEdit = isRemoteTimerEdit(command);
+        if (timerEdit) {
+          remoteAssert(s.seat === command.actorSeat, "Only seated players can change match time", 403, "ACTOR_SEAT_MISMATCH");
+          if (row.tournament_match_id !== null) {
+            remoteAssert(command.type === "time.off", "Match time cannot be set at a tournament table", 403);
+            remoteAssert(row.created_by === userId, "Only the host can turn off match time", 403);
+          }
+        }
         remoteAssert(!command.idempotencyKey.startsWith("sys:"), "Reserved idempotency key");
         const old = db.prepare("select * from remote_events where table_id=? and idempotency_key=?").get(row.id, command.idempotencyKey) as EventRow | undefined;
         if (old) {
           const { at: _oldTime, ...oldAction } = JSON.parse(old.action_json);
           const { at: _time, ...newAction } = command;
+          // Server-side diagnostics are added after parsing the proposal and can vary across retries.
+          if(oldAction.cam?.timing)delete oldAction.cam.timing.stagesMs.postServer;
+          if(newAction.cam?.timing){
+            const {postServer:_postServer,...stagesMs}=newAction.cam.timing.stagesMs;
+            newAction.cam={...newAction.cam,timing:{...newAction.cam.timing,stagesMs}};
+          }
+          // A retried roll has a new random result; the first one stands.
+          if (oldAction.type === "random.roll") { delete oldAction.result; delete (newAction as { result?: number }).result; }
+          if (oldAction.type === "effect.activated") { delete oldAction.respondsTo; delete oldAction.handDestination; }
+          if (oldAction.type === "undo") delete oldAction.alsoUndid;
           remoteAssert(old.user_id === userId && JSON.stringify(oldAction) === JSON.stringify(newAction), "Idempotency key was used for a different action", 409, "IDEMPOTENCY_CONFLICT");
           return room(row, userId);
         }
         // A timeout is a server-clock check. Another caller or the sweep may already
         // have handled it; a stale sequence must never turn that race into an error.
-        const timeoutState = command.type === "side.timeout" ? readState(row) : undefined;
-        if (timeoutState && (row.status !== "active" || !remoteSideTimeoutDue(timeoutState, now))) return room(row, userId, undefined, timeoutState);
+        if (command.type === "side.timeout" && row.status !== "active") return room(row, userId);
+        const handFallback = command.type === "twin.place" && command.handFallback;
+        if (command.type === "twin.place" && handFallback)
+          remoteAssert(command.source === "auto" && command.fromActivation && command.seat === command.actorSeat && !command.give && !command.card.token,
+            "Invalid timed hand activation placement", 409);
+        if (handFallback && row.status !== "active") return room(row, userId);
         remoteAssert(Number.isSafeInteger(input.baseSeq) && input.baseSeq >= 0, "Invalid base sequence");
         // Admin watch notifications and player notes leave the board unchanged.
         // Quitting and conceding are final choices: another action in flight must not turn them into a refused click.
         // A response, Thinking and OK are public signals like a note: they neither waits for the board to settle nor makes other writes stale.
-        if (command.type !== "side.timeout" && command.type !== "player.leave" && command.type !== "player.concede" && command.type !== "chain.respond" && command.type !== "chain.thinking" && command.type !== "chain.ok") {
+        if (!handFallback && command.type !== "side.timeout" && !timerEdit && command.type !== "player.leave" && command.type !== "player.concede" && command.type !== "chain.respond" && command.type !== "chain.thinking" && command.type !== "chain.ok" && command.type !== "random.roll") {
           remoteAssert(input.baseSeq === row.last_seq || (input.baseSeq < row.last_seq && !db.prepare(
-            "select 1 from remote_events where table_id=? and seq>? and json_extract(action_json,'$.type') not in ('admin.watching','log.note','chain.respond','chain.thinking','chain.ok') limit 1",
+            "select 1 from remote_events where table_id=? and seq>? and json_extract(action_json,'$.type') not in ('admin.watching','log.note','chain.respond','chain.thinking','chain.ok','random.roll','time.called','time.extraTurn','time.off','time.set') limit 1",
           ).get(row.id, input.baseSeq)), "Stale sequence; fetch state and retry", 409, "STALE_SEQUENCE");
         }
         // An idle table the sweep has not closed yet closes here, so the player sees the ended table at once instead of a refused move.
@@ -616,10 +822,29 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (command.type === "chain.thinking" || command.type === "chain.ok") remoteAssert(!db.prepare(
           "select 1 from remote_events where table_id=? and actor_seat=? and json_extract(action_json,'$.type') in ('chain.thinking','chain.ok') and created_at>? limit 1",
         ).get(row.id, command.actorSeat, now - REMOTE_SIGNAL_COOLDOWN_MS), "Too fast. Wait a moment.", 409, "SIGNAL_COOLDOWN");
-        const before = timeoutState ?? readState(row);
+        let before = readState(row);
+        if (row.status === "active" && !idleExpired(row, now)) {
+          const timed = settleMatchTime(row, before, now);
+          if (timed !== before) {
+            before = timed;
+            row = load(slug, guildId);
+            if (row.status === "ended") return room(row, userId, undefined, before);
+          }
+        }
+        if (command.type === "side.timeout" && !remoteSideTimeoutDue(before, now)) return room(row, userId, undefined, before);
+        if (timerEdit) {
+          remoteAssert(!before.seats[s.seat].accountDeleted, "You left this match", 403, "LEFT_MATCH");
+          remoteAssert(!before.seats[s.seat].eliminated, "Actor seat is eliminated", 403);
+        }
+        if (handFallback && (before.ended || before.match.phase !== "duel" || before.seats[command.actorSeat]?.eliminated))
+          return room(row, userId, undefined, before);
         // `now` was read before this write lock. A request that waited for another writer (a second web worker or the sweep) can carry a time just before the state it now sees; the reducer refuses a time before the state, which would drop a valid move. Event time never goes backward.
         const stamp = Math.max(now, before.updatedAt);
-        const action = { ...command, at: stamp };
+        if (command.type === "twin.place" && handFallback) {
+          const activation = pendingRemoteHandActivations(before, command.actorSeat).find(entry => entry.actionId === command.fromActivation);
+          if (activation && stamp - activation.at < HAND_ACTIVATION_FALLBACK_MS) return room(row, userId, undefined, before);
+        }
+        let action = { ...command, at: stamp };
         // The base sequence may have been refreshed while the camera was
         // waiting on recognition. Drop obsolete evidence before catalog work.
         if (obsoleteCameraTwinAction(before, action)) return room(row, userId, undefined, before);
@@ -645,12 +870,24 @@ export function createRemoteDuelService(db: Database.Database, options: {
         }
         if(command.type==="effect.choose") effects.publicEffectChoice=before.showCardsSetFromDeck!==false;
         if(command.type==="effect.activated") {
+          remoteAssert(!command.fromHand || !command.source.cardRef, "Choose a card from hand without a board ref", 409);
           const twin=command.source.cardRef ? before.seats[command.actorSeat].twin.find(c=>c.ref===command.source.cardRef) : undefined;
           remoteAssert(!command.source.cardRef || twin,"Unknown source card",409);
-          effects.effect=deckRules.effect({...command.source,...(twin ? {cardId:twin.cardId ?? twin.passcode ?? command.source.cardId,name:twin.name ?? command.source.name} : {})},before.deckChecks.registrations[command.actorSeat]?.deck.main,before.seats[command.actorSeat].twin);
+          const { handDestination, handLimit, ...effect } = deckRules.effect({...command.source,...(twin ? {cardId:twin.cardId ?? twin.passcode ?? command.source.cardId,name:twin.name ?? command.source.name} : {})},before.deckChecks.registrations[command.actorSeat]?.deck.main,before.seats[command.actorSeat].twin, command.fromHand);
+          effects.effect = effect;
+          const recent = db.prepare("select seq,idempotency_key,actor_seat,action_json,created_at from remote_events where table_id=? and seq>? order by seq")
+            .all(row.id, Math.max(0, row.last_seq - REMOTE_CHAIN_EVENT_WINDOW)) as EventRow[];
+          const link = openRemoteChainLink(recent.map(e => ({ id: e.idempotency_key, seq: e.seq, actorSeat: e.actor_seat, userId: null, at: e.created_at, action: JSON.parse(e.action_json) })),
+            remoteAliveSeats(before), command.actorSeat, stamp);
+          action = { ...command, at: stamp, ...(handDestination ? { handDestination } : {}), ...(link ? { respondsTo: link.event.id } : {}) };
+          if (handLimit) effects.spellTrapPlay = { activationLimit: handLimit };
+        }
+        if (command.type === "undo") {
+          const alsoUndid = remoteUndoLinkedIds(before, command.targetActionId);
+          if (alsoUndid.length) action = { ...command, at: stamp, alsoUndid };
         }
         const recognized: { cardId?: number; passcode?: number }[] = command.type === "card.identified" ? [command] : command.type === "cards.identified" ? command.cards :
-          command.type === "twin.flip" && command.faceUp && command.cardId ? [{cardId:command.cardId}] : command.type === "twin.place" ? [command.card] : command.type === "deck.add" ? [command] :
+          (command.type === "twin.flip" && command.faceUp || command.type === "twin.move") && command.cardId ? [{cardId:command.cardId}] : command.type === "twin.place" ? [command.card] : command.type === "deck.add" ? [command] :
           command.type === "pile.set" ? command.entries : command.type === "effect.activated" && effects.effect ? [{cardId:effects.effect.source.cardId}] :
           command.type === "effect.choose" || command.type === "hand.add" || command.type === "hand.reveal" ? [{cardId:command.cardId}, ...(command.type === "hand.add" && command.by ? [{cardId:command.by.cardId}] : [])] : [];
         const codes = recognized.flatMap(c => c.cardId ?? c.passcode ? [c.cardId ?? c.passcode!] : []);
@@ -660,7 +897,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         effects.facts = deckRules.facts(format(row), [...new Set([...codes, ...deckCodes, ...twinCodes])]);
         if (played) {
           const code = played.cardId ?? ('passcode' in played ? played.passcode : undefined);
-          if (code || played.name) effects.spellTrapPlay = deckRules.spellTrapPlay({ cardId: code, name: played.name, type: code ? effects.facts[code]?.type : undefined });
+          if (code || played.name) effects.spellTrapPlay ??= deckRules.spellTrapPlay({ cardId: code, name: played.name, type: code ? effects.facts[code]?.type : undefined });
         }
         if (command.type === "side.swap") {
           const registration = registrations[command.actorSeat];
@@ -688,8 +925,12 @@ export function createRemoteDuelService(db: Database.Database, options: {
             effects.registration = candidate;
           }
         }
+        const camera=action.cam;
+        if(camera?.timing&&input.postStartedAt!==undefined)action={...action,cam:{...camera,timing:{...camera.timing,stagesMs:{
+          ...camera.timing.stagesMs,postServer:Math.max(0,Math.round(performance.now()-input.postStartedAt)),
+        }}}};
         const reduceAt=performance.now();
-        const state = getRemoteGame(row.game_id).reduce(before, action, effects);
+        let state = getRemoteGame(row.game_id).reduce(before, action, effects);
         input.onTiming?.('reducer',performance.now()-reduceAt);
         if(state===before)return room(row,userId,undefined,before);
         if (row.tournament_match_id && before.match.phase === "done" && before.match.winnerSeat != null && state.match.phase !== "done") {
@@ -714,20 +955,25 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (command.type === "deck.add") messages.unshift({ seat: command.actorSeat, text: " added " + effects.facts[command.cardId]?.name + " to their decklist" });
         if (command.type === "deck.flag.dismiss") messages.push({ seat: command.actorSeat, text: " dismissed flag " + command.flagId + " as wrong: " + command.reason });
         if (command.type === "twin.merge") messages.push({ seat: command.actorSeat, text: " merged instances " + (command.keepInstanceId ?? command.keepRef) + " and " + (command.removeInstanceId ?? command.removeRef) + ": " + command.reason });
-        if (command.type === "undo") {
-          const target = before.undoHistory?.find(e=>e.actionId===command.targetActionId);
-          if (target) messages.push({seat:command.actorSeat,text:": Undone: "+remoteUndoLabel(target.action, target.after)});
-        }
+        const undone = command.type === "undo" ? before.undoHistory?.find(entry => entry.actionId === command.targetActionId) : undefined;
+        if (undone) messages.push({seat:command.actorSeat,text:": Undone: "+remoteUndoLabel(undone.action, undone.after)});
         append(row, action, stamp, userId, command.actorSeat, command.type !== "chain.respond" && command.type !== "chain.thinking" && command.type !== "chain.ok", effects, messages);
+        const result = remoteTimeResultAfterGame(before, state);
+        if (result) {
+          append(loadTable(slug, guildId), result, stamp, null, null, false);
+          state = applyRemoteTimeEvent(state, result, stamp);
+        } else if (state.turn > before.turn) {
+          const extraTurn = remoteExtraTurnEvent(state);
+          if (extraTurn) append(loadTable(slug, guildId), extraTurn, stamp, null, null, false);
+        }
         syncDecks(row, state);
-        const matchDone = state.match.phase === "done";
         // A forfeit is a quit between games. A quit during a live game was a conceded game, with a normal game result.
         const left = command.type === "player.leave" && !!state.seats[command.actorSeat]?.accountDeleted;
-        db.prepare("update remote_tables set state_json=?,status=?,ended_at=?,end_reason=? where id=?")
-          .run(writeRemoteState(db,row.id,state), matchDone ? "ended" : "active", matchDone ? now : null, matchDone ? left ? "forfeit" : "game" : null, row.id);
-        if (matchDone && row.tournament_match_id && state.match.winnerSeat != null) createTournamentRemoteResultService(db).propose(row.id,state,now,left);
-        else if (matchDone) captureRemoteTournamentEvidence(db, row.id, now);
-        else if (row.status === 'ended') db.prepare('delete from tournament_remote_evidence where table_id=?').run(row.id);
+        saveMatchState(row, state, state.match.clock?.result ? stamp : now, left);
+        // A restored deadline may have passed while the clock was off. Call time now, after the Undo.
+        if (undone && isRemoteTimerEdit(undone.action) && state.match.phase !== "done") {
+          state = settleMatchTime(load(slug, guildId), state, stamp, stamp);
+        }
         return room(load(slug, guildId), userId, undefined, state);
       });
     },
@@ -874,10 +1120,14 @@ export function createRemoteDuelService(db: Database.Database, options: {
         return { lastEventAt: now };
       });
     },
+    /** Fast clock sweep for tables that have no incoming actions. Do not take a write lock when nothing is due. */
+    sweepMatchTime(now = Date.now(), seatedUserId?: number): RemoteTable[] {
+      return dueMatchTimes(now, seatedUserId).length ? transaction(() => settleDueMatchTimes(dueMatchTimes(now, seatedUserId), now)) : [];
+    },
     /** Warnings append an event but deliberately leave last_event_at unchanged. Presence never calls this service's writes. */
     sweepIdle(now = Date.now()): RemoteTable[] {
       return transaction(() => {
-        const changed: RemoteTable[] = [];
+        const changed = settleDueMatchTimes(dueMatchTimes(now), now);
         db.prepare("delete from remote_spectators where last_seen_at<=?").run(now - REMOTE_SPECTATOR_SLOT_MS);
         db.prepare("delete from remote_spectator_tabs where last_seen_at<=?").run(now - REMOTE_SPECTATOR_SLOT_MS);
         // Admin watches that ended write their "stopped" line here when no one else touched the table.
@@ -894,11 +1144,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
           if (!remoteSideTimeoutDue({ match: JSON.parse(candidate.match_json) as RemoteMatch, seatCount: candidate.seat_count }, now)) continue;
           const row = load(candidate.slug, candidate.guild_id);
           const before = readState(row);
-          const action: RemoteAction = { type: "side.timeout", actorSeat: 0, idempotencyKey: `sys:${randomUUID()}`, at: now };
-          const effects: RemoteReductionContext = { matchFlowVersion: REMOTE_REDUCTION_VERSIONS.matchFlowVersion };
-          const state = getRemoteGame(row.game_id).reduce(before, action, effects);
-          append(row, action, now, null, null, true, effects);
-          db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
+          writeSideTimeout(row, before, Math.max(now, before.updatedAt));
           changed.push(table(loadTable(row.slug, row.guild_id)));
         }
         const due = db.prepare(`select ${tableColumns} from remote_tables t where t.status!='ended' and t.last_event_at<=?`).all(now - REMOTE_IDLE_WARNING_MS) as TableRow[];

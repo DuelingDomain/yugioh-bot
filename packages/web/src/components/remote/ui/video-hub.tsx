@@ -21,7 +21,8 @@ import type { PeerVision } from '@/lib/remote/peer-vision';
 import { readVideoRate, saveVideoRate, type VideoRate } from '@/lib/remote/video-rate';
 import { loadFieldCalibrationRecord } from '@/lib/remote/use-field-watcher';
 import { e2eRecognize } from "@/lib/remote/e2e-field-hook";
-import { readerBusy, makeRecognizeRawFeed, readCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
+import type { TapCrop } from "./tap-crop";
+import { readerBusy, makeRecognizeRawFeed, readCard, readTapCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
 
 export type Health = { q: "good" | "warn" | "bad" | "off"; label: string; detail: string };
 /** Something a <video> element can show. Local previews and LiveKit tracks look the same to the tile. */
@@ -86,7 +87,7 @@ type Hub = {
   /** This seat's player uses Tap to identify. */
   tapMode(seat:number):boolean;
   /** Reads the card at a normalized point of a seat's feed. */
-  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean): Promise<ReadResult>;
+  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult>;
   /** Optional AI second opinion on a read. Owner only; answers "off" where the server has it disabled. */
   askAi(token: number): Promise<AiAnswer>;
   /** Saves a confirmed card as a training sample (only when this person opted in). Never throws. */
@@ -176,7 +177,10 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const subscribeFieldBacks=useCallback((listener:()=>void)=>solo?localTracks.current.subscribe(listener):controller?.subscribeFieldTracks(listener)??(()=>undefined),[controller,solo]);
   useEffect(()=>()=>{localTracks.current.clear();},[room.slug,mySeat]);
 
-  useEffect(() => { if(room.status==="ended")disposeRecognizer();else void prewarmRecognizer(); }, [room.slug, room.status === "ended", localOnly, phoneWanted]);
+  useEffect(() => {
+    if (room.status === "ended") disposeRecognizer();
+    else void prewarmRecognizer();
+  }, [room.slug, room.status, localOnly, phoneWanted]);
 
   useEffect(() => {
     if (localOnly || room.status === "ended") return;
@@ -302,7 +306,8 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const feed = snap.feeds.find(f => f.seat === seat);
     if (feed?.video && frozen[seat]) return {q:"bad",label:"Frozen",detail:"No phone frames for 3 s"};
     if (feed?.phone) return {q:"good",label:feed.mode === "scan" ? "Scan mode" : "Phone camera · connected",detail:feed.mode === "scan" ? "Use the board twin and log" : "Live phone field camera"};
-    if (!feed?.video) return { q: "bad", label: "No feed", detail: connected ? "Disconnected" : "Table video is off" };
+    // A connected player with the camera off is not a fault: grey. No feed, or a feed while table video is not connected, is a fault.
+    if (!feed?.video) return feed && connected ? { q: "off", label: "Camera off", detail: "This player's camera is off" } : { q: "bad", label: "No feed", detail: connected ? "Disconnected" : "Table video is off" };
     if (frozen[seat]) return { q: "bad", label: "Frozen", detail: "No frames for 3 s" };
     if (seat === mySeat && snap.sendFailed) return { q: "bad", label: "Not sending", detail: "Opponents cannot see your camera" };
     if (feed.muted) return { q: "warn", label: "Camera muted", detail: "" };
@@ -322,25 +327,32 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [snap.result]);
 
   const snapRef = useRef(snap); snapRef.current = snap;
-  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false): Promise<ReadResult> => {
+  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult> => {
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
+    if (click?.crop) {
+      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
+      if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
+    }
+    const signal = click?.signal ?? new AbortController().signal;
+    signal.throwIfAborted();
     // Own webcam reads retain the worker's queue-aware timeout and native frame ring.
     if (seat === mySeat && !controller?.phone.forSeat(mySeat)) {
       const track = localOnly ? localRef.current?.getVideoTracks()[0] : controller?.rawLocalTrack;
-      return readCard(track ?? null, { x, y }, priors, new AbortController().signal, card, frames, true);
+      return readCard(track ?? null, { x, y }, priors, signal, card, frames, true);
     }
-    const noSignal = new AbortController().signal;
+    const noSignal = signal;
     const feed = snapRef.current.feeds.find(f => f.seat === seat)?.video;
     if (!controller || (!feed && !controller.phone.forSeat(seat))) return readCard(null, { x, y }, priors, noSignal);
     const abort = new AbortController(); const timer = setTimeout(() => abort.abort(), controller.phone.forSeat(seat) ? 60_000 : 10_000);
     let requestId = "";
+    const readSignal = AbortSignal.any([signal, abort.signal]);
     try {
-      if (seat === mySeat && controller.phone.forSeat(mySeat)) return await controller.phone.read(x, y, abort.signal);
+      if (seat === mySeat && controller.phone.forSeat(mySeat)) return await controller.phone.read(x, y, readSignal);
       const early = new Promise<ReadResult>(resolve => {
-        controller.requestRecognition(seat, x, y,force).then(id => { requestId = id; if (abort.signal.aborted) wait.current.delete(id); else wait.current.set(id, resolve); })
+        controller.requestRecognition(seat, x, y,force).then(id => { requestId = id; if (readSignal.aborted) wait.current.delete(id); else wait.current.set(id, resolve); })
           .catch(e => { controller.fail(e); resolve({ guesses: [], reader: "none", frames: 0, note: e instanceof Error ? e.message : "Request failed" }); });
-        abort.signal.addEventListener("abort", () => resolve({ guesses: [], reader: "none", frames: 0, note: "No answer from the feed owner" }), { once: true });
+        readSignal.addEventListener("abort", () => resolve({ guesses: [], reader: "none", frames: 0, note: "No answer from the feed owner" }), { once: true });
       });
       const answer = await early;
       if (answer.guesses.length || answer.faceDown) return answer;

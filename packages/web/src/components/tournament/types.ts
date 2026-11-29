@@ -1,4 +1,5 @@
 import type { DuelBestOf, DuelSeriesSummary } from "@yugidraft/shared/duels";
+import type { RemoteDetectionDefault } from "@yugidraft/shared/remote";
 import type { TournamentDuelRules } from "@yugidraft/shared/services";
 import type { TournamentVisibility } from "@yugidraft/shared/types";
 
@@ -53,6 +54,7 @@ export interface TournamentDetail {
   format: string;
   status: string;
   duelType?: TournamentDuelType;
+  remoteDetectionDefault?: RemoteDetectionDefault;
   createdByUserId: number;
   participants: Participant[];
   matches: Match[];

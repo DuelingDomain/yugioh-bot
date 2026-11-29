@@ -62,9 +62,9 @@ test("two seated browsers exchange field video, detect stalled frames and reconn
     const beforeCancelledLeave = await frames(b, 0);
     await a.evaluate(() => window.dispatchEvent(new Event('beforeunload')));
     await expect.poll(() => video(b, 0).evaluateAll(nodes => nodes.length ? (nodes[0] as HTMLVideoElement).getVideoPlaybackQuality().totalVideoFrames : 0), { timeout: 5_000 }).toBeGreaterThan(beforeCancelledLeave + 15);
-    // The top health chip opens the same list.
-    await b.getByTestId("health-chip").click();
-    await expect(b.getByTestId("health-popover")).toContainText("E2E Alice");
+    // The Info tab of the drawer lists the same feeds.
+    await b.getByTestId("log-button").click(); await b.getByTestId("drawer-tab-info").click();
+    await expect(b.getByTestId("log-drawer")).toContainText("E2E Alice");
     await b.keyboard.press("Escape");
 
     // Alice's sender stops: Bob sees the frozen feed, then it recovers.
@@ -108,8 +108,9 @@ test("two seated browsers exchange field video, detect stalled frames and reconn
     await a.close();
     await expect(video(b, 0)).toHaveCount(0, { timeout: 2_000 });
     console.info(`Remote camera leave observed in ${Date.now() - leaving} ms`);
-    // The camera control is always in the row under the feed.
-    await b.getByRole("button", { name: "Camera off" }).click();
+    // Camera off is in the drawer Settings tab.
+    await b.getByTestId("log-button").click(); await b.getByTestId("drawer-tab-settings").click();
+    await b.getByTestId("camera-switch").click();
     await expect(video(b, 1)).toHaveCount(0);
     expect(await b.evaluate(() => (window as unknown as { videoSenders: { track: MediaStreamTrack }[] }).videoSenders.every(({ track }) => track.readyState === "ended"))).toBe(true);
   } finally { await Promise.allSettled([alice.close(), bob.close()]); }

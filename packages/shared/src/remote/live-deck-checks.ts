@@ -24,7 +24,7 @@ export function applyLiveDeckChecks(input: RemoteState, action: RemoteAction, co
       // Replacing a hidden/same-place alias removes its old tile, so a later move cannot leave a ghost copy.
       const instance = observation.instance;
       next.seats[seat].twin = next.seats[seat].twin.filter(t => {
-        if (t.ref === card.cardRef || !instance.refs.includes(t.ref)) return true;
+        if (t.ref === card.cardRef || !instance.refs.includes(t.ref) || t.zone === "departing") return true;
         const duplicate = !isPublic(t) || (t.zone === card.zone && !remoteLocationsDistinct(t, card));
         if (duplicate) instance.refs = instance.refs.filter(ref => ref !== t.ref);
         return !duplicate;
@@ -33,7 +33,9 @@ export function applyLiveDeckChecks(input: RemoteState, action: RemoteAction, co
   };
   if (action.type === "card.identified" || action.type === "cards.identified") {
     const sightings = action.type === "card.identified" ? [action] : action.cards;
-    const confirmed = (!context.replay || context.playerIdentityLock === 1) && (action.source === 'click' || action.source === 'typed');
+    const confirmed = (!context.replay || context.playerIdentityLock !== undefined) &&
+      (action.source === 'click' || action.source === 'typed' ||
+        action.source === 'voice' && (!context.replay || context.playerIdentityLock === 2));
     for (const card of sightings) {
       const twin = card.cardRef ? next.seats[action.seat].twin.find(t => t.ref === card.cardRef) : undefined;
       // A new physical Set has no catalog instance until its first reveal.
@@ -101,6 +103,8 @@ export function applyLiveDeckChecks(input: RemoteState, action: RemoteAction, co
     : action.type === "pile.set" ? checks.instances.filter(i => i.seat === action.seat && i.zone === action.zone &&
       !next.seats[action.seat].twin.some(c => i.refs.includes(c.ref))).flatMap(i => i.refs.map(ref => [action.seat, ref] as [number,string]))
     : action.type === "monsters.tribute" ? action.targets.map(t => [t.seat, t.cardRef] as [number, string]) : [];
+  if ((action.type === "twin.place" || action.type === "twin.move") && action.vacatedRef)
+    moved.push([action.seat, action.vacatedRef]);
   for (const [movedSeat, cardRef] of moved) {
     let instance = checks.instances.find(i => i.seat === movedSeat && i.refs.includes(cardRef));
     let holder = movedSeat;

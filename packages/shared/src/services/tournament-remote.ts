@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { readRemoteState } from "../remote/storage.js";
+import type { RemoteDetectionDefault } from "../remote/types.js";
 import { createRemoteDuelService } from "./remote-duels.js";
 import { resolveTournamentDuelRules } from "./tournament-duels.js";
 import { assertRemoteTournamentEntrants, assertRemoteTournamentFormat, assertRemoteTournamentUser, TournamentRemoteError } from "./tournament-remote-access.js";
@@ -10,7 +11,7 @@ export function createTournamentRemoteService(db: Database.Database) {
     startMatch(input: { guildId: string; tournamentId: number; tournamentMatchId: number; actorUserId: number; maxLiveRooms?: number }) {
       return db.transaction(() => {
         const tournament = db.prepare("select * from tournaments where id=? and guild_id=?").get(input.tournamentId, input.guildId) as
-          { id: number; status: string; duel_type: string; best_of: number; duel_rules_json: string | null } | undefined;
+          { id: number; status: string; duel_type: string; best_of: number; duel_rules_json: string | null; remote_detection_default: RemoteDetectionDefault } | undefined;
         if (!tournament) throw new TournamentRemoteError("Tournament not found", 404, "TOURNAMENT_NOT_FOUND");
         const slot = db.prepare(`select tm.*, p1.user_id as user_one_id, p2.user_id as user_two_id,
           p1.display_name as name_one, p2.display_name as name_two
@@ -50,7 +51,7 @@ export function createTournamentRemoteService(db: Database.Database) {
         const room = remote.create({ tournamentMatchId:slot.id, guildId: input.guildId, userId: input.actorUserId,
           displayName: input.actorUserId === slot.user_one_id ? slot.name_one : slot.name_two,
           gameId: "ygo", seatCount: 2, bestOf: rules.bestOf, format: "normal",
-          rules: { ...rules.settings, visibility: "private" }, visibility: "private", maxLiveRooms: input.maxLiveRooms });
+          rules: { ...rules.settings, visibility: "private" }, visibility: "private", detectionDefault: tournament.remote_detection_default, maxLiveRooms: input.maxLiveRooms });
         const tableId = (db.prepare("select id from remote_tables where slug=?").get(room.slug) as { id: number }).id;
         // A no-result room/replay resets the single per-slot record; B3 blocks unresolved proposals.
         db.prepare("delete from tournament_remote_matches where tournament_match_id=?").run(slot.id);

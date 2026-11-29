@@ -117,7 +117,7 @@ const fieldCrop=(c:DetectedQuad)=>{
  return {width,height,data};
 };
 const sureResult = (tier: RecognitionResult['tier'] = 'sure') => ({candidates:[{cardId:'A',score:.95},{cardId:'B',score:.5}],tier,quality:{detected:true,cornersFound:true,framesUsed:1,selectedFrameIndices:[0],sharpness:10,fallback:false},timingsMs:{total:20},backend:'wasm'}) as RecognitionResult;
-function fieldRig(tier: RecognitionResult['tier'] = 'sure',maxTracks=20,gallery?:ReturnType<typeof createFieldIdentityGallery>,size={width:frame.width,height:frame.height},setOptions:Pick<field.FieldWatcherOptions,'setGuards'|'setCardMemory'|'onSetDecision'|'nameVoting'|'backgroundReread'|'zoomSets'>={}) {
+function fieldRig(tier: RecognitionResult['tier'] = 'sure',maxTracks=20,gallery?:ReturnType<typeof createFieldIdentityGallery>,size={width:frame.width,height:frame.height},setOptions:Pick<field.FieldWatcherOptions,'setGuards'|'setCardMemory'|'onSetDecision'|'nameVoting'|'backgroundReread'|'zoomSets'|'onFieldVacant'>={}) {
   let appearanceExplicit=false;
   let zoom:((frame:ImageData)=>DetectedQuad[])|undefined,detectorCost=0,readGate:Promise<void>|undefined;
   let scene:import('./field-motion').FieldAnalysis['scene'];
@@ -211,7 +211,7 @@ test('a finger kept on a still card asks after ten seconds and the presence choi
  assert.equal(all.filter(e=>e.type==='prompt').length,1);assert.equal(all.some(e=>e.type==='placed'||e.type==='reading'),false);
  r.watcher.dispose();
 });
-test('after placement contact clears for 200 ms before publishing, adding 100 ms over the old rest check',async t=>{
+test('clearing contact leaves only the ordinary rest check before a Set',async()=>{
  const times:number[]=[];
  for(const handRelease of [true,false]){
   const r=fieldRig('sure',20,undefined,undefined,{setGuards:{handRelease}});
@@ -223,7 +223,7 @@ test('after placement contact clears for 200 ms before publishing, adding 100 ms
   const placed=r.events.find(e=>e.type==='placed');assert.ok(placed);
   times.push(placed.track.lastSeen-released);assert.equal(r.events.filter(e=>e.type==='placed').length,1);r.watcher.dispose();
  }
- assert.deepEqual(times,[200,100]);t.diagnostic(`release to placement: on=${times[0]} ms, off=${times[1]} ms; added=${times[0]-times[1]} ms`);
+ assert.deepEqual(times,[100,100]);
 });
 test('a one-second finger hold and a brief forearm cover both place once after release, while a nearby hand adds no wait',async()=>{
  for(const kind of ['face-down','face-up'] as const)for(const mode of ['finger','forearm','nearby'] as const){
@@ -245,15 +245,16 @@ test('release settling restarts after contact, missing outlines or a pause and a
   const r=fieldRig(),all:field.FieldEvent[]=[];r.watcher.subscribe(e=>all.push(e));const c={...card(.3,.3,.17,.25),kind};r.outlines=[c];
   r.touchedAt=()=>.619134;r.occludedAt=()=>true;for(let i=0;i<115;i++)await r.tick(100);
   assert.equal(all.filter(e=>e.type==='prompt').length,1);
-  r.touchedAt=()=>0;r.occludedAt=()=>false;await r.tick(100);await r.tick(100);
+  r.touchedAt=()=>0;r.occludedAt=()=>false;await r.tick(100);
   assert.equal(all.some(e=>e.type==='placed'||e.type==='reading'),false);
   if(interruption==='contact')r.touchedAt=()=>.04;
   if(interruption==='miss'){r.outlines=[];r.watcher.scanNow();}
   if(interruption==='pause')r.hidden=true;
   await r.tick(100);
+  assert.equal(all.some(e=>e.type==='placed'||e.type==='reading'),false, `${kind}/${interruption}: interrupted frame cannot place`);
   r.touchedAt=()=>0;r.outlines=[c];r.hidden=false;r.watcher.scanNow();
-  await r.tick(100);await r.tick(100);
-  assert.equal(all.some(e=>e.type==='placed'||e.type==='reading'),false,`${interruption}: stale low samples must not release the gate`);
+  await r.tick(100);
+  assert.equal(all.some(e=>e.type==='placed'||e.type==='reading'),false,`${kind}/${interruption}: stale low samples must not release the gate `);
   for(let i=0;i<10&&!r.events.some(e=>e.type==='placed');i++)await r.tick(100);
   assert.equal(r.events.filter(e=>e.type==='placed').length,1,interruption);assert.equal(r.events.filter(e=>e.type==='prompt').length,1);r.watcher.dispose();
  }
@@ -1480,6 +1481,28 @@ test('owner live move: a stable slide follows the same ref in under one second w
  r.outlines=[card(.428,.3)];r.motion=.2;await r.tick(100);r.motion=0;for(let i=0;i<8&&!r.events.some(e=>e.type==='moved');i++)await r.tick(100);
  const move=r.events.find(e=>e.type==='moved');assert.ok(move);assert.ok(r.at-from<600,'known movement settles within a short detector burst');assert.equal(move.track.id,id);assert.equal(move.track.zone,'M3');assert.equal(r.reads,before);assert.equal(r.events.filter(e=>e.type==='prompt').length,0);r.watcher.dispose();
 });
+test('a far slide keeps its ref when another outline arrives in the same scan',async t=>{
+ const r=fieldRig();t.after(()=>r.watcher.dispose());
+ for(let i=0;i<8;i++)await r.tick();
+ const original=r.events.find(e=>e.type==='placed')!.track;
+ r.known=[{id:original.id,zone:original.zone,cardId:'A'}];
+ r.watcher.confirm(original.id,'A');
+ const from=r.at,reads=r.inputs.length;
+ r.decklist=['A','B'];
+ r.identityAt=card=>zones.fieldCenter(card).x>.63?'A':'B';
+ r.appearanceAt=card=>{
+   const x=zones.fieldCenter(card).x;
+   return x>.63?Array.from({length:12},(_,i)=>i%2?.6:.2):x<.39?Array(12).fill(.2):Array.from({length:12},(_,i)=>i%2?.1:.8);
+ };
+ r.outlines=[card(.65,.3),card(.43,.3)];
+ for(let i=0;i<10&&!r.events.some(e=>e.type==='moved');i++)await r.tick(100);
+ const moves=r.events.filter(e=>e.type==='moved'&&e.track.id===original.id);
+ assert.equal(moves.length,1);
+ assert.equal(moves[0].track.cardId,'A');
+ assert.ok(r.at-from<1000);
+ assert.ok(!r.inputs.slice(reads).some(input=>zones.fieldCenter(input.opts.card).x>.63),'the moved copy needs no identity read');
+ assert.equal(r.events.filter(e=>e.type==='placed'&&e.track.cardId==='A').length,1);
+});
 test('owner live move: two clean frames 100 ms apart settle an unchanged identity',async()=>{
  const r=fieldRig();for(let i=0;i<8;i++)await r.tick();const id=r.events[0].track.id,before=r.reads;r.watcher.confirm(id,'A');
  r.outlines=[card(.428,.3)];r.motion=.2;await r.tick(100);r.motion=0;await r.tick(100);
@@ -2089,13 +2112,14 @@ test('a Set keeps its ref on a quick return even after a proven vacancy',async()
   r.known=[{id:ref,zone:'S4',faceDown:true}];
   r.outlines=[];r.appearanceAt=()=>Array(288).fill(.2);
   for(let i=0;i<10&&!r.events.some(e=>e.type==='removed');i++)await r.tick(100);
-  const unproven=r.events.find(e=>e.type==='removed');
-  assert.equal(unproven?.track.id,ref);
-  assert.equal(unproven.evidence?.emptyProofAt,undefined);
+  const removed=r.events.find(e=>e.type==='removed');
+  assert.equal(removed?.track.id,ref);
+  assert.equal(typeof removed.evidence?.emptyProofAt,'number');
   r.events.length=0;
   r.outlines=[back];r.appearanceAt=()=>sleeve;
   for(let i=0;i<10;i++)await r.tick(100);
   assert.equal(r.events.find(e=>e.type==='moved')?.track.id,ref);
+  assert.equal(r.watcher.getSnapshot().tracks.find(t=>t.id===ref)?.emptyProofAt,undefined);
   assert.ok(!r.events.some(e=>e.type==='placed'));
   r.outlines=[];r.appearanceAt=()=>mat;
   // A palm can look like the mat inside the outline but cover much more of the cell.
@@ -2511,6 +2535,25 @@ test('GPU hand bursts use a short throttle after a long paced idle gap',async()=
  r.watcher.dispose();
 });
 
+test('a clean CPU front settles within a second while there is nearby hand motion',async()=>{
+ const r=fieldRig('sure',20,undefined,{width:160,height:90});
+ try{
+  r.backend='wasm';r.detectorCost=250;
+  r.outlines=[];r.scene={moving:0,sinceMark:0,mark(){}};
+  await r.tick(100);
+  r.outlines=[card(.3,.3,.15,.25)];
+  r.scene={moving:.1,sinceMark:.1,mark(){}};
+  r.motionRegion={x:.3,y:.3,w:.15,h:.25};
+  r.skinNearAt=()=>.1; // Nearby skin, with no edge grip or occlusion of the card.
+  const firstSeen=r.at;
+  for(let i=0;i<20&&!r.events.some(event=>event.type==='placed');i++)await r.tick(66);
+  const placed=r.events.filter(event=>event.type==='placed');
+  assert.equal(placed.length,1);
+  assert.ok(r.at-firstSeen<=1000,`placed after ${r.at-firstSeen} ms`);
+  assert.equal(r.reads,1);
+ }finally{r.watcher.dispose();}
+});
+
 test('an actual lifted GPU pass consumes the three-second shadow cooldown',async()=>{
  const r=fieldRig();r.backend='webgpu';r.shadowPasses=1;
  await r.tick(333);assert.notEqual(r.detectOptions[0].shadowPass,false);
@@ -2613,15 +2656,14 @@ test('one presence prompt survives missed detections at the same spot and never 
  assert.deepEqual(all.map(e=>e.type),['prompt']);assert.equal(r.watcher.getSnapshot().tracks.filter(t=>t.state==='prompt').length,1);assert.equal(r.watcher.getSnapshot().tracks.find(t=>t.state==='prompt')?.id,prompt.track.id);r.watcher.dispose();
 });
 
-test('the real near-uniform red sleeve has positive boundary evidence even when face pixels abstain',async()=>{
+test('the real near-uniform red sleeve asks for confirmation when face pixels abstain',async()=>{
  const trace=JSON.parse(readFileSync(new URL('./fixtures/set-red-sleeve.json',import.meta.url),'utf8'));
  const crop={width:trace.crop.width,height:trace.crop.height,data:new Uint8ClampedArray(inflateSync(Buffer.from(trace.crop.rgbaDeflate,'base64')))};
  for(const boundary of [true,false]){
-  const r=fieldRig('sure',20,undefined,undefined,{setGuards:{startup:boundary}});r.outlines=[{...card(.3,.3,.17,.25),kind:'face-down',confidence:trace.detector}];r.cropAt=()=>crop;r.appearance=Array.from({length:288},(_,i)=>i%3===0?.76:.07);r.halo=boundary?Array(288).fill(.2):Array.from({length:288},(_,i)=>i%3===0?.76:.07);
+  const r=fieldRig('sure',20,undefined,undefined,{setGuards:{startup:false}});r.outlines=[{...card(.3,.3,.17,.25),kind:'face-down',confidence:trace.detector}];r.cropAt=()=>crop;r.appearance=Array.from({length:288},(_,i)=>i%3===0?.76:.07);r.halo=boundary?Array(288).fill(.2):Array.from({length:288},(_,i)=>i%3===0?.76:.07);
   for(let i=0;i<20;i++)await r.tick(100);
-  const placed=r.events.find(e=>e.type==='placed');assert.equal(!!placed,boundary);
-  if(placed){assert.equal(placed.track.setEvidence?.pixel,'unknown');assert.equal(placed.track.setEvidence?.basis,'uniform');assert.ok((placed.track.setEvidence?.sd??255)<=8);assert.equal(placed.track.lastSeen-placed.track.firstSeen,100);}
-  else assert.equal(r.events.filter(e=>e.type==='prompt').length,1);
+  assert.equal(r.events.filter(e=>e.type==='placed').length,0);
+  assert.equal(r.events.filter(e=>e.type==='prompt').length,1);
   assert.equal(r.reads,0);r.watcher.dispose();
  }
 });
@@ -2682,7 +2724,8 @@ test('a hand over a missing monster and a changed neighbour cannot establish a c
 });
 
 test('a known front clears promptly when a moving shadow varies the mat around its footprint',async()=>{
- const r=fieldRig('sure',20,undefined,{width:1600,height:900},{zoomSets:true});
+ const cues=new Map<string,number>();
+ const r=fieldRig('sure',20,undefined,{width:1600,height:900},{zoomSets:true,onFieldVacant:track=>cues.set(track.id,r.at)});
  try{
   r.watcher.setCalibration(zones.createFieldCalibration([{x:0,y:0},{x:1,y:1}]));
   const spot=card(.4,.35,.1,.15),front=Array.from({length:288},(_,i)=>i%5<2?.75:.25);
@@ -2699,6 +2742,8 @@ test('a known front clears promptly when a moving shadow varies the mat around i
   for(let i=0;i<6;i++)await r.tick(100);
   const removed=r.events.find(e=>e.type==='removed'&&e.track.id===placed.track.id);
   assert.equal(removed?.reason,'empty');
+  const cue=cues.get(placed.track.id);
+  assert.ok(cue!==undefined&&cue-lift<1000&&cue<removed!.removedAt!,'the prompt cue precedes normal removal proof');
   assert.ok(removed!.removedAt!-lift<=600);
  }finally{r.watcher.dispose();}
 });
@@ -2818,4 +2863,30 @@ test('a still unnamed front gets one native cell check despite an ambiguous full
     assert.equal(r.detectOptions.filter(o=>o.zoom).length,1);
     assert.equal(r.reads,1);
   } finally { r.watcher.dispose(); }
+});
+
+test('checks a changed occupied Field Zone even when the wide detector misses its new front', async () => {
+  const r=fieldRig('sure',20,undefined,{width:1600,height:900},{zoomSets:true,nameVoting:false});
+  try {
+    const calibration=zones.createFieldCalibration([{x:0,y:0},{x:1,y:1}],{playerSide:'top',mirrored:false});
+    const cell=zones.fieldZoneCells().find(c=>c.zone==='FIELD')!;
+    const center=zones.fieldMatPoint({x:cell.x+cell.w/2,y:cell.y+cell.h/2},calibration);
+    const front=card(center.x-.044,center.y-.105,.088,.21);
+    const inField=(c:DetectedQuad)=>zones.fieldCenter(c).x>.84&&Math.abs(zones.fieldCenter(c).y-center.y)<.15;
+    const look=(a:number,b:number)=>Array.from({length:288},(_,i)=>i%6<3?a:b);
+    r.watcher.setCalibration(calibration);r.decklist=['A','B'];
+    r.outlines=[front];r.appearanceAt=c=>inField(c)?look(.33,.75):look(.2,.2);
+    for(let i=0;i<20&&!r.events.some(e=>e.type==='placed');i++)await r.tick(100);
+    const previous=r.events.find(e=>e.type==='placed')!;
+    assert.equal(previous?.track.zone,'FIELD');
+    r.known=[{id:previous.track.id,zone:'FIELD',cardId:'A'}];r.watcher.confirm(previous.track.id,'A');
+    r.outlines=[];r.identity='B';r.appearanceAt=c=>inField(c)?look(.85,.15):look(.2,.2);
+    r.zoom=frame=>[{...front,quad:front.quad.map(p=>({
+      x:(p.x*1600-(1600-frame.width))/frame.width,y:(p.y*900-(900-frame.height)/2)/frame.height,
+    }))}];
+    for(let i=0;i<15&&!r.events.some(e=>e.type==='placed'&&e.track.cardId==='B');i++)await r.tick(100);
+    const next=r.events.find(e=>e.type==='placed'&&e.track.cardId==='B');
+    assert.equal(next?.track.zone,'FIELD');
+    assert.notEqual(next?.track.id,previous.track.id);
+  } finally {r.watcher.dispose();}
 });

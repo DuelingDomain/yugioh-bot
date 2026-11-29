@@ -3,6 +3,29 @@ import type { DuelBestOf, DuelDeck } from "../duels/index.js";
 import { remoteActionIdSchema, remoteActionMeta as meta, remoteSeatSchema as seat } from "./action-meta.js";
 
 export type RemoteBestOf = DuelBestOf;
+export const REMOTE_MATCH_MINUTES = [0, 30, 40, 45, 50, 60] as const;
+export const DEFAULT_REMOTE_MATCH_MINUTES = 40;
+export const REMOTE_EXTRA_TURNS = 3;
+export const remoteMatchMinutesSchema = z.literal(REMOTE_MATCH_MINUTES);
+export type RemoteMatchMinutes = z.infer<typeof remoteMatchMinutesSchema>;
+export const MAX_REMOTE_TIMER_MINUTES = 999;
+export const remoteTimerMinutesSchema = z.number().int().min(1).max(MAX_REMOTE_TIMER_MINUTES);
+export type RemoteMatchTimeResult = "lp" | "game-ended" | "between-games";
+export type RemoteMatchClock = {
+  minutes: number;
+  /** The lobby duration, saved when a live change replaces it. */
+  configuredMinutes?: RemoteMatchMinutes;
+  tie: "draw";
+  startedAt?: number;
+  offAt?: number;
+  called?: { at: number; turn: number | null; seat: number | null };
+  result?: RemoteMatchTimeResult;
+  tiedSeats?: number[];
+};
+export type RemoteTimeEvent =
+  | { type: "time.called"; turn: number | null; seat: number | null }
+  | { type: "time.extraTurn"; extraTurn: number; turn: number; seat: number }
+  | { type: "time.result"; reason: RemoteMatchTimeResult; winnerSeat: number | null; tiedSeats?: number[] };
 export type RemoteSideDeckChanges = Pick<DuelDeck, "main" | "extra" | "side">;
 export type RemoteGameResult = {
   n: number; winnerSeat: number | null; reason: "lp" | "concede" | "declared" | "timeout"; endedAt: number;
@@ -32,8 +55,22 @@ export type RemoteOpening = {
   /** A bot won the roll and went first at once: the screen shows the dice for a moment, with no choice. */
   auto?: true;
 };
+/** Table option "Who goes first": the server rolls digital dice, or the players roll their own on camera and one of them says who goes first. */
+export type RemoteFirstPlayerMode = "dice" | "own";
+/**
+ * Game 1 of a table where the players roll their own dice. No dice are rolled here: any seated player says who goes first
+ * (match.first), and the choice can change until the first turn action of the game locks it.
+ */
+export type RemoteOwnFirst = {
+  /** Unset until somebody chooses. Turns do not start before that. */
+  chosenSeat?: number;
+  /** Set by the first game action after the choice. */
+  locked?: true;
+};
 export type RemoteMatch = {
   bestOf: RemoteBestOf;
+  /** Absent on legacy tables. An explicitly untimed table has minutes: 0. */
+  clock?: RemoteMatchClock;
   games: RemoteGameResult[];
   phase: "duel" | "result" | "siding" | "done";
   siding?: RemoteSiding;
@@ -45,6 +82,8 @@ export type RemoteMatch = {
   firstSeat?: number;
   /** Game 1 of a table that rolled for the first player. Absent on tables started before the roll existed. */
   opening?: RemoteOpening;
+  /** Game 1 of a table that uses "Roll your own dice". Mutually exclusive with `opening`. */
+  ownFirst?: RemoteOwnFirst;
 };
 
 export const REMOTE_SIDE_MS = 180_000;

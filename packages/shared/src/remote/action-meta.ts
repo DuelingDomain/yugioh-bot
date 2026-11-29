@@ -16,17 +16,28 @@ export const remoteSetEvidenceSchema = z.strictObject({
  * `by` who made the change (`camera` = the watcher on its own, `player` = a person: a click, a typed or spoken command, or a choice in a prompt; left out when the code cannot know)
  * and `ui` the control that made it (a short name such as `popup-remove`, `undo`, `voice`, `typed`, `stale-recover`). Both are optional.
  */
+const stageMs = z.number().finite().nonnegative();
+const cameraTimingSchema = z.strictObject({
+  id: z.string().min(1).max(100).optional(),
+  stagesMs: z.strictObject({
+    detectorWait: stageMs, restGate: stageMs, handGate: stageMs,
+    read: stageMs, nameVote: stageMs, post: stageMs, postServer: stageMs.optional(),
+  }),
+});
 export const remoteCameraStampSchema = z.strictObject({
   seenAt: z.number().int().nonnegative().optional(), namedAt: z.number().int().nonnegative().optional(),
   observedAt: z.number().int().nonnegative().optional(),
   sentAt: z.number().int().nonnegative(), v: z.string().max(64).optional(),
   by: z.enum(["camera", "player"]).optional(), ui: z.string().regex(/^[a-z][a-z0-9-]{0,23}$/).optional(),
+  /** The watcher saw removal proof before starting the departure countdown. */
+  departureProven: z.literal(true).optional(),
   reader: z.strictObject({
     selected:z.literal('hybrid'), stage:z.enum(['first','second','fallback']),model:z.string().max(64),reason:z.string().max(160).optional(),
     first:readerStageSchema.optional(),second:readerStageSchema.optional(),
     ms:z.number().finite().nonnegative(),
   }).optional(),
   set:remoteSetEvidenceSchema.optional(),
+  timing:cameraTimingSchema.optional(),
   /** Observed centre in mat coordinates and the track's public pile cell. */
   cell:z.strictObject({centre:z.strictObject({x:z.number().finite(),y:z.number().finite()}),zone:z.enum(['GY','BANISHED'])}).optional(),
 });

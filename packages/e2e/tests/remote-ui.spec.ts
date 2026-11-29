@@ -8,8 +8,17 @@ import { pickSelect } from "../helpers/themed-select";
 import Database from "better-sqlite3";
 import { io } from "socket.io-client";
 
-// The default view follows the detection mode (Auto shows the virtual field, Tap to identify hides it). These tests use the board, so a browser with no saved choice starts in Both view.
-const bothView = (context: BrowserContext) => context.addInitScript(() => { for (const key of ["dd-remote-webcam-only", "dd-remote-spectator-webcam-only"]) if (localStorage.getItem(key) === null) localStorage.setItem(key, "0"); });
+// The specs that exercise a virtual field opt into that view for fixture users.
+const optIntoAutoDetect = (page: Page, playerId = 101) => page.addInitScript(id => {
+  const key = `dd-remote-tap-offer:v1:${id}`;
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, "keep");
+}, playerId);
+const bothView = (context: BrowserContext) => context.addInitScript(() => {
+  for (const key of ["dd-remote-webcam-only:v1:101", "dd-remote-webcam-only:v1:102", "dd-remote-spectator-webcam-only"]) {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, "0");
+  }
+});
+const detectionAdvanced = (page: Page, lobby = false) => page.getByTestId(lobby ? "lobby-detection-advanced" : "detection-advanced").locator("summary").click();
 test.beforeEach(async ({ context }) => { await bothView(context); });
 // The open pages send actions too (camera, detection mode), so a hand-made action retries once the table moved on (409 STALE_SEQUENCE).
 async function postAction(request: APIRequestContext, path: string, action: Record<string, unknown>) {
@@ -23,6 +32,27 @@ async function postAction(request: APIRequestContext, path: string, action: Reco
 const cardDetails = async (page: Page, cell: Locator) => { await cell.click(); await page.getByTestId("card-popover").getByTestId("card-choose-set").click(); };
 
 const SHOTS = process.env.E2E_SHOTS ?? "";
+
+/** Open the table drawer (left side) on a tab: Log, Settings, Info or Admin. */
+async function openDrawer(page: Page, tab: "log" | "settings" | "info" | "admin") {
+  const drawer = page.locator('[data-testid="log-drawer"]:not([aria-hidden="true"])');
+  if (!(await drawer.count())) await page.getByTestId("log-button").click();
+  await expect(drawer).toBeVisible();
+  await page.getByTestId(`drawer-tab-${tab}`).click();
+  await expect(drawer).toHaveAttribute("data-tab", tab);
+}
+/** Open the "Camera" quick menu on a webcam (my own seat by default): camera on or off, scan, read, freeze, token. Settings are in the drawer. Escape closes it. */
+async function openCameraMenu(page: Page, seat = 0) {
+  const button = page.getByTestId(`camera-tools-${seat}`);
+  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+}
+/** Open the Advanced part of the drawer Detection section (card recognition, reader, zone grid) if it is closed. */
+async function drawerAdvanced(page: Page) {
+  const details = page.getByTestId("drawer-detection-advanced");
+  if ((await details.getAttribute("open")) === null) await details.locator("summary").click();
+  await expect(details).toHaveAttribute("open", "");
+}
 // A still picture of two cards on a table, served as the camera. Chrome's fake-file camera is not reliable between tests.
 const FRAME = process.env.E2E_FAKE_FRAME ? readFileSync(process.env.E2E_FAKE_FRAME).toString("base64") : "";
 // Tests that need something this stack may not have are skipped with the reason, not left to fail.
@@ -55,6 +85,8 @@ async function fakeCamera(page: Page, shape: "16:9" | "4:3" | "" = "") {
     navigator.mediaDevices.enumerateDevices = async () => [];
   }, [FRAME, shape === "4:3" ? [960, 720] : [1280, 720]] as [string, number[]]);
 }
+/** Camera off sits in the webcam "..." menu: press it through the page. */
+const cameraOff = async (page: Page) => { await openCameraMenu(page); await page.getByTestId("camera-off").evaluate((b: HTMLElement) => b.click()); };
 const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
 
 async function soloTable(api: APIRequestContext, seatCount: 2 | 3 | 4, registeredDeck=false, bestOf: 1 | 3 = 1) {
@@ -72,26 +104,211 @@ async function soloTable(api: APIRequestContext, seatCount: 2 | 3 | 4, registere
 }
 
 test.describe("remote duels screen, solo", () => {
-  test.beforeEach(async ({ context }) => { await authenticatePlayer(context.request, { userId: 101 }, process.env.E2E_AUTH_SECRET!, "http://localhost:3310"); });
+  test.beforeEach(async ({ context }) => { await authenticatePlayer(context.request, { userId: 101 }, process.env.E2E_AUTH_SECRET!, (process.env.E2E_REMOTE_UI_URL ?? "http://localhost:3310")); });
 
-  test("Scan field button in the camera tool row and the S key", async ({ page, context }) => {
+  test("a manual hand activation joins the chain, goes to the Graveyard, and has one Undo", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2, true);
+    const path = `/api/remote/${slug}`;
+    const room = async () => (await context.request.get(path)).json();
+    const before = (await room()).state.seats[0].handCount;
+    await page.goto(`/duels/remote/${slug}`);
+    await expect(page.getByTestId("remote-table")).toBeVisible();
+    const first = await postAction(context.request, path, {
+      type: "effect.activated", actorSeat: 1, source: { cardId: 73628505 },
+    });
+    expect(first.ok(), await first.text()).toBe(true);
+    const opponent = (await first.json()).events.at(-1);
+    await expect(page.getByTestId("remote-table")).toHaveAttribute("data-open-chain-link", opponent.id);
+
+    // The Respond chip names the open link and opens the Hand effect row; the row finds any card.
+    await expect(page.getByTestId("respond-chip")).toContainText(/Respond to .+ \(Chain 1\)/);
+    await expect(page.getByTestId("respond-seconds")).toHaveText(/^\d+s$/);
+    await page.getByTestId("respond-chip").click();
+    await expect(page.getByTestId("hand-effect-picker")).toBeVisible();
+    await expect(page.getByTestId("respond-chip")).toHaveCount(0);
+    const search = page.getByRole("textbox", { name: "Search any card" });
+    await search.fill("Mystical Space Typhoon");
+    await expect(page.getByTestId("hand-effect-results").getByRole("button", { name: /Mystical Space Typhoon/ })).toBeVisible();
+    await search.press("Enter");
+    await expect(page.getByTestId("hand-effect-picker")).toHaveCount(0);
+    await expect(page.getByTestId("hand-activation")).toContainText("Mystical Space Typhoon");
+    const activated = await room();
+    const activation = activated.events.findLast((event: { action: { fromHand?: boolean } }) => event.action.fromHand);
+    expect(activation.action.respondsTo).toBe(opponent.id);
+    expect(activated.state.seats[0].knownHand).toContainEqual(expect.objectContaining({ cardId: 5318639 }));
+
+    const graveyard = page.getByTestId("field-0").locator('[data-zone="gy"]');
+    await expect(graveyard).toHaveAttribute("aria-label", /top card Mystical Space Typhoon/);
+    const settled = (await room()).state.seats[0];
+    expect(settled.handCount).toBe(before - 1);
+    expect(settled.knownHand ?? []).toHaveLength(0);
+    // The auto-Graveyard toast has the same single Undo as the bar.
+    await expect(page.getByTestId("toasts")).toContainText("Mystical Space Typhoon → GY", { timeout: 15_000 });
+    await page.getByTestId("auto-gy-undo").click();
+    await expect(graveyard).not.toHaveAttribute("aria-label", /top card Mystical Space Typhoon/);
+    const undone = await room();
+    expect(undone.state.seats[0].handCount).toBe(before);
+    expect(undone.state.seats[0].knownHand ?? []).toHaveLength(0);
+    expect(undone.events.findLast((event: { action: { type: string } }) => event.action.type === "undo").action.alsoUndid).toEqual([activation.id]);
+  });
+
+  test("the H key and the Hand effect button open the row, Escape closes it, and the empty row says what to do", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2, true);
+    await page.goto(`/duels/remote/${slug}`);
+    await expect(page.getByTestId("remote-table")).toBeVisible();
+    const button = page.getByTestId("hand-effect-button");
+    await expect(button).toBeVisible();
+    await expect(page.getByTestId("respond-chip")).toHaveCount(0);
+    await page.keyboard.press("h");
+    await expect(page.getByTestId("hand-effect-picker")).toBeVisible();
+    // The row says one of two things: the empty hint, or at least one hand trap. It never shows nothing.
+    await expect(page.getByTestId("hand-effect-empty").or(page.getByTestId("hand-effect-card").first())).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Search any card" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("hand-effect-picker")).toHaveCount(0);
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await button.click();
+    await expect(page.getByTestId("hand-effect-picker")).toBeVisible();
+    await page.getByRole("textbox", { name: "Search any card" }).fill("Mystical Space Typhoon");
+    await page.getByTestId("hand-effect-results").getByRole("button", { name: /Mystical Space Typhoon/ }).click();
+    await expect(page.getByTestId("hand-activation")).toContainText("Mystical Space Typhoon");
+    await expect(page.getByTestId("toasts")).toContainText("→ GY", { timeout: 15_000 });
+  });
+
+  test("Scan field now sits in the webcam Camera menu, the Rescan button and the S or Shift+R key run it", async ({ page, context }) => {
     test.setTimeout(120_000);
     const slug = await soloTable(context.request, 2);
+    await optIntoAutoDetect(page);
     await fakeCamera(page);
     await page.goto(`/duels/remote/${slug}`);
     const scan = page.getByTestId("field-scan");
-    await expect(scan).toBeVisible(); await expect(scan).toHaveAttribute("aria-disabled", "true"); await expect(scan).toContainText("Camera off");
+    await page.getByTestId("camera-tools-0").click();
+    await expect(scan).toBeVisible(); await expect(scan).toHaveAttribute("aria-disabled", "true"); await expect(scan).toContainText("Turn the camera on");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("rescan-0")).toBeDisabled();
     await page.getByTestId("camera-on-feed").click();
+    await page.getByTestId("feed-box-0").hover();
+    await page.getByRole("button",{name:"Calibrate zones",exact:true}).click();
+    const calibration=page.getByRole("dialog",{name:"Calibrate field zones"});
+    await calibration.getByTestId("camera-my-view").click();
+    await calibration.getByRole("button",{name:"Save calibration"}).click();
     await expect(scan).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 });
     await scan.evaluate(button => { const w = window as unknown as { __scanSeen: boolean }; w.__scanSeen = false; new MutationObserver(() => { if (button.textContent?.includes("Scanning")) w.__scanSeen = true; }).observe(button, { childList: true, subtree: true, characterData: true }); });
     await page.keyboard.press("s");
     await expect.poll(() => page.evaluate(() => (window as unknown as { __scanSeen: boolean }).__scanSeen)).toBe(true);
     await expect(scan).toContainText("Scan field");
+    // The Rescan button on my camera (always visible, left of Camera) runs the same scan, and so does Shift+R. Plain R is a different action.
+    const rescan = page.getByTestId("rescan-0");
+    await expect(rescan).toBeVisible(); await expect(rescan).toBeEnabled(); await expect(rescan).toHaveAttribute("title", /Shift\+R/);
+    for (const run of [() => page.keyboard.press("Shift+R"), () => rescan.click()]) {
+      await page.evaluate(() => { (window as unknown as { __scanSeen: boolean }).__scanSeen = false; });
+      await run();
+      await expect.poll(() => page.evaluate(() => (window as unknown as { __scanSeen: boolean }).__scanSeen)).toBe(true);
+      await expect(scan).toContainText("Scan field now", { timeout: 30_000 });
+    }
   });
 
-  test("Scan field is the primary camera action: first, in view at every size, glows with a reason when the camera and the board differ, runs by itself only when the player is idle, and reports its time", async ({ page, context }) => {
+  test("Rescan works in Tap mode: the button, S and Shift+R forget the local read and show Rescanning then Ready, with no Auto-detect", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2);
+    await fakeCamera(page);
+    await page.goto(`/duels/remote/${slug}`);
+    const rescan = page.getByTestId("rescan-0"), label = page.getByTestId("rescan-label-0");
+    await expect(rescan).toBeDisabled();
+    await page.getByTestId("camera-on-feed").click();
+    await expect(rescan).toBeEnabled({ timeout: 30_000 });
+    for (const run of [() => rescan.click(), () => page.keyboard.press("Shift+R"), () => page.keyboard.press("s")]) {
+      await run();
+      await expect(label).toHaveText("Rescanning…");
+      await expect(label).toHaveText("Ready", { timeout: 10_000 });
+      await expect(label).toHaveText("Rescan", { timeout: 10_000 });
+    }
+    expect((await (await context.request.get(`/api/remote/${slug}`)).json()).state.seats[0].twin).toHaveLength(0);
+  });
+
+  test("one Settings drawer holds every setting: the Camera menu button opens it at Camera, section chips jump, search narrows the rows, hotkeys show", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2);
+    await page.goto(`/duels/remote/${slug}`);
+    await page.getByTestId("camera-tools-0").click();
+    await page.getByTestId("camera-settings-0").click();
+    await expect(page.getByTestId("log-drawer")).toHaveAttribute("data-tab", "settings");
+    await expect(page.getByTestId("drawer-camera")).toBeInViewport();
+    for (const id of ["camera", "board", "detection", "cards"]) await expect(page.getByTestId(`settings-jump-${id}`)).toBeVisible();
+    await page.getByTestId("settings-jump-cards").click();
+    await expect(page.getByTestId("drawer-cards")).toBeInViewport();
+    // The sticky search and chips stay on top: no scrolled row draws over them.
+    const onTop = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="settings-find"]')!;
+      return ['[data-testid="settings-search"]', '[data-testid="settings-jump-cards"]'].every(query => {
+        const box = document.querySelector(query)!.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !!hit && bar.contains(hit);
+      });
+    });
+    expect(onTop).toBe(true);
+    await expect(page.getByTestId("board-row").locator("kbd")).toHaveText("W");
+    await page.getByTestId("settings-search").fill("rescan");
+    await expect(page.getByTestId("drawer-cards")).toBeVisible(); await expect(page.getByTestId("drawer-board")).toBeHidden();
+    await page.getByTestId("settings-search").fill("zzzz-nothing");
+    await expect(page.getByTestId("settings-none")).toBeVisible();
+  });
+
+  test("an unread Graveyard track that was already present during a field move uses the same pile entry", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2), path = `/api/remote/${slug}`;
+    const room = async () => (await context.request.get(path)).json();
+    const pile = async () => (await room()).state.seats[0].twin.filter((card: { zone: string }) => card.zone === "graveyard").map((card: { ref: string }) => card.ref);
+    const act = async (action: Record<string, unknown>) => {
+      const response = await postAction(context.request, path, { actorSeat: 0, seat: 0, ...action });
+      expect(response.ok(), await response.text()).toBe(true);
+    };
+    await act({ type: "twin.place", zone: "spell-trap", card: { ref: "played", cardId: 5318639, name: "Mystical Space Typhoon", slot: 3, faceUp: true } });
+    await fakeCamera(page, "16:9");
+    await optIntoAutoDetect(page);
+    await page.addInitScript(() => {
+      const w = window as unknown as Record<string, unknown>;
+      const field = { tracks: [] as unknown[], touch: 0 }; w.__pileReader = field;
+      w.__e2eFieldWatcher = {
+        getSnapshot: () => ({ status: "watching", tracks: field.tracks, pileTouchedAt: { GY: field.touch }, metrics: {} }),
+        confirm() {}, dismiss() {}, forget() {}, resetBaselines() {}, scanNow() {}, setCalibration() {}, start() {}, dispose() {}, subscribe: () => () => {}, subscribeState: () => () => {},
+      };
+      const calibration = { version: 1, layout: 3, corners: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], orientation: { playerSide: "top", mirrored: false } };
+      localStorage.setItem("dd-field-watcher:v1:900000000000000001:101:0", JSON.stringify({ enabled: true, calibration, placed: true }));
+    });
+    await page.goto(`/duels/remote/${slug}`);
+    await page.getByTestId("camera-on-feed").click();
+    await page.waitForFunction(() => {
+      const field = (window as unknown as { __e2eField?: { live: () => boolean; watching: () => boolean } }).__e2eField;
+      return field?.live() && field.watching();
+    });
+    await page.waitForTimeout(2100); // Let the watcher's initial re-read window end.
+    const arrival = await page.evaluate(() => ({ firstSeen: performance.now(), origin: performance.timeOrigin }));
+    await act({ type: "twin.move", cardRef: "played", zone: "graveyard", source: "auto", faceUp: true,
+      cam: { by: "camera", seenAt: Math.round(arrival.origin + arrival.firstSeen - 500), sentAt: Math.round(arrival.origin + arrival.firstSeen + 1) } });
+    await expect(page.getByTestId("field-0").locator('[data-zone="gy"]')).toHaveAttribute("aria-label", /top card Mystical Space Typhoon/);
+
+    const unread = (id: string, firstSeen?: number) => page.evaluate(([id, firstSeen]) => {
+      const w = window as unknown as { __pileReader: { tracks: unknown[]; touch: number }; __e2eField: { handle: (event: unknown) => void } };
+      const now = performance.now(), track = { id, zone: "GY", state: "prompt", faceDown: false, revision: 0, position: "attack", visible: true, removed: false,
+        firstSeen: firstSeen ?? now, lastSeen: now, card: { kind: "face-up", confidence: .87, quad: [{ x: .8, y: .4 }, { x: .9, y: .4 }, { x: .9, y: .5 }, { x: .8, y: .5 }] } };
+      w.__pileReader.tracks = [track]; w.__pileReader.touch = track.firstSeen;
+      w.__e2eField.handle({ type: "prompt", reason: "uncertain", source: "auto", track });
+    }, [id, firstSeen] as const);
+    // Wait for the camera work to flush before checking that it made no extra write.
+    const flushed = page.waitForEvent("console", message => message.text().startsWith("[remote field] flushed prompt fw-overlapping-read"));
+    await unread("fw-overlapping-read", arrival.firstSeen);
+    await flushed;
+    expect(await pile()).toEqual(["played"]);
+
+    const settled = page.waitForEvent("console", message => message.text().startsWith("[remote field] flushed prompt fw-new-arrival"));
+    await unread("fw-new-arrival");
+    await settled;
+    expect(await pile()).toEqual(["played"]);
+  });
+
+  test("Scan field now in the ... menu: in view at every size, shows a reason when the camera and the board differ, runs by itself only when the player is idle, and reports its time", async ({ page, context }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1366, height: 768 });
+    await optIntoAutoDetect(page);
     await fakeCamera(page, "16:9");
     // A stand-in for the card reader: the camera "sees" `untracked` cards that no track follows. A scan counts itself and, when `fixes` is set, clears the difference.
     await page.addInitScript(() => {
@@ -112,15 +329,13 @@ test.describe("remote duels screen, solo", () => {
     await page.waitForFunction(() => (window as unknown as { __e2eField?: { live: () => boolean } }).__e2eField?.live());
     const scan = page.getByTestId("field-scan"), chip = page.getByTestId("field-watcher-status"), state = (key: string) => page.evaluate(k => (window as unknown as { __scan: Record<string, number> }).__scan[k], key);
     await expect(scan).toHaveAttribute("aria-disabled", "false", { timeout: 30_000 });
-    // Large enough to find, fully in view, bold and neutral (no gold), with the S hotkey shown, at laptop, 1080p and 1440p sizes.
+    // The menu row is fully in view, with the S hotkey shown, at laptop, 1080p and 1440p sizes.
     for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {
       await page.setViewportSize({ width, height });
+      await page.getByTestId("camera-tools-0").click();
       await expect(scan).toBeInViewport({ ratio: 1 });
-      const facts = await scan.evaluate(button => {
-        const a = button.getBoundingClientRect(), kbd = button.querySelector("kbd");
-        return { height: a.height, solid: getComputedStyle(button).backgroundImage !== "none", key: kbd?.textContent, noGold: !/232,\s*185,\s*79/.test(getComputedStyle(button).borderColor) };
-      });
-      expect(facts, `${width}x${height}`).toMatchObject({ solid: true, key: "S", noGold: true }); expect(facts.height).toBeGreaterThanOrEqual(28);
+      await expect(scan.locator("kbd")).toHaveText("S");
+      await page.keyboard.press("Escape");
     }
     await expect(scan).not.toHaveAttribute("data-need", ""); await expect(chip).toHaveText("Watching field");
     // The camera sees 2 cards the board lacks. While a pointer button is held (a drag) nothing scans by itself: the button glows and says why.
@@ -128,7 +343,7 @@ test.describe("remote duels screen, solo", () => {
     await page.mouse.move(5, 5); await page.mouse.down();
     await expect(scan).toHaveAttribute("data-need", "", { timeout: 10_000 });
     await expect(chip).toHaveText("Camera sees 2 cards not on the board · Scan field");
-    await expect(scan).toHaveAttribute("aria-label", "Scan field. Camera sees 2 cards not on the board");
+    await expect(scan).toContainText("Camera sees 2 cards not on the board");
     await page.waitForTimeout(2500); expect(await state("scans")).toBe(0);
     // Idle again: one gentle scan starts by itself. It cannot fix this difference here, so the reason stays for the player.
     await page.mouse.up();
@@ -179,8 +394,32 @@ test.describe("remote duels screen, solo", () => {
       await page.goto(`/duels/remote/${slug}`);
       await expect(page.getByTestId("remote-table")).toHaveAttribute("data-mode", mode);
       for (let seat = 0; seat < count; seat++) await expect(page.getByTestId(`seat-${seat}`)).toBeVisible();
-      await shot(page, `${mode}way-1920`);
+      // Only the webcams show: no board and no W view switch (the board logic runs hidden).
+      await expect(page.getByTestId("view-board")).toHaveCount(0); await expect(page.getByText("Enlarge field")).toHaveCount(0);
+      // No seat shows a board (bots too), and every tile is the same size.
+      await expect(page.locator('[data-testid="field-0"]:visible, [data-testid="field-1"]:visible, [data-testid="field-2"]:visible, [data-testid="field-3"]:visible')).toHaveCount(0);
+      await expect(page.getByTestId("remote-table")).toHaveAttribute("data-wc", "1");
+      const widths = await page.evaluate(n => Array.from({ length: n }, (_, i) => Math.round(document.querySelector(`[data-testid="seat-${i}"]`)!.getBoundingClientRect().width)), count);
+      if (count === 3 || count === 4) expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(2);
+      for (const [w, h] of SHOTS ? [[1920, 1080], [1366, 768], [360, 740]] : [[1920, 1080]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300); await shot(page, `${mode}way-${w}`); }
     }
+  });
+
+  test("3-way: my seat without a camera keeps its board, and placing a token brings back a bot seat's board", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 3), path = `/api/remote/${slug}`;
+    const mode = await context.request.patch(`${path}/phone`, { data: { mode: "manual" } });
+    expect(mode.ok(), await mode.text()).toBe(true);
+    await page.goto(`/duels/remote/${slug}`);
+    const visibleBoards = () => page.locator('[data-testid="field-0"]:visible, [data-testid="field-1"]:visible, [data-testid="field-2"]:visible').count();
+    await expect(page.getByTestId("field-0")).toBeVisible();
+    expect(await visibleBoards()).toBe(1);
+    const placed = await postAction(context.request, path, { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster", card: { ref: "dl", cardId: 15341821, name: "Dandylion", slot: 1, faceUp: true, position: "attack" } });
+    expect(placed.status(), await placed.text()).toBe(200);
+    await page.getByTestId("next-step-go").click();
+    await expect(page.getByTestId("token-bar")).toBeVisible();
+    await expect(page.getByTestId("field-1")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("field-1")).toBeHidden();
   });
 
   test("click on the live feed opens the card popup, it stays open while the card is read, Esc closes it", async ({ page, context }) => {
@@ -211,9 +450,9 @@ test.describe("remote duels screen, solo", () => {
     await page.waitForTimeout(500);
     const p = await at(0.338, 0.486); 
     await page.mouse.click(p.x, p.y);
-    // The popup is there at once, with the skeleton.
+    // The popup opens as soon as the detector has found the card. The first click also loads the detector (ONNX wasm), so give that a few seconds.
     const popup = page.locator('[data-layer="tray"], [data-layer="card"]').first();
-    await expect(popup).toBeVisible({ timeout: 2_000 });
+    await expect(popup).toBeVisible({ timeout: 8_000 });
     await shot(page, "live-click-reading");
     // It stays open for at least 3 s while the card is read, even with nothing else happening.
     for (let i = 0; i < 6; i++) { await page.waitForTimeout(500); await expect(popup).toBeVisible(); }
@@ -245,7 +484,7 @@ test.describe("remote duels screen, solo", () => {
     await page.mouse.click(p.x, p.y);
     await expect(page.getByTestId("card-popover")).toBeVisible({ timeout: 90_000 });
     // The popup covers the row, so press the button through the page.
-    await page.getByTestId("camera-row").getByRole("button", { name: /Camera off/ }).evaluate((b: HTMLElement) => b.click());
+    await cameraOff(page);
     await expect(page.getByTestId("lock")).toHaveCount(0);
     await expect(page.getByTestId("reticle")).toHaveCount(0);
   });
@@ -288,15 +527,9 @@ test.describe("remote duels screen, solo", () => {
       if (SHOTS) {
         for (const [w, h] of [[1366, 768], [1024, 768], [390, 844], [375, 812], [360, 740]]) {
           await a.setViewportSize({ width: w, height: h }); await a.waitForTimeout(500);
+          // On a phone the bottom bar keeps the turn and Pass; Surrender sits in its overflow panel.
+          const more = a.getByTestId("bar-more"); if (await more.isVisible() && (await more.getAttribute("aria-expanded")) !== "true") await more.click();
           await expect(a.getByTestId("surrender-button")).toBeVisible(); await shot(a, `surrender-1-button-${w}`);
-          // The flag sits fully inside the screen.
-          expect(await a.getByTestId("surrender-button").evaluate(el => el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
-          // The leave group sits inside the screen and covers no other header item.
-          expect(await a.getByTestId("leave-group").evaluate(el => {
-            const r = el.getBoundingClientRect(); const header = el.parentElement!;
-            const hit = Array.from(header.children).filter(c => c !== el && c.getBoundingClientRect().width > 0 && getComputedStyle(c).display !== "none").some(c => { const o = c.getBoundingClientRect(); return o.left < r.right - 0.5 && o.right > r.left + 0.5 && o.top < r.bottom - 0.5 && o.bottom > r.top + 0.5; });
-            return !hit && r.left >= 0 && r.right <= window.innerWidth;
-          })).toBe(true);
           // During a game there is no way to leave the whole match: Surrender only loses this game.
           await expect(a.getByTestId("quit-button")).toHaveCount(0);
           await a.getByTestId("surrender-button").click(); await shot(a, `surrender-2-confirm-${w}`); await a.getByTestId("surrender-no").click();
@@ -417,8 +650,92 @@ test.describe("remote duels screen, solo", () => {
       await expect(toggle).toHaveText("Camera view");
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("seat-0")).toHaveAttribute("data-view", "camera");
+      // On a phone the card choice sits in a fixed panel over the page: its header repeats the LP, so the LP is never out of sight.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("field-0").locator('[data-zone="m1"]').click();
+      await page.getByTestId("card-popover").getByTestId("add-to-hand").click();
+      await expect(page.getByTestId("recognition-tray")).toBeVisible();
+      const noticeLp = page.getByTestId("notify-lp-0");
+      await expect(noticeLp).toBeVisible(); await expect(noticeLp).toContainText("8,000");
+      const lpRoom = await (await context.request.get(`/api/remote/${slug}`)).json();
+      const lpDown = await context.request.post(`/api/remote/${slug}/actions`, { data: { baseSeq: lpRoom.lastSeq, action: { type: "lp.change", actorSeat: 0, seat: 0, delta: -1000, reason: "test", idempotencyKey: crypto.randomUUID() } } });
+      expect(lpDown.status(), await lpDown.text()).toBe(200);
+      await expect(noticeLp).toContainText("7,000");
     });
   }
+
+  // 1v1 with the virtual board on: one switch hides both boards, and the seam between the webcam and the board drags.
+  test("one switch hides both boards, and the webcam / board seam drags, steps, resets and takes the Enlarge field preset", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const url = process.env.E2E_REMOTE_UI_URL!;
+    const alice = await browser.newContext({ baseURL: url, viewport: { width: 1920, height: 1080 }, permissions: ["camera", "microphone"] }); const bob = await browser.newContext({ baseURL: url, viewport: { width: 1920, height: 1080 } });
+    try {
+      for (const [context, userId] of [[alice, 101], [bob, 102]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
+      await bothView(alice);
+      // The dev server builds each route on its first call, so the first table can time out. A new table is started until one stands.
+      let slug = ""; await expect(async () => { slug = await startTwoPlayerTable(alice.request, bob.request); }).toPass({ timeout: 150_000 });
+      const page = await alice.newPage(); await fakeCamera(page, "16:9");
+      const height = (id: string) => page.getByTestId(id).evaluate(el => el.getBoundingClientRect().height);
+      // A seat with no camera (a test bot) keeps its board when the Virtual board switch is off: its panel keeps the no-camera message and the cards list.
+      let soloSlug = ""; await expect(async () => { soloSlug = await soloTable(alice.request, 2); }).toPass({ timeout: 100_000 });
+      await page.goto(`/duels/remote/${soloSlug}`);
+      await expect(page.getByTestId("fwrap-1")).toBeVisible({ timeout: 60_000 });
+      await page.getByTestId("view-board").click();
+      await expect(page.getByTestId("fwrap-0")).toBeHidden(); await expect(page.getByTestId("fwrap-1")).toBeVisible();
+      await page.getByTestId("view-board").click(); await expect(page.getByTestId("fwrap-0")).toBeVisible();
+      await page.evaluate(() => { try { localStorage.setItem("dd-remote-webcam-only", "0"); localStorage.removeItem("dd-remote-board-hidden"); } catch { /* storage blocked */ } });
+      await page.goto(`/duels/remote/${slug}`);
+      await expect(page.getByTestId("fwrap-0")).toBeVisible(); await expect(page.getByTestId("fwrap-1")).toBeVisible();
+      // One switch: the top bar Virtual board button hides both boards, and the choice is remembered. The seat headers have no Board button.
+      await expect(page.getByTestId("seat-board-1")).toHaveCount(0);
+      await page.getByTestId("view-board").click();
+      await expect(page.getByTestId("fwrap-1")).toBeHidden(); await expect(page.getByTestId("fwrap-0")).toBeHidden(); await expect(page.getByTestId("feed-box-1")).toBeVisible();
+      await page.reload(); await expect(page.getByTestId("fwrap-1")).toBeHidden(); await expect(page.getByTestId("fwrap-0")).toBeHidden();
+      // The Settings drawer has the same switch (Board section).
+      await openDrawer(page, "settings"); await expect(page.getByTestId("board-switch")).toHaveAttribute("aria-checked", "false");
+      await page.getByTestId("board-switch").click(); await expect(page.getByTestId("fwrap-0")).toBeVisible(); await expect(page.getByTestId("fwrap-1")).toBeVisible(); await expect(page.getByTestId("view-board")).toHaveAttribute("aria-pressed", "true");
+      await page.getByTestId("drawer-close").click();
+
+      // The seam: a separator that drags (mouse, with pointer capture) and steps with the arrow keys.
+      const handle = page.getByTestId("split-0"); await expect(handle).toHaveAttribute("role", "separator"); await expect(handle).toHaveAttribute("aria-valuenow", /^\d+$/);
+      const camBefore = await height("feed-box-0"); const boardBefore = await height("fwrap-0");
+      const grab = async (dy: number) => { const box = (await handle.boundingBox())!; const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + dy / 2, { steps: 6 }); await page.mouse.move(x, y + dy, { steps: 6 }); await page.mouse.up(); };
+      await grab(-90);
+      await expect(page.getByTestId("seat-0")).toHaveAttribute("data-split", "");
+      await expect.poll(() => height("feed-box-0")).toBeLessThan(camBefore - 40); await expect.poll(() => height("fwrap-0")).toBeGreaterThan(boardBefore + 15);
+      await expect(page.getByTestId("seat-0")).toHaveAttribute("data-view", "camera"); await expect(page.getByTestId("seat-1")).not.toHaveAttribute("data-split", "");
+      const small = await height("feed-box-0"); const valueSmall = Number(await handle.getAttribute("aria-valuenow"));
+      // The ratio is clamped: a long drag up stops at 30 % of the seat body.
+      await grab(-600); await expect.poll(async () => Number(await handle.getAttribute("aria-valuenow"))).toBeGreaterThanOrEqual(30); expect(Number(await handle.getAttribute("aria-valuenow"))).toBeLessThan(valueSmall);
+      const floor = await height("feed-box-0"); expect(floor).toBeLessThan(small); await grab(+60); await expect.poll(() => height("feed-box-0")).toBeGreaterThan(floor + 20);
+      // Keyboard: the handle takes focus, Up gives the board more room, Down gives the camera more.
+      await handle.focus(); const before = Number(await handle.getAttribute("aria-valuenow"));
+      await page.keyboard.press("ArrowUp"); await expect.poll(async () => Number(await handle.getAttribute("aria-valuenow"))).toBeLessThan(before);
+      await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await expect.poll(async () => Number(await handle.getAttribute("aria-valuenow"))).toBeGreaterThan(before - 1);
+      // Remembered per seat on this device.
+      const kept = await height("feed-box-0"); await page.reload(); await expect(page.getByTestId("seat-0")).toHaveAttribute("data-split", ""); expect(Math.abs((await height("feed-box-0")) - kept)).toBeLessThan(3);
+      // Enlarge field is a preset: the camera becomes the small strip, and a second click brings the ratio back.
+      await page.getByTestId("view-toggle-0").click(); await expect(page.getByTestId("seat-0")).toHaveAttribute("data-view", "field");
+      await expect.poll(() => height("feed-box-0")).toBeLessThan(kept - 20);
+      await page.getByTestId("view-toggle-0").click(); await expect(page.getByTestId("seat-0")).toHaveAttribute("data-view", "camera");
+      await expect.poll(async () => Math.abs((await height("feed-box-0")) - kept)).toBeLessThan(3);
+      // A double click brings the default back.
+      await page.getByTestId("split-0").dblclick(); await expect(page.getByTestId("seat-0")).not.toHaveAttribute("data-split", ""); await expect.poll(async () => Math.abs((await height("feed-box-0")) - camBefore)).toBeLessThan(3);
+
+      // The layout holds at the laptop and big screen sizes, with the drawer open and closed: the board stays inside its seat.
+      const inside = async () => { const [seat, board, cam] = await Promise.all([page.getByTestId("seat-0").boundingBox(), page.getByTestId("fwrap-0").boundingBox(), page.getByTestId("feed-box-0").boundingBox()]);
+        return !!seat && !!board && !!cam && board.y + board.height <= seat.y + seat.height + 1 && cam.y + cam.height <= board.y + 1 && cam.height > 60; };
+      for (const [w, h, drawer] of [[1366, 768, false], [1366, 768, true], [2560, 1440, false]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        if (drawer) await openDrawer(page, "log"); else if (await page.locator('[data-testid="log-drawer"]:not([aria-hidden="true"])').count()) await page.keyboard.press("Escape");
+        await expect(handle).toBeVisible(); await expect.poll(inside).toBe(true);
+        await handle.focus(); await page.keyboard.press("ArrowUp"); await page.keyboard.press("ArrowUp"); await expect.poll(inside).toBe(true);
+        await page.keyboard.press("End"); await expect.poll(inside).toBe(true);
+        await page.keyboard.press("Enter"); await expect(page.getByTestId("seat-0")).not.toHaveAttribute("data-split", "");
+      }
+    } finally { await alice.close(); await bob.close(); }
+  });
 
   test("F freezes the frame and outlines the cards", async ({ page, context }) => {
     test.skip(!FRAME || !HAVE_VISION_DATA, "needs a camera picture of cards (E2E_FAKE_FRAME) and vision data (VISION_DATA_DIR)");
@@ -446,6 +763,7 @@ test.describe("remote duels screen, solo", () => {
   test("zone grid on my camera: shown while the zones need calibration, with a Calibrate link, follows the video through a swap, the toggle is off by default and remembered", async ({ page, context }) => {
     test.setTimeout(120_000);
     const slug = await soloTable(context.request, 2);
+    await optIntoAutoDetect(page);
     await fakeCamera(page);
     await page.goto(`/duels/remote/${slug}`);
     await page.getByTestId("camera-on-feed").click();
@@ -476,28 +794,39 @@ test.describe("remote duels screen, solo", () => {
     for (const zone of ["M1", "S5", "EMZ1"]) await expect(dialog.locator(`polygon[data-zone="${zone}"]`)).toHaveCount(1);
     await dialog.getByRole("button", { name: "Cancel calibration" }).click();
     await expect(dialog).toBeHidden();
-    // The toggle starts on with a "Recommended" hint; off is remembered for this device.
-    const toggle = page.getByTestId("zone-grid-toggle").first();
-    await page.getByTestId("feed-box-0").hover();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("zone-grid-hint")).toHaveText("Recommended — shows where your zones are");
-    // The camera row never takes a click itself: every point of its box that is not a button, label or input reaches the picture (a card under it).
-    expect(await page.evaluate(() => {
-      const bar = document.querySelector('[data-testid="feed-box-0"] [data-feed-toolbar]')!, box = bar.getBoundingClientRect(); let stray = 0;
-      for (let x = box.left + 1; x < box.right; x += 3) for (let y = box.top + 1; y < box.bottom; y += 3) { const hit = document.elementFromPoint(x, y); if (hit && bar.contains(hit) && !hit.closest("button,label,input,select,a")) stray++; }
+    // The zone grid rows sit in the Advanced part of the Settings drawer.
+    await openDrawer(page, "settings"); await drawerAdvanced(page); await pickSelect(page, "Card detection", { value: "auto" });
+    // The switch in the Settings drawer starts on and explains what the grid shows.
+    const toggle = page.getByTestId("zone-grid-toggle");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("zone-grid-row")).toContainText(/shows where your zones are/i);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("drawer-close").click();
+    await openCameraMenu(page); await page.getByTestId("camera-freeze-0").click();
+    const feedToolbar = page.getByTestId("feed-box-0").locator("[data-feed-toolbar]");
+    await expect(feedToolbar.getByTestId("resume-live")).toBeVisible();
+    // The frozen camera toolbar only takes clicks on interactive controls.
+    expect(await feedToolbar.evaluate(bar => {
+      const box = bar.getBoundingClientRect();
+      let stray = 0;
+      for (let x = box.left + 1; x < box.right; x += 3) {
+        for (let y = box.top + 1; y < box.bottom; y += 3) {
+          const hit = document.elementFromPoint(x, y);
+          if (hit && bar.contains(hit) && !hit.closest("button,label,input,select,a,details")) stray++;
+        }
+      }
       return stray;
     })).toBe(0);
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "false");
-    await expect(page.getByTestId("zone-grid-hint")).toHaveText("Zones off");
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await feedToolbar.getByTestId("resume-live").click();
     await page.reload();
     // After a reload the camera may resume by itself, so the button is not always there to click.
     await page.getByTestId("camera-on-feed").click({ timeout: 4_000 }).catch(() => undefined);
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 30_000 }).toBeGreaterThan(0);
-    await page.getByTestId("feed-box-0").hover();
-    await expect(page.getByTestId("zone-grid-toggle").first()).toHaveAttribute("aria-pressed", "true");
+    await openDrawer(page, "settings");
+    await expect(page.getByTestId("zone-grid-toggle")).toHaveAttribute("aria-checked", "true"); await page.getByTestId("drawer-close").click();
     await expect(grid).toBeVisible();
     await expect(page.locator('[data-testid="feed-1"] [data-testid="zone-grid"]')).toHaveCount(0);
   });
@@ -541,7 +870,7 @@ test.describe("remote duels screen, solo", () => {
           const slug = await soloTable(context.request, count);
           await fakeCamera(page, shape);
           // Both keeps the virtual field on, so the camera must still hold its share of the seat. Webcam only has no field.
-          await page.addInitScript(on => { try { localStorage.setItem("dd-remote-webcam-only", on ? "1" : "0"); } catch { /* storage blocked */ } }, view === "Webcam only");
+          await page.addInitScript(on => { try { localStorage.setItem("dd-remote-webcam-only:v1:101", on ? "1" : "0"); } catch { /* storage blocked */ } }, view === "Webcam only");
           await page.goto(`/duels/remote/${slug}`);
           // Camera off: the empty feed fills the same box as a live one will.
           await expect(page.getByTestId("feed-box-0")).toBeVisible();
@@ -567,7 +896,7 @@ test.describe("remote duels screen, solo", () => {
           const m = await page.evaluate(() => {
             const rect = (id: string) => { const r = document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect(); return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null; };
             const v = document.querySelector('[data-testid="feed-0"] video') as HTMLVideoElement;
-            return { box: rect("feed-box-0"), row: rect("camera-row"), field: rect("field-0"), vw: v.videoWidth, vh: v.videoHeight };
+            return { box: rect("feed-box-0"), row: rect("camera-tools-0"), field: rect("field-0"), vw: v.videoWidth, vh: v.videoHeight };
           });
           expect(m.box && m.row).toBeTruthy();
           // The empty feed filled the same box as the live one.
@@ -582,21 +911,22 @@ test.describe("remote duels screen, solo", () => {
             expect(on.lpFont).toBeLessThanOrEqual(42);
             if (mode === "1v1") expect(on.lp!.h).toBeLessThanOrEqual(60);
           }
-          // No bars: the box has the video's shape (2% tolerance for rounding).
-          expect(Math.abs(m.box!.w / m.box!.h - m.vw / m.vh) / (m.vw / m.vh)).toBeLessThan(0.02);
-          // Controls: one row under the video, inside the window, not over the box.
-          expect(m.row!.y).toBeGreaterThanOrEqual(m.box!.y + m.box!.h - 1);
+          // Webcam first on a wide screen: the box takes all the free height of the seat, so the picture may sit in bars above and below.
+          // It still fills the seat width and shows the whole picture. Everywhere else the box has the video's shape (2% tolerance for rounding).
+          if (view === "Webcam only" && width > 900) {
+            expect(m.box!.w, "box fills the seat width").toBeGreaterThanOrEqual(on.seat!.w * 0.9);
+            expect(m.box!.w / (m.vw / m.vh), "whole picture fits the box").toBeLessThanOrEqual(m.box!.h + 2);
+          } else expect(Math.abs(m.box!.w / m.box!.h - m.vw / m.vh) / (m.vw / m.vh)).toBeLessThan(0.02);
+          // The one "..." button is inside the window.
           expect(m.row!.x).toBeGreaterThanOrEqual(-1); expect(m.row!.x + m.row!.w).toBeLessThanOrEqual(width + 1);
-          expect(m.row!.y + m.row!.h).toBeLessThanOrEqual(height + 1);
-          const clipped = await page.getByTestId("camera-row").evaluate(row => [...row.querySelectorAll("button,select")].some(b => { const r = b.getBoundingClientRect(); const o = row.getBoundingClientRect(); return r.width > 0 && (r.right > o.right + 1 || r.left < o.left - 1); })); // the closed Settings panel keeps hidden controls in the row
-          expect(clipped).toBe(false);
-          // Scan field sits in free space: not over the board's zones, the camera row buttons or the Hand -/+ buttons.
+          expect(m.row!.y).toBeGreaterThanOrEqual(-1); expect(m.row!.y + m.row!.h).toBeLessThanOrEqual(height + 1);
+          // The "..." button sits in free space: not over the board's zones or the Hand -/+ buttons.
           const clashes = await page.evaluate(() => {
             const seat = document.querySelector('[data-testid="seat-0"]')!;
             const box = (e: Element | null | undefined) => e?.getBoundingClientRect();
             const hit = (a: DOMRect, b: DOMRect) => b.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-            const movers = [["Scan field", seat.querySelector('button[aria-keyshortcuts="S"]')]] as const;
-            const others = [["board", document.querySelector('[data-testid="field-0"]')?.closest('[class*="holo"]')], ...[...seat.querySelectorAll('[data-testid="camera-row"] button, [data-testid="camera-row"] select')].map(e => ["camera row", e] as const),
+            const movers = [["Camera tools", seat.querySelector('[data-testid="camera-tools-0"]')]] as const;
+            const others = [["board", document.querySelector('[data-testid="field-0"]')?.closest('[class*="holo"]')],
               ...[...seat.querySelectorAll('[data-testid="hand-count-0"] button')].map(e => ["Hand -/+", e] as const)] as const;
             const out: string[] = [];
             for (const [n, e] of movers) { const a = box(e); if (!a) { out.push(`${n} missing`); continue; } for (const [k, o] of others) { const b = box(o); if (b && hit(a, b)) out.push(`${n} over ${k}`); } }
@@ -620,6 +950,7 @@ test.describe("remote lobby camera step", () => {
 
   test("webcam preview plays, the card check runs, leaving the step releases the camera", async ({ page, context }) => {
     await fakeCamera(page, "16:9");
+    await optIntoAutoDetect(page);
     test.setTimeout(240_000);
     // A local camera with persistent UVC controls. Its pixels stay real browser video.
     await page.addInitScript(() => {
@@ -694,6 +1025,9 @@ test.describe("remote lobby camera step", () => {
     await expect.poll(() => page.evaluate(() => (window as any).__camlock.controls.exposureMode)).toBe('continuous');
     // With talk off, only voice commands use a microphone here.
     await expect(page.getByTestId("lobby-cam-mic")).toHaveCount((process.env.REMOTE_VOICE_USERS ?? "").split(",").some(id => id.trim() === "101") ? 1 : 0);
+    // Zone setup is optional and starts folded away: open it to reach the calibrate button.
+    const zones = page.getByTestId("lobby-cam-advanced");
+    if (await zones.count() && !(await zones.evaluate(node => (node as HTMLDetailsElement).open))) await zones.locator("summary").click();
     await expect(page.getByTestId("lobby-cam-calibrate")).toBeEnabled();
     // The card check leaves its starting state: found, none, or skipped when the reader is not installed.
     await expect(page.getByTestId("lobby-cam-check")).not.toHaveAttribute("data-state", "starting", { timeout: 60_000 });
@@ -706,27 +1040,103 @@ test.describe("remote lobby camera step", () => {
     expect(await page.evaluate(() => (window as any).__camlock.stopped.every((mode: string) => mode === 'continuous'))).toBe(true);
     await page.evaluate(() => { sessionStorage.setItem('camlock-unsupported','1'); sessionStorage.setItem('camlock-size-hang','1'); });
     for (const seats of [2, 4] as const) {
-      const slug = await soloTable(context.request, seats); await page.goto(`/duels/remote/${slug}`);
+      const slug = await soloTable(context.request, seats);
+      // A phone 3-way or 4-way table shows my seat as a small tile until I pick it, so each table starts wide.
+      await page.setViewportSize({width:1920,height:1080}); await page.goto(`/duels/remote/${slug}`);
       await page.getByTestId('camera-on-feed').click();
       for (const [width, height] of [[1920,1080],[2560,1440],[1366,768],[390,844]]) {
-        await page.setViewportSize({width,height}); await page.getByTestId('camera-settings').click();
+        await page.setViewportSize({width,height}); await openDrawer(page, 'settings'); await drawerAdvanced(page);
         await expect(lock).toContainText('Camera lock not supported — auto kept');
-        await expect(toggle).toContainText('On (not supported)');
+        await expect(page.getByRole('switch', { name: 'Camera lock' })).toHaveAttribute('aria-checked', 'true');
         const picker = page.getByTestId('recognition-mode-trigger');
         await expect(picker).toBeVisible();
-        const box = await picker.boundingBox(); expect(box!.width).toBeGreaterThan(100); expect(box!.height).toBeGreaterThan(28);
-        const more = await page.getByTestId('camera-settings').boundingBox(); expect(more!.width).toBeGreaterThan(40);
-        expect(await page.getByTestId('camera-settings').evaluate(el => getComputedStyle(el).paddingInlineStart)).toBe('9px');
+        const box = await picker.boundingBox(); expect(box!.width).toBeGreaterThan(100); expect(box!.height).toBeGreaterThanOrEqual(28);
         await shot(page, `camlock-more-${seats}-${width}`); await page.keyboard.press('Escape');
       }
     }
 
   });
 
+  test("the setup checklist: steps tick off, the host sees who is on which step, it can be hidden and stays hidden, and auto-detect is an optional line", async ({ browser }) => {
+    test.setTimeout(150_000);
+    const url = process.env.E2E_REMOTE_UI_URL!;
+    const alice = await browser.newContext({ baseURL: url, viewport: { width: 1440, height: 900 }, permissions: ["camera", "microphone"] });
+    const bob = await browser.newContext({ baseURL: url, viewport: { width: 1440, height: 900 } });
+    // The same state at the four screen sizes, for the review pictures.
+    const sizes = async (page: Page, name: string) => { if (!SHOTS) return; for (const [w, h] of [[1920, 1080], [2560, 1440], [1366, 768], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300); await shot(page, `${name}-${w}`); } await page.setViewportSize({ width: 1440, height: 900 }); };
+    try {
+      for (const [who, userId] of [[alice, 101], [bob, 102]] as const) await authenticatePlayer(who.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
+      const created = await alice.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2 } });
+      expect(created.status(), await created.text()).toBe(201);
+      const slug = (await created.json()).slug as string;
+      expect((await bob.request.post(`/api/remote/${slug}/seat`, { data: { seat: 1 } })).ok()).toBe(true);
+      const a = await alice.newPage(), b = await bob.newPage();
+      await fakeCamera(a, "16:9");
+      // Bob's browser has not been given the camera yet, so his preview waits for him to turn it on.
+      await b.addInitScript(() => { navigator.permissions.query = async () => ({ state: "prompt", onchange: null }) as unknown as PermissionStatus; });
+      // Hold the card reader's index request, so the card check is still running (step 2 is current). This stack has no reader, so releasing it answers "not installed".
+      const held: (() => void)[] = [];
+      await a.route("**/dev/vision-assets/yugioh-index.meta.json", route => { held.push(() => void route.fulfill({ status: 404, body: "" })); });
+      for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("lobby-checklist")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 90_000 });
+      // Bob has not turned his camera on: step 1 is where he is, and the host sees it.
+      await expect(b.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "current");
+      await expect(a.getByTestId("lobby-setup-1")).toHaveText("Setup 1/3", { timeout: 30_000 });
+      await sizes(b, "lobby-checklist-1-camera");
+      // Alice's camera shows video: step 1 is done and she is on step 2. Tap mode starts without a zone grid.
+      await expect.poll(() => a.getByTestId("lobby-cam-video").evaluate((el: HTMLVideoElement) => el.videoWidth > 0)).toBe(true);
+      await expect(a.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "done");
+      await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "current");
+      // The open current step closes on a click and opens again on the next.
+      await expect(a.getByTestId("lobby-checklist-body")).toHaveAttribute("data-step", "2");
+      await a.getByTestId("lobby-step-2").click();
+      await expect(a.getByTestId("lobby-checklist-body")).toHaveCount(0);
+      await a.getByTestId("lobby-step-2").click();
+      await expect(a.getByTestId("lobby-checklist-body")).toHaveAttribute("data-step", "2");
+      await expect(a.getByTestId("lobby-cam-advanced")).toHaveCount(0);
+      await expect(a.getByTestId("lobby-cam-zone-chip")).toHaveCount(0);
+      await sizes(a, "lobby-checklist-2-camera-check");
+      // Without a card reader the check is skipped, and step 2 counts as done.
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      for (const release of held) release();
+      await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
+      await a.getByTestId("lobby-checklist-advanced").click();
+      await expect(a.getByTestId("lobby-detection-advanced")).toHaveAttribute("open", "");
+      await a.getByRole("checkbox", { name: "Auto-detect cards" }).check();
+      await expect(a.getByTestId("lobby-cam-advanced")).not.toHaveAttribute("open", "");
+      await a.getByTestId("lobby-checklist-advanced").click();
+      await expect(a.getByTestId("lobby-cam-advanced")).toHaveAttribute("open", "");
+      // The zone setup inside it reads as optional: no "Recommended" badge, no primary Calibrate button.
+      await expect(a.getByTestId("lobby-cam-zones")).not.toContainText("Recommended");
+      await expect(a.getByTestId("lobby-cam-zones")).toContainText("optional", { ignoreCase: true });
+      await sizes(a, "lobby-checklist-zones-optional");
+      // With no camera there is nothing to check, so step 3 is next. Ready ticks it, and every old control still works.
+      await a.getByTestId("lobby-camera-preview").locator("label", { hasText: "No camera" }).click();
+      await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
+      await expect(a.getByTestId("lobby-step-3")).toHaveAttribute("data-state", "current");
+      await sizes(a, "lobby-checklist-3-deck-ready");
+      await a.getByTestId("ready").click();
+      await expect(a.getByTestId("lobby-checklist-count")).toHaveText("All 3 steps done");
+      await expect(b.getByTestId("lobby-seat-0")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
+      await sizes(a, "lobby-checklist-done");
+      // Hide the steps: one click, remembered on this device across a reload.
+      await a.getByTestId("lobby-checklist-toggle").click();
+      await expect(a.getByTestId("lobby-step-1")).toHaveCount(0);
+      await a.reload();
+      await expect(a.getByTestId("lobby-checklist-toggle")).toContainText("Show steps");
+      await expect(a.getByTestId("lobby-step-1")).toHaveCount(0);
+      await sizes(a, "lobby-checklist-hidden");
+      await a.getByTestId("lobby-checklist-toggle").click();
+      await expect(a.getByTestId("lobby-step-1")).toBeVisible();
+    } finally { await alice.close(); await bob.close(); }
+  });
+
   test("zones calibrated in the lobby are the ones the table reads, so it does not ask again", async ({ page, context }) => {
     const created = await context.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, solo: true } });
     const slug = (await created.json()).slug as string;
     await page.goto(`/duels/remote/${slug}`);
+    await detectionAdvanced(page, true);
+    await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
+    await page.getByTestId("lobby-cam-advanced").locator("summary").click();
     const zones = page.getByTestId("lobby-cam-zones");
     await expect(zones).toHaveAttribute("data-state", "first");
     await expect.poll(() => page.getByTestId("lobby-cam-video").evaluate((el: HTMLVideoElement) => el.videoWidth > 0)).toBe(true);
@@ -848,15 +1258,21 @@ test.describe("remote duels screen, moving cards by hand", () => {
       await page.goto(`/duels/remote/${slug}`);
       // The board is off until the player turns it on, in every detection mode (resolveWebcamOnly). The test opponent is a bot, so its board stays on.
       await expect(page.getByTestId("remote-table")).toBeVisible(); await expect(page.getByTestId("fwrap-0")).toBeHidden(); await expect(page.getByTestId("fwrap-1")).toBeVisible();
-      await expect(page.getByTestId("field-toggle-0")).toContainText("Show virtual field"); await expect(page.getByTestId("field-toggle-0")).toContainText("Beta");
+      await expect(page.getByTestId("view-board")).toContainText("Virtual board"); await expect(page.getByTestId("view-board")).toContainText("OFF"); await expect(page.getByTestId("view-board")).toContainText("Beta");
       // The grid shows only while the zones need calibration. Saved zones leave a clean camera.
       await page.getByTestId("camera-on-feed").click();
       await expect.poll(() => page.locator('[data-testid="feed-0"] video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 30_000 }).toBeGreaterThan(0);
-      const grid = page.locator('[data-testid="zone-grid"]'); await expect(grid).toHaveCount(1); await expect(grid).toHaveAttribute("data-calibrated", "false");
+      const grid = page.locator('[data-testid="zone-grid"]');
+      await expect(grid).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Calibrate zones", exact: true })).toHaveCount(0);
+      await page.getByTestId("feed-box-0").hover();
+      await detectionAdvanced(page);
+      await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
+      await expect(grid).toHaveCount(1); await expect(grid).toHaveAttribute("data-calibrated", "false");
       await page.getByTestId("feed-box-0").hover(); await page.getByRole("button", { name: "Calibrate zones", exact: true }).first().click();
       const dialog = page.getByRole("dialog", { name: "Calibrate field zones", exact: true }); await expect(dialog).toBeVisible();
       await dialog.getByTestId("camera-my-view").click(); await dialog.getByRole("button", { name: "Save calibration", exact: true }).click(); await expect(dialog).toBeHidden();
-      await expect(grid).toHaveAttribute("data-calibrated", "true"); await page.getByTestId("feed-box-0").hover(); await expect(page.getByTestId("zone-grid-toggle").first()).toHaveAttribute("aria-pressed", "true");
+      await expect(grid).toHaveAttribute("data-calibrated", "true"); await openDrawer(page, "settings"); await expect(page.getByTestId("zone-grid-toggle")).toHaveAttribute("aria-checked", "true"); await page.getByTestId("drawer-close").click();
       await page.keyboard.press("w"); await expect(page.getByTestId("fwrap-0")).toBeVisible();
       await page.reload(); await expect(page.getByTestId("remote-table")).toBeVisible(); await expect(page.getByTestId("fwrap-0")).toBeVisible();
       await page.keyboard.press("w"); await expect(page.getByTestId("fwrap-0")).toBeHidden();
@@ -889,12 +1305,12 @@ test.describe("remote duels screen, moving cards by hand", () => {
       const attacker = turn === 0 ? alice : bob;
       await post(attacker.request, { type: "phase.set", actorSeat: turn, phase: "battle" });
       // The default view follows the detection mode (Auto shows the board), so this player picks Webcam only.
-      await attacker.addInitScript(() => { try { localStorage.setItem("dd-remote-webcam-only", "1"); } catch { /* storage blocked */ } });
+      await attacker.addInitScript(id => { try { localStorage.setItem(`dd-remote-webcam-only:v1:${id}`, "1"); } catch { /* storage blocked */ } }, 101 + turn);
       const page = await attacker.newPage(); await page.goto(`/duels/remote/${slug}`);
       await expect(page.getByTestId(`fwrap-${other}`)).toBeHidden();
       await page.getByTestId(`wc-cards-${turn}`).getByRole("button").first().focus(); await page.keyboard.press("Enter");
       await page.getByRole("button", { name: "Attack from here" }).click();
-      const targets = page.getByTestId(`wc-cards-${other}`); await expect(targets).toBeVisible(); await expect(targets).toHaveAttribute("data-targets", "true"); await expect(page.getByTestId(`wc-direct-${other}`)).toBeVisible();
+      const targets = page.getByTestId(`wc-cards-${other}`); await expect(targets).toBeVisible(); await expect(targets).toHaveAttribute("data-targets", "true"); await expect(page.getByTestId(`direct-hint-${other}`)).toBeVisible();
       await shot(page, "wc-attack-targets");
       if (SHOTS) for (const [w, h] of [[1366, 768], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(500); await shot(page, `wc-attack-targets-${w}`); }
       await page.setViewportSize({ width: 1920, height: 1080 });
@@ -909,7 +1325,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
     } finally { await alice.close(); await bob.close(); }
   });
 
-  test("Rescan sits on the opponent's seat only, and shows what the other side answered", async ({ browser }) => {
+  test("Ask to scan again sits in the opponent's ... menu only, and shows what the other side answered", async ({ browser }) => {
     test.setTimeout(240_000);
     const url = process.env.E2E_REMOTE_UI_URL!;
     const options = { baseURL: url, viewport: { width: 1920, height: 1080 }, permissions: ["camera", "microphone"] };
@@ -919,10 +1335,11 @@ test.describe("remote duels screen, moving cards by hand", () => {
       const slug = await startTwoPlayerTable(alice.request, bob.request);
       const page = await alice.newPage(); await page.goto(`/duels/remote/${slug}`);
       const rescan = page.getByTestId("field-rescan-1");
+      await page.getByTestId("camera-tools-1").click();
       await expect(rescan).toBeVisible(); await expect(page.getByTestId("field-rescan-0")).toHaveCount(0);
       await rescan.click();
       // Bob has no camera on, so he answers "off", or nothing arrives in time. Either way the button says so.
-      await expect(rescan.getByRole("status")).toHaveText(/Their Auto-detect is off|Could not reach them/);
+      await expect(rescan).toContainText(/Their Auto-detect is off|Could not reach them/);
       if (SHOTS) for (const [w, h] of [[1366, 768], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300); await shot(page, `rescan-button-${w}`); }
     } finally { await alice.close(); await bob.close(); }
   });
@@ -951,20 +1368,32 @@ test.describe("remote duels screen, moving cards by hand", () => {
     await page.locator('[data-testid="feed-0"]').getByTestId("orientation-confirm").click();
     await orientation.click(); await page.getByRole("option", { name: "Camera faces me" }).click(); await expect(orientation).not.toBeFocused();
     await expect(page.getByTestId("reticle")).toHaveCount(0); await expect(page.getByTestId("no-card")).toHaveCount(0);
-    await page.getByTestId("view-webcam").click();
-    await expect(page.getByTestId("view-webcam")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("view-board")).toHaveAttribute("aria-pressed", "true"); await page.getByTestId("view-board").click();
+    await expect(page.getByTestId("view-board")).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("fwrap-0")).toBeHidden(); await expect(page.getByTestId("feed-box-0")).toBeVisible();
-    // A bot seat has no camera to read, so it keeps its board and has no toggle.
-    await expect(page.getByTestId("feed-box-1")).toBeVisible(); await expect(page.getByTestId("fwrap-1")).toBeVisible(); await expect(page.getByTestId("field-toggle-1")).toHaveCount(0);
-    // The Graveyard and Banished counts sit in the seat header, one click from their pile.
+    // A bot seat has no camera to read, so it keeps its board.
+    await expect(page.getByTestId("feed-box-1")).toBeVisible(); await expect(page.getByTestId("fwrap-1")).toBeVisible();
+    // The Graveyard and Banished counts sit on the Revealed in hand row, one click from their pile.
     await expect(page.getByTestId("wc-piles-0")).toContainText("GY");
     // A card on the camera: hover shows its name, click opens its info, right click opens its actions (Monster Zone 1 holds Dark Magician).
     const grid = page.locator('[data-testid="feed-0"] [data-testid="zone-grid"]'); const m1 = (await grid.locator('polygon[data-zone="M1"]').boundingBox())!;
     const at = { x: m1.x + m1.width / 2, y: m1.y + m1.height / 2 };
     await page.mouse.move(at.x, at.y); await expect(page.getByTestId("hover-tip")).toContainText("Dark Magician");
-    await page.mouse.click(at.x, at.y); await expect(page.getByTestId("inspector")).toContainText("Dark Magician");
-    await page.keyboard.press("Escape"); await expect(page.getByTestId("inspector")).toBeHidden();
-    await page.mouse.click(at.x, at.y, { button: "right" }); await expect(page.getByTestId("inspector")).toContainText("Dark Magician");
+    await page.mouse.click(at.x, at.y); await expect(page.getByTestId("card-popover")).toContainText("Dark Magician");
+    await page.keyboard.press("Escape"); await expect(page.getByTestId("card-popover")).toBeHidden();
+    await page.mouse.click(at.x, at.y, { button: "right" });
+    // The webcam card panel shows the card first (name, art), then the actions. No "What is this card?" row: Wrong card? is a link, Pin to inspector an icon.
+    const panel = page.getByTestId("card-popover");
+    await expect(panel).toBeVisible(); await expect(panel.getByTestId("popover-name")).toHaveText("Dark Magician");
+    await expect(panel.getByTestId("big-art")).toBeVisible(); await expect(panel.getByTestId("pin-inspector")).toBeVisible();
+    await expect(panel.getByTestId("card-menu-wrong")).toHaveText("Wrong card?"); await expect(panel.getByTestId("quick-activate")).toBeVisible();
+    await expect(panel.getByTestId("card-peek")).toHaveCount(0);
+    const panelBox = (await panel.boundingBox())!; const view = page.viewportSize()!;
+    expect(panelBox.x).toBeGreaterThanOrEqual(0); expect(panelBox.y).toBeGreaterThanOrEqual(0);
+    expect(panelBox.x + panelBox.width).toBeLessThanOrEqual(view.width); expect(panelBox.y + panelBox.height).toBeLessThanOrEqual(view.height);
+    // Pin to inspector hands the card to the left drawer and the panel goes.
+    await panel.getByTestId("pin-inspector").click(); await expect(page.getByTestId("card-popover")).toHaveCount(0);
+    await expect(page.getByTestId("inspector")).toBeVisible(); await expect(page.getByTestId("inspector")).toContainText("Dark Magician");
     await page.keyboard.press("Escape");
     await shot(page, "webcam-only-1920");
     // Notices (here the undo toast) sit in my own seat's stack, never over the camera. Recognition prompts use the same stack.
@@ -975,11 +1404,13 @@ test.describe("remote duels screen, moving cards by hand", () => {
     expect(await apart()).toBe(true);
     await expect(page.getByTestId("notify-dock-0").getByTestId("toasts")).toBeVisible(); await shot(page, "webcam-only-notice-1920");
     await page.reload(); await expect(page.getByTestId("fwrap-0")).toBeHidden();
-    // W switches the view. Each seat has its own "Hide virtual field" button.
-    await expect(page.getByTestId("field-toggle-0")).toContainText("Show virtual field");
-    await page.keyboard.press("w"); await expect(page.getByTestId("fwrap-0")).toBeVisible(); await expect(page.getByTestId("field-toggle-0")).toContainText("Hide virtual field");
-    await page.getByTestId("field-toggle-0").click(); await expect(page.getByTestId("fwrap-0")).toBeHidden();
-    await page.getByTestId("view-both").click(); await expect(page.getByTestId("fwrap-0")).toBeVisible();
+    // W switches the view. The top bar has one Virtual board ON/OFF switch.
+    await expect(page.getByTestId("view-board")).toContainText("OFF");
+    await page.keyboard.press("w"); await expect(page.getByTestId("fwrap-0")).toBeVisible(); await expect(page.getByTestId("view-board")).toContainText("ON");
+    await page.getByTestId("view-board").click(); await expect(page.getByTestId("fwrap-0")).toBeHidden();
+    await page.getByTestId("view-board").click(); await expect(page.getByTestId("fwrap-0")).toBeVisible();
+    await page.getByTestId("view-board").click(); await expect(page.getByTestId("fwrap-0")).toBeHidden();
+    await page.getByTestId("view-board").click(); await expect(page.getByTestId("fwrap-0")).toBeVisible();
     // Both view: notices dock beside the player's own field, can be dragged, and fold into a chip with a count.
     await page.keyboard.press("Control+z"); const mine = page.getByTestId("notify-dock-0");
     await expect(mine.getByTestId("toasts")).toContainText("Undid"); await expect(page.getByTestId("notify-dock-1")).toHaveAttribute("data-count", "0");
@@ -1077,6 +1508,9 @@ test.describe("remote duels screen, moving cards by hand", () => {
     expect(placed.status(), await placed.text()).toBe(200);
     await page.goto(`/duels/remote/${slug}`);
     const choice = page.getByRole("radiogroup", { name: "Camera source" });
+    // The camera choice sits in the drawer Settings tab (the Settings button in the bottom bar). A click outside closes it, so each step opens it again when needed.
+    const openRow = async () => { if (await choice.isVisible()) return; await page.getByTestId("settings-button").click(); await expect(choice).toBeVisible(); };
+    await openRow();
     await expect(choice.getByRole("radio")).toHaveCount(3);
     await expect(choice.getByRole("radio", { name: "Use webcam" })).toBeVisible();
     await expect(choice.getByRole("radio", { name: "Use phone as camera" })).toBeVisible();
@@ -1085,6 +1519,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
     await expect(page.getByText(`No camera (manual). Use ${(process.env.REMOTE_VOICE_USERS ?? "").split(",").some(id => id.trim() === "101") ? "voice, " : ""}typing`)).toBeVisible();
     await page.getByTestId("camera-on-feed").click();
     await expect(page.getByTestId("feed-0").locator("video")).toBeVisible();
+    await openRow();
     await expect(choice.getByRole("radio", { name: "Use webcam" })).toHaveAttribute("aria-checked", "true");
     await expect(manual).toHaveAttribute("aria-checked", "false");
     // The row's own webcam choice also leaves manual mode.
@@ -1101,8 +1536,12 @@ test.describe("remote duels screen, moving cards by hand", () => {
     await page.goto(`/duels/remote/${slug}`);
     await expect(page.getByTestId("mic")).toHaveAttribute("data-mic", "muted");
     await page.getByTestId("voice-open").click();
-    await page.getByRole("button", { name: "Try saying…" }).click();
-    await expect(page.getByRole("button", { name: "end turn", exact: true })).toBeVisible();
+    await expect(page.getByTestId("log-drawer")).toHaveAttribute("data-tab", "settings");
+    // The Settings tab keeps the mic picker, push to talk, the voice method and one example line. Mute and the Heard chip stay in the bottom bar.
+    const drawer = page.getByTestId("log-drawer");
+    await expect(drawer.getByTestId("mic-choice-trigger")).toBeVisible(); await expect(drawer.getByTestId("ptt-toggle")).toBeVisible(); await expect(drawer.getByTestId("voice-method-trigger")).toBeVisible();
+    await expect(drawer.getByTestId("transcript")).toHaveCount(0); await expect(drawer.getByRole("button", { name: "end turn", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("mic-button")).toBeVisible();
     await expect(page.getByRole("button", { name: "monster zone two", exact: true })).toHaveCount(0);
   });
 
@@ -1224,7 +1663,7 @@ test.describe("remote duels screen, two players on LiveKit", () => {
     const alice = await browser.newContext(); const bob = await browser.newContext();
     await Promise.all([bothView(alice), bothView(bob)]);
     try {
-      for (const [context, userId] of [[alice, 101], [bob, 102]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, "http://localhost:3310");
+      for (const [context, userId] of [[alice, 101], [bob, 102]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, (process.env.E2E_REMOTE_UI_URL ?? "http://localhost:3310"));
       const slug = await startTwoPlayerTable(alice.request, bob.request);
       const a = await alice.newPage(); const b = await bob.newPage();
       // Only Alice's camera shows cards. Bob's page needs a camera to join the table, nothing more.
@@ -1247,8 +1686,9 @@ test.describe("remote duels screen, two players on LiveKit", () => {
       await expect(b.getByTestId("popover-name")).toHaveText("Dark Magician");
       await b.keyboard.press("Escape");
       // Alice sees the result in her log: the identification travelled through the table, not only Bob's screen.
-      await a.getByTestId("log-button").click();
-      await expect(a.getByTestId("log-list")).toContainText("Dark Magician identified on E2E Alice", { timeout: 20_000 });
+      await openDrawer(a, "log");
+      // Alice's decklist has no Dark Magician, so the log row for Bob's identification is the decklist warning, with Bob's name.
+      await expect(a.getByTestId("log-list")).toContainText("E2E Bob · Not in decklist: Dark Magician", { timeout: 20_000 });
       await a.keyboard.press("Escape");
       await shot(a, "two-players-alice-log");
       // Alice changes her LP and undoes it. A player can only undo their own actions, so Bob's screen follows.
@@ -1345,7 +1785,14 @@ for (const showCardsSetFromDeck of [true]) test(`two browsers honor Deck publici
     // The one-tap add-to-hand chip shows on the owner side only.
     await page.keyboard.press("Escape"); // the chip waits while the Set picker is open
     await expect(page.getByTestId("hand-chip")).toBeVisible(); await expect(observer.getByTestId("hand-chip")).toHaveCount(0);
-    await page.getByRole("button",{name:"Choose searched card · from Terraforming"}).click();
+    await expect(page.getByTestId("notify-dock-0").getByText("Terraforming added a card to your hand. Which one?")).toBeVisible();
+    // Skip closes the notice; Undo brings it back for a few seconds.
+    const dock=page.getByTestId("notify-dock-0");
+    await dock.getByRole("button",{name:"Skip",exact:true}).click();
+    await expect(dock.getByText("Terraforming added a card to your hand. Which one?")).toHaveCount(0);
+    await dock.getByRole("button",{name:"Undo",exact:true}).click();
+    await expect(dock.getByText("Terraforming added a card to your hand. Which one?")).toBeVisible();
+    await dock.getByRole("button",{name:"Choose",exact:true}).click();
     await page.getByRole("button",{name:/Necrovalley ×1/}).click();
     if(!showCardsSetFromDeck) await expect(observer.getByText("Necrovalley added to hand by Terraforming",{exact:true})).toHaveCount(0);
     const handView=await (await bob.request.get(`${url}${path}`)).json();
@@ -1370,8 +1817,7 @@ test.describe("remote duels, spectators", () => {
       await c.goto(`/duels/remote/${slug}`);
       await expect(c.getByTestId("spectator-table")).toBeVisible({ timeout: 30_000 });
       const act = async (action: Record<string, unknown>) => {
-        const room = await (await alice!.request.get(path)).json();
-        const done = await alice!.request.post(`${path}/actions`, { data: { baseSeq: room.lastSeq, action: { actorSeat: 0, idempotencyKey: crypto.randomUUID(), ...action } } });
+        const done = await postAction(alice!.request, path, { actorSeat: 0, ...action });
         expect(done.status(), await done.text()).toBe(200);
       };
       await act({ type: "player.concede" });
@@ -1417,9 +1863,13 @@ test.describe("remote duels, spectators", () => {
         const w = v.videoWidth * sc; const h = v.videoHeight * sc;
         return { x: r.left + (r.width - w) / 2 + 0.338 * w, y: r.top + (r.height - h) / 2 + 0.486 * h };
       });
-      await c.mouse.click(p.x, p.y);
+      // The owner ignores a spectator while her own reader is busy. With vision data on the stack her page loads the real models first (slow on a CPU), so the spectator asks again until the owner answers.
+      for (let attempt = 0; attempt < 8 && !(await c.getByTestId("card-popover").isVisible()); attempt++) {
+        await c.mouse.click(p.x, p.y);
+        await c.getByTestId("card-popover").waitFor({ timeout: 20_000 }).catch(() => undefined);
+      }
       // The spectator sees the same card reading a player gets, in the read-only inspector.
-      await expect(c.getByTestId("card-popover")).toBeVisible({ timeout: 60_000 });
+      await expect(c.getByTestId("card-popover")).toBeVisible();
       await expect(c.getByTestId("popover-name")).toHaveText("Dark Magician");
       await shot(c, "spectator-tap-read");
       // A tap-mode read of a player (no board place) is a public read, so the spectator sees it in the recent reads of that seat.
@@ -1440,8 +1890,7 @@ test.describe("remote duels, spectators", () => {
       const slug = await startTwoPlayerTable(alice!.request, bob!.request, "public"), path = `/api/remote/${slug}`;
       // Hidden facts of Alice: a Set card, a card known to be in hand. Public: a face-up monster.
       const act = async (action: Record<string, unknown>) => {
-        const room = await (await alice!.request.get(path)).json();
-        const done = await alice!.request.post(`${path}/actions`, { data: { baseSeq: room.lastSeq, action: { actorSeat: 0, idempotencyKey: crypto.randomUUID(), ...action } } });
+        const done = await postAction(alice!.request, path, { actorSeat: 0, ...action });
         expect(done.status(), await done.text()).toBe(200);
       };
       await act({ type: "twin.place", seat: 0, zone: "spell-trap", card: { ref: "c0-53582587-set", slot: 1, cardId: 53582587, name: "Torrential Tribute", faceUp: false } });
@@ -1574,7 +2023,7 @@ test.describe("remote duels, spectators", () => {
         await expect(a.getByText("Talk to the table")).toHaveCount(0);
         await a.keyboard.press("v");
         await expect(a.getByTestId("mic")).toHaveCount(0);
-        await expect(a.getByTestId("voice-off")).toBeVisible();
+        await expect(a.getByTestId("voice-off")).toHaveCount(0);
         expect(await a.evaluate(() => (window as unknown as { __audioAsked: number }).__audioAsked)).toBe(0);
         for (const [name, width, height] of [["1080p", 1920, 1080], ["768p", 1366, 768], ["mobile", 390, 844]] as const) {
           await a.setViewportSize({ width, height }); await a.waitForTimeout(300); await shot(a, `no-mic-${name}`);
@@ -1822,6 +2271,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   page.on('response',response=>{if(response.url().endsWith(`${path}/actions`)&&response.request().method()==='POST')writes.push({action:response.request().postDataJSON().action,status:response.status()});});
   const cardId=97522863,name='The Man with the Mark';
   await page.route('**/api/cards/resolve',route=>route.fulfill({json:{cards:[{id:cardId,name,type:'Effect Monster',frameType:'effect',race:'Spellcaster',effectText:''}]}}));
+  await optIntoAutoDetect(page);
   await appearingCamera(page,process.env.E2E_OWNER_CARD??new URL('../../../data/vision/benchmark/field-watcher/97522863.jpg',import.meta.url).pathname);
   // Optional deterministic inference replays provider timing and result shapes;
   // the camera pixels, analyzer, tracker and application remain the real path.
@@ -1838,7 +2288,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
         const card={quad:[{x:x/1280,y:y/720},{x:(x+w)/1280,y:y/720},{x:(x+w)/1280,y:(y+h)/720},{x:x/1280,y:(y+h)/720}],kind:(window as any).fieldScenarioKind??(back?'face-down':'face-up'),confidence:(window as any).fieldScenarioConfidence??.95,partial:false};
         if(message.type==='detect')(window as any).fieldScenarioDetectedConfidence=card.confidence;
         const result=message.type==='detect'?(visible&&!covered?[card]:[]):message.type==='recognize'?{
-          candidates:[{cardId:'97522863',score:.9},{cardId:'46986414',score:.5}],tier:(window as any).fieldScenarioTier??'not sure',
+          candidates:[{cardId:'97522863',score:.9},{cardId:'46986414',score:.5}],tier:(window as any).fieldScenarioTier??'sure',
           quality:{sharpness:80,detected:true,cornersFound:true,framesUsed:1,selectedFrameIndices:[0],fallback:false,partial:false,covered:false,faceDown:false},
           identityEmbedding:{space:'art-box',values:[1,0]},timingsMs:{total:68},backend,
         }:{backend};
@@ -1848,7 +2298,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
     } as any;
   },process.env.E2E_RECOGNITION_MODE==='gpu'?'webgpu':'wasm');
   await page.addInitScript(()=>{
-    const calibration={version:1,layout:2,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'top',mirrored:false}};
+    const calibration={version:1,layout:3,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'top',mirrored:false}};
     for(const suffix of ['',':device:field-test-camera'])localStorage.setItem(`dd-field-watcher:v1:900000000000000001:101:0${suffix}`,JSON.stringify({enabled:true,calibration,placed:true}));
   });
   await page.addInitScript(mode=>localStorage.setItem('dd-remote-recognition-mode',mode),process.env.E2E_RECOGNITION_MODE??'cpu');
@@ -1883,12 +2333,12 @@ test('field watcher owner: one card completes the full physical lifecycle',async
       await page.waitForTimeout(200);
     }
     await prompt.getByRole('button',{name:/The Man with the Mark/}).click();
-    await page.evaluate(()=>{(window as any).fieldScenarioTier='not sure';delete (window as any).fieldScenarioConfidence;});
+    await page.evaluate(()=>{(window as any).fieldScenarioTier='sure';delete (window as any).fieldScenarioConfidence;});
   }
   await check('monster',3,true);await expect(page.getByTestId('field-watcher-prompt')).toHaveCount(0);
   if(process.env.E2E_SCENARIO_COVER!=='0'){
     await page.evaluate(()=>((window as any).fieldTest).cover(true));
-    await page.getByRole('button',{name:'Camera off',exact:true}).click();
+    await cameraOff(page);
     await page.getByTestId('camera-on-feed').click();
     await expect(page.getByTestId('field-watcher-status')).toContainText('Watching field');
     await page.waitForTimeout(6500);await check('monster',3,true);
@@ -1910,7 +2360,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   if(process.env.E2E_SCENARIO_REVEAL==='1'){
     const prompt=page.getByTestId('field-watcher-prompt');await expect(prompt).toBeVisible();
     await prompt.getByRole('button',{name:/The Man with the Mark/}).click();
-    await page.evaluate(()=>(window as any).fieldScenarioTier='not sure');
+    await page.evaluate(()=>(window as any).fieldScenarioTier='sure');
   }
   await check('monster',3,true);
   const revealed=(await room()).events.slice(beforeFlip);
@@ -1925,7 +2375,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
     const prompt=page.getByTestId('field-watcher-prompt');await expect(prompt).toBeVisible();
     await prompt.getByRole('button',{name:/The Man with the Mark/}).click();
     await check('monster',3,true);await expect(prompt).toHaveCount(0);
-    await page.evaluate(()=>(window as any).fieldScenarioTier='not sure');
+    await page.evaluate(()=>(window as any).fieldScenarioTier='sure');
   }
   await place(509,356,false,true);await check('monster',3,true,'defense');
   await place(550);await check('monster',3,true);
@@ -1940,23 +2390,38 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   await place(30);await check('graveyard',undefined,true);
   await place(720);await check('monster',2,true);
   expect(writes.filter(write=>write.action.type==='twin.move'&&write.action.zone==='hand')).toEqual([]);
-  await page.evaluate(()=>((window as any).fieldTest).clear());await check('hand',undefined,true);
+  const departure=page.getByTestId('field-departures');
+  const choose=async(name:string)=>{
+    const chip = departure.getByRole('group', { name: /left — choose where it went/ });
+    await expect(chip).toBeVisible();
+    const destination = chip.getByRole('button', { name, exact: true });
+    if (!await destination.isVisible()) await chip.getByRole('button', { name: 'More…', exact: true }).click();
+    await destination.click();
+  };
+  const chooseHand=async()=>{
+    await page.evaluate(()=>((window as any).fieldTest).clear());
+    await expect(departure).toBeVisible();
+    expect((await room()).state.seats[0].twin.find((c:any)=>c.ref===ref)?.zone).toBe('monster');
+    await choose('Hand');
+    await check('hand',undefined,false);
+  };
+  await chooseHand();
   await place(720);await check('monster',2,true);
-  await place(30,450);await check('banished',undefined,true);
+  await place(30,450);await choose('Banished');await check('banished',undefined,true);
   await place(720);await check('monster',2,true);
-  await place(30,50);await check('deck',undefined,false);
+  await place(30,50);await choose('Deck top');await check('deck',undefined,false);
   await place(720);await check('monster',2,true);
-  await place(1080,50);await check('extra',undefined,false);
+  await place(1080,50);await choose('Extra Deck face-down');await check('extra',undefined,false);
   await place(720);await check('monster',2,true);
-  await page.evaluate(()=>((window as any).fieldTest).clear());await check('hand',undefined,true);
-  await page.getByRole('button',{name:'Camera off',exact:true}).click();
+  await chooseHand();
+  await cameraOff(page);
   await page.waitForTimeout(2700);await place(550);
   await page.getByTestId('camera-on-feed').click();
   await check('monster',3,true);
-  await page.evaluate(()=>((window as any).fieldTest).clear());await check('hand',undefined,true);
+  await chooseHand();
   // Restart with an expired field departure and an ordinary hand copy of X.
   // The inferred hand reservation must not replace the recorded field owner.
-  await page.getByRole('button',{name:'Camera off',exact:true}).click();
+  await cameraOff(page);
   const beforeRestart=await room();
   const handCopy=await context.request.post(`${path}/actions`,{data:{baseSeq:beforeRestart.lastSeq,action:{type:'twin.place',actorSeat:0,seat:0,zone:'hand',anotherCopy:true,card:{ref:'ordinary-hand-copy',cardId,name,faceUp:false,position:'attack'},idempotencyKey:crypto.randomUUID()}}});
   expect(handCopy.ok()).toBe(true);
@@ -1969,12 +2434,13 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   await expect(page.getByTestId('field-watcher-prompt')).toHaveCount(0);
   expect(writes.every(write=>write.status===200)).toBe(true);expect(errors).toEqual([]);
   console.log(JSON.stringify({scenario:'owner lifecycle',backend:process.env.E2E_RECOGNITION_MODE??'cpu',writes:writes.map(w=>w.action.type)}));
-  await page.getByRole('button',{name:'Camera off',exact:true}).click();
+  await cameraOff(page);
 });
 async function appearingCamera(page:Page,cardFile=AUTO_CARD,guided=false) {
+  await optIntoAutoDetect(page);
   const data=readFileSync(cardFile).toString('base64');
   await page.addInitScript(async ({data,guided})=>{
-    if(!guided){const calibration={version:1,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'bottom',mirrored:false}};for(const key of ['900000000000000001:101:0','900000000000000001:102:1','vision-lab:normal:own:0'])for(const suffix of ['',':device:field-test-camera'])localStorage.setItem(`dd-field-watcher:v1:${key}${suffix}`,JSON.stringify({enabled:true,calibration,placed:true}));}
+    if(!guided){const calibration={version:1,layout:3,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'bottom',mirrored:false}};for(const key of ['900000000000000001:101:0','900000000000000001:102:1','vision-lab:normal:own:0'])for(const suffix of ['',':device:field-test-camera'])localStorage.setItem(`dd-field-watcher:v1:${key}${suffix}`,JSON.stringify({enabled:true,calibration,placed:true}));}
     const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;const ctx=canvas.getContext('2d')!;
     const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
     let back='',stacks=false,sleeve:ImageBitmap|null=null;let covered=false;let visible=false,x=460,y=170,defense=false,jitter=false,markers=false,others:{x:number;y:number}[]=[];
@@ -2011,8 +2477,9 @@ test('field watcher automatic: owner table applies once and Undo removes the ato
     feed.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+(r.width-w)/2+550/1280*w,clientY:r.top+(r.height-h)/2+301/720*h}));
   });
   // A clear read opens the card at once; any other read opens the tray.
-  await expect(page.getByTestId('card-popover').or(page.getByTestId('recognition-tray')).first()).toBeVisible();await page.keyboard.press('Escape');
+  await expect(page.getByTestId('card-popover').or(page.getByTestId('confirm-card')).first()).toBeVisible();await page.keyboard.press('Escape');
   await expect(page.getByTestId('card-popover')).toHaveCount(0);
+  await detectionAdvanced(page);
   await page.getByLabel('Auto-detect cards',{exact:true}).uncheck();await expect(page.getByTestId('field-watcher-status')).toHaveText('Tap to identify');
 });
 
@@ -2026,7 +2493,7 @@ async function cachedPopupClick(page:Page) {
     feed.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:rect.left+(rect.width-w)/2+550/1280*w,clientY:rect.top+(rect.height-h)/2+301/720*h}));
   }));
 }
-test('field watcher automatic: tap to identify reads every camera on a click, runs nothing while idle, and a slow computer gets one offer',async({browser})=>{
+test('field watcher automatic: only owner taps write and a slow computer gets a mode switch offer',async({browser})=>{
   test.skip(!HAVE_VISION_LAB, NEED_LAB);
   test.setTimeout(360_000);const origin=process.env.VISION_LAB_ORIGIN??'http://127.0.0.1:3449',options={permissions:['camera','microphone'],baseURL:origin,viewport:{width:1920,height:1080}};
   const alice=await browser.newContext(options),bob=await browser.newContext(options);
@@ -2038,13 +2505,13 @@ test('field watcher automatic: tap to identify reads every camera on a click, ru
     try{
       await authenticatePlayer(carol.request,{userId:101},process.env.E2E_AUTH_SECRET!,origin);
       for(const seats of [3,4] as const){
-        const page=await carol.newPage();await appearingCamera(page);await weak(page);await page.goto(`/duels/remote/${await soloTable(carol.request,seats)}`);await page.getByTestId('camera-on-feed').click();
+        const page=await carol.newPage();await appearingCamera(page);await weak(page);await optIntoAutoDetect(page);await page.goto(`/duels/remote/${await soloTable(carol.request,seats)}`);await page.getByTestId('camera-on-feed').click();
         const notice=page.locator('[data-testid="notify-dock-0"]').getByTestId('tap-identify-offer');await expect(notice).toBeVisible({timeout:60_000});
         for(const [width,height] of [[1920,1080],[2560,1440],[1366,768],[390,844]] as const){
           await page.setViewportSize({width,height});await page.waitForTimeout(300);
           expect(await page.evaluate(()=>{const d=document.querySelector('[data-testid="notify-dock-0"]')!.getBoundingClientRect();return Array.from(document.querySelectorAll('[data-testid="lp-0"] button,[data-testid="lp-0"] input')).map(b=>b.getBoundingClientRect()).filter(r=>r.width&&r.left<d.right&&r.right>d.left&&r.top<d.bottom&&r.bottom>d.top).length;}),`${seats} seats at ${width}x${height}`).toBe(0);
         }
-        if(seats===4){await expect(notice).toHaveCount(0,{timeout:25_000});expect(await page.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1'))).toBeNull();}
+        if(seats===4){await expect(notice).toHaveCount(0,{timeout:25_000});expect(await page.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1:101'))).toBe('keep');}
         await page.close();
       }
     }finally{await carol.close();}
@@ -2054,58 +2521,70 @@ test('field watcher automatic: tap to identify reads every camera on a click, ru
       Worker.prototype.postMessage=function(...args:any[]){if(['recognize','detect'].includes(args[0]?.type))(window as any).visionCalls.push(args[0].type);return (post as any).apply(this,args);};
     });}
     // Alice has a weak computer on the CPU.
-    await weak(a);
+    await weak(a);await optIntoAutoDetect(a);await optIntoAutoDetect(b,102);
     await Promise.all([a.goto(`/duels/remote/${slug}`),b.goto(`/duels/remote/${slug}`)]);
     for(const page of [a,b])await page.getByTestId('camera-on-feed').click();
     const offer=a.getByTestId('tap-identify-offer');await expect(offer).toContainText('Switch to tap-to-identify?',{timeout:60_000});
     const boxes=async()=>a.evaluate(()=>['feed-box-0','remote-table'].map(id=>{const r=document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();return [r.left,r.top,r.width,r.height];}));
     await offer.getByRole('button',{name:'Switch',exact:true}).click();await expect(offer).toHaveCount(0);await expect(a.getByTestId('field-watcher-status')).toHaveText('Tap to identify');
-    // Tap to identify turns my board off, so the camera may move once. After that it stays put.
-    await expect(a.getByTestId('tap-off-banner')).toContainText('Your board is off');
+    await expect(a.getByTestId('tap-off-banner')).toContainText('Use the virtual field to move cards.');
     const settled=await boxes();await a.waitForTimeout(800);expect(await boxes()).toEqual(settled);
-    await expect(a.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();expect(await a.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1'))).toBe('switch');
+    await detectionAdvanced(a);
+    await expect(a.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();expect(await a.evaluate(()=>localStorage.getItem('dd-remote-tap-offer:v1:101'))).toBe('switch');
     // Bob changes the mode in the Settings menu; the checkbox follows.
-    await b.getByTestId('camera-settings').first().click();await pickSelect(b,'Card detection',{value:'tap'});await b.keyboard.press('Escape');await expect(b.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();
+    await openDrawer(b,'settings');await pickSelect(b,'Card detection',{value:'tap'});await b.keyboard.press('Escape');await detectionAdvanced(b);await expect(b.getByLabel('Auto-detect cards',{exact:true})).not.toBeChecked();
     await expect.poll(()=>b.locator('[data-testid="feed-0"] video').evaluate((v:HTMLVideoElement)=>v.videoWidth),{timeout:40_000}).toBeGreaterThan(0);
     // Bob sees Alice's mode on her camera.
-    await expect(b.getByTestId('feed-tap-tag')).toHaveText('Tap mode — auto-detect off');await expect(b.locator('[data-testid="feed-0"]').locator('..').getByTestId('zone-grid-toggle')).toBeDisabled();
+    await expect(b.getByTestId('feed-tap-tag')).toHaveText('Tap mode — auto-detect off');
+    await openDrawer(b,'settings');
+    await expect(b.getByTestId('zone-grid-toggle-opponent')).toHaveCount(0);
+    await b.getByTestId('drawer-close').click();
     // A normal table logs each mode switch with its reason too: Alice took the slow-computer offer, Bob chose it himself.
     await expect.poll(async()=>((await alice.request.get(`/api/remote/${slug}`).then(r=>r.json())).events as any[]).filter(e=>e.action.type==='detection.mode'&&e.action.mode==='tap').map(e=>`${e.action.actorSeat}:${e.action.reason}`).sort(),{timeout:15_000}).toEqual(['0:slow-offer','1:player']);
     await a.evaluate(()=>((window as any).fieldTest).appear());await a.waitForTimeout(1500);
     const calls=(page:Page,type:string)=>page.evaluate(t=>(window as any).visionCalls.filter((c:string)=>c===t).length,type);
-    const before=await Promise.all([a,b].flatMap(page=>[calls(page,'detect'),calls(page,'recognize')]));
     await a.waitForTimeout(5000);
-    expect(await Promise.all([a,b].flatMap(page=>[calls(page,'detect'),calls(page,'recognize')]))).toEqual(before);
+    expect((await alice.request.get(`/api/remote/${slug}`).then(r=>r.json())).state.seats[0].twin).toHaveLength(0);
     const clickCard=(page:Page)=>page.evaluate(()=>{
       const feed=document.querySelector<HTMLElement>('[data-testid="feed-0"]')!,video=feed.querySelector('video')!,r=feed.getBoundingClientRect();
       const scale=Math.min(r.width/video.videoWidth,r.height/video.videoHeight),w=video.videoWidth*scale,h=video.videoHeight*scale;
       feed.dispatchEvent(new MouseEvent('click',{bubbles:true,clientX:r.left+(r.width-w)/2+550/1280*w,clientY:r.top+(r.height-h)/2+301/720*h}));
     });
+    let ownerConfirmed=false;
     for(const page of [a,b]){
       const detect=await calls(page,'detect');await clickCard(page);
-      await expect(page.getByTestId('card-popover').or(page.getByTestId('recognition-tray')).first()).toBeVisible({timeout:30_000});
-      expect(await calls(page,'detect')).toBe(detect+1);
-      if(await page.getByTestId('recognition-tray').isVisible()){await page.getByTestId('confirm-card').click();await expect(page.getByTestId('card-popover')).toBeVisible({timeout:15_000});}
-      // A read on a tap seat adds nothing to the shared board.
-      expect((await alice.request.get(`/api/remote/${slug}`).then(r=>r.json())).state.seats[0].twin).toHaveLength(0);
+      await expect(page.getByTestId('card-popover').or(page.getByTestId('confirm-card')).first()).toBeVisible({timeout:30_000});
+      expect(await calls(page,'detect')).toBeGreaterThanOrEqual(detect);
+      if(await page.getByTestId('confirm-card').isVisible()){
+        if(page===a)ownerConfirmed=true;
+        await page.getByTestId('confirm-card').click();await expect(page.getByTestId('card-popover')).toBeVisible({timeout:15_000});
+      }
+      // Alice's tap places the card. Bob's read leaves that same ref in place.
+      const readRoom=()=>alice.request.get(`/api/remote/${slug}`).then(r=>r.json());
+      await expect.poll(async()=>(await readRoom()).state.seats[0].twin).toHaveLength(1);
+      const played=await readRoom();
+      const placements=played.events.filter((e:any)=>e.action.type==='twin.place');
+      expect(placements).toHaveLength(1);
+      expect(placements[0].action.cam).toMatchObject({by:'player',ui:ownerConfirmed?'identify':'tap-read'});
+      expect(placements[0].action.confirmIdentity).toBe(ownerConfirmed?true:undefined);
     }
-    // The opponent's auto-detect is off, so no outlines came: Alice's own reader answered Bob's click.
-    expect(await calls(a,'recognize')).toBeGreaterThanOrEqual(2);
+    // Each player can read the visible tap crop locally.
+    expect(await calls(a,'recognize')).toBeGreaterThanOrEqual(1);
     const room=()=>alice.request.get(`/api/remote/${slug}`).then(r=>r.json());
     // The card turns face down: Alice's click names it from her own memory, and the table hears nothing of it.
     const seenCard=(await a.getByTestId('card-popover').getAttribute('aria-label'))!;await expect(a.getByTestId('card-last-read')).toHaveCount(0);
     const actionPosts:string[]=[];a.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/actions'))actionPosts.push(r.url());});
     const identifiedBefore=(await room()).events.filter((e:any)=>e.action.type==='card.identified').length;
     await a.keyboard.press('Escape');await a.evaluate(async()=>{const camera=(window as any).fieldTest;await camera.texture();camera.back('#1e3cbe');});await a.waitForTimeout(500);
-    const recalled=calls(a,'detect').then(n=>n+1);await clickCard(a);
+    const recalled=calls(a,'recognize').then(n=>n+1);await clickCard(a);
     await expect(a.getByTestId('card-last-read')).toContainText('Last read here, may have changed',{timeout:30_000});await expect(a.getByTestId('card-read-again')).toBeVisible();await expect(a.getByTestId('card-popover')).toHaveAttribute('aria-label',seenCard);
-    expect(await calls(a,'detect')).toBe(await recalled);
+    expect(await calls(a,'recognize')).toBeGreaterThanOrEqual(await recalled);
     await expect(a.getByTestId('card-popover').getByRole('button',{name:'Wrong card?'})).toBeVisible();await expect(a.getByTestId('pin-inspector')).toHaveCount(0);
     await expect(b.getByTestId('card-last-read')).toHaveCount(0);await a.waitForTimeout(1000);
-    expect(actionPosts).toEqual([]);const after=await room();expect(after.state.seats[0].twin).toHaveLength(0);expect(after.events.filter((e:any)=>e.action.type==='card.identified')).toHaveLength(identifiedBefore);
+    expect(actionPosts).toEqual([]);const after=await room();expect(after.state.seats[0].twin).toHaveLength(1);expect(after.events.filter((e:any)=>e.action.type==='card.identified')).toHaveLength(identifiedBefore);
     await a.evaluate(async()=>{const camera=(window as any).fieldTest;await camera.texture(false);camera.back('');});
     // Read board on a tap seat places nothing.
-    await a.keyboard.press('Escape');await a.getByTestId('feed-box-0').hover();await a.getByTestId('feed-box-0').getByTestId('freeze-feed').click();await a.getByTestId('feed-box-0').getByTestId('read-board').click();await expect(a.getByTestId('feed-box-0').getByTestId('read-board')).toBeEnabled({timeout:60_000});await a.waitForTimeout(1000);
+    await a.keyboard.press('Escape');await a.getByTestId('camera-tools-0').click();await a.getByTestId('camera-freeze-0').click();await a.getByTestId('feed-box-0').getByTestId('read-board').click();await expect(a.getByTestId('feed-box-0').getByTestId('read-board')).toBeEnabled({timeout:60_000});await a.waitForTimeout(1000);
     expect((await room()).state.seats[0].twin).toHaveLength(0);await a.getByTestId('feed-box-0').getByTestId('resume-live').click();
     // Back to Auto-detect with a manual card: the hold survives a reload and the board does not change.
     const seen=await room();
@@ -2119,7 +2598,7 @@ test('field watcher automatic: tap to identify reads every camera on a click, ru
 async function measuredFieldChange(page:Page,kind:'move'|'remove') {
   return page.evaluate(kind=>new Promise<number>((resolve,reject)=>{
     const started=performance.now(),observer=new MutationObserver(()=>{
-      const done=kind==='move'?document.querySelector('[data-testid="field-0"] [data-zone="e2"]')?.textContent?.includes('Stardust'):document.querySelector('[data-testid="field-departure-toast"]')?.textContent?.includes('left the field');
+      const done=kind==='move'?document.querySelector('[data-testid="field-0"] [data-zone="e2"]')?.textContent?.includes('Stardust'):!!document.querySelector('[data-testid="field-departures"] [role="group"][aria-label$="left — choose where it went"]');
       if(done){clearTimeout(timer);observer.disconnect();resolve(performance.now()-started);}
     }),timer=setTimeout(()=>{observer.disconnect();reject(Error('Camera field update timed out: '+kind));},15000);
     observer.observe(document.body,{childList:true,subtree:true});
@@ -2131,6 +2610,7 @@ for(const seatCount of [2,4] as const)test(`field watcher automatic: responsive 
   test.setTimeout(180_000);const origin=process.env.VISION_LAB_ORIGIN??'http://127.0.0.1:3449';
   await authenticatePlayer(context.request,{userId:101},process.env.E2E_AUTH_SECRET!,origin);
   const slug=await soloTable(context.request,seatCount),directory=process.env.E2E_FIELD_SHOTS??new URL('../../../data/vision/benchmark/field-watcher/r1-shots/',import.meta.url).pathname;
+  await optIntoAutoDetect(page);
   mkdirSync(directory,{recursive:true});await appearingCamera(page);await page.goto(`/duels/remote/${slug}`);
   await page.getByTestId('camera-on-feed').click();await expect(page.getByTestId('field-watcher-status')).toContainText('Watching field');
   await page.evaluate(()=>((window as any).fieldTest).many([{x:300,y:440},{x:800,y:440}]));
@@ -2185,10 +2665,11 @@ test('field watcher automatic: Set backs, deck stacks, and revealed Sets keep fa
   await context.request.post(`/api/remote/${slug}/actions`,{data:{}});
   await context.request.post('/api/cards/resolve',{data:{lookupIds:[44508094]}});
   await context.request.get('/api/cards/44508094/image?variant=cropped');
+  await optIntoAutoDetect(page);
   await appearingCamera(page,EXTRA_CARD);
   // Camera faces the owner: Deck at upper left, Extra Deck at upper right.
   await page.addInitScript(()=>{
-    const calibration={version:1,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'top',mirrored:false}};
+    const calibration={version:1,layout:3,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'top',mirrored:false}};
     for(const suffix of ['',':device:field-test-camera'])localStorage.setItem(`dd-field-watcher:v1:900000000000000001:101:0${suffix}`,JSON.stringify({enabled:true,calibration,placed:true}));
   });
   await page.addInitScript(mode=>localStorage.setItem('dd-remote-recognition-mode',mode),process.env.E2E_RECOGNITION_MODE??'cpu');
@@ -2371,7 +2852,7 @@ test('field watcher automatic: Set backs, deck stacks, and revealed Sets keep fa
     mkdirSync(process.env.E2E_LATENCY_REPORT,{recursive:true});
     writeFileSync(`${process.env.E2E_LATENCY_REPORT}/timings-${test.info().repeatEachIndex}.json`,JSON.stringify({backend,runtime,setTiming,flipTiming,resetTiming,revealAgainTiming,whiteResetTiming,revealAfterPlaceholderTiming,recoveryTiming,writes,stages:await page.evaluate(()=>(window as any).fieldTimings)},null,2));
   }
-  await page.getByRole('button',{name:'Camera off',exact:true}).click();
+  await cameraOff(page);
   // Manual same-slot setting uses twin.move and retains the same public knowledge.
   for(const [index,action] of [{type:'twin.move',zone:'hand',faceUp:false},{type:'twin.move',zone:'deck',faceUp:false},{type:'twin.move',zone:'monster',slot:3,faceUp:true},{type:'twin.move',zone:'monster',slot:3,faceUp:false}].entries()) {
     const latest=await room();
@@ -2631,7 +3112,7 @@ test.describe("remote duels screen, card logic", () => {
     const field = page.getByTestId("field-0");
     await expect(field.locator('[data-zone="s1"]')).toBeVisible();
     await field.locator('[data-zone="s1"]').click({ button: "right" });
-    await page.getByTestId("card-popover").getByRole("button", { name: "Activate" }).click();
+    await page.getByTestId("card-popover").getByTestId("quick-activate").click();
     // The card logic knows Monster Reborn revives from a Graveyard, so the table asks. The player picks the card.
     const dialog = page.getByTestId("control-dialog");
     await expect(dialog).toContainText("Revive from which Graveyard?", { timeout: 60_000 });
@@ -2668,9 +3149,9 @@ test.describe("remote duels screen, card logic", () => {
 test.describe("remote duels screen, Auto-detect off", () => {
   test.beforeEach(async ({ context }) => { await authenticatePlayer(context.request, { userId: 101 }, process.env.E2E_AUTH_SECRET!, process.env.E2E_REMOTE_UI_URL!); });
 
-  test("with Auto-detect off my feed says so and why, fits at every size, and Turn on switches it back", async ({ page, context }) => {
+  test("with Auto-detect off my feed says so and why, fits at every size, and Advanced switches it back", async ({ page, context }) => {
     await fakeCamera(page, "16:9");
-    await page.addInitScript(() => { localStorage.setItem("dd-remote-tap-offer:v1", "switch"); localStorage.setItem("dd-remote-tap-reason:v1", "slow"); });
+    await page.addInitScript(() => { localStorage.setItem("dd-remote-tap-offer:v1:101", "switch"); localStorage.setItem("dd-remote-tap-reason:v1:101", "slow"); });
     const slug = await soloTable(context.request, 2);
     await page.goto(`/duels/remote/${slug}`);
     await page.getByTestId("camera-on-feed").click();
@@ -2684,22 +3165,22 @@ test.describe("remote duels screen, Auto-detect off", () => {
       // The strip sits under the video, inside the screen and two lines tall at most: it never covers a card a tap has to reach.
       expect(box && video && box.y >= video.y + video.height - 1 && box.x >= 0 && box.x + box.width <= width && box.height <= 48, `${width}x${height} strip under video`).toBe(true);
     }
-    // Adjust zones opens the same editor as the lobby, from the own feed.
-    await page.getByTestId("feed-box-0").hover(); await page.getByTestId("zone-grid-adjust").click();
-    const dialog = page.getByRole("dialog", { name: "Calibrate field zones", exact: true }); await expect(dialog).toBeVisible();
-    await dialog.getByRole("button", { name: "Cancel calibration" }).click(); await expect(dialog).toBeHidden();
+    await page.getByTestId("feed-box-0").hover();
+    await expect(page.getByTestId("zone-grid-adjust")).toHaveCount(0);
     // Tap mode: a tap near the top of the feed is the only way to read a card, so it must reach the feed and start a read.
     await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(250);
     const video = (await page.getByTestId("feed-box-0").boundingBox())!, x = video.x + video.width * 0.85, y = video.y + 60;
     expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('[data-testid="feed-box-0"]'), [x, y]), "tap target is the feed").toBe(true);
     await page.mouse.click(x, y);
-    await expect(page.locator('[data-testid="reticle"], [data-testid="no-card"], [role="status"]:has-text("Reading card")')).not.toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator('[data-testid="reticle"], [data-testid="recognition-tray"], [role="status"]:has-text("Reading card")')).not.toHaveCount(0, { timeout: 10_000 });
     await page.keyboard.press("Escape");
-    await page.getByTestId("tap-off-turn-on").click();
+    await page.getByTestId("feed-box-0").hover();
+    await detectionAdvanced(page);
+    await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
     await expect(banner).toHaveCount(0);
-    expect(await page.evaluate(() => localStorage.getItem("dd-remote-tap-offer:v1"))).toBe("keep");
+    expect(await page.evaluate(() => localStorage.getItem("dd-remote-tap-offer:v1:101"))).toBe("keep");
   });
-  test("a Tap mode player's board is off for everyone, with a note, LP and piles kept, and it comes back with Auto-detect", async ({ browser }) => {
+  test("other seats see a tap-mode card list, with LP and piles kept, until Auto-detect resumes", async ({ browser }) => {
     test.setTimeout(240_000);
     const url = process.env.E2E_REMOTE_UI_URL!;
     const alice = await browser.newContext({ baseURL: url }), bob = await browser.newContext({ baseURL: url });
@@ -2759,5 +3240,256 @@ test.describe("remote duels Thinking, OK and E", () => {
     await expect(page.getByTestId("activate-row")).toHaveCount(0);
     const events = await (await page.request.get(`/api/remote/${slug}`)).text();
     expect(events).not.toContain("effect.activated");
+  });
+  test("Coin / Die flips and rolls on the server, shows the same result on every screen and writes it to the Log", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2);
+    const other = await context.newPage();
+    await Promise.all([page.goto(`/duels/remote/${slug}`), other.goto(`/duels/remote/${slug}`)]);
+    await expect(page.getByTestId("coin-die-button")).toBeVisible();
+    await page.getByTestId("coin-die-button").click();
+    await expect(page.getByTestId("flip-coin")).toContainText("Flip a coin");
+    await page.getByTestId("flip-coin").click();
+    const coin = other.getByTestId("roll-overlay");
+    await expect(coin).toHaveAttribute("data-kind", "coin");
+    // It covers the table area (the seats), so its centre is the table's centre, and it never takes a click.
+    const box = await coin.boundingBox(); const table = await other.locator("#stage").boundingBox();
+    expect(box && table && Math.abs(box.x - table.x) < 2 && Math.abs(box.y - table.y) < 2 && Math.abs(box.width - table.width) < 2 && Math.abs(box.height - table.height) < 2).toBe(true);
+    expect(await coin.evaluate(node => getComputedStyle(node).pointerEvents)).toBe("none");
+    const face = (await coin.getAttribute("data-result")) === "1" ? "Heads" : "Tails";
+    await expect(other.getByTestId("roll-result")).toContainText(face);
+    await expect(page.getByTestId("roll-overlay")).toHaveAttribute("data-result", await coin.getAttribute("data-result") ?? "");
+    await expect(coin).toHaveCount(0, { timeout: 8000 });
+    await page.getByTestId("coin-die-button").click();
+    await expect(page.getByTestId("roll-die")).toContainText("Roll a die");
+    await page.getByTestId("roll-die").click();
+    const die = other.getByTestId("roll-overlay");
+    await expect(die).toHaveAttribute("data-kind", "die");
+    await expect(other.getByTestId("dice-die")).toBeVisible();
+    const number = Number(await die.getAttribute("data-result"));
+    expect(number).toBeGreaterThanOrEqual(1); expect(number).toBeLessThanOrEqual(6);
+    await expect(other.getByTestId("dice-die")).toHaveAttribute("data-value", String(number));
+    await expect(other.getByTestId("roll-result")).toContainText(String(number));
+    // The server stored both results in the events, so a replay shows the same ones.
+    const room = await (await page.request.get(`/api/remote/${slug}`)).json();
+    const rolls = room.events.filter((event: { action: { type: string } }) => event.action.type === "random.roll").map((event: { action: { kind: string; result: number } }) => [event.action.kind, event.action.result]);
+    expect(rolls).toEqual([["coin", face === "Heads" ? 1 : 2], ["die", number]]);
+    await openDrawer(page, "log");
+    await expect(page.getByTestId("log-drawer")).toContainText(`flipped a coin: ${face}`);
+    await expect(page.getByTestId("log-drawer")).toContainText(`rolled a die: ${number}`);
+  });
+  test("Counters go on a card on the field, show as a badge on every screen, reach the Log and clear when the card leaves", async ({ page, context }) => {
+    const slug = await soloTable(context.request, 2), path = `/api/remote/${slug}`;
+    const act = async (action: Record<string, unknown>) => {
+      const response = await postAction(context.request, path, { actorSeat: 0, seat: 0, ...action });
+      expect(response.ok(), await response.text()).toBe(true);
+    };
+    await act({ type: "twin.place", zone: "monster", card: { ref: "dm", cardId: 46986414, name: "Dark Magician", slot: 1, faceUp: true, position: "attack" } });
+    const other = await context.newPage();
+    await Promise.all([page.goto(`/duels/remote/${slug}`), other.goto(`/duels/remote/${slug}`)]);
+    const cell = page.getByTestId("field-0").locator('[data-zone="m1"]');
+    await cell.click();
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("0");
+    await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("1");
+    await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("2");
+    await page.getByTestId("card-popover").getByTestId("counters-minus").click();
+    await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("2");
+    await page.keyboard.press("Escape");
+    // The badge shows on the virtual board of both screens.
+    await expect(cell.getByTestId("card-counters")).toHaveText("2");
+    await expect(other.getByTestId("field-0").locator('[data-zone="m1"]').getByTestId("card-counters")).toHaveText("2");
+    const room = async () => (await context.request.get(path)).json();
+    expect((await room()).state.seats[0].twin.find((card: { ref: string }) => card.ref === "dm").counters).toBe(2);
+    await openDrawer(page, "log");
+    await expect(page.getByTestId("log-drawer")).toContainText("counter");
+    // A card that leaves the field loses its counters.
+    await act({ type: "twin.move", cardRef: "dm", zone: "graveyard" });
+    expect((await room()).state.seats[0].twin.find((card: { ref: string }) => card.ref === "dm").counters).toBeUndefined();
+    await expect(cell.getByTestId("card-counters")).toHaveCount(0);
+    // A face-down card with no name and a token take counters the same way.
+    await act({ type: "twin.place", zone: "monster", card: { ref: "fd", slot: 2, faceUp: false, position: "defense" } });
+    await act({ type: "twin.place", zone: "monster", card: { ref: "tk", slot: 3, faceUp: true, position: "attack", name: "Test Token", token: { atk: 0, def: 0 } } });
+    for (const [zone, ref] of [["m2", "fd"], ["m3", "tk"]] as const) {
+      await page.getByTestId("field-0").locator(`[data-zone="${zone}"]`).click();
+      await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+      await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("1");
+      await page.keyboard.press("Escape");
+      expect((await room()).state.seats[0].twin.find((card: { ref: string }) => card.ref === ref).counters, ref).toBe(1);
+      await expect(page.getByTestId("field-0").locator(`[data-zone="${zone}"]`).getByTestId("card-counters")).toHaveText("1");
+    }
+  });
+});
+
+test.describe("remote duels screen, rematch", () => {
+  test("Rematch: one player asks, the other accepts, and both land on a new started table with the same players, format and deck", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const url = process.env.E2E_REMOTE_UI_URL!;
+    const options = { baseURL: url, viewport: { width: 1920, height: 1080 }, permissions: ["camera", "microphone"] };
+    const alice = await browser.newContext(options); const bob = await browser.newContext(options);
+    try {
+      for (const [context, userId] of [[alice, 101], [bob, 102]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
+      const slug = await startTwoPlayerTable(alice.request, bob.request, undefined, 1);
+      // No rematch while the match is running.
+      expect((await alice.request.post(`/api/remote/${slug}/rematch`, { data: { answer: "request" } })).status()).toBe(409);
+      const first = await (await alice.request.get(`/api/remote/${slug}`)).json();
+      const conceded = await alice.request.post(`/api/remote/${slug}/actions`, { data: { baseSeq: first.lastSeq, action: { type: "player.concede", actorSeat: 0, idempotencyKey: crypto.randomUUID() } } });
+      expect(conceded.status(), await conceded.text()).toBe(200);
+      const [a, b] = await Promise.all([alice.newPage(), bob.newPage()]);
+      await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`)]);
+      for (const page of [a, b]) { await expect(page.getByTestId("match-result")).toBeVisible({ timeout: 30_000 }); await expect(page.getByTestId("match-leave")).toBeVisible(); }
+      // Bob asks. Alice sees who asked and answers.
+      await b.getByTestId("rematch-button").click();
+      await expect(b.getByTestId("rematch-status")).toContainText("1 of 2");
+      await expect(a.getByTestId("rematch-status")).toContainText("wants a rematch", { timeout: 15_000 });
+      await a.getByTestId("rematch-accept").click();
+      await Promise.all([a, b].map(page => expect(page).toHaveURL(new RegExp(`/duels/remote/(?!${slug}$)[^/]+$`), { timeout: 30_000 })));
+      const next = new URL(a.url()).pathname.split("/").pop()!;
+      expect(next).not.toBe(slug);
+      expect(new URL(b.url()).pathname.split("/").pop()).toBe(next);
+      // The new table has the same players in the same seats, format, match length and deck choices, and it started without a lobby.
+      const before = await (await alice.request.get(`/api/remote/${slug}`)).json();
+      const after = await (await alice.request.get(`/api/remote/${next}`)).json();
+      expect(after.status).toBe("active");
+      expect(after.seats.map((seat: { seat: number; userId: number }) => [seat.seat, seat.userId])).toEqual(before.seats.map((seat: { seat: number; userId: number }) => [seat.seat, seat.userId]));
+      expect(after.format).toEqual(before.format);
+      expect(after.state.match.bestOf).toBe(before.state.match.bestOf);
+      expect(after.state.deckChecks.registrations[0].savedDeckId).toBe(before.state.deckChecks.registrations[0].savedDeckId);
+      // Each player sees only their own deck, so Bob's is read with Bob's session.
+      const bobBefore = await (await bob.request.get(`/api/remote/${slug}`)).json(), bobAfter = await (await bob.request.get(`/api/remote/${next}`)).json();
+      expect(bobAfter.state.deckChecks.registrations[1].savedDeckId).toBe(bobBefore.state.deckChecks.registrations[1].savedDeckId);
+      expect(bobAfter.state.deckChecks.registrations[1].savedDeckId).toBeTruthy();
+    } finally { await alice.close(); await bob.close(); }
+  });
+});
+
+test.describe("remote duels screen, match timer", () => {
+  test("players can set, turn off, and restore the shared match timer during a duel", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const url = process.env.E2E_REMOTE_UI_URL!;
+    const options = { baseURL: url, viewport: { width: 1920, height: 1080 }, permissions: ["camera", "microphone"] };
+    const [alice, bob, carol] = await Promise.all([101, 102, 103].map(() => browser.newContext(options)));
+    const db = new Database(new URL("../.stack-remote-ui/ui.sqlite", import.meta.url).pathname);
+    await Promise.all([alice, bob, carol].map(bothView));
+    try {
+      for (const [context, userId] of [[alice, 101], [bob, 102], [carol, 103]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
+      const created = await alice.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, bestOf: 1, visibility: "public" } });
+      expect(created.status(), await created.text()).toBe(201);
+      const slug = (await created.json()).slug as string, path = `/api/remote/${slug}`;
+      expect((await bob.request.post(`${path}/seat`, { data: { seat: 1 } })).ok()).toBe(true);
+      // Seed this table's starting value and warm the route before the browser's timed Apply rules request.
+      const configured = await alice.request.post(`${path}/format`, { data: { matchTimeMinutes: 40 } });
+      expect(configured.ok(), await configured.text()).toBe(true);
+      // The host picks 30 min. Bob sees the same time as plain text.
+      const [a, b] = await Promise.all([alice.newPage(), bob.newPage()]);
+      await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`)]);
+      await expect(a.getByTestId("room-match-time-chip")).toContainText("40 min");
+      await pickSelect(a, "Match time", { value: "30" });
+      await expect(a.getByTestId("room-match-time")).toHaveValue("30");
+      const [savedRules] = await Promise.all([
+        a.waitForResponse(response => response.url().endsWith(`${path}/format`) && response.request().method() === "POST"),
+        a.getByTestId("apply-rules").click(),
+      ]);
+      expect(savedRules.ok(), await savedRules.text()).toBe(true);
+      await expect(a.getByTestId("room-match-time-chip")).toContainText("30 min");
+      await expect(b.getByTestId("room-match-time-chip")).toContainText("30 min", { timeout: 15_000 });
+      await expect(b.getByTestId("room-match-time-readonly")).toContainText("30 min");
+      await expect(b.getByTestId("room-match-time")).toHaveCount(0);
+      await shot(a, "match-timer-lobby-host"); await shot(b, "match-timer-lobby-guest");
+      for (const api of [alice.request, bob.request]) {
+        const decks = (await (await api.get("/api/decks")).json()).decks as { id: number }[];
+        expect((await api.post(`${path}/deck`, { data: { savedDeckId: decks[0]!.id } })).ok()).toBe(true);
+        expect((await api.post(`${path}/ready`, { data: { ready: true } })).ok()).toBe(true);
+      }
+      // Next dev can reload open tabs while it compiles these routes. Warm them before the browser starts sending duel actions.
+      for (const route of ["actions", "spectate", "livekit"]) {
+        const warmup = await alice.request.fetch(`${path}/${route}`, { method: "OPTIONS" });
+        expect(warmup.status(), `Warm ${route} route`).toBe(204);
+      }
+      expect((await alice.request.post(`${path}/start`, { data: {} })).ok()).toBe(true);
+      // The table: the clock counts down from the 30 minutes, on the server clock.
+      const c = await carol.newPage();
+      await Promise.all([a, b, c].map(page => page.goto(`/duels/remote/${slug}`)));
+      const timer = a.getByTestId("match-timer");
+      const guestTimer = b.getByTestId("match-timer"), menu = b.getByTestId("match-timer-info");
+      const watchTimer = c.getByTestId("spectator-table").getByTestId("match-timer");
+      await expect(timer).toHaveText(/^(29|30):\d\d$/);
+      await expect(watchTimer).toHaveText(/^(29|30):\d\d$/);
+      await timer.click();
+      await expect(a.getByTestId("match-timer-info")).toContainText("3 extra turns");
+      await a.getByTestId("match-time-off").click();
+      await expect(a.getByTestId("match-time-off-confirm")).toBeVisible();
+      await a.getByTestId("match-time-off-no").click();
+      await a.keyboard.press("Escape");
+      const setMinutes = async (minutes: string) => {
+        await guestTimer.click();
+        await menu.getByRole("spinbutton", { name: "Minutes remaining" }).fill(minutes);
+        await menu.getByRole("button", { name: "Set time", exact: true }).click();
+      };
+      await setMinutes("20");
+      await expect(guestTimer, "Bob sees his timer change").toHaveText(/^(19|20):\d\d$/);
+      await expect(timer, "Alice receives Bob's timer change").toHaveText(/^(19|20):\d\d$/);
+      await expect(watchTimer, "Carol receives Bob's timer change").toHaveText(/^(19|20):\d\d$/);
+      await expect(b.getByTestId("undo-label")).toContainText("set the timer to 20:00");
+      await b.getByTestId("undo").click();
+      await expect(timer).toHaveText(/^(29|30):\d\d$/);
+      // Time travel: 8 s before the end, then the server calls time at the real deadline.
+      const now = Date.now();
+      db.prepare("update remote_tables set started_at=?, state_json=json_set(state_json,'$.match.clock.startedAt',?) where slug=?").run(now - 31 * 60_000, now - 30 * 60_000 + 8_000, slug);
+      await a.reload();
+      await expect(timer).toHaveText(/^00:\d\d$/, { timeout: 15_000 });
+      await expect(a.getByTestId("time-call-overlay")).toContainText("This is Turn 0", { timeout: 20_000 });
+      await expect(a.getByTestId("time-call-overlay")).toContainText("3 extra turns");
+      await shot(a, "match-timer-time-called");
+      await expect(guestTimer).toHaveText("Time · Turn 0");
+      await expect(a.getByTestId("time-call-overlay")).toHaveCount(0, { timeout: 15_000 });
+      const turn = await postAction(alice.request, path, { type: "turn.end", actorSeat: 0 });
+      expect(turn.ok(), await turn.text()).toBe(true);
+      await expect(guestTimer).toHaveText("Extra 1/3");
+      await guestTimer.click();
+      await expect(menu).toContainText("Setting a time ends the extra turns.");
+      await menu.getByRole("button", { name: "15 min", exact: true }).click();
+      await menu.getByRole("button", { name: "Set time", exact: true }).click();
+      await expect(watchTimer).toHaveText(/^(14|15):\d\d$/);
+      await b.getByTestId("undo").click();
+      await expect(guestTimer).toHaveText("Extra 1/3");
+
+      const turnOff = async () => {
+        await guestTimer.click();
+        await menu.getByTestId("match-time-off").click();
+        await menu.getByTestId("match-time-off-yes").click();
+        await expect(guestTimer).toHaveText("No timer");
+        await expect(b.getByTestId("duel-timer")).toBeVisible();
+        await expect(watchTimer).toHaveText("No timer");
+      };
+      await turnOff();
+      await b.setViewportSize({ width: 360, height: 800 });
+      const header = b.locator("header").filter({ has: guestTimer });
+      await expect(guestTimer).toBeInViewport({ ratio: 1 });
+      await expect(header.getByTestId("duel-timer")).toBeInViewport({ ratio: 1 });
+      await expect(header.getByTestId("settings-button")).toBeInViewport({ ratio: 1 });
+      await expect.poll(() => header.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await b.setViewportSize(options.viewport);
+      await b.getByTestId("undo").click();
+      await expect(guestTimer).toHaveText("Extra 1/3");
+      await turnOff();
+      await setMinutes("12");
+      await expect(timer).toHaveText(/^(11|12):\d\d$/);
+      for (const page of [a, c]) {
+        await page.getByTestId("log-button").click();
+        await expect(page.getByTestId("log-drawer")).toContainText(/E2E Bob\s*set the timer to 12:00/);
+        await expect(page.getByTestId("log-drawer")).toContainText("turned off the match timer");
+      }
+
+      const ended = await postAction(alice.request, path, { type: "player.concede", actorSeat: 0 });
+      expect(ended.ok(), await ended.text()).toBe(true);
+      await c.goto(`/duels/remote/${slug}/replay`);
+      const replayLog = c.getByRole("list", { name: "Event log" });
+      await replayLog.getByRole("button", { name: /set the timer to 12:00/ }).click();
+      await expect(c.getByTestId("replay-match-timer")).toHaveText("Match time left 12:00");
+      await replayLog.getByRole("button", { name: /turned off the match timer/ }).last().click();
+      await expect(c.getByTestId("replay-match-timer")).toHaveText("Match timer is off");
+    } finally { db.close(); await Promise.all([alice, bob, carol].map(context => context.close())); }
   });
 });

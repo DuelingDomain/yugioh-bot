@@ -9,8 +9,8 @@
  *  unless --allow-partial, which then writes only corrections with a second source and hard crops. When unsure the tool writes NO label: a wrong label is worse than a missing one.
  *  Unknown action types: default deny. Only a short list of types known to leave cards alone (hand, deck, effect, phase, LP, log ...) is ignored; any other type that is not handled taints every card
  *  it names, and one with no card ref taints all cards and stops labels after it. They are counted in summary.unknownActions.
- *  Who did it: an action is "auto" when source is auto or cam.by is camera, "player" when source is click/voice/typed, cam.by is player or cam.ui is set, else "unknown" (a source-less action is never taken
- *  as a person; undo too, because the watcher sends undo itself). Unknown names block agreed labels and not-a-card. A player mark gives not-a-card only with the matching cam.ui: 'undo' for an undone place, 'popup-remove' for a removal.
+ *  Who did it: cam.by takes precedence, followed by cam.ui or source. A camera stamp or an unmarked source 'auto' marks an automatic action. Source click/voice/typed and player stamps mark player actions.
+ *  A 'tap-read' has a player actor and an automatic name. Unknown names block agreed labels and not-a-card. A player mark gives not-a-card only with the matching cam.ui: 'undo' for an undone place, 'popup-remove' for a removal.
  *  Dropped (no record, counted in the summary gaps): a card with an attach, detach, merge, control change, equip, pile lift or summon material; an undone identify, move or remove; a move with no known place;
  *  a place in a zone where another card is still open (overlap); several different player names. A place or move in a zone with no slot (hand, pile) stops the empty-zone check from then on.
  *  Margins: a crop starts 1 s after the card was placed and stops 1 s + half the round trip + 1.5 s before the end event (the server time of an end event is only known to about that much).

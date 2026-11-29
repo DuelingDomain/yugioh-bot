@@ -157,14 +157,15 @@ it('keeps a card read through worker failure, CPU fallback and GPU recovery', as
     workers[0].onerror?.({message: 'Recognition worker crashed'});
     await vi.dynamicImportSettled();
     await vi.advanceTimersByTimeAsync(0);
-    expect(workers.map(worker => worker.backend)).toEqual(['webgpu', 'wasm']);
-    expect(workers[1].reads).toHaveLength(1);
+    // The interactive layout keeps a scene worker (workers[1]) beside the read worker; the replayed read runs on the new CPU read worker.
+    expect(workers.map(worker => worker.backend)).toEqual(['webgpu', 'webgpu', 'wasm']);
+    expect(workers[2].reads).toHaveLength(1);
     expect(createBitmap.mock.calls).toEqual([[canvas], [canvas]]);
 
     await vi.advanceTimersByTimeAsync(30_000);
     expect(requestAdapter).not.toHaveBeenCalled();
-    expect(workers[1].terminate).not.toHaveBeenCalled();
-    workers[1].reply(workers[1].reads[0], {
+    expect(workers[2].terminate).not.toHaveBeenCalled();
+    workers[2].reply(workers[2].reads[0], {
       backend: 'wasm', quality: {}, tier: 'sure', candidates: [{cardId: '100', score: .99}],
     });
     await expect(read).resolves.toMatchObject({reader: 'vision', guesses: [{cardId: 100}], backend: 'wasm'});
@@ -172,23 +173,24 @@ it('keeps a card read through worker failure, CPU fallback and GPU recovery', as
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(requestAdapter).toHaveBeenCalledOnce();
-    expect(workers).toHaveLength(2);
-    expect(workers[1].terminate).not.toHaveBeenCalled();
+    // The CPU recognizer warms its own scene worker (workers[3]); nothing else starts while the GPU is probed.
+    expect(workers.map(worker => worker.backend)).toEqual(['webgpu', 'webgpu', 'wasm', 'wasm']);
+    expect(workers[2].terminate).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60_000);
     await prewarmRecognizer();
     expect(requestAdapter).toHaveBeenLastCalledWith({powerPreference: 'high-performance'});
     expect(requestDevice).toHaveBeenCalledOnce();
     expect(destroy).toHaveBeenCalledOnce();
-    expect(workers.map(worker => worker.backend)).toEqual(['webgpu', 'wasm', 'webgpu']);
-    expect(workers[0].terminate).toHaveBeenCalledOnce();
-    expect(workers[1].terminate).toHaveBeenCalledOnce();
+    // Each recognizer is a read worker plus a scene worker; the recovered GPU recognizer replaces both CPU ones.
+    expect(workers.map(worker => worker.backend)).toEqual(['webgpu', 'webgpu', 'wasm', 'wasm', 'webgpu', 'webgpu']);
+    for (const old of workers.slice(0, 4)) expect(old.terminate).toHaveBeenCalledOnce();
     expect(recognitionBackendNow()).toMatchObject({backend: 'webgpu', note: ''});
     expect(gpuLossReason()).toBeUndefined();
 
-    workers[2].onmessage?.({data: {type: 'gpu-device-lost', reason: 'GPU device lost'}});
+    workers[4].onmessage?.({data: {type: 'gpu-device-lost', reason: 'GPU device lost'}});
     await prewarmRecognizer();
-    expect(workers.map(worker => worker.backend)).toEqual(['webgpu', 'wasm', 'webgpu', 'webgpu']);
-    expect(workers[2].terminate).toHaveBeenCalledOnce();
+    expect(workers.map(worker => worker.backend)).toEqual(['webgpu', 'webgpu', 'wasm', 'wasm', 'webgpu', 'webgpu', 'webgpu', 'webgpu']);
+    expect(workers[4].terminate).toHaveBeenCalledOnce();
     expect(requestAdapter).toHaveBeenCalledTimes(2);
     expect(gpuLossReason()).toBeUndefined();
   } finally {

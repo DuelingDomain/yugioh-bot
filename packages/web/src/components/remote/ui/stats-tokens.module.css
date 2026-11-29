@@ -60,6 +60,11 @@
 .nextGo:focus-visible,.nextX:focus-visible{outline:2px solid #e8b94f;outline-offset:1px}
 @keyframes nextIn{from{opacity:0;margin-top:6px}to{opacity:1;margin-top:0}}
 @media (prefers-reduced-motion:reduce){.nextStep{animation:none}}
+.counterBadge{transform:translate(-50%,-50%);max-width:none;padding:0 5px;border-radius:9px;background:rgb(232 185 79/.96);color:#1a1405;font:800 10px/14px var(--font-duel-display),Oxanium,sans-serif;text-shadow:none}
+.counterBadge{animation:cbpop .22s cubic-bezier(.2,.9,.3,1.3) both}
+.markAt{position:absolute;transform:translate(-50%,-50%);display:inline-flex}
+@keyframes cbpop{from{opacity:0;scale:.4}to{opacity:1;scale:1}}
+@media (prefers-reduced-motion:reduce){.counterBadge{animation:none}}
 .zShort{display:none}
 .ctl{white-space:nowrap}
 @media (max-width:600px){.proxyFallback{inset:34px 8px auto auto;max-width:45%}.proxyFallback li{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}.zLong{display:none}.zShort{display:inline}}

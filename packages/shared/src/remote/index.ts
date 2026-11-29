@@ -1,5 +1,6 @@
 export * from "./actions.js";
 export * from "./match-contract.js";
+export * from "./match-clock.js";
 export * from "./match.js";
 export * from "./types.js";
 export * from "./attack-resolver.js";
@@ -32,3 +33,4 @@ export * from "./hand.js";
 export * from "./search-candidates.js";
 export * from "./delta.js";
 export * from "./history.js";
+export * from "./chain.js";

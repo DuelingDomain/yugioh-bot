@@ -204,7 +204,11 @@ export class RecognitionPipeline {
       let t = performance.now();
       const region=opts.region;
       const roiX=region?Math.floor(region.x*frame.width):0,roiY=region?Math.floor(region.y*frame.height):0;
-      const roi=region && !selected?cropRGBA(frame,roiX,roiY,Math.max(3,Math.ceil(region.w*frame.width)),Math.max(3,Math.ceil(region.h*frame.height))):undefined;
+      const roi=region && !selected
+        ? region.x===0 && region.y===0 && region.w===1 && region.h===1
+          ? frame
+          : cropRGBA(frame,roiX,roiY,Math.max(3,Math.ceil(region.w*frame.width)),Math.max(3,Math.ceil(region.h*frame.height)))
+        : undefined;
       const fastClick=!roi && frames.length===1 && !selected && Boolean(opts.clickPoint) && Math.min(this.profile.detector.longSide,Math.max(frame.width,frame.height))>640;
       let scene=selected?[]:roi
         ? (await detect(this.detector,this.Tensor,roi,448,CARD_DETECTOR.minScore,true)).map(c=>({...c,cx:c.cx+roiX,cy:c.cy+roiY,pts:c.pts.map(([x,y])=>[x+roiX,y+roiY] as [number,number])}))

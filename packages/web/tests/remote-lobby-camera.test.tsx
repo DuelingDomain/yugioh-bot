@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RemoteRoom } from '@yugidraft/shared/remote';
 import type { RoomController } from '../src/components/remote/ui/use-remote-room';
@@ -32,16 +32,39 @@ it.each(['manual','phone'])('waits for the saved %s camera choice before mountin
  expect(screen.getByTestId('preview-mode')).toHaveTextContent(mode);
 });
 
+it('starts a tournament table in its assigned mode or uses each player’s saved choice', async () => {
+  const { useFieldWatcher } = await import('../src/lib/remote/use-field-watcher');
+  const { saveTapChoice } = await import('../src/lib/remote/tap-offer');
+  const open = (detectionDefault: RemoteRoom['detectionDefault'], playerId: number, duelKey = 'tournament-detection-test') =>
+    renderHook(() => useFieldWatcher({
+      owner: false, active: false, seatKey: `tournament:${playerId}:0`, duelKey,
+      playerId, detectionDefault, create: async () => null, onEvent: () => {},
+    }));
+  try {
+    saveTapChoice('keep', 101);
+    const tap = open('tap', 101);
+    expect(tap.result.current.enabled).toBe(false);
+    const auto = open('auto', 102);
+    expect(auto.result.current.enabled).toBe(true);
+    expect(open('player', 101).result.current.enabled).toBe(true);
+    expect(open('player', 102).result.current.enabled).toBe(false);
+    act(() => auto.result.current.setEnabled(false));
+    auto.unmount();
+    expect(open('auto', 102).result.current.enabled).toBe(false);
+    expect(open('auto', 102, 'another-table').result.current.enabled).toBe(true);
+  } finally {
+    localStorage.clear();
+    sessionStorage.clear();
+  }
+});
+
 it('with voice recognition off the dock hides say hints and keeps the confirm chip', async () => {
-  const {MicSection,VoxSection,UndoSection}=await import('../src/components/remote/ui/dock');
+  const {VoxSection,UndoSection}=await import('../src/components/remote/ui/dock');
   const noop=()=>{};
   const {container}=render(<>
-    <MicSection recognition={false} state='off' level={0} speaking={false} muted={false} ptt={false} held={false} service='unused' error='' onMute={noop} onPtt={noop} offTurn={false}/>
     <VoxSection recognition={false} transcript={{text:'',live:false,result:'',ignored:false}} samples={[]} proposal={{id:-1,title:'Dark Magician attacks',sub:'',confirmLabel:'Declare'}} onConfirm={noop} onCancel={noop} onSample={noop}/>
     <UndoSection recognition={false} label='' enabled={false} flash={0} histOpen={false} onUndo={noop} onHist={noop}/>
   </>);
   expect(container.textContent).not.toMatch(/\bsay\b|listening/i);
   expect(screen.getByTestId('proposal-confirm').textContent).toContain('Declare');
-  expect(screen.getByTestId('mic-label').textContent).toBe('Voice chat');
-  expect(screen.getByRole('button',{name:'Mute'})).toBeTruthy();
 });

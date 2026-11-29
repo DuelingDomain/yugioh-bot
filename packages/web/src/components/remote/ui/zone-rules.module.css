@@ -8,7 +8,7 @@
 .checkHigh{bottom:20px}
 .checkIcon{display:none;font-weight:800}
 .checkText{overflow:hidden;text-overflow:ellipsis}
-.link{position:absolute;left:14px;right:14px;top:3px;z-index:4;overflow:hidden;text-overflow:ellipsis;padding:1px 4px;border-radius:9px;white-space:nowrap;text-align:center;
+.link{position:absolute;left:2px;right:2px;top:2px;z-index:4;overflow:hidden;text-overflow:ellipsis;padding:1px 4px;border-radius:9px;white-space:nowrap;text-align:center;
   background:rgb(7 4 14/.92);border:1px solid #8f82c9;color:#d9cffd;font:700 10px/13px var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.02em;pointer-events:none}
 /* An empty Spell & Trap Zone that a Trap Monster still occupies. */
 .held{position:absolute;inset:3px;display:grid;place-items:center;align-content:center;gap:2px;border-radius:5px;border:1px dashed rgb(201 126 214/.75);
@@ -16,14 +16,36 @@
   font:700 10px/1.15 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.03em;padding:2px;overflow:hidden}
 .held b{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:#f3dcf7}
 .held small{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:#c9a0d2;letter-spacing:.06em}
-[data-rotated] .check,[data-rotated] .link,[data-rotated] .held,[data-rotated] .owner{transform:rotate(180deg)}
+[data-rotated] .check,[data-rotated] .held,[data-rotated] .owner{transform:rotate(180deg)}
+/* The Equip link faces the card's controller (it turns with the field). With a counter badge it starts to its right. */
+.linkAfter{left:28px}
+.link svg{display:none;width:10px;height:10px;flex:none;stroke-width:2.4}
+.linkCount{display:none;font-weight:800}
+/* A field turned 180 degrees (another player's) keeps its ATK / DEF plate at the viewer's bottom, which is the card's top edge. The badges
+   mirror to the card's bottom edge (the viewer's top), so they never cover the plate. They still turn with the card and face the controller. */
+[data-rotated] .link{top:auto;bottom:2px}
+[data-rotated] .linkAfter{left:2px;right:28px}
 /* Narrow cells (phones, 4-seat tables): an icon-only chip in the bottom corner; the reason is in the card popup. */
 @container (max-width:72px){
   .check{left:auto;right:2px;bottom:2px;width:18px;min-height:18px;padding:0;border-radius:50%}
   .checkHigh{bottom:20px}
   .checkIcon{display:block}
   .checkText{display:none}
-  .link{left:2px;right:2px;font-size:10px;padding:0 2px}
+  .link{left:2px;right:auto;display:inline-flex;align-items:center;gap:2px;max-width:calc(100% - 4px);font-size:10px;padding:0 4px 0 3px}
+  .linkAfter{left:28px}
+  [data-rotated] .link{left:auto;right:2px}
+  [data-rotated] .linkAfter{left:auto;right:28px}
+  .link svg{display:block}
+  .linkText{display:none}
+  .linkCount{display:inline}
+}
+/* Very narrow cells (1366x768 virtual field, 4-seat tables): the Equip link is a small
+   icon-only pill in the top-right corner, so the badge and the pill stay inside the cell and nothing reaches the ATK / DEF plate at the bottom. */
+@container (max-width:36px){
+  .link,.linkAfter{left:auto;right:1px;top:1px;max-width:none;padding:0 1px;line-height:12px;gap:0}
+  [data-rotated] .link,[data-rotated] .linkAfter{left:1px;right:auto;top:auto;bottom:1px}
+  .link svg{width:8px;height:8px}
+  .linkCount{display:none}
 }
 .reason{margin:0 0 6px;padding:6px 8px;border-radius:6px;border:1px solid rgb(240 178 79/.6);background:rgb(34 22 6/.85);color:#f6dfae;font:500 12px/1.35 var(--font-duel-ui),system-ui,sans-serif}
 .reason b{color:var(--warn,#f0b24f);margin-right:4px}
@@ -36,3 +58,11 @@
 .ownerLow{top:18px}
 .owner i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--oc,#e8b94f)}
 @media (max-width:700px){.owner{font-size:8px;line-height:11px;gap:2px;padding:0 3px 0 2px;max-width:70%}}
+
+.counters{position:absolute;left:2px;top:2px;animation:cpop .22s cubic-bezier(.2,.9,.3,1.3) both;z-index:5;min-width:16px;padding:0 4px;border-radius:9px;background:#e8b94f;color:#1a1405;box-shadow:0 0 6px rgb(232 185 79/.75);font:800 10px/16px var(--font-duel-display),Oxanium,sans-serif;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
+
+/* Very narrow cells: a smaller badge, still in the top-left corner (see the Equip link rule above). */
+[data-rotated] .counters{left:auto;top:auto;right:2px;bottom:2px}
+@container (max-width:36px){.counters{left:1px;top:1px;min-width:11px;padding:0 2px;font-size:9px;line-height:12px}[data-rotated] .counters{left:auto;top:auto;right:1px;bottom:1px}}
+@keyframes cpop{from{opacity:0;scale:.4}to{opacity:1;scale:1}}
+@media (prefers-reduced-motion:reduce){.counters{animation:none}}

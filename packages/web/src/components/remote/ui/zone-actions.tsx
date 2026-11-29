@@ -1,12 +1,13 @@
 'use client';
 import { useState, type ButtonHTMLAttributes } from 'react';
 import type { RemoteRoom } from '@yugidraft/shared/remote';
-import { PopupFrame, type PopAt } from './popup';
+import { BigArt, CardText, PopupFrame, type PopAt } from './popup';
 import { ZoneCardPicker } from './zone-card-picker';
 import type { ZonePick, ZoneCardAction } from './zone-placement';
 import { cardCode, cellsFor, hasExtraZones, type TwinCard, type ZoneKey, ZN } from './model';
 import { cardArt, useCardInfo } from './catalog';
 import { Icon, type IconName } from './icons';
+import { CountersRow } from './counters-row';
 import { fieldSummonKind } from '@/lib/remote/field-summons';
 import { isFieldSpell } from '@/lib/remote/field-legality';
 import { recentReadsFor } from '@/lib/remote/recent-reads';
@@ -15,17 +16,19 @@ import { SEND_LABELS, type QuickMove } from './quick-moves';
 import s from './remote-ui.module.css';
 
 
-/** One menu row: icon, plain label, and a chevron when the tap opens a next step. */
-function Row({ icon, next, primary, children, ...rest }: { icon: IconName; next?: boolean; primary?: boolean; children: string } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'className' | 'type'>) {
-  return <button type="button" className={`${s.zaRow} ${primary ? s.zaPrimary : ''}`} {...rest}><Icon name={icon} /><span>{children}</span>{next ? <Icon name="chev" className={s.zaNext} /> : null}</button>;
+/** One menu row: icon, plain label (with a short line under it when `sub` is set), a key hint, and a chevron when the tap opens a next step. */
+export function Row({ icon, next, primary, sub, hint, pill, children, ...rest }: { icon: IconName; next?: boolean; primary?: boolean; sub?: string; hint?: string; /** A short state on the right (On / Off) for a switch row. */ pill?: string; children: string } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'className' | 'type'>) {
+  return <button type="button" className={`${s.zaRow} ${primary ? s.zaPrimary : ''}`} title={sub} {...rest}><Icon name={icon} />
+    <span>{children}{sub ? <small className={s.zaSub}>{sub}</small> : null}</span>
+    {pill ? <em className={s.zaPill} aria-hidden="true">{pill}</em> : null}{hint ? <kbd className={s.zaKey} aria-hidden="true">{hint}</kbd> : null}{next ? <Icon name="chev" className={s.zaNext} /> : null}</button>;
 }
 
-export function ZoneActions({ tokenOnly, room, seat, zone, at, deck, targetRef, startPicker=false, initialFaceUp, busy, error, onPick, onAction, onSet, onToken, onGive, onDetails, onClose, quick = [], details = true }: {
+export function ZoneActions({ tokenOnly, room, seat, zone, at, deck, targetRef, startPicker=false, initialFaceUp, busy, error, onPick, onAction, onSet, onToken, onGive, onDetails, onWrong, onClose, quick = [], details = true }: {
   room: RemoteRoom; seat: number; zone: ZoneKey; at: PopAt; deck: number[]; targetRef?: string; initialFaceUp?: boolean;
   busy: boolean; error: string; startPicker?: boolean; onPick(pick: ZonePick): void; onAction(action: ZoneCardAction): void;
-  onSet(): void; onToken(): void; /** An empty zone of another player's field: the menu only offers a token and a card from my hand. */ tokenOnly?: boolean; /** Give a card from my hand to this zone (the opponent's field only). */ onGive?: () => void; onDetails(card: TwinCard): void; onClose(): void;
-  /** The same card moves as the camera popup. */ quick?: QuickMove[];
-  /** Card details row: only a face-down card with a known origin has anything the card popup lacks. */ details?: boolean;
+  onSet(): void; onToken(): void; /** An empty zone of another player's field: the menu only offers a token and a card from my hand. */ tokenOnly?: boolean; /** Give a card from my hand to this zone (the opponent's field only). */ onGive?: () => void; onDetails(card: TwinCard): void; /** "Wrong card?" under the card info of a face-up card. */ onWrong?(card: TwinCard): void; onClose(): void;
+  /** Card moves available in this zone, including battle position on the virtual board. */ quick?: QuickMove[];
+  /** Whether to link to the separate card popup from this menu. */ details?: boolean;
 }) {
   const twins = room.state.seats[seat].twin;
   const card = cellsFor(twins, hasExtraZones(room.format?.id))[zone]?.card;
@@ -85,6 +88,12 @@ export function ZoneActions({ tokenOnly, room, seat, zone, at, deck, targetRef, 
       <button type="button" className={`${s.btn} ${s.q} ${s.zpClose}`} disabled={busy} onClick={onClose}>Close</button>
     </header>
     <div className={s.zmBody}>
+      {/* The same card info as the webcam card menu (art, type line, ATK / DEF, full text), so a board click tells as much as a camera click. */}
+      {card && !tokenOnly && !card.token && card.faceUp && cardCode(card) ? <div className={s.zmCard} data-testid="zone-card-info">
+        <CardText id={cardCode(card)} info={info(cardCode(card))} name={card.name} fallbackName={`Card ${cardCode(card)}`} art={<BigArt id={cardCode(card) ?? null} label={names(card)} />}>
+          {onWrong ? <div className={s.cmIdent}><button type="button" className={s.cmWrong} disabled={busy} onClick={() => onWrong(card)} data-testid="zone-card-wrong">Wrong card?</button></div> : null}
+        </CardText>
+      </div> : null}
       {card?.faceUp&&card.nameCandidates?<section aria-label="Unsure name" className={s.zaList}>
         <p className={s.zpNote}>Unsure · choose the card name</p>
         {card.nameCandidates.map(candidate=><Row key={candidate.cardId} icon="check" disabled={busy} onClick={()=>action({type:'card.identified',actorSeat,seat,cardRef:card.ref,cardId:candidate.cardId,name:candidate.name,source:'click'})}>{candidate.name}</Row>)}
@@ -107,6 +116,7 @@ export function ZoneActions({ tokenOnly, room, seat, zone, at, deck, targetRef, 
         {!tokenOnly && remove ? <Row icon="x" disabled={busy} onClick={() => go(remove)} data-testid={card?.ownerSeat === undefined ? "zone-remove" : "zone-remove-proxy"}>{remove.label}</Row> : null}
         {!tokenOnly || /^m[1-5]$/.test(zone) ? <Row icon="coin" next primary={tokenOnly} data-autofocus={tokenOnly ? "" : undefined} disabled={busy} onClick={onToken} data-testid="zone-token">{!card && /^m[1-5]$/.test(zone) ? 'Add token here' : 'Add token'}</Row> : null}
         {tokenOnly && onGive ? <Row icon="hand" next primary={!/^m[1-5]$/.test(zone)} data-autofocus={/^m[1-5]$/.test(zone) ? undefined : ""} disabled={busy} onClick={() => { onClose(); onGive(); }} data-testid="zone-give-hand">Give a card from my hand here</Row> : null}
+        {card && !tokenOnly && ['monster', 'extra-monster', 'spell-trap', 'field', 'pendulum'].includes(card.zone) ? <CountersRow count={card.counters ?? 0} disabled={busy} onChange={delta => action({ type: 'twin.counters', actorSeat, seat, cardRef: card.ref, delta })} /> : null}
         {card && !tokenOnly && details ? <Row icon="info" next disabled={busy} onClick={() => onDetails(card)}>Card details</Row> : null}
       </div>
       {card?.materials?.length ? <section className={s.zmMats} aria-label="Materials">

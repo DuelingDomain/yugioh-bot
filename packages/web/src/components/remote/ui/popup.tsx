@@ -4,12 +4,14 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { createPortal } from "react-dom";
 import { cardArt, isMonsterInfo, useCardStatus, type CardInfo } from "./catalog";
 import { Icon } from "./icons";
+import { markTapStage, type TapTiming } from "./tap-timing";
 import s from "./remote-ui.module.css";
+import pop from "./card-pop.module.css";
 
 /** A box in viewport pixels. */
 export type Rect = { left: number; top: number; right: number; bottom: number };
 /** Where a card popup points: the clicked card, and the feed that shows it (the popup stays inside the feed when it fits). */
-export type PopAt = { anchor: Rect | null; feed: Rect | null };
+export type PopAt = { anchor: Rect | null; feed: Rect | null; /** Boxes the popup must not cover: my phases, my LP and the bottom bar. */ avoid?: Rect[] };
 export type Tier = "sure" | "not sure" | "low match";
 
 const MARGIN = 8; const GAP = 14;
@@ -24,26 +26,40 @@ export function placePopup(at: PopAt, w: number, h: number, vw: number, vh: numb
   const tryBox = (box: Rect): Placed | null => {
     if (!inside(box).x) return null;
     const right = card.right + GAP; const left = card.left - GAP - w;
-    const side = right + w <= box.right ? "right" : left >= box.left ? "left" : null;
-    if (!side) return null;
-    const x = side === "right" ? right : left;
-    const mid = (card.top + card.bottom) / 2;
-    const lo = inside(box).y ? box.top + MARGIN : view.top; const hi = (inside(box).y ? box.bottom - MARGIN : view.bottom) - h;
-    const top = Math.max(lo, Math.min(mid - h / 2, Math.max(lo, hi)));
-    return { left: x, top, side: side === "right" ? "left" : "right", arrow: Math.max(22, Math.min(h - 22, mid - top)) };
+    const sides = [right + w <= box.right ? "right" : null, left >= box.left ? "left" : null].filter((side): side is "right" | "left" => side !== null);
+    for (const side of sides) {
+      const x = side === "right" ? right : left;
+      const mid = (card.top + card.bottom) / 2;
+      const lo = inside(box).y ? box.top + MARGIN : view.top; const hi = (inside(box).y ? box.bottom - MARGIN : view.bottom) - h;
+      let top = Math.max(lo, Math.min(mid - h / 2, Math.max(lo, hi)));
+      // Never cover my phases, my LP or the bottom bar: slide up above them, or try the other side.
+      // Sliding above one box can land on another one (the phases sit above my LP), so the boxes are checked again until none is covered.
+      let ok = true;
+      for (let pass = 0, moved = true; moved && ok && pass <= (at.avoid?.length ?? 0); pass++) {
+        moved = false;
+        for (const keep of at.avoid ?? []) {
+          if (x >= keep.right || x + w <= keep.left || top >= keep.bottom || top + h <= keep.top) continue;
+          top = keep.top - MARGIN - h; moved = true;
+          if (top < lo) { ok = false; break; }
+        }
+      }
+      if (ok) return { left: x, top, side: side === "right" ? "left" : "right", arrow: Math.max(22, Math.min(h - 22, mid - top)) };
+    }
+    return null;
   };
   const clipped: Rect | null = at.feed ? { left: Math.max(at.feed.left, view.left), top: Math.max(at.feed.top, view.top), right: Math.min(at.feed.right, view.right), bottom: Math.min(at.feed.bottom, view.bottom) } : null;
   const placed = (clipped && tryBox(clipped)) ?? tryBox(view);
   if (placed) return placed;
   // No room beside the card: cover the lower part of the window and keep the card visible above it.
-  return { left: Math.max(MARGIN, Math.min(vw - w - MARGIN, (card.left + card.right) / 2 - w / 2)), top: Math.max(MARGIN, vh - h - MARGIN), side: "none", arrow: 0 };
+  return { left: Math.max(MARGIN, Math.min(vw - w - MARGIN, (card.left + card.right) / 2 - w / 2)), top: Math.max(MARGIN, Math.min(vh - MARGIN, ...(at.avoid ?? []).filter(box => box.top > vh * 0.85).map(box => box.top - MARGIN)) - h), side: "none", arrow: 0 };
 }
 
 /**
  * The frame of the card popups (tray and identified card): fixed beside the clicked card with a small pointer.
  * On a phone or a narrow window the CSS turns it into a bottom sheet and the position is ignored.
  */
-export function PopupFrame({ at, layer, label, busy, testid, className, dock, modal, children }: {
+export function PopupFrame({ at, layer, label, busy, testid, className, dock, modal, timing, children }: {
+  timing?: TapTiming;
   /** A modal popup sits on a dimmed backdrop and closes only through its own Cancel button (no Esc, no click outside). */
   modal?: boolean;
   /** With `dock`, the popup sits in the notification stack beside the field instead of beside the clicked card. */
@@ -56,9 +72,15 @@ export function PopupFrame({ at, layer, label, busy, testid, className, dock, mo
     const node = box.current; if (!node || dock) return;
     const place = () => setPlaced(old => {
       // The zone menu and the card popup stay above the bottom bar, so it never covers Undo and the turn buttons.
-      const rail = layer === "zone" || layer === "card" ? document.querySelector('[data-testid="rail"]')?.getBoundingClientRect() : null;
-      const floor = rail && rail.top > window.innerHeight / 2 ? Math.round(rail.top) - 4 : window.innerHeight;
-      const next = placePopup(at, node.offsetWidth, node.offsetHeight, window.innerWidth, Math.min(window.innerHeight, floor));
+      const rail = document.querySelector('[data-testid="rail"]')?.getBoundingClientRect();
+      const avoid = [...(at.avoid ?? []), ...Array.from(document.querySelectorAll('[data-mine] [data-testid^="phase-track-"], [data-mine] [data-testid^="lp-"]'), el => el.getBoundingClientRect())];
+      if (rail) avoid.push(rail);
+      const keepAboveRail = layer === "zone" || layer === "card";
+      const floor = keepAboveRail && rail && rail.top > window.innerHeight / 2 ? Math.round(rail.top) - 4 : window.innerHeight;
+      const limit = Math.min(window.innerHeight, floor);
+      // A popup that is too tall for the room above the bottom bar scrolls inside itself (read by `.cardPop`) instead of covering the bar.
+      if (keepAboveRail) node.style.setProperty("--popmax", `${limit - 8}px`);
+      const next = placePopup({ ...at, avoid }, node.offsetWidth, node.offsetHeight, window.innerWidth, limit);
       return old && old.left === next.left && old.top === next.top && old.side === next.side && old.arrow === next.arrow ? old : next;
     });
     place();
@@ -68,8 +90,11 @@ export function PopupFrame({ at, layer, label, busy, testid, className, dock, mo
     // `key` stands for the two boxes in `at`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, dock, layer]);
+  useLayoutEffect(() => {
+    if (placed || dock) markTapStage(timing, "frame");
+  }, [placed, dock, timing]);
   const style: CSSProperties = placed ? { left: placed.left, top: placed.top, ["--arrow" as string]: `${placed.arrow}px` } : { left: 8, top: 8, visibility: "hidden" };
-  const frame = <div ref={box} className={`${s.pop} ${s.big} ${s.show} ${dock ? s.docked : ""} ${className ?? ""}`} data-layer={layer} data-modal={modal ? "true" : undefined} data-side={dock ? "none" : placed?.side ?? "none"} role="dialog" aria-label={label} aria-busy={busy} style={dock ? undefined : style} data-testid={testid}>
+  const frame = <div ref={box} className={`${s.pop} ${s.big} ${s.show} ${dock ? s.docked : ""} ${className ?? ""}`} data-layer={layer} data-camera-click={timing ? "" : undefined} data-modal={modal ? "true" : undefined} data-side={dock ? "none" : placed?.side ?? "none"} role="dialog" aria-label={label} aria-busy={busy} style={dock ? undefined : style} data-testid={testid}>
     {children}
   </div>;
   if (dock) return createPortal(frame, dock);
@@ -77,13 +102,18 @@ export function PopupFrame({ at, layer, label, busy, testid, className, dock, mo
 }
 
 /** The large card picture. `id` null shows the empty frame. */
-export function BigArt({ id, label }: { id: number | null; label?: string }) {
+export function BigArt({ id, label, timing }: { id: number | null; label?: string; timing?: TapTiming }) {
   const [broken, setBroken] = useState<number | null>(null);
+  const picture = useRef<HTMLImageElement>(null);
   const bad = id !== null && broken === id;
+  useLayoutEffect(() => {
+    if (picture.current?.complete && picture.current.naturalWidth > 0) markTapStage(timing, "image");
+  }, [id, timing]);
   return <div className={`${s.bigart} ${id === null ? s.bigartSk : ""}`} aria-hidden={id === null ? true : undefined}>
     {id === null ? <div className={s.skart}><div className={s.skshine} /><span className={s.skread}><Icon name="cam" />{label ?? "No card"}</span></div>
       : bad ? <div className={s.skart}><span className={s.skread}>{label ?? "Art unavailable"}</span></div>
-      : <img key={id} src={cardArt(id, "full")} alt={label ?? ""} onError={() => setBroken(id)} data-testid="big-art" />}
+      : <img key={id} ref={picture} src={cardArt(id, "full")} alt={label ?? ""} fetchPriority={timing ? "high" : undefined}
+          onLoad={timing ? () => markTapStage(timing, "image") : undefined} onError={() => setBroken(id)} data-testid="big-art" />}
   </div>;
 }
 
@@ -108,7 +138,8 @@ export function cardFacts(info: CardInfo | undefined): { facts: string; combat: 
 }
 
 /** Name, facts, combat line and the full card text. `children` sit between the facts and the text. `art` puts a card image beside the name and facts, with the text full width under both. */
-export function CardText({ id, info: given, name, fallbackName, art, children }: { id?: number; info?: CardInfo | undefined; name?: string; fallbackName: string; art?: ReactNode; children?: ReactNode }) {
+export function CardText({ id, info: given, name, fallbackName, art, split, children }: { id?: number; info?: CardInfo | undefined; name?: string; fallbackName: string; art?: ReactNode;
+  /** The name on top, then the picture beside the facts and the full card text (the tile card popup). `children` sit under the name. */ split?: boolean; children?: ReactNode }) {
   const status = useCardStatus(id); const info = given ?? status.info;
   const { facts, combat } = cardFacts(info);
   const head = <>
@@ -119,6 +150,17 @@ export function CardText({ id, info: given, name, fallbackName, art, children }:
         <button type="button" className={`${s.btn} ${s.sm}`} onClick={status.retry} data-testid="card-load-retry">Try again</button></div>
       : <div className={s.bfacts}><p className={s.bdetails}>Loading card…</p></div>}
   </>;
+  if (split) {
+    const title = <h2 className={s.bname} data-testid="popover-name">{info?.name ?? name ?? fallbackName}</h2>;
+    const facing = facts || combat ? <div className={s.bfacts}>{facts ? <p className={s.bdetails}>{facts}</p> : null}{combat ? <p className={s.bcombat}>{combat}</p> : null}</div>
+      : status.failed ? <div className={s.bfacts} role="alert" data-testid="card-load-error"><p className={s.bdetails}>Could not load this card.</p>
+        <button type="button" className={`${s.btn} ${s.sm}`} onClick={status.retry} data-testid="card-load-retry">Try again</button></div>
+      : <div className={s.bfacts}><p className={s.bdetails}>Loading card…</p></div>;
+    return <>
+      <div className={pop.head}>{title}{children}</div>
+      <div className={pop.split}>{art}<div className={pop.text}>{facing}{info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text">{info.effectText}</p> : null}</div></div>
+    </>;
+  }
   return <>
     {art ? <div className={s.bhead}>{art}<div className={s.bheadText}>{head}</div></div> : head}
     {info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text">{info.effectText}</p> : null}

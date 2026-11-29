@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { REMOTE_FORMATS, normalizeRemoteFormat, previousYgoPhase, type RemoteRoom } from "@yugidraft/shared/remote";
+import { REMOTE_FORMATS, normalizeRemoteFormat, previousYgoPhase, remoteOwnFirstPending, type RemoteRoom } from "@yugidraft/shared/remote";
 import { fieldZoneAt, onMat, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
-import { readGridPref, writeGridPref } from "@/lib/remote/zone-grid";
+import { useGridPreference } from "@/lib/remote/zone-grid";
 import { isTypingTarget } from "@/lib/typing-target";
 import { ConnectionState } from "livekit-client";
 import { duelFontClasses } from "@/components/duel/fonts";
@@ -17,7 +17,7 @@ import { handCountOf, knownHandOf } from "./reveal-model";
 import { CardPopover, InspectorBody, liveCardSubject, type CardActions, type Subject } from "./card-view";
 import { HoloField } from "./holo-field";
 import { ZoneGridOverlay } from "./zone-grid";
-import { Rail, LpStrip } from "./chrome";
+import { Rail, LpStrip, MatchTimer } from "./chrome";
 import { tabId } from "./api";
 import { describeEvent } from "./describe";
 import { SidingScreen, SpectatorEndScreen } from "./match-ui";
@@ -40,10 +40,12 @@ import type { RoomController } from "./use-remote-room";
 import s from "./remote-ui.module.css";
 import v from "./spectator-table.module.css";
 import { OkBanner, ThinkingCallout, ThinkingChip, useOkHold } from "./think";
+import { RollOverlay, useRollHold } from "./coin-die";
+import { TimeCallOverlay, useTimeCallHold } from "./match-timer";
 import { aliveSeats, chainOf, thinkingSeats } from "./think-model";
 
 const NO_ACTIONS: CardActions = { readOnly: true, canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined };
-const fmtTime = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const fmtTime = (at: number) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
 const DEFAULT_RATIO = 16 / 9;
 const CARD_H = .24; const CARD_ASPECT = 59 / 86;
 const noAct = async () => null;
@@ -121,22 +123,24 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
 
 function SpectatorTable({ room }: { room: RemoteRoom }) {
   const layers = useLayers();
-  const [webcamOnly, setWebcamOnlyState] = useState(true);
-  const [gridOn, setGridOn] = useState(true);
-  useEffect(() => { try { setWebcamOnlyState(localStorage.getItem(SPECTATOR_WEBCAM_KEY) !== "0"); } catch { /* storage blocked: the default, cameras only */ } setGridOn(readGridPref(false)); }, []);
+  const [webcamChoice, setWebcamOnlyState] = useState(true);
+  // 3-way and 4-way tables show only the cameras: no virtual field, no toggle, no W.
+  const multi = room.seatCount > 2; const webcamOnly = multi || webcamChoice;
+  const [gridOn, setGridOn] = useGridPreference(undefined, false);
+  useEffect(() => { try { setWebcamOnlyState(localStorage.getItem(SPECTATOR_WEBCAM_KEY) !== "0"); } catch { /* storage blocked: the default, cameras only */ } }, []);
   const setWebcamOnly = useCallback((next: boolean) => { setWebcamOnlyState(next); try { localStorage.setItem(SPECTATOR_WEBCAM_KEY, next ? "1" : "0"); } catch { /* not remembered */ } }, []);
-  const toggleGrid = () => { const next = !gridOn; setGridOn(next); writeGridPref(false, next); };
+  const toggleGrid = () => setGridOn(!gridOn);
   // W switches between Both and Webcam only, as for the players.
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.repeat || event.key.toLowerCase() !== "w" || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return; setWebcamOnly(!webcamOnly); };
+    const key = (event: KeyboardEvent) => { if (multi || event.repeat || event.key.toLowerCase() !== "w" || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return; setWebcamOnly(!webcamOnly); };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
-  }, [webcamOnly, setWebcamOnly]);
+  }, [multi, webcamOnly, setWebcamOnly]);
   const [rv, setRv] = useState<Record<number, ZoneKey>>({});
   const state = room.state; const match = matchOf(room); const seatCount = room.seatCount;
   const ended = room.status === "ended";
   // During the opening die roll nobody has the turn yet: the roll screen says who chooses.
   const opening = match.phase === "duel" && match.opening && (match.opening.chosenSeat === undefined || match.opening.auto) && !state.ended && room.status === "active" ? match.opening : null;
-  const turnSeat = match.opening && match.opening.chosenSeat === undefined && match.phase === "duel" ? -1 : state.turnSeat;
+  const turnSeat = (match.opening && match.opening.chosenSeat === undefined || remoteOwnFirstPending(match)) && match.phase === "duel" ? -1 : state.turnSeat;
   const members = JSON.stringify(room.seats.map(({ seat, userId }) => ({ seat, userId })));
   // Between games the players side deck behind a full screen: a spectator gets no cameras then, and the connection closes with them.
   const siding = match.phase === "siding" && !!match.siding && room.status === "active";
@@ -170,6 +174,8 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   const name = (seat: number) => room.seats.find(item => item.seat === seat)?.displayName ?? `Seat ${seat + 1}`;
   const lp = (seat: number) => state.seats[seat]?.resources.lp ?? 0;
   const okHold = useOkHold(room.events);
+  const rollHold = useRollHold(room.events);
+  const timeCallHold = useTimeCallHold(room.events);
   const thinking = useMemo(() => thinkingSeats(room.events, room.status === "active" && !state.ended && match.phase === "duel"), [room.events, room.status, state.ended, match.phase]);
   const chain = useMemo(() => chainOf(room.events, aliveSeats(state)), [room.events, state]);
   const chainLinks = chain.links;
@@ -285,12 +291,15 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
     <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
     <OkBanner hold={okHold} name={name} />
+    <RollOverlay hold={rollHold} name={name} />
+    <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} />
     <div className={s.shell} inert={covered ? true : undefined}>
       <header className={s.top}>
         <a className={s.logo} href="/duels" aria-label="Stop watching and return to the Duels page" onClick={() => void stopWatching(room.slug)}><span className={s.gem} /><b>Dueling Domain</b></a>
         <span className={`${s.crumb} ${v.hideNarrow}`}><b>Remote Duel</b> · Table {room.slug.slice(0, 8)}</span>
         <span className={v.badge} data-testid="spectator-badge">Spectator</span>
         <span className={`${s.cchip} ${v.hideNarrow}`}>{formatLabel} · {seatCount} players</span>
+        {match.clock ? <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info /> : null}
         <span className={v.watching} data-testid="spectator-count">{room.spectatorCount ?? 0} watching</span>
         <span className={s.sp} />
         <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={layers.layer === "log"} data-layer-opener data-testid="log-button" onClick={event => layers.toggle("log", event.currentTarget)}><Icon name="log" /><span className={s.lbl}>Log</span></button>
@@ -317,13 +326,13 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
               <span className={`${s.tag} ${s.turnt}`}>TURN</span><span className={`${s.tag} ${s.nextt}`}>NEXT</span>
               {state.seats[seat]?.eliminated ? <span className={s.tag}>OUT</span> : null}
               <span className={s.sp} />
-              <button type="button" className={s.vtog} data-testid={`zone-grid-toggle-${seat}`} aria-pressed={gridOn} aria-label="Show zone grid" onClick={toggleGrid} title="Draw the zone outlines over the cameras"><span className={v.zgLong}>Show zone </span>grid</button>
-              <button type="button" className={`${s.vtog} ${s.vhide}`} data-testid={`field-toggle-${seat}`} onClick={() => setWebcamOnly(!webcamOnly)} aria-keyshortcuts="W"
+              {boardOff ? null : <button type="button" className={s.vtog} data-testid={`zone-grid-toggle-${seat}`} aria-pressed={gridOn} aria-label="Show zone grid" onClick={toggleGrid} title="Draw the zone outlines over the cameras"><span className={v.zgLong}>Show zone </span>grid</button>}
+              {multi ? null : <button type="button" className={`${s.vtog} ${s.vhide}`} data-testid={`field-toggle-${seat}`} onClick={() => setWebcamOnly(!webcamOnly)} aria-keyshortcuts="W"
                 title={webcamOnly ? "Show the virtual fields (beta) (W)" : "Hide the virtual fields (beta). The cameras take the screen (W)"}>
-                <span>{webcamOnly ? "Show" : "Hide"} <span className={s.vlong}>virtual </span>field</span> <span className={s.vbeta}>Beta</span> <kbd>W</kbd></button>
+                <span>{webcamOnly ? "Show" : "Hide"} <span className={s.vlong}>virtual </span>field</span> <span className={s.vbeta}>Beta</span> <kbd>W</kbd></button>}
             </header>
             <div className={s.sbody}>
-              {video ? <SpectatorFeed seat={seat} name={name(seat)} format={format} gridOn={gridOn} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} /> : <div className={s.feedcol}><div className={s.cams} data-testid={`feed-${seat}`}><div className={s.nofeed}><span>Table video is off.</span></div></div></div>}
+              {video ? <SpectatorFeed seat={seat} name={name(seat)} format={format} gridOn={gridOn && !boardOff} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} /> : <div className={s.feedcol}><div className={s.cams} data-testid={`feed-${seat}`}><div className={s.nofeed}><span>Table video is off.</span></div></div></div>}
               {wc ? <div className={`${s.fside} ${v.side}`}>
                 <HandStrip seat={seat} name={name(seat)} hand={{ cards: knownHandOf(state, seat), count: handCountOf(state, seat), tray: true, onInspect: card => showKnown(seat, card) }} />
                 <div className={v.stats}>{thinking.has(seat) ? <ThinkingChip since={thinking.get(seat) ?? 0} seat={seat} who={name(seat)} /> : null}<span data-testid={`lp-${seat}`}>LP <b data-testid={`lp-value-${seat}`} aria-label={`${name(seat)}: ${lp(seat)} of ${startingLp} life points`}>{lp(seat)}</b></span></div>

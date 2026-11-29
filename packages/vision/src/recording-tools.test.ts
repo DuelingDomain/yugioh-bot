@@ -108,7 +108,7 @@ async function makeFixture(dir: string) {
     [16.1, { type: 'twin.place', idempotencyKey: 'pQ', source: 'auto', ...where('S4'), card: { ref: 'rQ', slot: 4, cardId: 1001, name: 'Red Card' }, cam: cam(15.9, 16.05) }],
     [18, { type: 'board.future-thing', idempotencyKey: 'fQ', cardRef: 'rQ' }],
   ];
-  const events = list.sort((x, y) => x[0] - y[0]).map(([s, action], i) => ({ id: `e${i + 1}`, seq: i + 1, actorSeat: 0, userId: 7, at: at(s), action: { ...(action.type === 'undo' ? {} : { seat: 0 }), actorSeat: 0, ...(action.type === 'twin.place' ? (({ slot: _slot, ...rest }) => rest)(action) : action) } }));
+  const events = list.sort((x, y) => x[0] - y[0]).map(([s, action], i) => ({ id: `e${i + 1}`, seq: i + 1, actorSeat: 0, userId: 7, at: at(s), action: { ...(action.type === 'undo' ? {} : { seat: 0 }), actorSeat: 0, ...(action.type === 'twin.place' ? (({ slot: _slot, ...rest }) => rest)(action) : action) } as Record<string, unknown> }));
   // every fixture action is checked against the real schema (the one made-up type is skipped on purpose)
   for (const e of events) {
     const a = e.action as unknown as { type: string; idempotencyKey: string; cam?: Record<string, unknown> }; if (a.type === 'board.future-thing') continue;
@@ -117,7 +117,7 @@ async function makeFixture(dir: string) {
   }
   const room = { slug: 'testroom', lastSeq: events.length, events };
   await writeFile(join(dir, 'room.json'), JSON.stringify(room));
-  return { video: out, events: JSON.parse(await readFile(join(dir, 'room.json'), 'utf8')) as { lastSeq: number; events: { seq: number }[] } };
+  return { video: out, events: JSON.parse(await readFile(join(dir, 'room.json'), 'utf8')) as typeof room };
 }
 const skipNoFfmpeg = hasFfmpeg() ? {} : { skip: 'ffmpeg is not on PATH' };
 
@@ -188,9 +188,14 @@ test('harvest labels only what the events and the reader both support', skipNoFf
     assert.match(await readFile(join(out, 'HOLDOUT'), 'utf8'), /never use/);
     assert.equal(JSON.parse(await readFile(join(out, 'summary.json'), 'utf8')).holdout, true);
     // a player mark with another ui (not undo / popup-remove) gives no not-a-card
-    const otherUi = { ...events, events: events.events.map(e => (e as unknown as { action: { idempotencyKey?: string } }).action.idempotencyKey === 'uE' ? { ...e, action: { ...(e as unknown as { action: object }).action, cam: { sentAt: 1_700_000_008_900, by: 'player', ui: 'tap' } } } : e) };
+    const otherUi = { ...events, events: events.events.map(e => {
+      if (e.action.idempotencyKey === 'uE') return { ...e, action: { ...e.action, cam: { sentAt: e.at, by: 'player', ui: 'tap' } } };
+      if (e.action.idempotencyKey === 'iB') return { ...e, action: { ...e.action, source: 'auto', cam: { sentAt: e.at, by: 'player', ui: 'tap-read' } } };
+      return e;
+    }) };
     const tapped = await harvestLabels({ video, events: otherUi, recognizer: fakeReader('current'), room: 'testroom', out: join(dir, 'tapped'), fps: 2, agreeSeconds: 4, minSharpness: 2 });
     assert.ok(tapped.summary.skipped.playerRemovedOtherUi >= 1 && !tapped.records.some(r => r.label === 'not-a-card'), 'another ui gives no not-a-card');
+    assert.ok(!tapped.records.some(r => r.ref === 'rB' && r.source.startsWith('player-rename')), 'a tap-read name gives no player correction');
     // an unknown action type with no card ref may have moved any card: nothing is labelled
     const blind = { ...events, events: [...events.events, { id: 'e99', seq: events.lastSeq + 1, actorSeat: 0, userId: 7, at: 1_700_000_025_000, action: { type: 'board.future-thing', idempotencyKey: 'fZ', actorSeat: 0 } }], lastSeq: events.lastSeq + 1 };
     const blinded = await harvestLabels({ video, events: blind, recognizer: fakeReader('current'), room: 'testroom', out: join(dir, 'blind'), fps: 2, agreeSeconds: 4, minSharpness: 2 });

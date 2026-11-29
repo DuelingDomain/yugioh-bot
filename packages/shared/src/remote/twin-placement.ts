@@ -6,6 +6,15 @@ type Identity = { cardId?: number; passcode?: number; name?: string; token?: unk
 const fold = (name?: string) => name?.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 export const remoteFieldZone = (zone: string) => ["monster", "spell-trap", "extra-monster", "field", "pendulum"].includes(zone);
 
+/** Keeps the same physical card until its destination is known and frees its slot now. */
+export function parkRemoteFieldDeparture(card: TwinCard, at: number): void {
+  card.departedFrom = {zone: card.zone, ...(card.slot !== undefined ? {slot: card.slot} : {}), at,
+    ...(card.faceUp && (card.cardId || card.passcode || card.name) ? {wasKnownFaceUp: true} : {})};
+  card.zone = "departing";
+  delete card.slot;
+  delete card.trapZone;
+}
+
 /** A controlled card reserves its physical cell even though its paper card is elsewhere. */
 export function remoteProxyInSlot(twins: readonly TwinCard[], land: { zone: string; slot?: number }, exceptRef?: string): TwinCard | undefined {
   if (!remoteFieldZone(land.zone)) return;

@@ -21,6 +21,12 @@ const lpBlock = (area: HTMLElement, seat: number): DOMRect | undefined => {
   const left = Math.min(lp.left, tray.left), top = Math.min(lp.top, tray.top);
   return new DOMRect(left, top, Math.max(lp.right, tray.right) - left, Math.max(lp.bottom, tray.bottom) - top);
 };
+/** The page header and the Surrender row stay above a scrolled field on a phone. */
+const HEAD_ROOM = 112;
+const scrollParent = (node: HTMLElement): HTMLElement | Window => {
+  for (let at = node.parentElement; at; at = at.parentElement) { const y = getComputedStyle(at).overflowY; if ((y === "auto" || y === "scroll") && at.scrollHeight > at.clientHeight) return at; }
+  return window;
+};
 const readOffset = (seat: number, anchor: string): Offset => {
   try { const value = JSON.parse(localStorage.getItem(KEY(seat, anchor)) ?? "null"); if (value && Number.isFinite(value.dx) && Number.isFinite(value.dy)) return { dx: value.dx, dy: value.dy }; } catch { /* no storage */ }
   return { dx: 0, dy: 0 };
@@ -32,7 +38,7 @@ const readOffset = (seat: number, anchor: string): Offset => {
  * A header (shown only while something is waiting) holds the drag handle, a minimize button that leaves a small chip with a count, and a reset.
  * Content is portaled into `data-notify-slot`; the position is kept per device.
  */
-export function NotifyDock({ seat, onSlot, view }: { seat: number; onSlot: (seat: number, node: HTMLElement | null) => void; /** Changes when the seat layout changes, so the stack is placed again. */ view: string }) {
+export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSlot: (seat: number, node: HTMLElement | null) => void; /** Changes when the seat layout changes, so the stack is placed again. */ view: string; /** The seat's life points. A phone shows them in the header: the fixed panel can sit over the LP in the page. */ lp?: number; /** Whose LP the header shows. */ who?: string }) {
   const root = useRef<HTMLDivElement>(null); const slot = useRef<HTMLDivElement | null>(null);
   const [count, setCount] = useState(0); const [open, setOpen] = useState(true); const [offset, setOffset] = useState<Offset>({ dx: 0, dy: 0 });
   const drag = useRef<{ x: number; y: number; from: Offset } | null>(null);
@@ -62,7 +68,21 @@ export function NotifyDock({ seat, onSlot, view }: { seat: number; onSlot: (seat
     const dy = Math.min(Math.max(my, bounds.top + 4 - box.top), bounds.bottom - 4 - box.bottom) + base.dy;
     return { dx, dy };
   };
-  const headBottom = (area: HTMLElement) => area.querySelector("header")?.getBoundingClientRect().bottom ?? area.getBoundingClientRect().top;
+  // The Rescan and Camera buttons of the feed sit at its top right. A stack that shares their columns starts below them (never over them).
+  const toolsFloor = (area: HTMLElement) => {
+    const node = root.current; const bar = area.querySelector<HTMLElement>(`.${s.toolsBar}`)?.getBoundingClientRect();
+    if (!node || !bar?.width || getComputedStyle(node).position === "fixed") return 0;
+    const box = node.getBoundingClientRect(); const left = box.left - shown.current.dx, right = box.right - shown.current.dx;
+    return left < bar.right && right > bar.left ? bar.bottom + 8 : 0;
+  };
+  // The yellow Auto-detect banner sits under the feed. A stack that shares its columns ends 8 px above it: it moves up, or else its list scrolls inside.
+  const bannerCeiling = (area: HTMLElement) => {
+    const node = root.current; const banner = area.querySelector<HTMLElement>('[data-testid="tap-off-banner"]')?.getBoundingClientRect();
+    if (!node || !banner?.width || getComputedStyle(node).position === "fixed") return Infinity;
+    const box = node.getBoundingClientRect(); const left = box.left - shown.current.dx, right = box.right - shown.current.dx;
+    return left < banner.right && right > banner.left ? banner.top - 8 : Infinity;
+  };
+  const headBottom = (area: HTMLElement) => Math.max(area.querySelector("header")?.getBoundingClientRect().bottom ?? area.getBoundingClientRect().top, toolsFloor(area));
   // The tallest the stack can be with the seat header and the LP buttons clear. It depends only on the seat and the stack width, so a resize cannot make it flip.
   const fitRoom = (node: HTMLElement, area: HTMLElement) => {
     const lp = lpBlock(area, seat);
@@ -89,15 +109,48 @@ export function NotifyDock({ seat, onSlot, view }: { seat: number; onSlot: (seat
     const now = anchorOf(node); if (anchor.current !== now) { anchor.current = now; wanted.current = readOffset(seat, now); }
     if (getComputedStyle(node).display === "none") { setOffset(old => old.dx === wanted.current.dx && old.dy === wanted.current.dy ? old : wanted.current); return; }
     if (node.parentElement) fitRoom(node, node.parentElement);
-    const next = clearLp(clamp(wanted.current, shown.current), shown.current);
+    let next = clamp(wanted.current, shown.current);
+    const floor = toolsFloor(node.parentElement!);
+    if (floor) { const top = node.getBoundingClientRect().top + next.dy - shown.current.dy; if (top < floor) next = { dx: next.dx, dy: next.dy + floor - top }; }
+    next = clearLp(next, shown.current);
+    const ceiling = bannerCeiling(node.parentElement!);
+    if (ceiling < Infinity) {
+      const box = node.getBoundingClientRect(); const head = headBottom(node.parentElement!) + 2;
+      let top = box.top + next.dy - shown.current.dy; const bottom = box.bottom + next.dy - shown.current.dy;
+      if (bottom > ceiling && anchorOf(node) === "bottom") { const up = Math.min(bottom - ceiling, Math.max(0, top - head)); next = { dx: next.dx, dy: next.dy - up }; top -= up; }
+      node.style.setProperty("--dock-cap", `${Math.max(96, Math.floor(ceiling - top))}px`); node.setAttribute("data-capped", "");
+    } else { node.style.removeProperty("--dock-cap"); node.removeAttribute("data-capped"); }
     setOffset(old => Math.abs(old.dx - next.dx) < .5 && Math.abs(old.dy - next.dy) < .5 ? old : next);
   };
   useLayoutEffect(() => { place.current(); }, [count, open, view, seat]);
+  // Phone: the panel is fixed over the page. Its real height becomes scroll room under the table (--noticeh-N), and when notices arrive the seat's field is scrolled up out from under it.
+  const lift = useRef(false);
+  useLayoutEffect(() => {
+    const node = root.current; const app = node?.closest<HTMLElement>('[data-testid="remote-table"]'); if (!node || !app || typeof ResizeObserver === "undefined") return;
+    const name = `--noticeh-${seat}`;
+    const measure = () => {
+      const fixed = count > 0 && getComputedStyle(node).position === "fixed" && getComputedStyle(node).display !== "none";
+      if (!fixed) { app.style.removeProperty(name); lift.current = false; return; }
+      const box = node.getBoundingClientRect(); app.style.setProperty(name, `${Math.ceil(box.height)}px`);
+      // Once per time the panel appears, and only for my own seat: another player's notice never moves my page, and a new toast never pulls me back.
+      if (lift.current || !node.closest(`.${s.mine}`)) return; lift.current = true;
+      const field = app.querySelector<HTMLElement>(`[data-testid="field-${seat}"]`); const rect = field?.getBoundingClientRect(); if (!field || !rect?.height) return;
+      const scroller = scrollParent(field);
+      requestAnimationFrame(() => {
+        const r = field.getBoundingClientRect(); const over = r.bottom - (node.getBoundingClientRect().top - 8); const free = r.top - HEAD_ROOM;
+        if (over > 0 && free > 0) scroller.scrollBy({ top: Math.min(over, free), behavior: "auto" });
+      });
+    };
+    measure(); const observer = new ResizeObserver(measure); observer.observe(node);
+    return () => { observer.disconnect(); app.style.removeProperty(name); };
+  }, [count, seat]);
   useLayoutEffect(() => {
     const node = root.current; const area = node?.parentElement; if (!node || !area || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => place.current()); observer.observe(node); observer.observe(area);
+    const banner = area.querySelector('[data-testid="tap-off-banner"]'); if (banner) observer.observe(banner);
     // The tray grows when the first revealed card arrives; the stack steps clear of it.
     const tray = area.querySelector(`[data-tray="${seat}"]`); if (tray) observer.observe(tray);
+    const tools = area.querySelector(`.${s.toolsBar}`); if (tools) observer.observe(tools);
     return () => observer.disconnect();
   }, [seat]);
   const down = (event: PointerEvent<HTMLButtonElement>) => {
@@ -121,6 +174,7 @@ export function NotifyDock({ seat, onSlot, view }: { seat: number; onSlot: (seat
         <Icon name="grip" /></button>
       <b className={s.ndTitle}>Card notices</b>
       <span className={s.ndCount} data-testid={`notify-count-${seat}`}>{count}</span>
+      {lp === undefined ? null : <span className={s.ndLp} data-testid={`notify-lp-${seat}`} aria-label={`${who ? `${who}, ` : ""}life points ${lp}`}>{who ? <i>{who}</i> : null}LP <b>{lp.toLocaleString("en-US")}</b></span>}
       <button type="button" className={s.ndBtn} onClick={reset} aria-label="Reset notification position" title="Reset position">Reset</button>
       <button type="button" className={s.ndBtn} aria-expanded={open} onClick={() => setOpen(value => !value)} data-testid={`notify-toggle-${seat}`}>{open ? "Hide" : `Show ${count}`}</button>
     </div> : null}

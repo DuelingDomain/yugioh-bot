@@ -5,7 +5,9 @@ import { rememberRecentRead } from './recent-reads';
 import { OutageGaveUpError, writeWaiting, retryThroughOutage, SKIPPED } from './outage';
 /** A player's own action waits this long for the connection, then gives up and the table is refreshed (a stale click must not land minutes later). */
 export const MANUAL_OUTAGE_CAP_MS=20_000;
-export type RoomMutation = (proposal:RemoteActionProposal,idempotencyKey?:string)=>Promise<RemoteRoom|null>;
+export type RoomMutation = ((proposal:RemoteActionProposal,idempotencyKey?:string)=>Promise<RemoteRoom|null>) & {
+  whileValid?(proposal:RemoteActionProposal,idempotencyKey:string,stillValid:()=>boolean):Promise<RemoteRoom|null>;
+};
 /** The server's last refusal text for a table action, for notices and the Debug view. */
 let lastActionError:{message:string;at:number;code?:string}|undefined;
 export function noteRemoteActionError(error:unknown){lastActionError={message:error instanceof Error?error.message:String(error),at:Date.now(),code:(error as {code?:string}|null)?.code};}
@@ -93,14 +95,20 @@ export function createRoomMutationQueue(read:()=>RemoteRoom|undefined,post:RoomM
       if (!room) throw new Error('Table is not loaded');
       let writes: Promise<unknown> = idle;
       // A callback can start more than one write before awaiting either.
-      const act: RoomMutation = (proposal, given) => {
+      const scheduleWrite = (proposal:RemoteActionProposal, given?:string, stillValid?:()=>boolean) => {
+        if(stillValid?.()===false)return Promise.resolve(null);
         const key = given ?? (onPost ? crypto.randomUUID() : undefined);
         if (key) markFieldAction(key, 'writeQueued');
-        announce(proposal, key);
-        const sent = writes.then(() => post1(() => write(proposal, key)));
+        if (!stillValid) announce(proposal, key);
+        const sent = writes.then(() => post1(() => {
+          if (stillValid?.() === false) return Promise.resolve(null);
+          if (stillValid) announce(proposal, key);
+          return write(proposal, key);
+        }));
         writes = sent.catch(() => undefined);
         return sent;
       };
+      const act:RoomMutation=Object.assign((proposal:RemoteActionProposal,key?:string)=>scheduleWrite(proposal,key),{whileValid:scheduleWrite});
       try { return await work(room, act); }
       finally { await writes; }
     });

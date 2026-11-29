@@ -1,9 +1,9 @@
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
 import { zoneInstantOption } from "@/lib/remote/zone-instant-gate";
 import type { RecognizeRawFeed } from "@/lib/remote/video";
-import { pickZoneTier, relatedPriors, type RelatedCards, type RecognitionPriors } from '@yugidraft/vision';
+import { pickZoneTier, relatedPriors, toRemoteRecognitionResult, type RelatedCards, type RecognitionPriors, type RecognitionResult } from '@yugidraft/vision';
 import { voiceHintFor, type Priors } from '@/lib/remote/recognition-priors';
-import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, isGpuDeviceRecovery, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, recognitionBackendNow, stopGpuRecovery, type EngineBackend } from "./recognition-backend";
+import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, recognitionBackendNow, stopGpuRecovery, type EngineBackend } from "./recognition-backend";
 
 /** One guess shown in the tray. `score` is null for guesses that are not image matches. */
 export type Guess = { cardId: number; name: string; score: number | null; source?: "ai" };
@@ -13,6 +13,7 @@ export type ReadResult = {
   guesses: Guess[]; reader: ReaderStatus; frames: number; note: string; tier?: "sure" | "not sure" | "low match";
   /** The reader saw a card back (no guesses) or a card that is partly hidden. Both travel with a remote read. */
   faceDown?: boolean; covered?: boolean;
+  outline?: ReadCard; noCard?: boolean;
   /** Set when this browser read the card itself. Names the kept crop: the tray can ask AI about it, and a confirmed choice can be saved as a training sample. */
   aiToken?: number;
   visionTimingsMs?: Record<string,number>;
@@ -28,8 +29,7 @@ export type ReadCard = { quad: { x: number; y: number }[]; kind: "face-up" | "fa
 
 type Meta = { entries: { cardId: string; passcode: number; imageId?: number; name: string }[]; indexSha256?: string; related?: RelatedCards };
 type DetectedQuad = ReadCard & { refined: boolean };
-type WireResult = { candidates: { cardId: number; name: string; score: number }[]; tier: "sure" | "not sure" | "low match"; faceDown: boolean; covered: boolean };
-type RawResult = { reader?:import("@yugidraft/vision").ReaderDiagnostics; quality?: { sharpness?: number; fallback?: boolean; partial?: boolean; covered?: boolean; selectedFrameIndices?: number[] }; candidates: { cardId: string; score: number }[]; tier?: "sure" | "not sure" | "low match"; cropJpeg?: string; feedback?: object; timingsMs?: Record<string, number>; backend?: EngineBackend };
+type RawResult = RecognitionResult;
 type AIReading = { name: string | null; passcode?: number; match: { passcode: number; name: string } | null };
 type RawPeek = { cardId?: string; name: string | null; tier: "sure" | "not sure" | "low match"; faceDown: boolean; covered: boolean };
 type RawBoardCard = RawPeek & { outline: DetectedQuad; index: number; side: "near" | "far"; error?: string };
@@ -70,6 +70,9 @@ export function isBestMatch(read: ReadResult): boolean {
  */
 export function isClearRead(read: ReadResult): boolean { return read.agreed === true && isBestMatch(read); }
 const READ_TIMEOUT_MS = 10_000;
+// Give a read that missed the UI deadline time to finish without dropping
+// the warm session. Restart a stuck worker before it can block later taps.
+const TAP_WORKER_STALL_MS = 3_000;
 
 let meta: Promise<Meta | null> | null = null;
 let recognizer: Promise<VisionRecognizer | null> | null = null;
@@ -83,10 +86,21 @@ export function prewarmRecognizer(): Promise<void> {
   warming ??= holdGpuRetry((async () => {
     const started = performance.now();
     let ready = false;let reason:string|undefined;
-    try { const vision = await loadRecognizer(); if(vision) { await enqueue(() => vision.warmup()); ready = true; } }
+    try {
+      const vision = await loadRecognizer();
+      if (vision) { await enqueue(() => vision.warmup()); ready = true; }
+      else if (epoch === recognizerEpoch) {
+        // Let table start retry if the lobby opened before the assets were available.
+        reason = "Card reader assets unavailable";
+        recognizer = null;
+        meta = null;
+      }
+    }
     catch(error) { reason=error instanceof Error?error.message:"Initialization failed"; }
     if (epoch === recognizerEpoch) {
-      window.dispatchEvent(new CustomEvent("remote-recognizer-warmup", {detail:{ms:performance.now()-started,ready,...(reason?{reason}:{})}}));
+      const detail = { ms: Math.round(performance.now() - started), ready, backend: recognitionBackendNow().backend, ...(reason ? { reason } : {}) };
+      console.debug("[tap] reader warmup", detail);
+      window.dispatchEvent(new CustomEvent("remote-recognizer-warmup", { detail }));
       if (!ready) warming = null;
       finishGpuRestart(ready, reason);
     }
@@ -108,8 +122,8 @@ function loadMeta() {
         const extra=await loadHybridCatalog();found.entries=[...new Map([...extra.entries,...found.entries].map(e=>[e.cardId,e])).values()];
       }catch { if(epoch===recognizerEpoch){hybridCatalogFailed=true;reportReaderNote(HYBRID_CATALOG_NOTE);} }
     }
-    // Optional generated knowledge is loaded once, outside the per-read path.
-    try {
+    // Optional priors load alongside model warmup.
+    void (async () => { try {
       const relatedUrl = '/dev/vision-assets/related-cards.json';
       // Keep the force-cached volume prior separate so it can still be used after a rollback.
       const response = await fetch(found.indexSha256 ? `${relatedUrl}?source=image` : relatedUrl, {
@@ -117,9 +131,14 @@ function loadMeta() {
       });
       if (response.ok) {
         const data = await response.json() as RelatedCards;
-        if (data.version === 1 && data.names && data.links && data.groups && data.cardGroups && data.aliases) found.related = data;
+        if (data.version === 1 && data.names && data.links && data.groups && data.cardGroups && data.aliases) {
+          found.related = data;
+          relatedCache.delete(found);
+        }
       }
-    } catch { /* Recognition also works before engine knowledge is prepared. */ }
+    } catch { /* Recognition also works before engine knowledge is prepared. */ } })();
+    entriesById.set(found, new Map(found.entries.map(entry => [entry.cardId, entry])));
+    idsFor(found, []);
     return found;
   }).catch(() => null);
   return meta;
@@ -132,8 +151,8 @@ function loadRecognizer() {
     if (epoch !== recognizerEpoch) return null;
     return createRecognizer({
       profile: yugioh, reader: hybridCatalogFailed ? 'current' : selected, backend: engineBackend(),
-      // Warm the detector and embedder in one worker before accepting device recovery.
-      ...(isGpuDeviceRecovery() ? { workers: "single" } : {}),
+      // Full-scene detection can still be running when someone clicks a card.
+      workers: "interactive",
       onBackendChange: status => {
         if (epoch !== recognizerEpoch) return;
         if (status.models.length) {
@@ -149,6 +168,7 @@ function loadRecognizer() {
   return recognizer;
 }
 
+const entriesById = new WeakMap<Meta, Map<string, Meta["entries"][number]>>();
 const metaIds = new WeakMap<Meta, Map<number, string[]>>();
 const idsFor = (found: Meta, passcodes: number[]) => {
   let byPasscode = metaIds.get(found);
@@ -193,7 +213,7 @@ export function peekCard(frame: HTMLCanvasElement, card: ReadCard, cards: ReadCa
         signal.throwIfAborted();
         const answer = await vision.peek(bitmap, { card: toQuad(card), cards: cards.map(toQuad), priors: priorsFor(found, priors, !background), signal, background });
         signal.throwIfAborted();
-        const entry = answer.cardId ? found.entries.find(e => e.cardId === answer.cardId) : undefined;
+        const entry = answer.cardId ? entriesById.get(found)?.get(answer.cardId) : undefined;
         return { status: "ready" as const, peek: { cardId: entry?.passcode, name: answer.name ?? entry?.name ?? null, tier: answer.tier, faceDown: answer.faceDown, covered: answer.covered } };
       } finally { bitmap.close(); }
     } catch (error) {
@@ -261,8 +281,9 @@ async function sampleFrames(track: MediaStreamTrack, signal: AbortSignal): Promi
   finally { element.pause(); element.srcObject = null; }
 }
 
-/** Jobs wait here. A `high` job (the instant zone read) goes before queued ordinary jobs. */
-const waiting: { high: boolean; run: () => Promise<unknown> }[] = [];
+/** A click takes the next available slot, ahead of instant zone reads and ordinary jobs. */
+type ReadPriority = 0 | 1 | 2;
+const waiting: { priority: ReadPriority; run: () => Promise<unknown> }[] = [];
 let working = false;
 function pump() {
   if (working) return;
@@ -276,10 +297,10 @@ let pendingBackgroundJobs = 0;
 let backgroundRead: AbortController | undefined;
 /** Outline (detector) jobs among `pendingJobs`: a new resting card waits only for these, never for a queued read. */
 let pendingDetectJobs = 0;
-/** Every outline (detector) pass, however it is queued. */
+/** Outline passes other than the speculative jobs already counted in pendingBackgroundJobs. */
 let pendingSceneJobs = 0;
-/** The reader handles one job at a time (reads and outlines share it). Later jobs wait their turn. */
-function enqueue<T>(job: () => Promise<T>, spectator = false, high = false, background = false): Promise<T> {
+/** The read worker handles one job at a time. */
+function enqueue<T>(job: () => Promise<T>, spectator = false, priority: ReadPriority = 0, background = false): Promise<T> {
   if (!background) {
     backgroundRead?.abort();
     if (!spectator) abortSpectatorReads();
@@ -287,9 +308,9 @@ function enqueue<T>(job: () => Promise<T>, spectator = false, high = false, back
   pendingJobs++;
   if (background) pendingBackgroundJobs++;
   return new Promise<T>((resolve, reject) => {
-    const item = { high, run: () => Promise.resolve().then(job).then(resolve, reject) };
-    if (high) { const at = waiting.findIndex(w => !w.high); waiting.splice(at < 0 ? waiting.length : at, 0, item); }
-    else waiting.push(item);
+    const item = { priority, run: () => Promise.resolve().then(job).then(resolve, reject) };
+    const at = waiting.findIndex(w => w.priority < priority);
+    waiting.splice(at < 0 ? waiting.length : at, 0, item);
     pump();
   }).finally(() => { pendingJobs--; if (background) pendingBackgroundJobs--; });
 }
@@ -316,7 +337,7 @@ function enqueueBackground<T>(job: (signal: AbortSignal) => Promise<T>, outer: A
   const controller = backgroundRead = new AbortController();
   const signal = AbortSignal.any([outer, controller.signal]);
   // Foreground work aborts this result and takes the next slot once the worker reaches a job boundary.
-  return enqueue(() => { signal.throwIfAborted(); return job(signal); }, false, false, true)
+  return enqueue(() => { signal.throwIfAborted(); return job(signal); }, false, 0, true)
     .finally(() => { if (backgroundRead === controller) backgroundRead = undefined; });
 }
 
@@ -325,15 +346,21 @@ const spectatorJobs = new Set<AbortController>();
 export function abortSpectatorReads() { for (const job of spectatorJobs) job.abort(); spectatorJobs.clear(); }
 let sceneChain: Promise<unknown> = Promise.resolve();
 /** Outline passes of a split reader (its own detector worker) queue apart from reads; otherwise they share the reader queue. */
-function enqueueScene<T>(vision: VisionRecognizer, job: () => Promise<T>): Promise<T> {
-  pendingSceneJobs++;
-  return enqueueSceneJob(vision, job).finally(() => { pendingSceneJobs--; });
-}
-function enqueueSceneJob<T>(vision: VisionRecognizer, job: () => Promise<T>): Promise<T> {
-  if (!vision.separateDetector) return enqueue(job);
-  backgroundRead?.abort();
+function enqueueScene<T>(vision: VisionRecognizer, job: (signal?: AbortSignal) => Promise<T>, backgroundSignal?: AbortSignal): Promise<T> {
+  if (backgroundSignal && (readerBusy() || backgroundSignal.aborted)) return Promise.reject(new DOMException("Cancelled.", "AbortError"));
+  if (!vision.separateDetector) {
+    if (backgroundSignal) return enqueueBackground(job, backgroundSignal);
+    pendingSceneJobs++;
+    return enqueue(job).finally(() => { pendingSceneJobs--; });
+  }
+  if (backgroundSignal) pendingBackgroundJobs++;
+  else { pendingSceneJobs++; backgroundRead?.abort(); }
   pendingJobs++;
-  const run = sceneChain.then(job, job).finally(() => { pendingJobs--; });
+  const run = sceneChain.then(() => job(backgroundSignal)).finally(() => {
+    pendingJobs--;
+    if (backgroundSignal) pendingBackgroundJobs--;
+    else pendingSceneJobs--;
+  });
   sceneChain = run.catch(() => undefined);
   return run;
 }
@@ -357,7 +384,17 @@ export function readCard(track: MediaStreamTrack | null, point: { x: number; y: 
       if (timeout.aborted && !outerSignal.aborted) return fallbackRead(priors, "The read took too long. Showing cards from the decklist.");
       throw error;
     } finally { spectatorJobs.delete(yielded); }
-  }, spectator);
+  }, spectator, spectator ? 0 : 2);
+}
+
+/** One foreground read of the visible video crop, in this browser. */
+export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined) {
+  const queuedAt = performance.now();
+  return enqueue(async () => {
+    const started = performance.now();
+    try { return await readCardNow(null, point, priors, signal, undefined, [frame], own, true, true, nextCrop); }
+    finally { console.debug("[tap] local read", { queueMs: Math.round(started - queuedAt), readMs: Math.round(performance.now() - started), backend: recognitionBackendNow().backend }); }
+  }, false, 2);
 }
 
 /** Saves a confirmed card as a training sample. One sample per read; never throws. */
@@ -394,12 +431,14 @@ function fallbackRead(priors: Priors, note: string): ReadResult {
   const ids = [...new Set([...priors.seen, ...priors.decklist])].slice(0, 5);
   return { guesses: ids.map(cardId => ({ cardId, name: "", score: null })), reader: ids.length ? "priors" : "none", frames: 0, note };
 }
-async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true): Promise<ReadResult> {
+async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true, tap = false, nextCrop?: () => HTMLCanvasElement | undefined): Promise<ReadResult> {
   const fallback = (note: string) => fallbackRead(priors, note);
   if (!track && !kept?.length && !(own && ownBuffer)) return fallback("No camera frame available. Showing cards from the decklist.");
   const epoch = recognizerEpoch;
   let frames: ImageBitmap[] = [];
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
   try {
+    signal.throwIfAborted();
     const [vision, found] = await Promise.all([loadRecognizer(), loadMeta()]);
     signal.throwIfAborted();
     if (epoch !== recognizerEpoch) throw new Error("The card reader restarted");
@@ -410,47 +449,71 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
       : own && ownBuffer ? await ownFeedFrames().catch(() => track ? sampleFrames(track, signal) : [])
       : await sampleFrames(track!, signal);
     if (!frames.length) return fallback("The camera gave no frames. Showing cards from the decklist.");
-    const byId = new Map(found.entries.map(entry => [entry.cardId, entry]));
-    const result = await vision.recognize(frames, { clickPoint: point, k: 5, regionFallback: false, maxFrames:1, ...(card ? { card: toQuad(card) } : {}), includeCrop: true,deferAICrop:true, ...(feedbackCapture ? { includeFeedback: true } : {}), priors: priorsFor(found, priors) });
+    signal.throwIfAborted();
+    const byId = entriesById.get(found)!;
+    const recognitionPriors = priorsFor(found, priors);
+    const keepCrop = !tap || own;
+    if (tap) watchdog = setTimeout(() => {
+      if (!signal.aborted || epoch !== recognizerEpoch) return;
+      releaseRecognizer();
+      void prewarmRecognizer();
+    }, TAP_WORKER_STALL_MS);
+    const result = await vision.recognize(frames, {
+      clickPoint: point, k: 5, regionFallback: false, maxFrames: 1,
+      ...(card ? { card: toQuad(card) } : {}),
+      ...(tap ? { region: { x: 0, y: 0, w: 1, h: 1 }, preferUpright: !nextCrop } : {}),
+      ...(keepCrop ? { includeCrop: true, deferAICrop: true, includeFeedback: feedbackCapture } : {}),
+      priors: recognitionPriors,
+    });
     signal.throwIfAborted();
     if (result.timingsMs) reportReadTime(result.timingsMs.total);
     reportReaderRead(result.reader);
-    const { toRemoteRecognitionResult } = await import("@yugidraft/vision") as unknown as { toRemoteRecognitionResult(result: RawResult, entries: ReadonlyMap<string, Meta["entries"][number]>, requestId: string): WireResult };
     const wire = toRemoteRecognitionResult(result, byId, "local");
     const guesses = wire.faceDown ? [] : result.candidates.flatMap(candidate => {
       const entry = byId.get(candidate.cardId);
       return entry ? [{ cardId: entry.passcode, name: entry.name, score: candidate.score }] : [];
     }).slice(0, 5);
     const read: ReadResult = { guesses, reader: "vision", frames: frames.length, note: kept?.length ? `Sharpest of ${frames.length} buffered ${frames.length === 1 ? "frame" : "frames"}` : `Sharpest of ${frames.length} frames`, sharpness: result.quality?.sharpness, tier: wire.tier, faceDown: wire.faceDown, covered: wire.covered, aiToken: result.cropJpeg ? keep(result) : undefined, visionTimingsMs: result.timingsMs, readerDiagnostics:result.reader, backend: result.backend };
+    if (tap) {
+      read.outline = result.detectedCard;
+      read.noCard = !result.quality.detected && !read.guesses.length && !read.faceDown;
+    }
     // Auto-detect reads an unsure card once more before it accepts it. A click does the same, and only when this read could pass.
-    if (isBestMatch(read) && !result.quality?.fallback && !result.quality?.partial) {
+    if ((!tap || nextCrop) && isBestMatch(read) && !result.quality?.fallback && !result.quality?.partial) {
       // The first read stands even when time runs out here: the person is asked, and no decklist fallback replaces it.
-      read.agreed = await secondFrameAgrees(vision, result, point, priorsFor(found, priors), signal, card, kept, own);
+      read.agreed = await secondFrameAgrees(vision, result, point, recognitionPriors, signal, card, kept, own, nextCrop);
     }
     return read;
   } catch (error) {
     if (signal.aborted) throw error;
-    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false);
+    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false, tap, nextCrop);
     console.warn("[remote read] failed", error);
     return fallback("The card reader failed. Showing cards from the decklist.");
-  } finally { for (const frame of frames) frame.close(); }
+  } finally {
+    clearTimeout(watchdog);
+    for (const frame of frames) frame.close();
+  }
 }
 
 /** Reads one other frame. No other frame, an error, the end of the time limit or a different winner means no agreement, so the person is asked. */
-async function secondFrameAgrees(vision: VisionRecognizer, first: RawResult, point: { x: number; y: number }, priors: RecognitionPriors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false): Promise<boolean> {
+async function secondFrameAgrees(vision: VisionRecognizer, first: RawResult, point: { x: number; y: number }, priors: RecognitionPriors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, nextCrop?: () => HTMLCanvasElement | undefined): Promise<boolean> {
   if (signal.aborted) return false;
   try {
     const used = card ? 0 : first.quality?.selectedFrameIndices?.[0] ?? 0;
-    const canvas = kept?.[used === 0 ? 1 : 0];
+    const canvas = nextCrop ? nextCrop() : kept?.[used === 0 ? 1 : 0];
+    if (nextCrop && !canvas) return false;
     // The worker takes bitmaps it reads, so the frames of the first read are gone.
     const buffered = !canvas && own && ownBuffer ? await ownFeedFrames() : [];
     const frame = canvas ? await createImageBitmap(canvas) : buffered[0];
     for (const other of buffered.slice(1)) other.close();
     if (!frame) return false;
     try {
-      const stopped = new Promise<null>(resolve => signal.addEventListener("abort", () => resolve(null), { once: true }));
-      const again = await Promise.race([vision.recognize([frame], { clickPoint: point, k: 5, regionFallback: false, maxFrames: 1, ...(card ? { card: toQuad(card) } : {}), priors }), stopped]);
-      if (!again) return false;
+      signal.throwIfAborted();
+      const another = () => vision.recognize([frame], { clickPoint: point, k: 5, regionFallback: false, maxFrames: 1, ...(card ? { card: toQuad(card) } : {}), ...(nextCrop ? { region: { x: 0, y: 0, w: 1, h: 1 } } : {}), priors });
+      // The crop caller already has a UI deadline. Hold the lane until the
+      // worker is free so a canceled second read cannot collide with the next click.
+      const again = await (nextCrop ? another() : runUntilAbort(signal, another));
+      if (signal.aborted) return false;
       // The same scores mean the same pixels (a low frame rate repeats frames): that is one read, not two.
       const repeated = again.candidates.slice(0, 2).every((candidate, index) => candidate.score === first.candidates[index]?.score);
       return !repeated && again.tier !== "low match" && again.candidates[0]?.cardId === first.candidates[0]?.cardId && !again.quality?.fallback && !again.quality?.partial && !again.quality?.covered;
@@ -458,25 +521,25 @@ async function secondFrameAgrees(vision: VisionRecognizer, first: RawResult, poi
   } catch { return false; }
 }
 
+/** True when the card reader and its card index are installed here. False means a card check cannot run (the lobby skips it). */
+export async function cardReaderInstalled(): Promise<boolean> {
+  try { return !!(await loadRecognizer()) && !!(await loadMeta()); } catch { return false; }
+}
+
 export type Detection = { status: "ready"; cards: DetectedQuad[]; ms: number } | { status: "unavailable" | "error"; cards: []; note: string; timedOut?: boolean };
 /** Finds every card in one frame. The bitmap is consumed. Without the card reader installed this answers "unavailable". */
 export async function detectCards(frame: ImageBitmap, opts?:import("@yugidraft/vision").DetectOptions, backgroundSignal?: AbortSignal): Promise<Detection> {
-  const job = async (signal?: AbortSignal): Promise<Detection> => {
-    const vision = await loadRecognizer(); const found = await loadMeta();
-    signal?.throwIfAborted();
-    if (!vision || !found) return { status: "unavailable", cards: [], note: "The card reader is not installed here." };
-    const start = performance.now();
-    const cards = await vision.detectCards(frame, signal ? { ...opts, background: true } : opts, signal);
-    signal?.throwIfAborted();
-    return { status: "ready", cards: cards.map(card => ({ ...card, refined: !card.partial })), ms: Math.round(performance.now() - start) };
-  };
   try {
-    if (backgroundSignal) return await enqueueBackground(job, backgroundSignal);
-    backgroundRead?.abort();
-    const reader = await loadRecognizer();
-    // A split reader's outline worker has its own queue (shared with the field watcher's passes).
-    const detect = () => job();
-    return await (reader ? enqueueScene(reader, detect) : enqueue(detect));
+    const vision = await loadRecognizer(); const found = await loadMeta();
+    backgroundSignal?.throwIfAborted();
+    if (!vision || !found) return { status: "unavailable", cards: [], note: "The card reader is not installed here." };
+    return await enqueueScene(vision, async signal => {
+      signal?.throwIfAborted();
+      const start = performance.now();
+      const cards = await vision.detectCards(frame, signal ? { ...opts, background: true } : opts, signal);
+      signal?.throwIfAborted();
+      return { status: "ready", cards: cards.map(card => ({ ...card, refined: !card.partial })), ms: Math.round(performance.now() - start) };
+    }, backgroundSignal);
   } catch (error) {
     const timedOut = !!backgroundSignal && error instanceof DOMException && error.name === "TimeoutError";
     return { status: "error", timedOut, cards: [], note: error instanceof Error ? error.message : "The card detector failed." };
@@ -542,7 +605,7 @@ export async function ownFieldResources(getPriors: () => Priors) {
       get separateDetector() { return reader.separateDetector; },
       prepare:(opts?:import("@yugidraft/vision").PrepareOptions)=>enqueue(()=>reader.prepare({priors:priorsFor(found,getPriors()),...opts})),
       detectCards: (frame: ImageBitmap | ImageData, opts?:import("@yugidraft/vision").DetectOptions) => { pendingDetectJobs++; return enqueueScene(reader, () => reader.detectCards(frame as ImageBitmap,opts)).finally(() => { pendingDetectJobs--; }); },
-      recognize: (frames: ImageBitmap[] | ImageData[], opts?: import("@yugidraft/vision").RecognizeOptions) => enqueue(() => reader.recognize(frames as ImageBitmap[], opts), false, opts?.priority === "high").then(result => { if (result.timingsMs) reportReadTime(result.timingsMs.total); reportReaderRead(result.reader); return result; }) as Promise<import("@yugidraft/vision").RecognitionResult>,
+      recognize: (frames: ImageBitmap[] | ImageData[], opts?: import("@yugidraft/vision").RecognizeOptions) => enqueue(() => reader.recognize(frames as ImageBitmap[], opts), false, opts?.priority === "high" ? 1 : 0).then(result => { if (result.timingsMs) reportReadTime(result.timingsMs.total); reportReaderRead(result.reader); return result; }) as Promise<import("@yugidraft/vision").RecognitionResult>,
     },
     buffer: { gray: () => ownBuffer?.gray?.(), sample: async (options?:{maxAgeMs?:number;urgent?:boolean}) => {
       // While the sent video is CPU limited, wait between samples so real passes come at most every slow x 100 ms.
@@ -558,7 +621,7 @@ export async function ownFieldResources(getPriors: () => Priors) {
       lastOwnSampleAt = Date.now();
       return sample;
     } },
-    // Per-zone settle watch: own seat only (this bridge is owner-only). Off on phones, low memory and under the kill switches.
+    // Own-seat zone watch. The device gate selects the ordinary or light budget.
     zoneInstant: zoneInstantOption(pickZoneTier, recognitionBackendNow().backend, recognitionBackendNow().ms),
     getPriors: () => priorsFor(found, getPriors()),
     zoomSets: true, // The own-feed ring supplies native ImageBitmaps.

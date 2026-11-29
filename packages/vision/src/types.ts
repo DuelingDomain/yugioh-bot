@@ -5,7 +5,6 @@ export interface FieldActionEvidence {
   basis: 'zoom' | 'pixel';
   settledAt?: number;
   emptyProofAt?: number;
-  destinationHint?: 'GY' | 'BANISHED' | 'DECK' | 'EXTRA';
 }
 export interface Point { x: number; y: number }
 export interface FractionalBox { x: number; y: number; w: number; h: number }

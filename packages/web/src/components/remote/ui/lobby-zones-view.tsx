@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Check, Crosshair } from "lucide-react";
 import { createFieldCalibration, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { cx, SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
-import { defaultSideFor, startGridCorners } from "@/lib/remote/zone-grid";
+import { banishedOf, defaultSideFor, startGridCorners, withBanished } from "@/lib/remote/zone-grid";
 import { FieldMoveSurface, FieldTransformControls, useFieldTransform } from "../field-transform";
 import { FieldOrientationControls } from "../field-orientation";
 import { PreviewGrid } from "./lobby-preview-grid";
@@ -17,8 +17,8 @@ import s from "./lobby-zones-view.module.css";
  * The zones keep their shape; only the whole grid moves. "Looks good" closes it.
  * Escape closes it too, and focus goes back to the control that opened it (or to `restoreFocus`).
  */
-export function LobbyZonesView({ stream, ratio, format, calibration, calibrated, changed = false, onConfirm, restoreFocus, onChange, onRedo, onClose }: {
-  stream: MediaStream | null; ratio: number; format: FieldFormat; calibration?: FieldCalibration; calibrated: boolean;
+export function LobbyZonesView({ autoDetect=true, stream, ratio, format, calibration, calibrated, changed = false, onConfirm, restoreFocus, onChange, onRedo, onClose }: {
+  autoDetect?:boolean; stream: MediaStream | null; ratio: number; format: FieldFormat; calibration?: FieldCalibration; calibrated: boolean;
   /** The saved zones were made with an older layout: shown for a check, and "Looks good" confirms them. */ changed?: boolean; onConfirm?(): void;
   restoreFocus?: () => HTMLElement | null;
   onChange(value: FieldCalibration): void; onRedo(): void; onClose(): void;
@@ -33,7 +33,7 @@ export function LobbyZonesView({ stream, ratio, format, calibration, calibrated,
   const tf = useFieldTransform(calibration?.corners, corners => {
     const side = latest.current?.orientation;
     if (!side) return;
-    try { onChange(createFieldCalibration(corners, side)); } catch { /* the transform keeps the field inside the picture */ }
+    try { onChange(withBanished(createFieldCalibration(corners, side), banishedOf(latest.current))); } catch { /* the transform keeps the field inside the picture */ }
   }, ratio, () => startGridCorners(latest.current?.orientation));
   // A side makes the start layout, which relabels the corners: move the handles with them.
   const chooseSide = (grid: FieldCalibration) => { if (grid.corners.some((p, i) => Math.hypot(p.x - tf.corners[i].x, p.y - tf.corners[i].y) > 1e-9)) tf.rebase(grid.corners); onChange(grid); };
@@ -74,24 +74,24 @@ export function LobbyZonesView({ stream, ratio, format, calibration, calibrated,
 
   if (typeof document === "undefined") return null;
   return createPortal(<div className={cx(sheetRoot, s.backdrop)} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
-    <div ref={dialog} className={s.dialog} role="dialog" aria-modal="true" aria-label="Check field zones" tabIndex={-1} data-testid="lobby-zones-view">
+    <div ref={dialog} className={s.dialog} role="dialog" aria-modal="true" aria-label={autoDetect?"Check field zones":"Camera preview"} tabIndex={-1} data-testid="lobby-zones-view">
       <header className={s.head}>
-        <h2><Crosshair size={16} strokeWidth={1.6} aria-hidden /> Check your zones</h2>
-        <p className={calibrated ? s.ok : s.warn}>{calibrated ? <><Check size={14} strokeWidth={2} aria-hidden /> Calibrated</> : changed ? "The zone layout changed. Check that the zones line up with your mat, then press Looks good." : "Not calibrated. The dashed grid is only a guess."}</p>
+        <h2>{autoDetect?<><Crosshair size={16} strokeWidth={1.6} aria-hidden /> Check your zones</>:"Camera preview"}</h2>
+        {autoDetect?<p className={calibrated ? s.ok : s.warn}>{calibrated ? <><Check size={14} strokeWidth={2} aria-hidden /> Calibrated</> : changed ? "The zone layout changed. Check that the zones line up with your mat, then press Looks good." : "Not calibrated. The dashed grid is only a guess."}</p>:null}
       </header>
       <div className={s.stage} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}>
         <video ref={video} className={s.video} autoPlay muted playsInline data-testid="lobby-zones-view-video" />
-        <PreviewGrid calibration={calibration} format={format} kind="webcam" guess={!usable} large ratio={ratio} />
-        {usable ? <FieldMoveSurface tf={tf} /> : null}
+        {autoDetect?<PreviewGrid calibration={calibration} format={format} kind="webcam" guess={!usable} large ratio={ratio} />:null}
+        {autoDetect&&usable ? <FieldMoveSurface tf={tf} /> : null}
       </div>
       <div className={s.controls}>
-        {usable ? <>
+        {autoDetect&&(usable ? <>
           <FieldOrientationControls calibration={calibration} defaultSide={defaultSideFor("webcam")} confirmHint={false} onChange={chooseSide} />
           <FieldTransformControls tf={tf} />
-        </> : <p className={s.note}>Press Calibrate zones to place the grid on your mat. Then you can move it, resize it and set the side here.</p>}
+        </> : <p className={s.note}>Press Calibrate zones to place the grid on your mat. Then you can move it, resize it and set the side here.</p>)}
         <div className={s.actions}>
-          <SheetButton size="sm" onClick={onRedo} data-testid="lobby-zones-view-calibrate">{usable ? "Recalibrate" : "Calibrate zones"}</SheetButton>
-          <SheetButton kind="primary" size="sm" onClick={() => { if (changed) onConfirm?.(); onClose(); }} data-testid="lobby-zones-view-done">Looks good</SheetButton>
+          {autoDetect?<SheetButton size="sm" onClick={onRedo} data-testid="lobby-zones-view-calibrate">{usable ? "Recalibrate" : "Calibrate zones"}</SheetButton>:null}
+          <SheetButton kind="primary" size="sm" onClick={() => { if (autoDetect&&changed) onConfirm?.(); onClose(); }} data-testid="lobby-zones-view-done">{autoDetect?"Looks good":"Close"}</SheetButton>
         </div>
       </div>
     </div>

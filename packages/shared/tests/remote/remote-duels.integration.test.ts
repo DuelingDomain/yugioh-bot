@@ -9,7 +9,7 @@ import { migrate } from "../../src/db/index.js";
 import { migratedMemoryDatabase } from "../helpers/memory-database.js";
 import { seedIdentity, seedUser } from "../helpers/identity.js";
 import { createRemoteDuelService } from "../../src/services/remote-duels.js";
-import { getRemoteGame, resolveAttack, ygoModule, remoteActionSchema, projectRemoteState, projectRemoteSpectator, type GameModule, type SeatCount, type RemoteAction, type RemoteActionProposal } from "../../src/remote/index.js";
+import { getRemoteGame, resolveAttack, ygoModule, remoteActionSchema, projectRemoteState, projectRemoteSpectator, pendingRemoteHandActivations, remoteActivationLimit, type GameModule, type SeatCount, type RemoteAction, type RemoteActionProposal } from "../../src/remote/index.js";
 import { remoteUndoLabel } from "../../src/remote/undo.js";
 import { readRemoteState } from "../../src/remote/storage.js";
 import { applyRemoteOpening } from "../../src/remote/match.js";
@@ -75,6 +75,8 @@ writeFileSync(join(deckData, "strings.conf"), "");
     [9156135, "Apprentice Magician", "If this card is Summoned: Target 1 face-up card on the field that you can place a Spell Counter on; place 1 Spell Counter on that target. When this card is destroyed by battle: You can Special Summon 1 Level 2 or lower Spellcaster monster from your Deck in face-down Defense Position.", 33, 2, 32, 400, 800, 2],
     [45141844, "Old Vindictive Magician", "FLIP: Target 1 monster your opponent controls; destroy that target.", 2097185, 2, 32, 450, 600, 2],
     [97268402, "Effect Veiler", "During your opponent's Main Phase (Quick Effect): You can send this card from your hand to the GY, then target 1 Effect Monster your opponent controls; negate the effects of that face-up monster your opponent controls, until the end of this turn.", 4129, 2, 16, 0, 0, 1],
+    [27204311, "Nibiru, the Primal Being", 'Special Summon this card from your hand. You can only use this effect of "Nibiru, the Primal Being" once per turn.', 33, 32, 16, 3000, 600, 11],
+    [23434538, 'Maxx "C"', 'You can send this card from your hand to the GY. You can only use “Maxx “C”” once per turn.', 33, 2048, 1, 500, 200, 2],
     [31560081, "Magician of Faith", "FLIP: Target 1 Spell in your GY; add that target to your hand.", 2097185, 2, 16, 300, 400, 1],
     [423585, "Summoner Monk", "While this card is face-up on the field, it cannot be Tributed. If this card is Normal or Flip Summoned: Change this card to Defense Position. Once per turn: You can discard 1 Spell; Special Summon 1 Level 4 monster from your Deck, but that monster cannot attack this turn.", 33, 2, 32, 800, 1600, 4],
   ];
@@ -116,6 +118,233 @@ function deckSession(format: "normal" | "domain" | "genesys" | "genesys-domain" 
   const wait = (at: number) => { shift = Math.max(shift, at - 2100 - n); service.sweepIdle(at); room = service.get(room.slug, "g", users[0]); };
   return { db, users, service, save, select, start, act, place, wait, get room() { return room; } };
 }
+
+describe("remote match timer", () => {
+  function timedTable(seatCount: SeatCount, bestOf: 1 | 3 = 1) {
+    const { db, users, service } = setup();
+    let room = service.create({ guildId: "g", userId: users[0], displayName: "Alice", gameId: "ygo", seatCount, bestOf }, 2_000);
+    for (let seat = 1; seat < seatCount; seat++) service.join(room.slug, "g", users[seat], `Player ${seat + 1}`, seat, 2_001);
+    const start = () => {
+      for (const user of users.slice(0, seatCount)) service.ready(room.slug, "g", user, true, 2_002);
+      return room = service.start(room.slug, "g", users[0], 2_003);
+    };
+    let serial = 0;
+    const act = (seat: number, input: Record<string, unknown>, at: number) => room = service.act(room.slug, "g", users[seat], {
+      baseSeq: room.lastSeq, action: remoteActionSchema.parse({ actorSeat: seat, idempotencyKey: `timer-${++serial}`, ...input }),
+    }, at);
+    const refresh = (seat = 0) => room = service.get(room.slug, "g", users[seat]);
+    const keepAlive = (until: number) => {
+      for (let at = room.lastEventAt + 300_000; at < until; at += 300_000) service.touch(room.slug, "g", users[0], at);
+      service.touch(room.slug, "g", users[0], until);
+    };
+    return { db, users, service, start, act, refresh, keepAlive, get room() { return room; } };
+  }
+
+  it.each([[2, false], [2, true], [3, false], [4, true]] as const)("calls Turn 0 and plays three extra turns at a %i-seat table (LP tied: %s)", (seatCount, tied) => {
+    const t = timedTable(seatCount, 3);
+    expect(t.room.state.match.clock).toMatchObject({ minutes: 40, tie: "draw" });
+    t.start();
+    const deadline = 2_003 + 40 * 60_000;
+    expect(t.room.state.match.clock?.startedAt).toBe(2_003);
+    t.keepAlive(deadline - 1_000);
+    expect(t.service.sweepMatchTime(deadline - 1)).toEqual([]);
+    if (seatCount === 2) {
+      // An action at the exact deadline calls time before changing whose turn it is.
+      t.act(0, { type: "turn.end" }, deadline);
+    } else {
+      expect(t.service.sweepMatchTime(deadline)).toHaveLength(1);
+      expect(t.service.sweepMatchTime(deadline)).toEqual([]);
+      t.refresh();
+      expect(t.room.state.match.clock?.called).toEqual({ at: deadline, turn: 1, seat: 0 });
+      // A request queued before the sweep still applies after the committed call.
+      t.act(0, { type: "turn.end" }, deadline - 1);
+    }
+    expect(t.room.events.find(event => event.action.type === "time.called")?.action).toMatchObject({ turn: 1, seat: 0 });
+    expect(t.room.events.find(event => event.action.type === "time.extraTurn")?.at).toBe(deadline);
+    const turn = () => t.room.state.turnSeat;
+    t.act(turn(), { type: "turn.end" }, deadline + 2);
+    t.act(turn(), { type: "turn.end" }, deadline + 3);
+    expect(t.room.state.turn).toBe(4);
+    expect(t.room.events.filter(event => event.action.type === "time.extraTurn").map(event => event.action)).toMatchObject([
+      { extraTurn: 1 }, { extraTurn: 2 }, { extraTurn: 3 },
+    ]);
+    if (!tied) t.act(turn(), { type: "lp.change", seat: 0, delta: 100, reason: "gain" }, deadline + 4);
+    if (seatCount === 4) for (const seat of [2, 3]) t.act(turn(), { type: "lp.change", seat, delta: -100, reason: "damage" }, deadline + 4);
+    t.act(turn(), { type: "phase.set", phase: "end" }, deadline + 5);
+    t.act(turn(), { type: "phase.advance" }, deadline + 6);
+    const winnerSeat = tied ? null : 0;
+    expect(t.room).toMatchObject({ status: "ended", state: { turn: 4, match: { phase: "done", winnerSeat, games: [{ winnerSeat, reason: "timeout" }] } } });
+    expect(t.room.events.filter(event => event.action.type === "time.result").map(event => event.action)).toEqual([
+      { type: "time.result", reason: "lp", winnerSeat, ...(seatCount === 4 ? { tiedSeats: [0, 1] } : {}) },
+    ]);
+    expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
+  });
+
+  it("shares timer edits by either seat and replays an undo back into extra turns", () => {
+    const t = timedTable(2);
+    expect(() => t.service.configure(t.room.slug, "g", t.users[1], { matchTimeMinutes: 30 }, 2_001)).toThrow(/host/i);
+    t.service.configure(t.room.slug, "g", t.users[0], { matchTimeMinutes: 30, firstPlayer: "own" }, 2_001);
+    expect(t.refresh(1).state.match.clock?.minutes).toBe(30);
+    t.start();
+    const setBeforeFirst = t.act(1, { type: "time.set", minutes: 15 }, 2_004).events.at(-1)!;
+    t.act(0, { type: "match.first", seatGoesFirst: 0 }, 2_004);
+    t.act(1, { type: "undo", targetActionId: setBeforeFirst.id }, 2_004);
+    expect(t.room.state.match.clock).toEqual({ minutes: 30, tie: "draw", startedAt: 2_004 });
+    const deadline = 2_004 + 30 * 60_000;
+    const off = t.act(1, { type: "time.off" }, 2_005).events.at(-1)!;
+    expect(t.refresh(0).state.match.clock).toMatchObject({ startedAt: 2_004, offAt: 2_005 });
+    expect(t.room.events.filter(event => event.action.type === "time.off")).toHaveLength(1);
+    expect(t.act(1, { type: "undo", targetActionId: off.id }, 2_006).state.match.clock?.offAt).toBeUndefined();
+    const longOff = t.act(1, { type: "time.off" }, 2_007).events.at(-1)!;
+    t.keepAlive(deadline - 1_000);
+    expect(t.service.sweepMatchTime(deadline)).toEqual([]);
+    expect(t.act(0, { type: "turn.end" }, deadline + 1).state.match.clock?.called).toBeUndefined();
+    const restoredAt = deadline + 20_000;
+    const restored = t.act(1, { type: "undo", targetActionId: longOff.id }, restoredAt);
+    expect(restored.events.at(-1)).toMatchObject({ at: restoredAt, action: { type: "time.called", turn: 2, seat: 1 } });
+    const restartedAt = restoredAt + 1;
+    t.act(1, { type: "time.set", minutes: 1 }, restartedAt);
+    expect(t.refresh(0).state.match.clock).toEqual({ minutes: 1, tie: "draw", configuredMinutes: 30, startedAt: restartedAt });
+    const nextDeadline = restartedAt + 60_000;
+    expect(t.service.sweepMatchTime(nextDeadline)).toHaveLength(1);
+    const called = t.refresh().state.match.clock;
+    expect(called?.called).toEqual({ at: nextDeadline, turn: 2, seat: 1 });
+    const edited = t.act(1, { type: "time.set", minutes: 20 }, nextDeadline + 1);
+    const change = edited.events.at(-1)!;
+    expect(edited.state.match.clock).toEqual({ minutes: 20, tie: "draw", configuredMinutes: 30, startedAt: nextDeadline + 1 });
+    const { spectator } = t.service.views(t.room.slug, "g", { userIds: [], spectator: true, publicView: false });
+    expect(spectator?.state.match.clock).toEqual(edited.state.match.clock);
+    expect(spectator?.events.at(-1)).toMatchObject({ id: change.id, actorSeat: 1, action: { type: "time.set", minutes: 20 } });
+    t.act(1, { type: "undo", targetActionId: change.id }, nextDeadline + 2);
+    expect(t.refresh().state.match.clock).toEqual(called);
+    expect(t.service.replay(t.room.slug, "g", t.users[1])).toEqual(t.refresh(1).state);
+  });
+
+  it("starts a timer set on the result screen when Undo reopens the game", () => {
+    const t = timedTable(2, 3);
+    t.start();
+    const concede = t.act(1, { type: "player.concede" }, 2_004).events.at(-1)!;
+    expect(t.room.state.match.phase).toBe("result");
+    const set = t.act(0, { type: "time.set", minutes: 10 }, 2_005).events.at(-1)!;
+    expect(t.room.state.match.clock?.startedAt).toBeUndefined();
+
+    const reopened = t.act(1, { type: "undo", targetActionId: concede.id }, 2_006);
+    expect(reopened.state.match).toMatchObject({ phase: "duel", clock: { minutes: 10, startedAt: 2_006 } });
+    expect(t.service.replay(t.room.slug, "g", t.users[1])).toEqual(t.refresh(1).state);
+
+    const restored = t.act(0, { type: "undo", targetActionId: set.id }, 2_007);
+    expect(restored.state.match.clock).toEqual({ minutes: 40, tie: "draw", startedAt: 2_003 });
+    expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
+  });
+
+  it.each(["declared", "LP zero"] as const)("starts a missing clock after result rejection (%s) when the first player is chosen", reason => {
+    const state = ygoModule.initialState({ seatCount: 2, firstSeat: 0, bestOf: 3 });
+    state.updatedAt = 2_003;
+    state.match.clock = { minutes: 10, tie: "draw" };
+    state.match.pendingResult = { id: "pending-result", winnerSeat: 0, confirmed: [0],
+      ...(reason === "LP zero" ? { lpSeat: 1 } : {}) };
+    if (reason === "LP zero") state.seats[1].resources.lp = 0;
+    const reject = remoteActionSchema.parse({
+      type: "match.confirm", actorSeat: 1, declarationId: "pending-result", accept: false, idempotencyKey: "reject-result", at: 2_004,
+    });
+
+    const waiting = ygoModule.reduce({ ...state, match: { ...state.match, ownFirst: {} } }, reject);
+    expect(waiting.match.pendingResult).toBeUndefined();
+    expect(waiting.match.clock?.startedAt).toBeUndefined();
+
+    const resumed = ygoModule.reduce(state, reject);
+    expect(resumed.match.pendingResult).toBeUndefined();
+    expect(resumed.match.clock?.startedAt).toBe(2_004);
+  });
+
+  it("starts a timer set during siding when the next game starts", () => {
+    const t = timedTable(2, 3);
+    t.start();
+    t.act(1, { type: "player.concede" }, 2_004);
+    t.act(0, { type: "match.continue" }, 2_005);
+    const set = t.act(0, { type: "time.set", minutes: 10 }, 2_006);
+    expect(set.state.match.clock).toEqual({ minutes: 10, configuredMinutes: 40, tie: "draw" });
+    t.act(1, { type: "match.first", seatGoesFirst: 1 }, 2_007);
+    const secondSet = t.act(0, { type: "time.set", minutes: 15 }, 2_008).events.at(-1)!;
+    t.act(0, { type: "undo", targetActionId: secondSet.id }, 2_009);
+    expect(t.room.state.match.clock).toEqual(set.state.match.clock);
+    t.act(0, { type: "side.ready", seat: 0 }, 2_010);
+    t.act(1, { type: "side.ready", seat: 1 }, 2_011);
+    const startAt = t.room.state.match.siding!.startAt!;
+    expect(t.room.state.match.clock?.startedAt).toBeUndefined();
+    t.act(0, { type: "side.timeout" }, startAt);
+    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 10, startedAt: startAt } });
+    expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
+  });
+
+  it("rejects timer edits from an eliminated FFA seat", () => {
+    const t = timedTable(3);
+    t.start();
+    const { state, lastSeq } = t.act(2, { type: "player.concede" }, 2_004);
+    expect(state.seats[2].eliminated).toBe(true);
+    expect(() => t.act(2, { type: "time.set", minutes: 10 }, 2_005)).toThrow(/eliminated/i);
+    expect(() => t.act(2, { type: "time.off" }, 2_005)).toThrow(/eliminated/i);
+    expect(t.refresh().lastSeq).toBe(lastSeq);
+    expect(t.room.state.match.clock).toEqual(state.match.clock);
+  });
+
+  it.each(["done", "time result"] as const)("ignores timer edits in the reducer after %s", reason => {
+    const state = ygoModule.initialState({ seatCount: 2 });
+    state.match.clock = { minutes: 40, startedAt: 2_003, tie: "draw" };
+    if (reason === "done") state.match.phase = "done";
+    else state.match.clock.result = "lp";
+    expect(ygoModule.reduce(state, { type: "time.off", actorSeat: 0, idempotencyKey: "off" })).toBe(state);
+    expect(ygoModule.reduce(state, { type: "time.set", minutes: 10, actorSeat: 0, idempotencyKey: "set" })).toBe(state);
+  });
+
+  it.each(["siding", "duel"] as const)("ends a best-of-three when time is called in %s without playing a new game", phase => {
+    const t = timedTable(2, 3);
+    t.start();
+    const deadline = 2_003 + 40 * 60_000;
+    t.keepAlive(deadline - 20_000);
+    t.act(1, { type: "player.concede" }, deadline - 15_000);
+    t.act(0, { type: "match.continue" }, deadline - 14_000);
+    if (phase === "duel") {
+      t.act(0, { type: "side.ready", seat: 0 }, deadline - 10_000);
+      t.act(1, { type: "side.ready", seat: 1 }, deadline - 9_000);
+      t.keepAlive(deadline - 1);
+      // The sweep missed the earlier next-game deadline and must apply it before calling time.
+      t.service.sweepMatchTime(deadline);
+      expect(t.refresh().state.match.clock?.called).toMatchObject({ turn: 1, seat: 1 });
+      expect(t.room.state.match.clock?.startedAt).toBe(2_003);
+      expect(t.room.lastEventAt).toBe(deadline - 1);
+      t.act(0, { type: "player.concede" }, deadline + 1);
+    } else {
+      const off = t.act(0, { type: "time.off" }, deadline - 13_000).events.at(-1)!;
+      t.act(1, { type: "side.ready", seat: 1 }, deadline - 12_000);
+      t.act(0, { type: "undo", targetActionId: off.id }, deadline - 11_000);
+      expect(t.room.state.match.siding?.ready).toEqual([1]);
+      // Expiry also wins the race against any side-deck action at the deadline.
+      t.act(0, { type: "side.ready", seat: 0 }, deadline);
+      expect(t.room.state.match.clock?.called).toMatchObject({ turn: null, seat: null });
+    }
+    expect(t.room).toMatchObject({ status: "ended", state: { match: { phase: "done", winnerSeat: phase === "duel" ? null : 0 } } });
+    expect(t.room.state.match.games.map(game => game.winnerSeat)).toEqual(phase === "duel" ? [0, 1] : [0]);
+    expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
+  });
+
+  it.each(["duel", "result"] as const)("settles expired time before an FFA account deletion in %s", phase => {
+    const t = timedTable(3, 3);
+    t.start();
+    const deadline = 2_003 + 40 * 60_000;
+    t.keepAlive(deadline - 10);
+    t.act(2, { type: "player.concede" }, deadline - 2);
+    if (phase === "result") t.act(1, { type: "player.concede" }, deadline - 1);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
+    try { deleteUserAccount(t.db, t.users[phase === "duel" ? 1 : 0]); }
+    finally { clock.mockRestore(); }
+    const keeper = phase === "duel" ? 0 : 1;
+    expect(t.refresh(keeper)).toMatchObject({ status: "ended", state: { match: { winnerSeat: 0, clock: {
+      result: phase === "duel" ? "game-ended" : "between-games",
+    } } } });
+    expect(t.service.replay(t.room.slug, "g", t.users[keeper])).toEqual(t.room.state);
+  });
+});
 
 it('keeps one instance through camera relocation and naming', () => {
   const s = deckSession('normal'); s.start();
@@ -209,6 +438,13 @@ it('limits named Spell/Trap card activations per seat and turn and restores them
   s.act({ type: 'turn.end' });
   play('trap-next-turn');
   expect(s.service.replay(s.room.slug, 'g', s.users[0])).toEqual(s.room.state);
+});
+
+it('reads named activation limits with inner straight or curly quotes', () => {
+  const name = 'Maxx "C"';
+  expect(remoteActivationLimit(name, 'You can only activate 1 "Maxx "C"" per turn.')).toBe(name);
+  expect(remoteActivationLimit(name, 'You can only activate 1 “Maxx “C”” per turn.')).toBe(name);
+  expect(remoteActivationLimit(name, 'You can only activate 1 “Other “C”” per turn.')).toBeUndefined();
 });
 
 it('requires the seat owner to confirm tournament LP zero and keeps pending results undoable', () => {
@@ -373,7 +609,9 @@ it('keeps who-made-it stamps as evidence only: old actions stay valid, a retry w
   s.service.ready(s.room.slug,'g',s.users[1],true,2002); s.start();
   const place = (cam?:Record<string,unknown>) => ({type:'twin.place',seat:0,zone:'monster',card:{ref:'stamp-card',cardId:1,name:'Stamped',faceUp:true,slot:1},
     actorSeat:0,idempotencyKey:'stamp-place',...(cam?{cam}:{})});
-  const player = {sentAt:5000,by:'player',ui:'popup-remove'}, camera = {seenAt:4000,namedAt:4500,sentAt:5000,v:'build-1',by:'camera'};
+  const stageTimes = {detectorWait:220,restGate:100,handGate:90,read:60,nameVote:0,post:12};
+  const player = {sentAt:5000,by:'player',ui:'popup-remove'};
+  const camera = {seenAt:4000,namedAt:4500,sentAt:5000,v:'build-1',by:'camera',timing:{id:'vision-read-1',stagesMs:stageTimes}};
   const cell = {centre:{x:.91,y:.36},zone:'GY'};
   // An old action (no cam, or a cam without by/ui) still parses; a bad ui or an unknown by does not.
   expect(remoteActionSchema.safeParse(place()).success).toBe(true);
@@ -394,8 +632,14 @@ it('keeps who-made-it stamps as evidence only: old actions stay valid, a retry w
   const events = s.service.snapshot(s.room.slug,'g').events;
   expect(events.at(-1)).toMatchObject({id:'stamp-place',action:{cam:{by:'player',ui:'popup-remove'}}});
   // A watcher action keeps by:'camera' and the same board result.
-  const other = s.service.act(s.room.slug,'g',s.users[1],{baseSeq:first.lastSeq,action:remoteActionSchema.parse({...place({...camera,cell}),zone:'graveyard',actorSeat:1,seat:1,idempotencyKey:'stamp-camera'})},3003);
-  expect(s.service.snapshot(s.room.slug,'g').events.at(-1)).toMatchObject({id:'stamp-camera',action:{cam:{by:'camera',cell}}});
+  const cameraInput = {baseSeq:first.lastSeq,action:remoteActionSchema.parse({
+    ...place({...camera,cell}),zone:'graveyard',actorSeat:1,seat:1,idempotencyKey:'stamp-camera',
+  })};
+  const other = s.service.act(s.room.slug,'g',s.users[1],{...cameraInput,postStartedAt:performance.now()},3003);
+  expect(s.service.snapshot(s.room.slug,'g').events.at(-1)).toMatchObject({
+    id:'stamp-camera',action:{cam:{by:'camera',cell,timing:{id:'vision-read-1',stagesMs:{...stageTimes,postServer:expect.any(Number)}}}},
+  });
+  expect(s.service.act(s.room.slug,'g',s.users[1],cameraInput,3004).lastSeq).toBe(other.lastSeq);
   expect(s.service.replay(s.room.slug,'g',s.users[1])).toEqual(other.state);
 });
 
@@ -550,7 +794,7 @@ it('redacts the identity lock with a hidden twin', () => {
   expect(projectRemoteSpectator(owner).state.seats[0].twin[0]).not.toHaveProperty('identityConfirmed');
 });
 
-it('lets only a confident in-deck camera read replace an off-deck lock and leaves voice names unlocked', () => {
+it('keeps a player-named card through confident camera reads, including an off-deck confirmation', () => {
   const s = deckSession('normal');
   s.select(s.save().id); s.start();
   s.act({ type: 'twin.place', seat: 0, zone: 'monster', card: { ref: 'paper', slot: 1 } });
@@ -558,16 +802,15 @@ it('lets only a confident in-deck camera read replace an off-deck lock and leave
     s.act({ type: 'card.identified', seat: 0, cardRef: 'paper', cardId, source, bestMatch });
   const twin = () => s.room.state.seats[0].twin[0];
   identify(41, 'voice');
-  expect(twin().identityConfirmed).toBeUndefined();
+  expect(twin().identityConfirmed).toBeDefined();
   identify(42, 'auto');
-  expect(twin().cardId).toBe(42);
+  expect(twin().cardId).toBe(41);
   identify(41, 'typed');
   identify(42, 'auto');
   identify(1, 'auto', true);
   expect(twin().cardId).toBe(41);
   identify(1, 'auto', false);
-  expect(twin().cardId).toBe(1);
-  expect(twin().identityConfirmed).toBeUndefined();
+  expect(twin()).toMatchObject({ref:'paper',cardId:41,identityConfirmed:{seat:0,zone:'monster',slot:1}});
   expect(s.service.replay(s.room.slug, 'g', s.users[0])).toEqual(s.room.state);
 });
 
@@ -4140,6 +4383,24 @@ async function tournamentResultSession(format: "single_elim" | "round_robin" = "
   return {db,tournaments,tournament,slot,one,two,actors,remote,tables,results,start,act,refresh,input,get room(){return room;}};
 }
 
+it("preserves host-only, non-undoable tournament timer shutoff", async () => {
+  const s = await tournamentResultSession();
+  try {
+    const { lastSeq } = s.room;
+    expect(() => s.act(0, { type: "time.set", minutes: 10 })).toThrow(/tournament/i);
+    expect(() => s.act(1, { type: "time.set", minutes: 10 })).toThrow(/tournament/i);
+    expect(() => s.act(1, { type: "time.off" })).toThrow(/host/i);
+    expect(s.refresh().lastSeq).toBe(lastSeq);
+    s.act(0, { type: "time.off" });
+    const off = s.room.events.at(-1)!;
+    expect(off.action.type).toBe("time.off");
+    expect(s.room.state.match.clock?.offAt).toBe(off.at);
+    expect(s.room.state.undoHistory?.some(entry => entry.actionId === off.id) ?? false).toBe(false);
+    expect(() => s.act(0, { type: "time.set", minutes: 10 })).toThrow(/tournament/i);
+    expect(s.remote.replay(s.room.slug, "g", s.two.userId)).toEqual(s.refresh().state);
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it("rebuilds tournament rules from table.created before an opponent changes LP to zero", async () => {
   const s = await tournamentResultSession();
   try {
@@ -5269,24 +5530,110 @@ describe("remote hand activation (a card held up from the hand)", () => {
     expect(s.room.state.seats[0].handCount).toBe(count);
   });
 
-  it("needs two agreeing sure reads of a lifted card, and gives a one-tap pick when the read is not sure", async () => {
+  it("leaves a self-summoning hand activation out of both piles after five seconds", () => {
+    const s = deckSession("normal"); s.start();
+    const cardId = 27204311;
+    const handCount = s.room.state.seats[0].handCount;
+    s.act({ type: "effect.activated", fromHand: true, source: { cardId } });
+    const activation = s.room.events.at(-1)!;
+    s.wait(activation.at + 5000);
+    expect(activation.action).not.toHaveProperty("handDestination");
+    expect(pendingRemoteHandActivations(s.room.state, 0)).toEqual([]);
+    const before = s.room;
+    s.act({ type: "twin.place", seat: 0, source: "auto", zone: "graveyard", fromActivation: activation.id,
+      handFallback: true, card: { ref: "nibiru-fallback", cardId } });
+    expect(s.room).toEqual(before);
+    expect(s.room.state.seats[0]).toMatchObject({ handCount, twin: [] });
+    s.act({ type: "twin.place", seat: 0, source: "auto", zone: "monster", card: { ref: "nibiru", cardId, slot: 1 } });
+    expect(s.room.state.seats[0].twin).toMatchObject([{ ref: "nibiru", zone: "monster", cardId }]);
+  });
+
+  it('limits repeated hand activations of Maxx "C"', () => {
+    const s = deckSession("normal"); s.start();
+    const show = () => s.act({ type: "effect.activated", fromHand: true, source: { cardId: 23434538 } });
+    show();
+    expect(show).toThrow('Maxx "C": only 1 activation per turn');
+  });
+
+  it.each(["timed", "pile read", "late banished read", "late monster read", "reveal expired"])("settles one linked hand placement with one Undo (%s)", mode => {
+    const s = mode === "reveal expired" ? deckSession("normal") : originSession(true);
+    if (mode === "reveal expired") {
+      s.service.configure(s.room.slug, "g", s.users[0], { format: "normal", revealedHand: "one-turn" }, 2000);
+      s.select(s.save(originDeck).id);
+      s.start();
+    }
+    const before = s.room.state.seats[0].handCount!;
+    const cardId = mode === "late monster read" ? 14558127 : 5318639;
+    s.act({ type: "effect.activated", actorSeat: 1, source: { cardId: CARD } });
+    const first = s.room.events.at(-1)!;
+    s.act({ type: "effect.activated", fromHand: true, source: { cardId } });
+    const response = s.room.events.at(-1)!;
+    expect(response.action).toMatchObject({ respondsTo: first.id, handDestination: "graveyard" });
+    expect(s.room.state.seats[0].knownHand).toContainEqual(expect.objectContaining({ cardId }));
+    const discard = (ref: string, timed: boolean) => s.act({
+      type: "twin.place", seat: 0, source: "auto", zone: "graveyard", fromActivation: response.id,
+      ...(timed ? { handFallback: true } : {}), card: { ref, cardId },
+    });
+    if (mode !== "pile read") {
+      s.wait(response.at + 3998);
+      const beforeFallback = s.room;
+      discard("too-early", true);
+      expect(s.room).toEqual(beforeFallback);
+      if (mode === "reveal expired") {
+        s.act({ type: "turn.end" });
+        expect(s.service.snapshot(s.room.slug, "g").state.seats[0].knownHand).toEqual([]);
+      }
+      s.wait(response.at + 3999);
+    }
+    discard("placed", mode !== "pile read");
+    const placement = s.room.events.at(-1)!;
+    s.wait(response.at + 5000);
+    discard("retry", true);
+    expect(s.room.events.at(-1)?.id).toBe(placement.id);
+    expect(s.room.state.seats[0].handCount).toBe(before - 1);
+    expect(s.room.state.seats[0].twin.filter(c => c.zone === "graveyard").map(c => c.ref)).toEqual(["placed"]);
+    expect(s.room.state.seats[0].knownHand ?? []).toEqual([]);
+    expect(s.service.replay(s.room.slug, "g", s.users[0])).toEqual(s.room.state);
+
+    const lateZone = mode === "late banished read" ? "banished" : mode === "late monster read" ? "monster" : undefined;
+    if (lateZone) {
+      s.act({ type: "twin.place", seat: 0, source: "auto", zone: lateZone, fromActivation: response.id, fromRef: "placed",
+        card: { ref: "placed", cardId, ...(lateZone === "monster" ? { slot: 1 } : {}) } });
+      expect(s.room.state.seats[0].twin).toMatchObject([{ ref: "placed", zone: lateZone }]);
+      expect(s.room.state.seats[0].handCount).toBe(before - 1);
+    }
+    s.act({ type: "undo", targetActionId: s.room.events.at(-1)!.id });
+    expect(s.room.events.at(-1)?.action).toMatchObject({ alsoUndid: lateZone ? [placement.id, response.id] : [response.id] });
+    expect(s.room.state.seats[0]).toMatchObject({ handCount: before, twin: [] });
+    expect(s.room.state.seats[0].knownHand ?? []).toEqual([]);
+    expect(s.service.replay(s.room.slug, "g", s.users[0])).toEqual(s.room.state);
+  });
+
+  it("uses one urgent read for a high-margin decklist match and two or a pick for other lifted cards", async () => {
     const vision = await import(new URL("../../../vision/src/field-watcher.ts", import.meta.url).pathname);
     const frame = { width: 640, height: 480, data: new Uint8ClampedArray(0) };
     const card = { kind: "face-up", confidence: .99, partial: false, quad: [{ x: .05, y: .03 }, { x: .12, y: .03 }, { x: .12, y: .16 }, { x: .05, y: .16 }] };
     const evidence = { motion: () => 0, sharpness: () => 100, touched: () => .03, appearance: () => [.1, .2, .3], halo: () => [] };
     const lifted = () => ({ ok: false, hard: true, text: "held: size 1.5x" });
-    const run = async (tier: string, ids: string[]) => {
+    const run = async (tier: string, ids: string[], decklist: string[] = [], runnerScore = .5) => {
       const sure: Record<string, unknown>[] = [], unsure: Record<string, unknown>[] = [];
       let read = 0;
-      const reader = vision.createHeldCardReader({ profile: { cardBack: { cardId: "back" } }, clone: async () => frame,
-        recognizer: { recognize: async () => ({ tier, candidates: [{ cardId: ids[Math.min(read++, ids.length - 1)], score: .9 }, { cardId: "2", score: .5 }, { cardId: "3", score: .4 }, { cardId: "4", score: .3 }],
-          quality: { fallback: false, faceDown: false, partial: false }, timingsMs: {} }) },
+      const reader = vision.createHeldCardReader({ profile: { cardBack: { cardId: "back" } }, clone: async () => frame, getPriors: () => ({ decklist }),
+        recognizer: { recognize: async (_frames: unknown, opts: { priority: string }) => {
+          expect(opts.priority).toBe("high");
+          const top = { cardId: ids[Math.min(read++, ids.length - 1)], score: .9 };
+          return { tier, candidates: [top, { cardId: "2", score: runnerScore }, { cardId: "3", score: .4 }, { cardId: "4", score: .3 }],
+            raw: { visual: [top, { cardId: "runner", score: runnerScore }] }, quality: { fallback: false, faceDown: false, partial: false }, timingsMs: {} };
+        } },
         onHeldCard: (event: Record<string, unknown>) => sure.push(event), onHeldUnsure: (event: Record<string, unknown>) => unsure.push(event) });
       for (const at of [0, 200, 450, 700, 950]) await reader.observe([card], frame, evidence, at, undefined, undefined, false, [], lifted).read;
-      return { sure, unsure };
+      return { sure, unsure, read };
     };
     const agree = await run("sure", ["1", "1"]);
     expect(agree.sure).toEqual([expect.objectContaining({ type: "held", cardId: "1", lifted: true })]);
+    expect(agree.read).toBe(2);
+    expect(await run("sure", ["1"], ["1"])).toMatchObject({ sure: [expect.objectContaining({ cardId: "1" })], read: 1 });
+    expect((await run("sure", ["1"], ["1"], .87)).read).toBe(2);
     const split = await run("sure", ["1", "2", "3"]);
     expect(split.sure).toEqual([]);
     expect(split.unsure).toEqual([expect.objectContaining({ type: "held-unsure", lifted: true, candidates: expect.arrayContaining([expect.objectContaining({ cardId: "3" })]) })]);

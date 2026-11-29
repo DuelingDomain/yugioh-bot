@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { normalizeZoneSpacing, fieldZoneCells, createFieldCalibration, fieldMatPoint, FIELD_ROW, onMat, zoneCellAt, type FieldCalibration, type FieldDebug, type FieldFormat, type FieldOrientation, type FieldTrack, type PlayerSide, type ZoneOverrides } from "@yugidraft/vision";
+import { normalizeZoneSpacing, fieldZoneCells, createFieldCalibration, fieldMatPoint, FIELD_ROW, onMat, zoneCellAt, type FieldCalibration, type FieldDebug, type FieldFormat, type FieldOrientation, type FieldTrack, type PlayerSide, type ZoneOverrides, type ZoneRect } from "@yugidraft/vision";
 
 type Point = { x: number; y: number };
 /** One zone of the Master Rule mat, in mat units (0..1 across and down, seen from the owner's seat). */
@@ -17,6 +17,12 @@ export type { ZoneOverrides };
 export function fieldGridCells(format: FieldFormat = "normal", spacing: number | Pick<FieldCalibration, "zoneSpacing" | "zones"> = 1, zones?: ZoneOverrides): GridCell[] {
   return typeof spacing === "number" ? fieldZoneCells(format, spacing, zones) : fieldZoneCells(format, spacing.zoneSpacing, zones ?? spacing.zones);
 }
+/** The Banished zone the player moved (mat units), or undefined while it sits where the layout puts it. */
+export const banishedOf = (calibration?: Pick<FieldCalibration, "zones">): ZoneRect | undefined => { const r = calibration?.zones?.BANISHED; return r && [r.x, r.y, r.w, r.h].every(Number.isFinite) ? r : undefined; };
+/** The sideways Banished cell of the default layout. */
+export const defaultBanished = (format: FieldFormat = "normal"): ZoneRect => { const { x, y, w, h } = fieldZoneCells(format).find(c => c.zone === "BANISHED")!; return { x, y, w, h }; };
+/** The same grid with the Banished zone moved (or back at its place with `undefined`). Corners, side and everything else stay. */
+export const withBanished = (grid: FieldCalibration, rect?: ZoneRect): FieldCalibration => ({ ...createFieldCalibration(grid.corners, grid.orientation, grid.zoneSpacing, rect ? { BANISHED: rect } : undefined), layout: grid.layout });
 /** Draw order for overlapping cells: largest first, so the cell on top is the one a card in the overlap is assigned to. */
 export const byAreaDesc = <T extends { w: number; h: number }>(cells: readonly T[]): T[] => [...cells].sort((a, b) => b.w * b.h - a.w * a.h);
 /** The grid shown before the player calibrates: most of the picture, as in the calibration dialog's first guess. */
@@ -163,12 +169,36 @@ export function useZoneGrid(): ZoneGridState {
   return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => current, () => empty);
 }
 
-/** "Show zone grid": on by default on every feed (no saved choice means on), and a choice to turn it off is remembered per device. Own feeds still draw the grid while the zones need calibration. */
-const prefKey = (own: boolean) => `dd-zone-grid:${own ? "own" : "opponent"}`;
-export function readGridPref(own: boolean): boolean {
-  try { return localStorage.getItem(prefKey(own)) !== "0"; } catch { return true; }
+/** Own and opponent grids share the same per-player preference across the feed and its controls. */
+const gridPrefs = new Map<string, boolean>();
+const prefListeners = new Set<() => void>();
+const subscribePrefs = (listener: () => void) => { prefListeners.add(listener); return () => { prefListeners.delete(listener); }; };
+const notifyPrefs = () => { for (const listener of prefListeners) listener(); };
+const gridKey = (own: boolean, playerId?: number) => `dd-zone-grid:v1:${playerId ?? "local"}:${own ? "own" : "opponent"}`;
+export function readGridPref(own: boolean, playerId?: number): boolean {
+  const key = gridKey(own, playerId);
+  const remembered = gridPrefs.get(key);
+  if (remembered !== undefined) return remembered;
+  try {
+    return (localStorage.getItem(key) ?? localStorage.getItem(`dd-zone-grid:${own ? "own" : "opponent"}`)) !== "0";
+  } catch { return true; }
 }
-export function writeGridPref(own: boolean, on: boolean) { try { localStorage.setItem(prefKey(own), on ? "1" : "0"); } catch { /* storage may be blocked */ } }
+export function writeGridPref(own: boolean, on: boolean, playerId?: number) {
+  const key = gridKey(own, playerId);
+  try { localStorage.setItem(key, on ? "1" : "0"); gridPrefs.delete(key); }
+  catch { gridPrefs.set(key, on); }
+  notifyPrefs();
+}
+export function useGridPreference(playerId: number | undefined, own: boolean) {
+  const visible = useSyncExternalStore(subscribePrefs, () => readGridPref(own, playerId), () => true);
+  return [visible, (on: boolean) => writeGridPref(own, on, playerId)] as const;
+}
+
+/** "Freeze while hovering a card": off by default, remembered on this device. */
+const HOVER_FREEZE_KEY = "dd-remote-hover-freeze";
+export const readHoverFreeze = () => { try { return localStorage.getItem(HOVER_FREEZE_KEY) === "1"; } catch { return false; } };
+export function writeHoverFreeze(on: boolean) { try { localStorage.setItem(HOVER_FREEZE_KEY, on ? "1" : "0"); } catch { /* storage may be blocked */ } notifyPrefs(); }
+export const useHoverFreeze = () => useSyncExternalStore(subscribePrefs, readHoverFreeze, () => false);
 
 /** Owner debug overlay: what the field watcher saw on its last scan. Own feed only, never sent to other seats. */
 export interface FieldDebugView { /** Track id → text, for a track whose board card shows the other face. */ faces?: Readonly<Record<string, string>>; /** Frame sharpness vs its baseline and whether removals hold for blur. */ blur?: { ratio: number; hold: boolean; /** Crop sharpness a card needs to be read now. */ limit?: number }; /** Shadow over the mat and whether removals hold for it. */ shadow?: { share: number; hold: boolean }; debug?: FieldDebug; tracks: readonly FieldTrack[]; status: string; detectorMs: number; priorityPassMs?: number; zoomMs?: number; dutyPercent: number; intervalMs: number; writeError?: string; /** The watcher's own error text (why the badge says "Watcher unavailable"). */ error?: string; backend?: string; /** Why auto-placement does or does not act now (`live()`), and the 'placed' events held by the sync hold or dropped. */ gate?: { live: boolean; enabled: boolean; syncHold: boolean; calibrationNeeded: boolean; deferred: number; dropped: number }; gridShift?: { gap: number; outside: number; suspect: boolean } }

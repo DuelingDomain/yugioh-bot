@@ -7,9 +7,11 @@ import { BigArt, CardText, PopupFrame, TierChip, type PopAt, type Tier } from ".
 import type { Guess } from "./recognizer";
 import { useVideoHub } from "./video-hub";
 import s from "./remote-ui.module.css";
+import { useTapTiming, type TapTiming } from "./tap-timing";
 
 export type TrayState = {
-  seat: number; ownerName: string; status: "guesses" | "empty";
+  seat: number; ownerName: string; status: "reading" | "guesses" | "empty";
+  tapStarted?: TapTiming;
   guesses: Guess[]; note: string; reader: string; at: PopAt;
   /** How sure the local reader was, and the kept crop for an optional AI second opinion (own camera reads only). */
   tier?: Tier; aiToken?: number; covered?: boolean; faceDown?: boolean;
@@ -20,14 +22,14 @@ export type TrayState = {
   /** "hand": the chosen card is added to the hand, not placed on the board. */
   /** The card this read just added to the board. "Wrong card?" can take it off again. */
   placedRef?: string;
-  intent?: "hand"; originId?: string; source?: "deck" | "gy" | "banish"; by?: { cardId: number; name: string };
+  intent?: "hand" | "hand-activation"; originId?: string; source?: "deck" | "gy" | "banish"; by?: { cardId: number; name: string };
 };
 import type { FeedbackSource } from "./recognizer";
 /** `feedback` names how a person chose this card; set only for an explicit choice, so it can be saved as a training sample. */
 export type Pick = { cardId: number; name: string; via: "click" | "typed" | "voice"; feedback?: FeedbackSource };
 
 /**
- * The popup for a card that was clicked on a feed and needs a choice. It opens only after the read ends, and shows the large card,
+ * The popup for a card that was clicked on a feed and needs a choice. It shows the large card,
  * its full text and tier. When the reader is not sure, a slim strip of the top 5 guesses lets the person choose:
  * keys 1-5 pick, arrows move the preview, Enter picks the previewed card, typing searches the whole catalog.
  */
@@ -35,7 +37,9 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   onRemovePlaced?: (ref: string) => void; dock?: HTMLElement | null; tray: TrayState; aiAllowed: boolean; inDeck: (cardId: number) => boolean | null; onPick: (pick: Pick) => void; onClose: () => void; onSay?: () => void; saying: boolean;
   deckIds: number[];
 }) {
-  const [query, setQuery] = useState(""); const [search, setSearch] = useState<{ query: string; guesses: Guess[] } | null>(null); const [, tick] = useState(0);
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState<{ query: string; guesses: Guess[] } | null>(null);
+  const [, tick] = useState(0);
   const [cursor, setCursor] = useState<number | null>(null); const [wrong, setWrong] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const stripRef = useRef<HTMLUListElement>(null);
@@ -63,11 +67,12 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   }, [query]);
 
   const found = search && search.query === query.trim() ? search.guesses : null;
+  const awaitingSearch = tray.intent === "hand-activation" && !!query.trim() && found === null;
   const base = ai.guess ? [ai.guess, ...tray.guesses.filter(g => g.cardId !== ai.guess?.cardId)] : tray.guesses;
   const deckFirst = tray.correction || wrong;
-  let list = found ?? base.slice(0, 5);
+  let list = awaitingSearch ? [] : found ?? base.slice(0, 5);
   let guessedInDeck = 0;
-  if (!found && deckFirst) {
+  if (!found && !awaitingSearch && deckFirst) {
     const deck = new Set(deckIds);
     const guesses = new Map(base.map(g => [g.cardId, g]));
     const deckGuesses = [...guesses.keys()].filter(id => deck.has(id));
@@ -92,7 +97,7 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const waiting = !current && deckFirst && list.length > 0;
   const showArt = !!current || waiting;
   const alone = !!tray.best && !deckFirst && found === null;
-  const strip = !alone && (deckFirst || found !== null || tray.status === "empty" || tray.tier !== "sure" || !!tray.covered);
+  const strip = tray.status !== "reading" && !alone && (deckFirst || found !== null || tray.status === "empty" || tray.tier !== "sure" || !!tray.covered);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.target === input.current || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -123,13 +128,18 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   }, [list.length, strip]);
 
   const info = current ? cardInfo(current.cardId) : undefined;
-  const searchHint = `Search for the card below${onSay ? " or say its name" : ""}.`;
   const askName = offDeckTop && cursor === null && !found ? `The reader thinks this is ${nameOf(base[0]!)}, but that card is not in your deck list. Pick the right card below or search.` : "";
+  useTapTiming(tray.tapStarted, !found && !!(current?.name || info?.name || askName), !found && !!info);
+  if (tray.status === "reading") return <PopupFrame at={tray.at} dock={dock} layer="tray" timing={tray.tapStarted} label="Reading card" testid="recognition-tray" busy className={`${s.bigTray} ${s.noArt}`}>
+    <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Cancel read" onClick={onClose}><Icon name="x" /></button>
+    <div className={s.bmain}><p role="status" className={s.bname}>Reading card…</p></div>
+  </PopupFrame>;
+  const searchHint = `Search for the card below${onSay ? " or say its name" : ""}.`;
   // The reader's own debug text ("Sharpest of 5 frames") is for the plain popup only; the correction tray never shows it.
   const note = tray.faceDown ? `The reader sees a card back. ${searchHint}` : deckFirst ? askName || (!list.length ? searchHint : "") : tray.note || (!list.length ? searchHint : "");
-  return <PopupFrame dock={dock} at={tray.at} layer="tray" label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt ? "" : s.noArt}`}>
+  return <PopupFrame dock={dock} at={tray.at} layer="tray" timing={tray.tapStarted} label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt ? "" : s.noArt}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Close without choosing" onClick={onClose}><Icon name="x" /></button>
-    {current ? <BigArt id={current.cardId} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
+    {current ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
     <div className={s.bmain}>
       {current ? <>
         <CardText id={current.cardId} info={info} name={nameOf(current)} fallbackName={`Card ${current.cardId}`}>
