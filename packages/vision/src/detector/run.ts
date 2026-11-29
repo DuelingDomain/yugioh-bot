@@ -77,12 +77,14 @@ export async function findSidewaysCard(session: SessionLike, Tensor: TensorCtor,
   const detector = createCardDetector({ session, Tensor });
   const cards = await detector.findCards(turned, { longSide: CARD_DETECTOR.cropLongSide, minScore: CARD_DETECTOR.minScore, enlarge: true });
   lastDetectTimings = detector.last;
-  // The box seen from the picture: the shape and size of a card lying on its side (not of an upright card in shadow, which the model boxes
-  // at its own default shape, 1.49-1.5 wide, where a card really there comes out at 1.38-1.42), and the weak outline's centre is on it.
+  // The box seen from the picture: the shape and size of a card lying on its side, and the weak outline's centre is on it. The model boxes an
+  // upright card in shadow at its own default shape (1.49-1.5 wide), where a card really there comes out at 1.31-1.40. The sides are the box's own
+  // (the two long edges against the two short ones), so a tilt does not change the shape.
   const shaped = (c: DetectedCard) => {
-    const pts = c.pts.map(([x, y]) => back(x, y)), xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-    const across = Math.max(...xs) - Math.min(...xs), down = Math.max(...ys) - Math.min(...ys), aspect = across / down;
-    if (aspect < 1.3 || aspect > 1.46 || across < long * .9 || across > long * 1.4) return false;
+    const pts = c.pts.map(([x, y]) => back(x, y)), edges = pts.map((p, i) => { const q = pts[(i + 1) % pts.length]; return { len: Math.hypot(q[0] - p[0], q[1] - p[1]), flat: Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1]) }; });
+    const mean = (flat: boolean) => { const e = edges.filter(x => x.flat === flat); return e.length ? e.reduce((t, x) => t + x.len, 0) / e.length : 0; };
+    const across = mean(true), down = mean(false), aspect = across / (down || 1);
+    if (pts.length !== 4 || edges.filter(x => x.flat).length !== 2 || aspect < 1.3 || aspect > 1.44 || across < long * .9 || across > long * 1.4) return false;
     let inside = false;
     for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
       const [xi, yi] = pts[i], [xj, yj] = pts[j];

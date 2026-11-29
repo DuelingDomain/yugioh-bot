@@ -418,7 +418,7 @@ test('unrelated outlines never turn a missed explicit click into a different det
 // A turned look scoring only .70 still wins when its box is shaped like a card on its side over the weak outline.
 for(const [top,turnedScore] of [['left',.95],['right',.95],['right',.7]] as const) test(`a card lying sideways with its top to the ${top} is found and read sure (turned look scores ${turnedScore})`,async()=>{
   const image={width:1280,height:720,data:new Uint8ClampedArray(1280*720*4).fill(120)};
-  const x0=538,x1=742,y0=290,y1=430;
+  const x0=545,x1=735,y0=290,y1=430;
   for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const along=(top==='left'?x-x0:x1-1-x)/(x1-x0),v=250-70*along,i=(y*1280+x)*4;image.data[i]=image.data[i+1]=image.data[i+2]=v;}
   const profile={...yugioh,id:'fixture',card:{...yugioh.card,warpWidth:10,warpHeight:15},embedding:{...yugioh.embedding,dim:2,inputSize:2}};
   class Tensor {constructor(public type:unknown,public data:unknown,public dims:number[]) {}}
