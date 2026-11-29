@@ -106,8 +106,13 @@ export function engineBackend(): "auto" | "wasm" {
   return forcedCpu || load().mode === "cpu" ? "wasm" : "auto";
 }
 export const cardReader=():CardReader=>load().reader;
+/** How long the last Tap read took on this device, whole read or cut short. Kept outside the state: it changes on every tap and no screen shows it. */
+let tapReadMs: number | null = null;
+export const tapReadMsNow = () => tapReadMs;
+export function reportTapReadTime(ms: number) { tapReadMs = Math.round(ms); }
 function restartReader(patch: Partial<RecognitionBackendState>, eager = false) {
   endGpuRun();
+  tapReadMs = null;
   update({ backend: null, parts: [], ms: null, note: "", readerNote: "", read: null, ...patch, generation: load().generation + 1 });
   for (const reset of resetters.keys()) reset(eager);
 }

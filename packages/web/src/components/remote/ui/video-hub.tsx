@@ -17,7 +17,7 @@ import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, s
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
 import { currentZoneGrid, useCardDetection } from '@/lib/remote/zone-grid';
-import { recognitionBackendNow, subscribeRecognitionBackend } from './recognition-backend';
+import { recognitionBackendNow, subscribeRecognitionBackend, tapReadMsNow } from './recognition-backend';
 import type { PeerVision } from '@/lib/remote/peer-vision';
 import { readVideoRate, saveVideoRate, type VideoRate } from '@/lib/remote/video-rate';
 import { loadFieldCalibrationRecord } from '@/lib/remote/use-field-watcher';
@@ -106,10 +106,8 @@ const noop = async () => undefined;
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
 const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
-/** A reader slower than this (its last read, in ms), or one still loading, asks the feed owner's device first. */
+/** A reader whose last Tap read took longer than this (ms), or one still loading, also asks the feed owner's device, at the same time. */
 const SLOW_READER_MS = 500;
-/** The most the owner may hold up the first answer; the local read keeps the rest of the tap budget. */
-const OWNER_FIRST_MS = 700;
 const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
@@ -354,34 +352,51 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
-      // A slow or loading reader on this device asks the feed owner's device first (it has the same card in its own camera). No answer, then this device reads as usual.
-      const slow = readerLoading() || (recognitionBackendNow().ms ?? 0) > SLOW_READER_MS;
-      if (slow && seat !== mySeat && controller && snapRef.current.feeds.find(f => f.seat === seat)?.video) {
-        const left = Math.min(OWNER_FIRST_MS, (click.deadline ?? Infinity) - DEADLINE_MARGIN_MS - performance.now());
-        if (left >= MIN_OWNER_MS) {
-          const first = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(left)]));
-          if (first.guesses.length || first.faceDown) return first;
+      const crop = click.crop;
+      // The local read: this device's reader, then the decklist check and the owner fallback inside the shared budget. Undefined means the caller falls through to the closed read below.
+      const readHere = async (signal: AbortSignal): Promise<ReadResult | undefined> => {
+        // The budget counts from when the read began to run (from its end on a cold reader), not from the queue wait before it.
+        let localStart = performance.now();
+        const local = await readTapCard(crop.frame, crop.point, priors, signal, seat === mySeat, click.nextCrop, crop.fresh, click.deadline, at => { localStart = at; });
+        // Time left for the decklist check and the owner fallback together: the shared budget from the start of the local read, cut short by the caller's deadline minus a margin.
+        const budget = localStart + OWNER_BUDGET_MS;
+        const until = click.deadline !== undefined ? Math.min(click.deadline - DEADLINE_MARGIN_MS, budget) : budget;
+        if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
+          const checkMs = Math.min(READ_CHECK_TIMEOUT_MS, until - performance.now());
+          const check = checkMs > 0 ? await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], signal, checkMs) : null;
+          const scoped = scopeReadResult(local, check);
+          const feed = snapRef.current.feeds.find(f => f.seat === seat)?.video;
+          if (scoped.guesses.length || !check || check.open || !controller || !feed) return scoped;
+          // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: it only gets what is left.
+          const left = until - performance.now();
+          if (left < MIN_OWNER_MS) return scoped;
+          const owner = await askOwner(seat, x, y, force, AbortSignal.any([signal, AbortSignal.timeout(left)]));
+          return owner.guesses.length ? owner : scoped;
         }
+        if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
+        return undefined;
+      };
+      // A slow or loading reader on this device also asks the feed owner's device, at the same time (it has the same card in its own camera). The first answer with a card wins and the other read stops.
+      const slow = readerLoading() || (tapReadMsNow() ?? 0) > SLOW_READER_MS;
+      const ownerLeft = (click.deadline ?? Infinity) - DEADLINE_MARGIN_MS - performance.now();
+      if (slow && seat !== mySeat && controller && snapRef.current.feeds.find(f => f.seat === seat)?.video && ownerLeft >= MIN_OWNER_MS) {
+        const stop = new AbortController();
+        const ownerRead = askOwner(seat, x, y, force, AbortSignal.any([click.signal, stop.signal, AbortSignal.timeout(Math.min(ownerLeft, OWNER_BUDGET_MS))]));
+        const localRead = readHere(AbortSignal.any([click.signal, stop.signal]));
+        const answered = (r: ReadResult | undefined) => !!r && (r.guesses.length > 0 || !!r.faceDown);
+        const result = await new Promise<ReadResult | undefined>((resolve, reject) => {
+          let waiting = 2, here: ReadResult | undefined, failed: unknown, failedHere = false;
+          const settle = () => { if (--waiting > 0) return; if (failedHere && !here) reject(failed); else resolve(here); };
+          ownerRead.then(r => { if (answered(r)) resolve(r); else settle(); }, settle);
+          localRead.then(r => { here = r; if (answered(r)) resolve(r); else settle(); }, error => { failedHere = true; failed = error; settle(); });
+        });
+        // The winner is known: stop the loser. A stopped local read still reports its time (recognizer.ts), so a slow device is not left looking fast.
+        stop.abort();
+        if (result) return result;
+      } else {
+        const local = await readHere(click.signal);
+        if (local) return local;
       }
-      // The budget counts from when the read began to run (from its end on a cold reader), not from the queue wait before it.
-      let localStart = performance.now();
-      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh, click.deadline, at => { localStart = at; });
-      // Time left for the decklist check and the owner fallback together: the shared budget from the start of the local read, cut short by the caller's deadline minus a margin.
-      const budget = localStart + OWNER_BUDGET_MS;
-      const until = click.deadline !== undefined ? Math.min(click.deadline - DEADLINE_MARGIN_MS, budget) : budget;
-      if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
-        const checkMs = Math.min(READ_CHECK_TIMEOUT_MS, until - performance.now());
-        const check = checkMs > 0 ? await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal, checkMs) : null;
-        const scoped = scopeReadResult(local, check);
-        const feed = snapRef.current.feeds.find(f => f.seat === seat)?.video;
-        if (scoped.guesses.length || !check || check.open || !controller || !feed) return scoped;
-        // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: it only gets what is left.
-        const left = until - performance.now();
-        if (left < MIN_OWNER_MS) return scoped;
-        const owner = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(left)]));
-        return owner.guesses.length ? owner : scoped;
-      }
-      if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
     }
     const signal = click?.signal ?? new AbortController().signal;
     signal.throwIfAborted();
