@@ -33,7 +33,7 @@
 .primary .kbd{background:rgb(0 0 0/.25);border-color:rgb(255 255 255/.4);color:#fff}
 
 .cnt{flex-direction:row;justify-content:space-between;gap:8px;padding:8px 8px 8px 16px;cursor:default;font-size:calc(14*var(--u))}
-.cnt .lab{flex:1;text-align:left}
+.cnt .lab{flex:1;text-align:left;overflow-wrap:normal;white-space:nowrap}
 .stepper{display:flex;align-items:center;gap:4px}
 .stepper button{display:grid;place-items:center;width:40px;height:40px;border:1px solid var(--line2);border-radius:8px;background:var(--p3);color:var(--ink);font:700 18px/1 var(--font-duel-ui),system-ui,sans-serif;cursor:pointer}
 .stepper button:hover:not(:disabled){border-color:var(--pen)}
@@ -55,7 +55,8 @@
   .head{padding-right:92px}
   .tile{padding:4px;font-size:calc(12*var(--u))}
   .tile svg{width:20px;height:20px}
-  .cnt{padding-left:8px}
+  .cnt{padding-left:8px;gap:4px}
+  .cnt .lab{font-size:calc(12*var(--u))}
   .stepper button{width:36px}
   .kbd{display:none}
 }
