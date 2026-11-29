@@ -636,12 +636,13 @@ describe('remote table Tap reads', () => {
   const setDetection = () => undefined;
   let departureClock = 0;
 
-  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false } :
-    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean } = {}) {
+  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false, viewer = false } :
+    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean } = {}) {
     vi.restoreAllMocks();
     let room = tapRoom();
     if (previous) room = applyTap(room, previous);
     room.lastEventAt = room.startedAt = Date.now();
+    if (viewer) room = { ...room, mySeat: 1 };
     const post = vi.fn(async action => {
       await (typeof write === 'number' ? pause(write) : write);
       room = applyTap(room, action, fieldSwap ? { spellTrapPlay: { field: true } } : undefined);
@@ -685,7 +686,7 @@ describe('remote table Tap reads', () => {
     }));
     const { result } = renderHookHub();
     const ownSource = { ...source, local: true };
-    const feedHub = { ...result, read, peek, cameraOn: departures, sourceFor: (seat: number) => seat === 0 ? ownSource as never : null };
+    const feedHub = { ...result, read, peek, cameraOn: departures, sourceFor: (seat: number) => seat === 0 ? (viewer ? source : ownSource) as never : null };
     vi.spyOn(videoHub, 'useVideoHub').mockReturnValue(feedHub);
     vi.spyOn(videoHub, 'VideoHubProvider').mockImplementation(({ children }) => <>{children}</>);
     vi.spyOn(remoteRoom, 'useRemoteRoom').mockImplementation(() => useSyncExternalStore(listener => {
@@ -843,6 +844,31 @@ describe('remote table Tap reads', () => {
       await waitFor(() => expect(observed).toHaveBeenLastCalledWith(expect.objectContaining({ ref, present: true })));
       expect(post).toHaveBeenCalledOnce();
     } finally { stop(); }
+  });
+
+  it("a viewer's confirmed read of the other seat never asks again, and a new card there offers Replace and Keep", async () => {
+    const { area, post } = await setup(true, { viewer: true });
+    const weak = (guess: { id: number; name: string }) => ({ reader: "vision", frames: 1, tier: "not sure", note: "", guesses: [{ cardId: guess.id, name: guess.name, score: .84 }] }) as recognition.ReadResult;
+    read.mockResolvedValue(weak(card));
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    fireEvent.click(await screen.findByTestId("confirm-card"));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    expect(post.mock.calls[0][0]).toMatchObject({ type: "card.identified" });
+    expect(post.mock.calls[0][0]).not.toHaveProperty("cardRef");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
+    expect(screen.queryByTestId("confirm-card")).toBeNull();
+    read.mockResolvedValue(weak(newField));
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    const prompt = await screen.findByRole("group", { name: "Different card here?" });
+    fireEvent.click(within(prompt).getByRole("button", { name: "Keep" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
+    expect(screen.queryByRole("group", { name: "Different card here?" })).toBeNull();
+    expect(screen.queryByTestId("confirm-card")).toBeNull();
   });
 
   it("reads a swapped Field Spell at the same Tap spot and sends the earlier spell to the GY", async () => {

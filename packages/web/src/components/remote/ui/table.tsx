@@ -1029,6 +1029,26 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       if (!timing && ctx.current?.id === id) delete ctx.current.tapStarted;
       setTray({ seat, ownerName: owner, at, tapStarted: timing, ...next }); layers.open("tray");
     };
+    // The card the player named at this spot, if any. A memory entry whose card left the field is dropped.
+    const keptHere = () => {
+      const memory = tapMemory(seat), here = ctx.current?.id === id ? ctx.current.spot : undefined;
+      const entry = here && memory?.recall(here);
+      if (!memory || !entry || found?.force || found?.compare || ctx.current?.ref || ctx.current?.cardRef) return undefined;
+      if (entry.ref) {
+        const twin = R.current.room.state.seats[seat].twin.find(card => card.ref === entry.ref && onField(card));
+        if (!twin) { if (entry.confirmed) memory.forget(entry); return undefined; }
+        return twin.identityConfirmed || entry.confirmed ? { entry, twin, card: { cardId: cardCode(twin) ?? entry.cardId, name: twin.name ?? entry.name } } : undefined;
+      }
+      return entry.confirmed ? { entry, twin: undefined, card: entry } : undefined;
+    };
+    const showKept = (kept: NonNullable<ReturnType<typeof keptHere>>) => {
+      reticle(seat, null, rid); inFlight.current = null;
+      if (kept.twin) {
+        ctx.current!.ref = kept.twin.ref;
+        setTray(null); setSubject({ from: "camera", cardId: kept.card.cardId, seat, ref: kept.twin.ref, name: kept.card.name, tapStarted, tier: "sure", notInDecklist: flagFor(seat, kept.card.cardId), addErrors: [], via: "tracked" });
+        setSelected({ seat, ref: kept.twin.ref }); setPopAt(at); layers.open("card");
+      } else showRemembered(seat, kept.entry, at);
+    };
     let result: Awaited<ReturnType<typeof hub.read>>;
     try {
       if (point?.local && !point.crop) throw new Error("No camera frame available");
@@ -1043,6 +1063,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     catch {
       // The read failed or was cut off. Never leave the popup on "Reading…".
       if (readCounter.current !== id) return;
+      const keptOnFail = keptHere();
+      if (keptOnFail) { showKept(keptOnFail); return; }
       reticle(seat, { id: rid, x, y, state: "fail", text: "No match", quad: hit?.quad }, rid);
       setTimeout(() => reticle(seat, null, rid), 1800);
       if(found?.compare){inFlight.current=null;toast("Could not read the card. Confirmed name kept.");return;}
@@ -1096,24 +1118,18 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     // A read for a named card (Wrong card? still open) must not rename it by itself: the person chooses.
     const targeted = !!(ctx.current?.ref || ctx.current?.cardRef);
     // A card the player named keeps its name. Another weak read at the same cell never asks "This is it?" again; only a different sure read goes to Replace/Keep.
-    const keptEntry = !found?.force && !found?.compare && !targeted && result.reader === "vision" && !result.faceDown && !(hit?.quad && faceDownInFrame(extra?.frames?.[0], hit.quad)) && ctx.current?.id === id && ctx.current.spot ? tapMemory(seat)?.recall(ctx.current.spot) : undefined;
-    const keptTwin = keptEntry?.ref ? R.current.room.state.seats[seat].twin.find(card => card.ref === keptEntry.ref && card.identityConfirmed && onField(card)) : undefined;
-    const keptCard = keptTwin ? { cardId: cardCode(keptTwin) ?? keptEntry!.cardId, name: keptTwin.name ?? keptEntry!.name } : keptEntry?.confirmed ? keptEntry : undefined;
-    if (keptCard) {
-      const sureOther = !!top && !result.covered && !hit?.covered && (result.tier === "sure" || clear) && !sameObservedCard(keptCard, top);
-      if (!sureOther) {
-        reticle(seat, null, rid); inFlight.current = null;
-        if (keptTwin) {
-          ctx.current!.ref = keptTwin.ref;
-          setTray(null); setSubject({ from: "camera", cardId: keptCard.cardId, seat, ref: keptTwin.ref, name: keptCard.name, tapStarted, tier: "sure", notInDecklist: flagFor(seat, keptCard.cardId), addErrors: [], via: "tracked" });
-          setSelected({ seat, ref: keptTwin.ref }); setPopAt(at); layers.open("card");
-        } else showRemembered(seat, keptEntry!, at);
-        return;
-      }
+    const kept = !targeted && !result.faceDown && !(hit?.quad && faceDownInFrame(extra?.frames?.[0], hit.quad)) ? keptHere() : undefined;
+    const keptTwin = kept?.twin;
+    if (kept) {
+      const other = !!top && result.reader === "vision" && !result.covered && !hit?.covered && !sameObservedCard(kept.card, top) &&
+        !(kept.entry.declined !== undefined && sameObservedCard({ cardId: kept.entry.declined }, top));
+      // A different card in the same spot: a sure read, or a best match that does not list the named card at all.
+      const sureOther = other && (result.tier === "sure" || clear || isBestMatch(result) && !result.guesses.some(guess => sameObservedCard(kept.card, guess)));
+      if (!sureOther) { showKept(kept); return; }
       if (!keptTwin) {
         reticle(seat, null, rid); inFlight.current = null;
         setDifferentTap({ pick: { cardId: top!.cardId, name: top!.name || cardInfo(top!.cardId)?.name || `Card ${top!.cardId}`, via: "click" }, ref: "memory", context: ctx.current! });
-        showRemembered(seat, keptEntry!, at);
+        showRemembered(seat, kept.entry, at);
         return;
       }
     }
@@ -1989,7 +2005,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     } : {}),
     ...(subject?.remembered && differentTap?.ref === "memory" && differentTap.context === ctx.current ? { replacement: {
       name: differentTap.pick.name,
-      onKeep: () => setDifferentTap(null),
+      onKeep: () => { const spot = differentTap.context.spot; if (spot) tapMemory(differentTap.context.seat)?.decline(spot, differentTap.pick.cardId); setDifferentTap(null); },
       onReplace: () => { setDifferentTap(null); void identify(differentTap.pick, "click", undefined, true); },
     } } : {}),
     // A card sent away from the board popup closes it, so the board shows where the card went.
@@ -2082,7 +2098,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   };
   /** Local camera identities open with the correction and reread actions. */
   const shownActions: CardActions = subject?.savingTap ? { canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined } : subject && (subject.remembered || subject.via === "preread") ? { canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined, onWrong: actions.onWrong,
-    where: actions.where, onReadAgain: readAgain } : actions;
+    where: actions.where, onReadAgain: readAgain, replacement: actions.replacement } : actions;
   /** "Equipped to" choices: every monster on any field. One twin.equip action, one Undo. */
   function equipChoice(seat: number, card: TwinCard): NonNullable<CardEdit["equip"]> {
     const options = state.seats.flatMap(other => other.eliminated ? [] : other.twin.filter(c => c.zone === "monster" || c.zone === "extra-monster").map(c => ({

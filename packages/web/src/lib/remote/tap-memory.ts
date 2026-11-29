@@ -1,4 +1,5 @@
 import { isLikelyFaceDown } from "@yugidraft/vision";
+import { sameObservedCard } from "@/components/remote/ui/model";
 import { tapToIdentifyNow } from "./zone-grid";
 
 /**
@@ -7,8 +8,8 @@ import { tapToIdentifyNow } from "./zone-grid";
  */
 /** `x` and `y` are 0..1 in the frame. `r` is in frame heights, so it means the same across and down. */
 export type TapSpot = { x: number; y: number; r: number };
-/** `confirmed`: the player named this card (This is it, search, voice). A read never takes the name away. */
-export type TapEntry = TapSpot & { cardId: number; name: string; ref?:string; confirmed?: boolean; at: number };
+/** `confirmed`: the player named this card (This is it, search, voice). A read never takes the name away. `declined`: a different card the player chose to Keep against, so it does not ask again. */
+export type TapEntry = TapSpot & { cardId: number; name: string; ref?:string; confirmed?: boolean; declined?: number; at: number };
 type SeatMemory = { camera?: string; entries: TapEntry[] };
 type TableMemory = Record<string, SeatMemory>;
 type Point = { x: number; y: number };
@@ -23,7 +24,7 @@ const pageMemory = new Map<string, TableMemory>();
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isEntry = (value: unknown): value is TapEntry => {
   const entry = value as Partial<TapEntry> | null;
-  return !!entry && typeof entry === "object" && finite(entry.x) && finite(entry.y) && finite(entry.r) && finite(entry.cardId) && finite(entry.at) && typeof entry.name === "string" && (entry.ref === undefined || typeof entry.ref === "string") && (entry.confirmed === undefined || typeof entry.confirmed === "boolean");
+  return !!entry && typeof entry === "object" && finite(entry.x) && finite(entry.y) && finite(entry.r) && finite(entry.cardId) && finite(entry.at) && typeof entry.name === "string" && (entry.ref === undefined || typeof entry.ref === "string") && (entry.confirmed === undefined || typeof entry.confirmed === "boolean") && (entry.declined === undefined || finite(entry.declined));
 };
 /** Stored text can be anything: only well formed seats and entries are kept. */
 function parseMemory(raw: string | null): TableMemory {
@@ -74,6 +75,7 @@ export function tapMemoryFor(slug: string, seat: number, hub: { tapMode(seat: nu
   const distance = distanceIn(frameAspect.get(seat) ?? 16 / 9);
   const sameSpot = (a: TapSpot, b: TapSpot) => distance(a, b) <= Math.max(a.r, b.r);
   const write = () => save(slug, table);
+  const nearest = (spot: TapSpot) => memory.entries.filter(entry => sameSpot(entry, spot)).sort((a, b) => distance(a, spot) - distance(b, spot))[0];
   if (camera && camera !== memory.camera) {
     if (memory.camera) memory.entries = [];
     memory.camera = camera;
@@ -85,15 +87,19 @@ export function tapMemoryFor(slug: string, seat: number, hub: { tapMode(seat: nu
       const r = quad?.length === 4 ? Math.min(distance(quad[0], quad[1]), distance(quad[1], quad[2])) / 2 : DEFAULT_RADIUS;
       return { x, y, r };
     },
-    recall(spot: TapSpot): TapEntry | undefined {
-      return memory.entries.filter(entry => sameSpot(entry, spot)).sort((a, b) => distance(a, spot) - distance(b, spot))[0];
-    },
+    recall(spot: TapSpot): TapEntry | undefined { return nearest(spot); },
     /** The card replaces what this spot held. The oldest entries go first. The same card seen again keeps its confirmed name. */
     remember(spot: TapSpot, card: { cardId: number; name?: string; ref?:string; confirmed?: boolean }) {
-      const prior = memory.entries.find(entry => sameSpot(entry, spot));
-      const confirmed = card.confirmed || prior?.confirmed && prior.cardId === card.cardId;
-      memory.entries = [...memory.entries.filter(entry => !sameSpot(entry, spot)), { ...spot, cardId: card.cardId, name: card.name ?? `Card ${card.cardId}`, ...(card.ref?{ref:card.ref}:{}), ...(confirmed?{confirmed:true}:{}), at: Date.now() }].slice(-MAX_ENTRIES);
+      const prior = nearest(spot), same = !!prior && sameObservedCard(prior, card);
+      const confirmed = card.confirmed || prior?.confirmed && same;
+      const declined = same ? prior?.declined : undefined;
+      memory.entries = [...memory.entries.filter(entry => !sameSpot(entry, spot)), { ...spot, cardId: card.cardId, name: card.name ?? `Card ${card.cardId}`, ...(card.ref?{ref:card.ref}:{}), ...(confirmed?{confirmed:true}:{}), ...(declined?{declined}:{}), at: Date.now() }].slice(-MAX_ENTRIES);
       write();
+    },
+    /** The player kept the remembered card against this other card: a later read of it here does not ask again. */
+    decline(spot: TapSpot, cardId: number) {
+      const prior = nearest(spot); if (!prior) return;
+      prior.declined = cardId; write();
     },
     /** The click found no card here, so the card that was here left. */
     forget(spot: TapSpot) {
