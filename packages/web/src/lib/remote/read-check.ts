@@ -6,15 +6,18 @@ export type ReadCandidate = { cardId: number; score: number };
 export type ReadCheck = { open: boolean; results: { cardId?: number }[] };
 export const NOT_IN_DECKLIST_NOTE = "Card may not be in the decklist";
 const VETO_MARGIN = 0.05;
+export const READ_CHECK_TIMEOUT_MS = 1200;
 
 /**
  * Asks the server which candidate of each read belongs to another seat's private decklist.
  * Returns null when the check cannot be made; the caller then caps its read at "not sure".
  */
 export async function checkDecklistReads(slug: string, seat: number, reads: ReadCandidate[][], signal?: AbortSignal): Promise<ReadCheck | null> {
+  // A slow server must not hold the tap: past the budget the read is capped at "not sure".
+  const limit = AbortSignal.timeout(READ_CHECK_TIMEOUT_MS);
   try {
     const response = await fetch(`/api/remote/${encodeURIComponent(slug)}/read-check`, {
-      method: "POST", headers: { "content-type": "application/json" }, signal,
+      method: "POST", headers: { "content-type": "application/json" }, signal: signal ? AbortSignal.any([signal, limit]) : limit,
       body: JSON.stringify({ seat, reads: reads.map(read => read.slice(0, 10).map(c => [c.cardId, c.score])) }),
     });
     if (!response.ok) return null;
