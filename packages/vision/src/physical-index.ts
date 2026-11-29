@@ -1,4 +1,5 @@
 import type { IndexEntry, LoadedIndex } from './types';
+import { indexVersion } from './learning';
 
 export const PHYSICAL_INDEX_POLICY = 'physical-v1';
 const physicalFrames = new Set(['Normal','Effect','Ritual','Fusion','Synchro','Xyz','Link','Pendulum','Spell','Trap']);
@@ -44,5 +45,5 @@ export function restrictIndex(index: LoadedIndex, ids: ReadonlySet<string>, card
   if(!listed)return undefined;
   const vectors=index.vectors instanceof Int8Array?new Int8Array(rows.length*index.meta.dim):new Float32Array(rows.length*index.meta.dim);
   rows.forEach((row,i)=>vectors.set(index.vectors.subarray(row*index.meta.dim,(row+1)*index.meta.dim),i*index.meta.dim));
-  return {meta:{...index.meta,count:rows.length,entries:rows.map(row=>index.meta.entries[row])},vectors};
+  return {meta:{...index.meta,parentVersion:indexVersion(index.meta),count:rows.length,entries:rows.map(row=>index.meta.entries[row])},vectors};
 }

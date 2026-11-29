@@ -89,6 +89,9 @@ export class RecognitionPipeline {
    * more confident result. The clean pass never replaces a sure raw read with a weaker one.
    */
   private scoped=new Map<string,RecognitionPipeline|null>();
+  /** Set on a closed copy: the full indexes it was cut from, for one search that vetoes a confident listed answer. */
+  private veto?:{index:LoadedIndex;fullArt?:LoadedIndex};
+  private listed?:Set<string>;
   /**
    * A closed read (priors.closed with a decklist) runs on a copy of this pipeline whose indexes hold only the decklist, the cards seen
    * this duel, the session gallery, Field Tokens and the card back. The copy is cached by card set; nothing outside it is proposed.
@@ -103,6 +106,7 @@ export class RecognitionPipeline {
       const index=restrictIndex(this.index,new Set(ids),this.profile.cardBack.cardId);
       const fullArt=this.fullArtIndex?restrictIndex(this.fullArtIndex,new Set(ids),this.profile.cardBack.cardId):undefined;
       found=index?new RecognitionPipeline(this.profile,index,this.detector,this.embedder,this.Tensor,fullArt):null;
+      if(found)found.veto={index:this.index,fullArt:this.fullArtIndex};
       if(this.scoped.size>=3)this.scoped.delete(this.scoped.keys().next().value!);
     } else this.scoped.delete(key);
     this.scoped.set(key,found);
@@ -457,13 +461,24 @@ export class RecognitionPipeline {
         searchSource='deck';
       }
     }
-    const tier=replayTier(raw,thresholds);
+    // Closed read: the listed cards are a small set, so one search of the full index guards against a proxy or unlisted card being named with a large margin.
+    let decklistVeto=false;
+    if(this.veto&&candidates[0]&&views[0]){
+      const full=views[0].index===this.fullArtIndex?this.veto.fullArt:this.veto.index;
+      if(full){
+        this.listed??=new Set(this.index.meta.entries.map(e=>e.cardId));
+        const off=topK(views[0].vector,full,1)[0];
+        decklistVeto=Boolean(off&&off.cardId!==this.profile.cardBack.cardId&&!this.listed.has(off.cardId)&&off.score-candidates[0].score>=CLOSED_ACCEPT.margin);
+      }
+    }
+    const capped=(value:RecognitionResult['tier']):RecognitionResult['tier']=>decklistVeto&&value==='sure'?'not sure':value;
+    const tier=capped(replayTier(raw,thresholds));
     timings.search += performance.now() - t; timings.total = performance.now() - start;
     const evidence=views[0];
     const safeEvidence=evidence?.corners && !fallback && !covered && !views.some(v=>v.partial) && !views.some(v=>v.faceDown) && candidates[0]?.cardId!==this.profile.cardBack.cardId;
     const collect=opts.includeFeedback && safeEvidence;
     const feedback=collect?{embedding:Array.from(evidence.vector),gameId:this.profile.id,modelId:this.profile.embedding.id,modelSha256:this.profile.embedding.sha256,indexVersion:indexVersion(evidence.index.meta),layoutKey:evidence.index.meta.layoutKey??'',space:evidence.index===this.fullArtIndex?'whole-card' as const:'art-box' as const,deltaVersion:this.learning.version}:undefined;
     const identityEmbedding=opts.includeIdentityEmbedding && safeEvidence && !opts.card?.partial && evidence.vector.every(Number.isFinite)?{values:Array.from(evidence.vector),space:evidence.index===this.fullArtIndex?'whole-card' as const:'art-box' as const,...(this.profile.embedding.referenceTag?{modelId:this.profile.embedding.referenceTag}:{})}:undefined;
-    return { catalogTier, ...(identityEmbedding?{identityEmbedding}:{}), ...(opts.includeRaw?{raw}:{}), ...(views[0]?.deferredAICrop?{deferredAICrop:views[0].deferredAICrop}:{}), ...(opts.includeCrop?{aiCandidateNames:visual.map(c=>this.catalog.get(c.cardId)?.name).filter((name):name is string=>Boolean(name)).slice(0,10)}:{}), ...(opts.includeCrop && views[0]?.aiCrop?{aiWarpedCard:views[0].aiCrop}:{}), prior:candidates[0]?.prior, candidates: withDeckSuggestions(deckSuggestions,candidates,k), detectedCard, feedback, ...((opts.includeCrop || opts.includeDiagnosticCrop || collect) && views[0] ? {warpedCard: views[0].crop} : {}), tier, quality: { searchSource, faceDown:views.some(v=>v.faceDown) || candidates[0]?.cardId===this.profile.cardBack.cardId, framesAgree:frameEvidence.length>0 && frameEvidence.every(f=>f.clean[0]?.cardId===visual[0]?.cardId),notInDecklist:Boolean(opts.priors?.decklist?.length && candidates[0] && candidates[0].cardId!==this.profile.cardBack.cardId && !opts.priors.decklist.includes(candidates[0].cardId)), confusionChecked:views.some(v=>v.confusionChecked), sharpness: ranked[0]?.sharpness ?? 0, detected: views.some(v => v.detected), cornersFound: views.some(v => v.corners), framesUsed: views.length, selectedFrameIndices: usedIndices, fallback, frameClass, covered, fullArt:views.some(v=>v.fullArt), fullArtReferences:this.fullArtIndex?.meta.count ?? 0, partial:views.some(v=>v.partial), hypothesis:views[0]?.index===this.fullArtIndex?'whole-card':'art-box' }, timingsMs: timings, backend: this.detector.backend === 'webgpu' && this.embedder.backend === 'webgpu' ? 'webgpu' : 'wasm' };
+    return { catalogTier:capped(catalogTier), ...(identityEmbedding?{identityEmbedding}:{}), ...(opts.includeRaw?{raw}:{}), ...(views[0]?.deferredAICrop?{deferredAICrop:views[0].deferredAICrop}:{}), ...(opts.includeCrop?{aiCandidateNames:visual.map(c=>this.catalog.get(c.cardId)?.name).filter((name):name is string=>Boolean(name)).slice(0,10)}:{}), ...(opts.includeCrop && views[0]?.aiCrop?{aiWarpedCard:views[0].aiCrop}:{}), prior:candidates[0]?.prior, candidates: withDeckSuggestions(deckSuggestions,candidates,k), detectedCard, feedback, ...((opts.includeCrop || opts.includeDiagnosticCrop || collect) && views[0] ? {warpedCard: views[0].crop} : {}), tier, quality: { searchSource, faceDown:views.some(v=>v.faceDown) || candidates[0]?.cardId===this.profile.cardBack.cardId, framesAgree:frameEvidence.length>0 && frameEvidence.every(f=>f.clean[0]?.cardId===visual[0]?.cardId),...(decklistVeto?{decklistVeto:true}:{}),notInDecklist:Boolean(opts.priors?.decklist?.length && candidates[0] && candidates[0].cardId!==this.profile.cardBack.cardId && !opts.priors.decklist.includes(candidates[0].cardId)), confusionChecked:views.some(v=>v.confusionChecked), sharpness: ranked[0]?.sharpness ?? 0, detected: views.some(v => v.detected), cornersFound: views.some(v => v.corners), framesUsed: views.length, selectedFrameIndices: usedIndices, fallback, frameClass, covered, fullArt:views.some(v=>v.fullArt), fullArtReferences:this.fullArtIndex?.meta.count ?? 0, partial:views.some(v=>v.partial), hypothesis:views[0]?.index===this.fullArtIndex?'whole-card':'art-box' }, timingsMs: timings, backend: this.detector.backend === 'webgpu' && this.embedder.backend === 'webgpu' ? 'webgpu' : 'wasm' };
   }
 }
