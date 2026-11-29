@@ -23,7 +23,7 @@ import { readVideoRate, saveVideoRate, type VideoRate } from '@/lib/remote/video
 import { loadFieldCalibrationRecord } from '@/lib/remote/use-field-watcher';
 import { e2eRecognize } from "@/lib/remote/e2e-field-hook";
 import type { TapCrop } from "./tap-crop";
-import { readerBusy, makeRecognizeRawFeed, readCard, readTapCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type Peek, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
+import { readerBusy, readerLoading, makeRecognizeRawFeed, readCard, readTapCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type Peek, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
 
 export type Health = { q: "good" | "warn" | "bad" | "off"; label: string; detail: string };
 /** Something a <video> element can show. Local previews and LiveKit tracks look the same to the tile. */
@@ -106,6 +106,10 @@ const noop = async () => undefined;
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
 const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
+/** A reader slower than this (its last read, in ms), or one still loading, asks the feed owner's device first. */
+const SLOW_READER_MS = 500;
+/** The most the owner may hold up the first answer; the local read keeps the rest of the tap budget. */
+const OWNER_FIRST_MS = 700;
 const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
@@ -350,6 +354,15 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
+      // A slow or loading reader on this device asks the feed owner's device first (it has the same card in its own camera). No answer, then this device reads as usual.
+      const slow = readerLoading() || (recognitionBackendNow().ms ?? 0) > SLOW_READER_MS;
+      if (slow && seat !== mySeat && controller && snapRef.current.feeds.find(f => f.seat === seat)?.video) {
+        const left = Math.min(OWNER_FIRST_MS, (click.deadline ?? Infinity) - DEADLINE_MARGIN_MS - performance.now());
+        if (left >= MIN_OWNER_MS) {
+          const first = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(left)]));
+          if (first.guesses.length || first.faceDown) return first;
+        }
+      }
       // The budget counts from when the read began to run (from its end on a cold reader), not from the queue wait before it.
       let localStart = performance.now();
       const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh, click.deadline, at => { localStart = at; });
