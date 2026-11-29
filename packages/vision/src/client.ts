@@ -135,6 +135,8 @@ interface Lane {
 }
 class HybridWorkerFailed extends Error {}
 const HYBRID_WORKER_WAIT_MS = 15_000;
+/** The Hybrid models download (about 32 MB), are checked and start their sessions inside init and prepare: a cold start gets this long before it counts as a hang. */
+const HYBRID_SETUP_WAIT_MS = 180_000;
 const BACKGROUND_INFERENCE_MS = 3_000;
 const BACKGROUND_WORKER_HANG_MS = 60_000;
 const FOREGROUND_WORKER_HANG_MS = 240_000;
@@ -182,7 +184,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     const worker = lane.worker!;
     const hybrid=selectedReader==='hybrid'&&lane.role!=='scene';
     const setup = message.type === 'init' || message.type === 'prepare';
-    const hangMs = hybrid ? HYBRID_WORKER_WAIT_MS : setup ? SETUP_WORKER_HANG_MS : FOREGROUND_WORKER_HANG_MS;
+    const hangMs = hybrid ? setup ? HYBRID_SETUP_WAIT_MS : HYBRID_WORKER_WAIT_MS : setup ? SETUP_WORKER_HANG_MS : FOREGROUND_WORKER_HANG_MS;
     const timer = setTimeout(() => {
       if (lane.worker === worker) workerFailed(lane, new Error('Recognition worker stopped responding'));
     }, hangMs);

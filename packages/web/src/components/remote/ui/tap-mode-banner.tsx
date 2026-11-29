@@ -33,8 +33,8 @@ export function TapModeChip({ name, syncing = false }: { name: string; syncing?:
  * Other seats see a list of the player's public cards while their camera is in Tap mode.
  * LP, hand, Graveyard and Banished stay. The player can change the mode under Advanced.
  */
-export function TapBoardNote() {
-  return <div className={s.tapBoardOff} role="status" data-testid="tap-board-off">
+export function TapBoardNote({ underLp = false }: { /** The note sits right under this seat's LP row, so it keeps its own spacing from the LP bar. */ underLp?: boolean }) {
+  return <div className={underLp ? `${s.tapBoardOff} ${s.tapUnderLp}` : s.tapBoardOff} role="status" data-testid="tap-board-off">
     <span className={s.tapBoardText} title="Board off — Tap mode. Cards are read only when tapped."><b>Board off — Tap mode.</b><span className={s.tapBoardMore}> Cards are read only when tapped.</span></span>
   </div>;
 }

@@ -12,18 +12,19 @@ vi.mock('../src/lib/remote/zone-grid',()=>({useCardDetection:()=>null}));
 vi.mock('../src/components/remote/ui/video-hub',()=>({useVideoHub:()=>({})}));
 vi.mock('../src/components/ui/themed-select',()=>({ThemedSelect:({label,value,choices,onChange,testId}:{label:string;value:string;choices:{value:string;label:string}[];onChange:(value:string)=>void;testId:string})=><label>{label}<select data-testid={testId} value={value} onChange={e=>onChange(e.target.value)}>{choices.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>}));
 
-it('defaults to current, persists an explicit choice and restarts once without changing processor mode',async()=>{
+it('defaults to hybrid (a saved current from before is ignored), keeps a later explicit choice and restarts once without changing processor mode',async()=>{
+  localStorage.setItem('dd-remote-card-reader','current');
   const s=await import('../src/components/remote/ui/recognition-backend');
   s.setHybridReaderEnabled(true);
-  expect(s.cardReader()).toBe('current');expect(s.engineBackend()).toBe('auto');
+  expect(s.cardReader()).toBe('hybrid');expect(s.engineBackend()).toBe('auto');
   const reset=vi.fn(),stop=s.onRecognitionReset(reset);
-  s.setCardReader('hybrid');s.setCardReader('hybrid');
-  expect(reset).toHaveBeenCalledOnce();expect(localStorage.getItem('dd-remote-card-reader')).toBe('hybrid');
-  expect(s.recognitionBackendNow()).toMatchObject({reader:'hybrid',mode:'auto',generation:1,read:null});
+  s.setCardReader('current');s.setCardReader('current');
+  expect(reset).toHaveBeenCalledOnce();expect(localStorage.getItem('dd-remote-card-reader')).toBe('current');
+  expect(s.recognitionBackendNow()).toMatchObject({reader:'current',mode:'auto',generation:2,read:null});
   stop();vi.resetModules();
   const reloaded=await import('../src/components/remote/ui/recognition-backend');
   reloaded.setHybridReaderEnabled(true);
-  expect(reloaded.cardReader()).toBe('hybrid');
+  expect(reloaded.cardReader()).toBe('current');
 });
 it.each(['hybrid','current'] as const)('query parameter forces %s independently of the stored choice',async reader=>{
   localStorage.setItem('dd-remote-card-reader',reader==='hybrid'?'current':'hybrid');history.replaceState(null,'',`/duels/remote/test?visionReader=${reader}`);

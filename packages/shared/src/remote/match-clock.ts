@@ -48,7 +48,13 @@ export function remoteTimeResult(state: RemoteState, reason: RemoteMatchTimeResu
     ...(winners.length > 1 && state.seatCount > 2 ? { tiedSeats: winners } : {}) };
 }
 
+/** A casual best-of-three times each game: time ends only that game and the match goes on (or is already decided). Other tables end the match on time. */
+export function remoteGameTimed(state: Pick<RemoteState, "match" | "tournament">): boolean {
+  return !state.tournament && state.match.bestOf > 1;
+}
+
 export function remoteTimeResultAfterGame(before: RemoteState, after: RemoteState): Extract<RemoteTimeEvent, { type: "time.result" }> | undefined {
+  if (remoteGameTimed(after)) return undefined;
   if (remoteTimeTurn(after) === undefined || after.match.games.length <= before.match.games.length) return undefined;
   return remoteTimeResult(after, after.match.games.at(-1)?.reason === "timeout" ? "lp" : "game-ended");
 }
