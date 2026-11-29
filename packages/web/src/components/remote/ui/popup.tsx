@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { cardArt, isMonsterInfo, useCardStatus, type CardInfo } from "./catalog";
 import { Icon } from "./icons";
 import s from "./remote-ui.module.css";
+import pop from "./card-pop.module.css";
 
 /** A box in viewport pixels. */
 export type Rect = { left: number; top: number; right: number; bottom: number };
@@ -124,7 +125,8 @@ export function cardFacts(info: CardInfo | undefined): { facts: string; combat: 
 }
 
 /** Name, facts, combat line and the full card text. `children` sit between the facts and the text. `art` puts a card image beside the name and facts, with the text full width under both. */
-export function CardText({ id, info: given, name, fallbackName, art, children }: { id?: number; info?: CardInfo | undefined; name?: string; fallbackName: string; art?: ReactNode; children?: ReactNode }) {
+export function CardText({ id, info: given, name, fallbackName, art, split, children }: { id?: number; info?: CardInfo | undefined; name?: string; fallbackName: string; art?: ReactNode;
+  /** The name on top, then the picture beside the facts and the full card text (the tile card popup). `children` sit under the name. */ split?: boolean; children?: ReactNode }) {
   const status = useCardStatus(id); const info = given ?? status.info;
   const { facts, combat } = cardFacts(info);
   const head = <>
@@ -135,6 +137,17 @@ export function CardText({ id, info: given, name, fallbackName, art, children }:
         <button type="button" className={`${s.btn} ${s.sm}`} onClick={status.retry} data-testid="card-load-retry">Try again</button></div>
       : <div className={s.bfacts}><p className={s.bdetails}>Loading card…</p></div>}
   </>;
+  if (split) {
+    const title = <h2 className={s.bname} data-testid="popover-name">{info?.name ?? name ?? fallbackName}</h2>;
+    const facing = facts || combat ? <div className={s.bfacts}>{facts ? <p className={s.bdetails}>{facts}</p> : null}{combat ? <p className={s.bcombat}>{combat}</p> : null}</div>
+      : status.failed ? <div className={s.bfacts} role="alert" data-testid="card-load-error"><p className={s.bdetails}>Could not load this card.</p>
+        <button type="button" className={`${s.btn} ${s.sm}`} onClick={status.retry} data-testid="card-load-retry">Try again</button></div>
+      : <div className={s.bfacts}><p className={s.bdetails}>Loading card…</p></div>;
+    return <>
+      <div className={pop.head}>{title}{children}</div>
+      <div className={pop.split}>{art}<div className={pop.text}>{facing}{info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text">{info.effectText}</p> : null}</div></div>
+    </>;
+  }
   return <>
     {art ? <div className={s.bhead}>{art}<div className={s.bheadText}>{head}</div></div> : head}
     {info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text">{info.effectText}</p> : null}
