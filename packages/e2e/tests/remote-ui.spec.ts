@@ -2386,7 +2386,7 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   expect(writes.filter(write=>write.action.type==='twin.move'&&write.action.zone==='hand')).toEqual([]);
   const departure=page.getByTestId('field-departures');
   const choose=async(name:string)=>{
-    const chip = departure.getByRole('group', { name: /left - where\?/ });
+    const chip = departure.getByRole('group', { name: /left — choose where it went/ });
     await expect(chip).toBeVisible();
     const destination = chip.getByRole('button', { name, exact: true });
     if (!await destination.isVisible()) await chip.getByRole('button', { name: 'More…', exact: true }).click();
@@ -2592,7 +2592,7 @@ test('field watcher automatic: only owner taps write and a slow computer gets a 
 async function measuredFieldChange(page:Page,kind:'move'|'remove') {
   return page.evaluate(kind=>new Promise<number>((resolve,reject)=>{
     const started=performance.now(),observer=new MutationObserver(()=>{
-      const done=kind==='move'?document.querySelector('[data-testid="field-0"] [data-zone="e2"]')?.textContent?.includes('Stardust'):!!document.querySelector('[data-testid="field-departures"] [role="group"][aria-label$="left - where?"]');
+      const done=kind==='move'?document.querySelector('[data-testid="field-0"] [data-zone="e2"]')?.textContent?.includes('Stardust'):!!document.querySelector('[data-testid="field-departures"] [role="group"][aria-label$="left — choose where it went"]');
       if(done){clearTimeout(timer);observer.disconnect();resolve(performance.now()-started);}
     }),timer=setTimeout(()=>{observer.disconnect();reject(Error('Camera field update timed out: '+kind));},15000);
     observer.observe(document.body,{childList:true,subtree:true});
