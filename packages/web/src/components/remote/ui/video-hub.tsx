@@ -102,8 +102,8 @@ type Hub = {
 };
 const emptyBacks:FieldBack[]=[];
 const noop = async () => undefined;
-/** How long a tap waits for the feed owner's closed read after the server found no listed card. */
-const OWNER_FALLBACK_MS = 1500;
+/** One budget for the decklist check and the feed owner's closed read together, counted from the end of the local read. */
+const OWNER_BUDGET_MS = 1500;
 const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
@@ -349,13 +349,16 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
       const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
+      const localDone = performance.now();
       if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
         const check = await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal);
         const scoped = scopeReadResult(local, check);
         const feed = snapRef.current.feeds.find(f => f.seat === seat)?.video;
         if (scoped.guesses.length || !check || check.open || !controller || !feed) return scoped;
-        // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: give it a short moment.
-        const owner = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(OWNER_FALLBACK_MS)]));
+        // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: it only gets what is left of the shared budget.
+        const left = OWNER_BUDGET_MS - (performance.now() - localDone);
+        if (left <= 0) return scoped;
+        const owner = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(left)]));
         return owner.guesses.length ? owner : scoped;
       }
       if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;

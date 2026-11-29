@@ -44,6 +44,8 @@ it('a real registered table sends only my Main, Extra, Side and Deck Master thro
     const guesses=read.map(c=>({...c,name:`Card ${c.cardId}`}));
     expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'sure'},{open:false,results:[{cardId:901}]})).toMatchObject({guesses:[{cardId:901}],tier:'not sure',note:'Card may not be in the decklist'});
     expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'sure'},{open:false,results:[{}]})).toMatchObject({guesses:[],tier:'low match',notInDecklist:true});
+    // A weak read gets the note only: the definite chip needs a confident top.
+    expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'not sure'},{open:false,results:[{}]}).notInDecklist).toBeUndefined();
     const other=service.get(room.slug,'prior',102);
     expect(other.seats[0].deck).toBeUndefined();
     expect(recognitionPriorsFor(other,0).decklist).toEqual([]);

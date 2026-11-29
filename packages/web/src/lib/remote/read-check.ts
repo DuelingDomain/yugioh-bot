@@ -6,7 +6,8 @@ export type ReadCandidate = { cardId: number; score: number };
 export type ReadCheck = { open: boolean; results: { cardId?: number }[] };
 export const NOT_IN_DECKLIST_NOTE = "Card may not be in the decklist";
 const VETO_MARGIN = 0.05;
-export const READ_CHECK_TIMEOUT_MS = 1200;
+/** The check's own limit. A tap's check and owner fallback share one budget (see OWNER_BUDGET_MS in the hub). */
+export const READ_CHECK_TIMEOUT_MS = 800;
 
 /**
  * Asks the server which candidate of each read belongs to another seat's private decklist.
@@ -38,7 +39,8 @@ export function scopeReadResult(result: ReadResult, check: ReadCheck | null): Re
   if (check.open) return result;
   const pick = check.results[0]?.cardId;
   const found = pick === undefined ? undefined : result.guesses.find(g => g.cardId === pick);
-  if (!found) return { ...result, guesses: [], tier: "low match", note: NOT_IN_DECKLIST_NOTE, notInDecklist: true };
+  if (!found) // The definite chip needs a confident top that the server rejected. A weak read may just be a bad read.
+  return { ...result, guesses: [], tier: "low match", note: NOT_IN_DECKLIST_NOTE, ...(result.tier === "sure" ? { notInDecklist: true } : {}) };
   if (found === result.guesses[0]) return { ...result, guesses: [found] };
   const gap = (result.guesses[0].score ?? 0) - (found.score ?? 0);
   return { ...result, guesses: [found], tier: capTier(result.tier), ...(gap >= VETO_MARGIN ? { note: NOT_IN_DECKLIST_NOTE } : {}) };

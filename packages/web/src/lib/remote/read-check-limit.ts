@@ -4,7 +4,7 @@
  * sweeps card ids to learn a private decklist is slowed to a crawl. Sustained use below the limit is logged at debug level.
  */
 const CAPACITY = 80, REFILL_PER_SECOND = 1.5, MAX_BUCKETS = 2000;
-const SUSTAINED_WINDOW_MS = 60_000, SUSTAINED_READS = 120;
+const SUSTAINED_WINDOW_MS = 60_000, SUSTAINED_READS = 40;
 type Bucket = { slots: number; at: number; windowAt: number; windowUsed: number; loggedAt: number };
 const buckets = new Map<string, Bucket>();
 /** Returns null when the reads are allowed, else the seconds to wait. */
