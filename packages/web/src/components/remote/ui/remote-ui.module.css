@@ -1386,6 +1386,8 @@
 .watcherStatusSlot{display:block;min-width:0;max-width:300px;pointer-events:auto}
 .watcherControlsSlot{display:flex;flex:none;pointer-events:none}
 @container feed (max-width:280px){.ctagText{display:none}.watcherStatusSlot{max-width:calc(100cqw - 54px)}}
+/* On a narrow own camera the Rescan and Camera buttons take the room, so the name goes and the Tap to identify chip stays whole. */
+@container feed (max-width:470px){.cams:has(.rescanBtn) .ctagText{display:none}}
 .cams:has(.camq) .feedTagRow{right:110px}
 
 /* Zone grid over a camera feed: a skeleton playmat, never a mask. */
@@ -1754,7 +1756,7 @@
 /* The one "..." button on a webcam, and its menu. It replaces the old camera tool row. */
 .toolsBar{position:absolute;right:8px;top:8px;z-index:5;display:flex;align-items:center;gap:6px}
 .toolsBar .toolsBtn{position:relative;right:auto;top:auto}
-.toolsBtn{position:absolute;right:8px;top:8px;z-index:5;display:inline-flex;align-items:center;gap:6px;height:calc(36*var(--u));padding:0 12px 0 10px;border-radius:8px;border:1px solid var(--line2);background:rgb(7 4 14/.82);color:var(--ink2);font:600 calc(14*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:pointer}
+.toolsBtn{position:absolute;right:8px;top:8px;z-index:5;display:inline-flex;align-items:center;gap:6px;height:calc(40*var(--u));padding:0 12px 0 10px;border-radius:8px;border:1px solid var(--line2);background:rgb(7 4 14/.82);color:var(--ink2);font:600 calc(14*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:pointer}
 .toolsBtn .toolsLbl{white-space:nowrap}
 @container feed (max-width:260px){.toolsBtn .toolsLbl{display:none}.toolsBtn{padding:0 8px}}
 .toolsBtn:hover,.toolsBtn[aria-expanded=true]{border-color:var(--gold);color:var(--gold-ink)}
@@ -1762,10 +1764,15 @@
 .toolsBtn .ic{width:18px;height:18px}
 .toolsBtn[data-warn]::after{content:"";position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px rgb(5 3 11/.8)}
 .cams:has(.toolsBtn) .feedTagRow{right:calc(112*var(--u))}
-.cams:has(.rescanBtn) .feedTagRow{right:calc(214*var(--u))}
+.cams:has(.rescanBtn) .feedTagRow{right:calc(246*var(--u))}
+/* The label changes (Rescan, Rescanning…, Ready): a fixed width keeps the button and the tag row from jumping. */
+.rescanBtn{min-width:calc(128*var(--u));justify-content:center}
+.rescanBtn[aria-busy=true] .ic{animation:rescanPulse 1s ease-in-out infinite}
+@keyframes rescanPulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.rescanBtn[aria-busy=true] .ic{animation:none}}
 .rescanBtn:disabled{opacity:.55;cursor:default}
 .rescanBtn:not(:disabled):hover{border-color:var(--gold);color:var(--gold-ink)}
-@media(max-width:720px){.rescanBtn .toolsLbl{display:none}.rescanBtn{padding:0 9px}.cams:has(.rescanBtn) .feedTagRow{right:calc(112*var(--u) + 50px)}}
+@media(max-width:720px){.rescanBtn .toolsLbl{display:none}.rescanBtn{padding:0 9px;min-width:0}.cams:has(.rescanBtn) .feedTagRow{right:calc(112*var(--u) + 54px)}}
 .toolsMenu{position:fixed;inset:auto;margin:0;width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:6px;border:1px solid var(--line2);border-radius:12px;background:var(--p0);color:var(--ink);box-shadow:0 12px 36px #0008}
 .toolsMenu:popover-open{display:flex;flex-direction:column;gap:4px}
 .toolsMenu:not(:popover-open){display:none}
@@ -1795,7 +1802,7 @@
 .toolsMenu .zaRow[data-need]{border-color:rgb(232 185 79/.55)}
 .toolsSep{height:1px;margin:2px 4px;background:var(--line)}
 .camselPanel{flex-wrap:wrap;justify-content:flex-start}
-@media(max-width:720px){.toolsBtn{height:36px}.toolsMenu .zaRow{min-height:48px}}
+@media(max-width:720px){.toolsBtn{height:40px}.toolsMenu .zaRow{min-height:48px}}
 .zaRow{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;padding:6px 12px;text-align:left;border:1px solid var(--line2);border-radius:6px;background:var(--p2);color:var(--ink);font-weight:600;font-size:calc(14*var(--u));line-height:1.25}
 .zaSend{display:flex;align-items:center;gap:6px;min-height:36px;padding:2px 8px 2px 12px;border:1px solid var(--line2);border-radius:6px;background:var(--p2)}
 .zaSend>span{flex:1 1 auto;font-weight:600;font-size:calc(14*var(--u));color:var(--ink)}
@@ -1919,11 +1926,11 @@
 @media (max-width:900px){.boardtog .lbl{display:inline}.boardtog .vbeta{display:none}}
 @container ledge (max-width:600px){.htop .wcpiles button:nth-child(n+3){display:none}}
 
-/* ---- table drawer (Log / Settings / Info / Admin): left side, pushes the table from 1100 px, full sheet on a phone ----
-   The card inspector uses the same left slot at the same width. Only one layer is open at a time, so they swap in place and never overlap. */
+/* ---- table drawer (Log / Settings / Info / Admin): slides in from the right (under the top-right Settings button), pushes the table from 1100 px, full sheet on a phone ----
+   The card inspector keeps the left slot at the same width. Only one layer is open at a time, so they never overlap. */
 .app{--tdr-w:392px}
 @media (max-width:1499px){.app{--tdr-w:340px}}
-.drawer.tdr{z-index:40;left:0;right:auto;transform:translateX(-104%);border-left:0;border-right:1px solid var(--line2);width:392px;max-width:100vw}
+.drawer.tdr{z-index:40;left:auto;right:0;transform:translateX(104%);border-right:0;border-left:1px solid var(--line2);width:392px;max-width:100vw}
 .drawer.tdr.open{transform:none}
 .tdr .tabs{align-items:stretch;gap:6px;padding:0 6px 0 10px;border-bottom:1px solid var(--line2)}
 .tdr .tabs [role=tab]{flex:1 1 0;min-width:0;padding:15px 4px 13px;font:700 calc(13.5*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.07em;text-align:center;text-transform:uppercase}
@@ -1935,7 +1942,8 @@
 .tdr .flt button{min-height:28px;padding:3px 12px}
 @media (min-width:901px){.drawer.tdr{width:var(--tdr-w)}}
 @media (min-width:1100px){
-  .app[data-drawer] .shell{width:calc(100% - var(--tdr-w));margin-left:var(--tdr-w)}
+  .app[data-drawer] .shell{width:calc(100% - var(--tdr-w))}
+  .app[data-drawer=insp] .shell{margin-left:var(--tdr-w)}
   .app[data-drawer] .drawer.tdr,.app[data-drawer] .drawer.insp{top:0}
 }
 /* The pushed drawer leaves the bar about 340 px less room, so a laptop window gets the same short bar as a small window. */
@@ -1954,7 +1962,7 @@
   .app[data-drawer] .bvbtn .bvl,.app[data-drawer] .bmore{display:none}
 }
 @media (max-width:900px){
-  .drawer.tdr{top:var(--hdr);left:0;right:0;width:auto;max-width:none;bottom:0;border-right:0}
+  .drawer.tdr{top:var(--hdr);left:0;right:0;width:auto;max-width:none;bottom:0;border-left:0}
   .tdr .flt{gap:6px;padding:10px 12px 6px}
   .tdr .flt button{min-height:36px;padding:0 14px;font-size:calc(13.5*var(--u))}
   .tdr .tabs [role=tab]{min-height:48px}
