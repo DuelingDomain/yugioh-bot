@@ -77,6 +77,10 @@ const READ_TIMEOUT_MS = 10_000;
 // Give a read that missed the UI deadline time to finish without dropping
 // the warm session. Restart a stuck worker before it can block later taps.
 const TAP_WORKER_STALL_MS = 3_000;
+/** A tap read keeps its pre-cleaned second look only if it still ends inside the tap limit: at most this long, and never past the caller's deadline less the margin. */
+const TAP_READ_BUDGET_MS = 1_300;
+const TAP_DEADLINE_MARGIN_MS = 200;
+const tapBudget = (deadline?: number) => deadline === undefined ? TAP_READ_BUDGET_MS : Math.max(1, Math.min(TAP_READ_BUDGET_MS, deadline - performance.now() - TAP_DEADLINE_MARGIN_MS));
 
 let meta: Promise<Meta | null> | null = null;
 let recognizer: Promise<VisionRecognizer | null> | null = null;
@@ -419,18 +423,20 @@ export const tapWasRetried = (signal: AbortSignal) => retriedTaps.has(signal);
  * One foreground read of the visible video crop, in this browser.
  * A miss is read again inside the same queue slot (so the "Reading…" state stays and no scan can slip between): first the same frame
  * with every turn tried (a Tap read on the Current reader only), then the newest frame. A retry starts only if it can end inside the tap budget.
+ * The caller's `tapDeadline` (a `performance.now()` time) replaces the default end of the tap budget, and every read in this slot takes its time budget from it.
  */
-export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined, fresh?: () => HTMLCanvasElement | undefined) {
+export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined, fresh?: () => HTMLCanvasElement | undefined, tapDeadline?: number) {
   const queuedAt = performance.now(), cold = tapReadLimitMs() !== TAP_READ_LIMIT_MS;
   return enqueue(async () => {
     const started = performance.now();
     // A cold reader's load is not part of the budget: it counts from the moment the read can run.
-    const deadline = (cold ? started : queuedAt) + TAP_READ_LIMIT_MS - RETRY_MARGIN_MS;
+    const limitAt = tapDeadline ?? (cold ? started : queuedAt) + TAP_READ_LIMIT_MS;
+    const deadline = limitAt - RETRY_MARGIN_MS;
     let attempts = 1;
     try {
       // A tap that waited for the reader reads a new frame, not the one from the press.
       const first = started - queuedAt > STALE_FRAME_MS ? fresh?.() ?? frame : frame;
-      let read = await readCardNow(null, point, priors, signal, undefined, [first], own, true, true, nextCrop);
+      let read = await readCardNow(null, point, priors, signal, undefined, [first], own, true, true, nextCrop, false, limitAt);
       if (!signal.aborted) markReaderReady(recognizerEpoch);
       // Hybrid already tries every turn on its first look, and a click with a next frame (not a tap) already tries every turn: a repeat would give the same read.
       const everyTurn = cardReader() !== "hybrid" && !nextCrop;
@@ -440,7 +446,7 @@ export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: num
         const next = retry === "every turn" ? frame : fresh?.();
         if (!next) break;
         attempts++; retriedTaps.add(signal);
-        read = await readCardNow(null, point, priors, signal, undefined, [next], own, true, true, nextCrop, retry === "every turn");
+        read = await readCardNow(null, point, priors, signal, undefined, [next], own, true, true, nextCrop, retry === "every turn", limitAt);
       }
       return read;
     }
@@ -482,7 +488,7 @@ function fallbackRead(priors: Priors, note: string): ReadResult {
   const ids = [...new Set([...priors.seen, ...priors.decklist])].slice(0, 5);
   return { guesses: ids.map(cardId => ({ cardId, name: "", score: null })), reader: ids.length ? "priors" : "none", frames: 0, note };
 }
-async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true, tap = false, nextCrop?: () => HTMLCanvasElement | undefined, everyTurn = false): Promise<ReadResult> {
+async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true, tap = false, nextCrop?: () => HTMLCanvasElement | undefined, everyTurn = false, deadline?: number): Promise<ReadResult> {
   const fallback = (note: string) => fallbackRead(priors, note);
   if (!track && !kept?.length && !(own && ownBuffer)) return fallback("No camera frame available. Showing cards from the decklist.");
   const epoch = recognizerEpoch;
@@ -510,7 +516,7 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
       void prewarmRecognizer();
     }, TAP_WORKER_STALL_MS);
     const result = await vision.recognize(frames, {
-      clickPoint: point, k: 5, regionFallback: false, maxFrames: 1,
+      clickPoint: point, k: 5, regionFallback: false, maxFrames: 1, budgetMs: tapBudget(deadline),
       ...(card ? { card: toQuad(card) } : {}),
       ...(tap ? { region: { x: 0, y: 0, w: 1, h: 1 }, preferUpright: !nextCrop && !everyTurn } : {}),
       ...(keepCrop ? { includeCrop: true, deferAICrop: true, includeFeedback: feedbackCapture } : {}),
@@ -537,7 +543,7 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
     return read;
   } catch (error) {
     if (signal.aborted) throw error;
-    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false, tap, nextCrop, everyTurn);
+    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false, tap, nextCrop, everyTurn, deadline);
     console.warn("[remote read] failed", error);
     return fallback("The card reader failed. Showing cards from the decklist.");
   } finally {

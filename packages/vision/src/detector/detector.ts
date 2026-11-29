@@ -48,6 +48,8 @@ export interface DetectedCard extends DetectedCardBox {
   scores: Record<CardKind, number>;
   /** Set when the outline was fitted to the image: 'quad' (4 sides), 'tilt' (the angle only), 'none' (kept). */
   refined?: Refined['refined'];
+  /** Found in a view turned a quarter (run.ts findSidewaysCard): its outline is final, not to be fitted again. */
+  turned?: true;
 }
 
 /** `card` with its outline fitted to `img` (its oriented box recomputed from the fitted corners). */
