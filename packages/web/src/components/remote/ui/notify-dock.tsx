@@ -120,19 +120,22 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
     next = clearLp(next, shown.current);
     const ceiling = bannerCeiling(node.parentElement!);
     if (ceiling < Infinity) {
+      node.removeAttribute("data-squeeze");
       const box = node.getBoundingClientRect(); const head = headBottom(node.parentElement!) + 2;
       let top = box.top + next.dy - shown.current.dy; const bottom = box.bottom + next.dy - shown.current.dy;
       if (bottom > ceiling && anchorOf(node) === "bottom") { const up = Math.min(bottom - ceiling, Math.max(0, top - head)); next = { dx: next.dx, dy: next.dy - up }; top -= up; }
       let cap = Math.max(96, Math.floor(ceiling - top));
       node.style.setProperty("--dock-cap", `${cap}px`); node.setAttribute("data-capped", "");
-      // When the list scrolls inside the cap, end it on the edge of a whole notice so no button is cut off at the bottom.
       const slot = node.querySelector<HTMLElement>("[data-notify-slot]");
-      if (slot && !slot.scrollTop && slot.scrollHeight > slot.clientHeight + 1) {
+      const scrolls = () => !!slot && !slot.scrollTop && slot.scrollHeight > slot.clientHeight + 1;
+      // The notices do not fit: their chips shrink first (data-squeeze); only if the list still scrolls does the cap end on a notice edge.
+      if (scrolls()) node.setAttribute("data-squeeze", "");
+      if (slot && scrolls()) {
         const slotTop = slot.getBoundingClientRect().top; let edge = 0;
         for (const item of Array.from(slot.children)) { const end = item.getBoundingClientRect().bottom - slotTop; if (end <= slot.clientHeight + .5) edge = Math.max(edge, end); }
         if (edge > 0 && cap - (slot.clientHeight - edge) >= 96) { cap = Math.floor(cap - (slot.clientHeight - edge)); node.style.setProperty("--dock-cap", `${cap}px`); }
       }
-    } else { node.style.removeProperty("--dock-cap"); node.removeAttribute("data-capped"); }
+    } else { node.style.removeProperty("--dock-cap"); node.removeAttribute("data-capped"); node.removeAttribute("data-squeeze"); }
     setOffset(old => Math.abs(old.dx - next.dx) < .5 && Math.abs(old.dy - next.dy) < .5 ? old : next);
   };
   useLayoutEffect(() => { place.current(); }, [count, open, view, seat]);
