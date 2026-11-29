@@ -73,7 +73,7 @@ import { SpectatorScreen } from "./spectator-table";
 import { duelFontClasses } from "@/components/duel/fonts";
 import type { FeedbackPreference } from "@/components/settings/vision-feedback-setting";
 import { Icon } from "./icons";
-import { DeclareConfirm, DeclarePending, MatchResultScreen, SidingScreen, declareChoices } from "./match-ui";
+import { DeclareConfirm, DeclarePending, MatchResultScreen, RematchDock, SidingScreen, declareChoices, type RematchControl } from "./match-ui";
 import { OpeningRollScreen } from "./opening-roll";
 import { matchOf, matchTimeReason } from "./match-model";
 import { DeckMenu, LeaveDock, SurrenderConfirm } from "./surrender";
@@ -550,6 +550,11 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const surrenderEndsMatch = !solo && seatCount === 2 && match.bestOf === 3 && match.games.some(game => game.winnerSeat != null && game.winnerSeat !== surrenderSeat);
   // A seat that left the match watches the rest of it: it cannot ready, continue or choose.
   const leftMatch = mySeat >= 0 && !!state.seats[mySeat]?.accountDeleted;
+  // After the match: a Rematch for every seated player, or the reason there is none. A tournament table has none, and neither does a match everyone else quit.
+  const rematchControl: RematchControl | null = mySeat < 0 || leftMatch || solo ? null
+    : tournament ? { note: "No rematch in a tournament. The tournament sets your next match." }
+      : state.seats.filter(seat => !seat.accountDeleted).length < 2 ? { note: "No rematch: the other players left the match." }
+        : { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }) };
   const [leaveMode, setLeaveMode] = useState<"game" | "match">("game");
   const quit = () => { void act({ type: "player.leave", actorSeat: mySeat }).then(done => { if (done) router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : "/duels"); }); };
   const openingShown = match.phase === "duel" && !!match.opening && (match.opening.chosenSeat === undefined || !!match.opening.auto) && !state.ended && room.status === "active";
@@ -2521,12 +2526,12 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     })() : null}
     {live ? <DeclarePending match={match} mySeat={mySeat} seats={seatIds} name={name} /> : null}
     <DeclareConfirm match={match} mySeat={mySeat} name={name} busy={matchBusy} onAnswer={(declarationId, accept) => matchStep({ type: "match.confirm", actorSeat: mySeat, declarationId, accept })} />
-    {match.phase === "done" && boardView ? <button type="button" className={matchStyles.reopen} onClick={() => setBoardView(false)} data-testid="match-show-result">Show result</button> : null}
+    {match.phase === "done" && boardView ? <RematchDock room={room} mySeat={leftMatch ? -1 : mySeat} name={name} rematch={rematchControl} onShowResult={() => setBoardView(false)} /> : null}
     {(match.phase === "result" && room.status === "active") || (match.phase === "done" && !boardView)
       ? <MatchResultScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} final={match.phase === "done"} busy={matchBusy} error={overlayError} matchTimeControl={matchTimeControl}
         tournamentResult={tournament ? <RemoteResultSlot tournamentSlug={tournament.tournamentSlug} tournamentMatchId={tournament.tournamentMatchId} pair={tournament.pair} viewerId={tournament.viewerPlayerId} /> : null}
         undo={canUndo && mySeat >= 0 && !newestUndo?.reason ? { label: undoText, onUndo: () => void doUndo() } : null}
-        rematch={mySeat >= 0 && !leftMatch && !solo && !tournament ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }) } : null}
+        rematch={rematchControl}
         onContinue={() => matchStep({ type: "match.continue", actorSeat: matchSeat })} onLeave={() => router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : "/duels")} onClose={() => setBoardView(true)} />
       : match.phase === "siding" && match.siding && room.status === "active"
         ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={sidingTimeControl} /> : null}
