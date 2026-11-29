@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { RemoteActionProposal, RemoteEffectOrigin, RemoteRoom } from "@yugidraft/shared/remote";
 import { PopupFrame, type PopAt } from "./popup";
@@ -8,31 +8,34 @@ import s from "./remote-ui.module.css";
 import { ThemedSelect } from "@/components/ui/themed-select";
 
 type Act = (action:RemoteActionProposal)=>Promise<RemoteRoom|null>;
-/** Per effect origin: the turn it first showed here, and whether the player skipped it. A search notice closes on its own when the turn changes. */
-type Seen = Record<string,{turn:number;skipped?:true}>;
+/** Origins the player skipped here (this tab). A search notice also closes on its own when its turn is over. */
+type Skipped = Record<string,true>;
 const storeKey=(slug:string)=>`dd-remote-effect-notices:${slug}`;
-const loadSeen=(slug:string):Seen=>{try{const value=JSON.parse(sessionStorage.getItem(storeKey(slug)) ?? "{}"); return value && typeof value==="object" ? value : {};}catch{return {};}};
-const saveSeen=(slug:string,value:Seen)=>{try{sessionStorage.setItem(storeKey(slug),JSON.stringify(value));}catch{/* no storage */}};
+const loadSkipped=(slug:string):Skipped=>{try{const value=JSON.parse(sessionStorage.getItem(storeKey(slug)) ?? "{}"); return value && typeof value==="object" ? value : {};}catch{return {};}};
+const saveSkipped=(slug:string,value:Skipped)=>{try{sessionStorage.setItem(storeKey(slug),JSON.stringify(value));}catch{/* no storage */}};
+const UNDO_MS=5000;
 
 /**
  * Effect notices for the player: the search choice, the next-Set context, the announcement lines and the notes.
  * They sit in the "Card notices" panel of the seat (the notify dock), so nothing floats over the camera.
  */
 export function EffectControls({room,act,docks,onOpen}:{room:RemoteRoom;act:Act;docks:Record<number,HTMLElement|null>;onOpen:(id:string)=>void}) {
-  const [seen,setSeen]=useState<Seen>(()=>loadSeen(room.slug));
+  const [skipped,setSkipped]=useState<Skipped>(()=>loadSkipped(room.slug));
+  const [undo,setUndo]=useState<string|null>(null);
+  useEffect(()=>{ if(!undo) return; const timer=setTimeout(()=>setUndo(null),UNDO_MS); return ()=>clearTimeout(timer); },[undo]);
   const tracking=room.state.effectTracking;
   const turn=room.state.turn;
   const handOrigins=tracking?.origins.filter(origin=>origin.destination==="hand") ?? [];
-  const unseen=handOrigins.filter(origin=>!seen[origin.id]).map(origin=>origin.id).join("|");
-  useEffect(()=>{
-    if(!unseen) return;
-    setSeen(prev=>{const next={...prev}; for(const id of unseen.split("|")) next[id]??={turn}; saveSeen(room.slug,next); return next;});
-  },[unseen,turn,room.slug]);
+  const firstSeen=useRef<Record<string,number>>({});
   if(!tracking) return null;
   const owns=(seat:number)=>room.solo || seat===room.mySeat;
   const dockSeat=(seat:number)=>owns(seat) ? seat : room.mySeat;
-  const open=(id:string)=>(seen[id]?.turn ?? turn)===turn && !seen[id]?.skipped;
-  const skip=(id:string)=>setSeen(prev=>{const next={...prev,[id]:{turn:prev[id]?.turn ?? turn,skipped:true as const}}; saveSeen(room.slug,next); return next;});
+  // The turn an origin was made in comes from the history entry of the action that made it (the origin id starts with that action id). A player sees only own history, so a line about another player counts from the turn this tab first saw it. An own origin with no entry from this turn is closed, also after a reload or on another device.
+  for(const origin of handOrigins) firstSeen.current[origin.id] ??= turn;
+  const originTurn=(origin:RemoteEffectOrigin)=>room.state.undoHistory?.find(entry=>origin.id.startsWith(entry.actionId+":"))?.turn ?? (owns(origin.seat) ? undefined : firstSeen.current[origin.id]);
+  const open=(origin:RemoteEffectOrigin)=>originTurn(origin)===turn && !skipped[origin.id];
+  const skip=(id:string)=>{setSkipped(prev=>{const next={...prev,[id]:true as const}; saveSkipped(room.slug,next); return next;}); setUndo(id);};
+  const unskip=(id:string)=>{setSkipped(prev=>{const next={...prev}; delete next[id]; saveSkipped(room.slug,next); return next;}); setUndo(null);};
   const bySeat=new Map<number,ReactNode[]>();
   const put=(seat:number,node:ReactNode)=>{const at=dockSeat(seat); bySeat.set(at,[...(bySeat.get(at) ?? []),node]);};
   async function setCard(seat:number) {
@@ -52,7 +55,7 @@ export function EffectControls({room,act,docks,onOpen}:{room:RemoteRoom;act:Act;
     <button className={s.btn} type="button" onClick={()=>void act({type:"effect.context.clear",actorSeat:Number(seat)})}>Clear effect</button>
   </>));
   for(const origin of handOrigins) {
-    if(!open(origin.id)) continue;
+    if(!open(origin)) continue;
     const mine=owns(origin.seat);
     const chosen=origin.chosenCardId ? origin.pool?.find(c=>c.cardId===origin.chosenCardId)?.name ?? "Chosen card" : undefined;
     const inHand=!origin.chosenCardId || room.state.seats[origin.seat].twin.some(c=>c.ref===origin.ref && c.zone==="hand");
@@ -69,6 +72,8 @@ export function EffectControls({room,act,docks,onOpen}:{room:RemoteRoom;act:Act;
       <button className={s.btn} type="button" onClick={()=>skip(origin.id)}>Dismiss</button>
     </>));
   }
+  const undone=undo ? handOrigins.find(origin=>origin.id===undo && skipped[origin.id] && originTurn(origin)===turn) : undefined;
+  if(undone && owns(undone.seat)) put(undone.seat,notice("undo:"+undone.id,`Search from ${undone.source.name} skipped.`,<button className={s.btn} type="button" onClick={()=>unskip(undone.id)}>Undo</button>));
   for(const note of tracking.notes) if(!note.dismissed) put(room.mySeat,notice("note:"+note.id,note.message,
     <button type="button" className={s.btn} onClick={()=>void act({type:"effect.note.dismiss",actorSeat:room.mySeat,noteId:note.id})}>Dismiss note</button>));
   return <>{[...bySeat].map(([seat,nodes])=>{const dock=docks[seat]; return dock ? createPortal(nodes,dock,"effect-notices:"+seat) : null;})}</>;

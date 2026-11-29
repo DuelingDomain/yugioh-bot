@@ -1786,7 +1786,13 @@ for (const showCardsSetFromDeck of [true]) test(`two browsers honor Deck publici
     await page.keyboard.press("Escape"); // the chip waits while the Set picker is open
     await expect(page.getByTestId("hand-chip")).toBeVisible(); await expect(observer.getByTestId("hand-chip")).toHaveCount(0);
     await expect(page.getByTestId("notify-dock-0").getByText("Terraforming added a card to your hand. Which one?")).toBeVisible();
-    await page.getByTestId("notify-dock-0").getByRole("button",{name:"Choose",exact:true}).click();
+    // Skip closes the notice; Undo brings it back for a few seconds.
+    const dock=page.getByTestId("notify-dock-0");
+    await dock.getByRole("button",{name:"Skip",exact:true}).click();
+    await expect(dock.getByText("Terraforming added a card to your hand. Which one?")).toHaveCount(0);
+    await dock.getByRole("button",{name:"Undo",exact:true}).click();
+    await expect(dock.getByText("Terraforming added a card to your hand. Which one?")).toBeVisible();
+    await dock.getByRole("button",{name:"Choose",exact:true}).click();
     await page.getByRole("button",{name:/Necrovalley ×1/}).click();
     if(!showCardsSetFromDeck) await expect(observer.getByText("Necrovalley added to hand by Terraforming",{exact:true})).toHaveCount(0);
     const handView=await (await bob.request.get(`${url}${path}`)).json();
