@@ -13,13 +13,18 @@ const TIGHT_ROOM = 250;
 // One saved offset per anchor: an offset from the top of the seat means nothing from its bottom. The CSS names the anchor in --dock-anchor.
 const KEY = (seat: number, anchor: string) => `dd-remote-notify-pos2:${seat}:${anchor}`;
 const anchorOf = (node: HTMLElement) => getComputedStyle(node).getPropertyValue("--dock-anchor").trim() || "top";
-/** Life points, with the revealed-hand tray above them (webcam only): one block the stack must clear. */
+/** Life points, with the revealed-hand tray above them (webcam only) and the phase row when it sits right above: one block the stack must clear. */
 const lpBlock = (area: HTMLElement, seat: number): DOMRect | undefined => {
   const lp = area.querySelector(`[data-testid="lp-${seat}"]`)?.getBoundingClientRect();
+  if (!lp?.width) return lp;
+  const parts = [lp];
   const tray = area.querySelector(`[data-tray="${seat}"]`)?.getBoundingClientRect();
-  if (!lp?.width || !tray?.width) return lp;
-  const left = Math.min(lp.left, tray.left), top = Math.min(lp.top, tray.top);
-  return new DOMRect(left, top, Math.max(lp.right, tray.right) - left, Math.max(lp.bottom, tray.bottom) - top);
+  if (tray?.width) parts.push(tray);
+  const phase = area.querySelector(`[data-testid="phase-track-${seat}"]`)?.getBoundingClientRect();
+  if (phase?.width && Math.abs(phase.bottom - Math.min(...parts.map(r => r.top))) <= 24) parts.push(phase);
+  if (parts.length === 1) return lp;
+  const left = Math.min(...parts.map(r => r.left)), top = Math.min(...parts.map(r => r.top));
+  return new DOMRect(left, top, Math.max(...parts.map(r => r.right)) - left, Math.max(...parts.map(r => r.bottom)) - top);
 };
 /** The page header and the Surrender row stay above a scrolled field on a phone. */
 const HEAD_ROOM = 112;

@@ -1,10 +1,10 @@
 # Hybrid card reader
 
-Remote Duels has two device-local readers: **Current** (the default) and **Hybrid**. The switch is inside the signed-in camera settings in the lobby and at a running table. It restarts the reader and watcher through the existing processor-switch lifecycle; the table, camera and saved board stay open. Nothing opts an existing user into Hybrid.
+Remote Duels has two device-local readers: **Hybrid** (the default) and **Current**. The switch is inside the signed-in camera settings in the lobby and at a running table. It restarts the reader and watcher through the existing processor-switch lifecycle; the table, camera and saved board stay open. Hybrid is the default for everyone with access, including people who never changed the setting, except on phones and devices with under 4 GB of memory, which default to Current (an explicit Hybrid choice is kept). If Hybrid cannot load, the reader falls back to Current for that session.
 
 Set `REMOTE_HYBRID_USER_IDS` on the web server to the comma-separated application `users.id` values for the rollout. The list applies after Remote Duels access is checked. An empty list allows nobody. Leaving it unset allows every Remote Duels user.
 
-With access, choose **Card reader → Hybrid** or append `?visionReader=hybrid` to the table URL. `visionReader=current` selects Current. The UI saves the choice as `dd-remote-card-reader` in localStorage. The query takes priority over the saved choice when the page opens. The processor selector still controls the detector and the current compatibility reader.
+With access, choose **Card reader → Hybrid** or append `?visionReader=hybrid` to the table URL. `visionReader=current` selects Current. The UI saves the choice as `dd-remote-card-reader` in localStorage, together with `dd-remote-card-reader-chosen=1`. A saved `current` without that marker came from the old default and is ignored, so everyone moves to Hybrid once; a later explicit choice of Current is kept. The query takes priority over the saved choice when the page opens. The processor selector still controls the detector and the current compatibility reader.
 
 ## Name read and product rules
 
@@ -159,3 +159,12 @@ Sanitized local logs and an asset hash receipt are retained in ignored `data/vis
 - `packages/web/tests/remote-card-reader.test.tsx`
 - `scripts/vision/check-hybrid-runtime.ts`
 - `scripts/vision/prepare-hybrid.ts`
+
+
+## Tap reads that miss
+
+A Tap read gets 1.5 s from the press (`TAP_READ_LIMIT_MS`). If the first read finds no card or fails, it is read again in the same queue slot while the table shows "Reading…": first the same frame with every turn tried (Current only), then the newest video frame. A retry starts only if it can end inside the budget. If the read still ends on No match, the background pre-scan is watched at that spot for 8 s. A card it reads opens as a normal pre-scan read, with the usual confirm rules; nothing is written to the board by the retry itself.
+
+The table warms the Hybrid files (the four data files and both models) into the model cache while the players set up. A cold Hybrid start gets 180 s in the worker (`HYBRID_SETUP_WAIT_MS`) before it counts as a hang and falls back to Current. A tap made while Hybrid is still loading waits for it (up to 20 s) instead of failing, and its 1.5 s budget starts when the read can run. The pre-scan watch after No match stops at the first key or press in the tray and only runs while that No match tray is the open tray.
+
+While Hybrid loads, the tap tray and reticle say "The card reader is loading…"; a tap that waited more than 1.5 s reads a fresh frame. Downloads are shared through the Web Locks API (`vision-model:<url>#<sha>`): the table's warm-up and the worker never fetch the same file twice, and the second one reads the first one's cache entry. iPadOS (a Mac user agent with a touch screen) counts as a phone for the Current default. The console logs `[tap] reader warmup` with the time and reader.

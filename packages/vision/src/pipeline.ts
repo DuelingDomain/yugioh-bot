@@ -4,7 +4,7 @@ import { fieldEmbeddingSimilarity } from './field-motion';
 // Modified: browser-frame API, game profile, sharpest-three temporal fusion and priors.
 // Retains warp -> hypotheses -> staged embedding -> per-card search -> decide flow.
 // Extension-only badge rescues are omitted. See licenses/duel-lens.LICENSE.
-import { filterPhysicalIndex } from './physical-index';
+import { filterPhysicalIndex, restrictIndex } from './physical-index';
 import { catalogConfidenceThresholds, deckRescueWinner, replayTier } from './decision';
 import { emptyLearning, indexVersion, learnedTopK, type LearningSnapshot } from './learning';
 import { boardSide, isCovered, validateBoard } from './board';
@@ -16,10 +16,11 @@ import { embedImages, type TensorCtor } from './embed';
 import type { ModelSession } from './runtime';
 import { cropRGBA, rotate180, type RGBAImage } from './pixels';
 import { glareMask, darkShare, precleanCrop, GLARE_ALWAYS_TRY, type PrecleanStats } from './preclean';
-import { clipToConvex, polygonArea, type Quad } from './geometry';
+import { boundsOf, clipToConvex, polygonArea, type Quad } from './geometry';
+import type { DetectedCard } from './detector/detector';
 import { warpQuadMasked, fillUnseen } from './truncation';
 import { buildHypotheses } from './hypotheses';
-import { detect, chooseCard, refinedCorners } from './detector/run';
+import { detect, chooseCard, refinedCorners, findSidewaysCard, frameArea, SIDEWAYS_CHECK_BELOW } from './detector/run';
 import { sharpness, classifyBorder } from './quality';
 import { normalize, topK, prepareSearch, mergeCandidates, decide, preferDeck, withDeckSuggestions, rankWithPriors, CLOSED_ACCEPT, DECK_ACCEPT } from './search';
 import type { GameProfile, LoadedIndex, RecognizeOptions, RecognitionResult, Point, Candidate, IndexEntry, PeekOptions, PeekResult, ReadAllOptions, BoardResult, RecognitionEvidence } from './types';
@@ -35,6 +36,7 @@ function fallbackQuad(img: RGBAImage, profile: GameProfile, click?: Point): Quad
   return [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
 }
 
+type TurnedLook = { width: number; height: number; cx: number; cy: number; card?: DetectedCard };
 export class RecognitionPipeline {
   constructor(private profile: GameProfile, private index: LoadedIndex, private detector: ModelSession, private embedder: ModelSession, private Tensor: TensorCtor, private fullArtIndex?: LoadedIndex) {
     if(profile.id==='yugioh') { this.index=filterPhysicalIndex(index);this.fullArtIndex=fullArtIndex?filterPhysicalIndex(fullArtIndex):undefined; }
@@ -88,9 +90,38 @@ export class RecognitionPipeline {
    * glare, read again on the pre-cleaned crop (same outline, no new detection) and keep the
    * more confident result. The clean pass never replaces a sure raw read with a weaker one.
    */
+  private scoped=new Map<string,RecognitionPipeline|null>();
+  /** Set on a closed copy: the full indexes it was cut from, for one search that vetoes a confident listed answer. */
+  private veto?:{index:LoadedIndex;fullArt?:LoadedIndex};
+  private listed?:Set<string>;
+  /**
+   * A closed read (priors.closed with a decklist) runs on a copy of this pipeline whose indexes hold only the decklist, the cards seen
+   * this duel, the session gallery, Field Tokens and the card back. The copy is cached by card set; nothing outside it is proposed.
+   */
+  private closedPipeline(opts:RecognizeOptions):RecognitionPipeline|undefined {
+    const priors=opts.priors;
+    if(!priors?.closed||!priors.decklist?.length)return undefined;
+    const ids=[...new Set([...priors.decklist,...(priors.seen??[]),...(opts.gallery??[]).flatMap(e=>e.cardId?[e.cardId]:[])])].sort();
+    const key=ids.join(',');
+    let found=this.scoped.get(key);
+    if(found===undefined){
+      const index=restrictIndex(this.index,new Set(ids),this.profile.cardBack.cardId);
+      const fullArt=this.fullArtIndex?restrictIndex(this.fullArtIndex,new Set(ids),this.profile.cardBack.cardId):undefined;
+      found=index?new RecognitionPipeline(this.profile,index,this.detector,this.embedder,this.Tensor,fullArt):null;
+      if(found)found.veto={index:this.index,fullArt:this.fullArtIndex};
+      if(this.scoped.size>=3)this.scoped.delete(this.scoped.keys().next().value!);
+    } else this.scoped.delete(key);
+    this.scoped.set(key,found);
+    found?.setLearning(this.learning);
+    return found??undefined;
+  }
   async recognize(frames: RGBAImage[], opts: RecognizeOptions = {}): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop}> {
-    const probe:{glare?:number;blobs?:number;shadow?:number}={};
-    const {catalogTier:rawCatalogTier,...raw}=await this.recognizePass(frames,opts,undefined,probe);
+    const closed=this.closedPipeline(opts);
+    if(closed)return closed.recognize(frames,{...opts,priors:{...opts.priors,closed:false}});
+    const began=performance.now(),probe:{glare?:number;blobs?:number;shadow?:number}={};
+    // The sideways look at a weak or missing outline, shared by the frames and passes of this read (one run, not one a frame).
+    const turned:TurnedLook[]=[];
+    const {catalogTier:rawCatalogTier,...raw}=await this.recognizePass(frames,opts,undefined,probe,turned);
     const rawTier=opts.priors?.decklist?.length?rawCatalogTier:raw.tier;
     const glare=probe.glare??0,blobs=probe.blobs??0,shadow=probe.shadow??0;
     raw.timingsMs.precleanGlare=glare*100;raw.timingsMs.precleanGlareBlobs=blobs;raw.timingsMs.precleanShadow=shadow*100;raw.timingsMs.precleanUsed=0;
@@ -99,13 +130,18 @@ export class RecognitionPipeline {
     // pre-cleaned crop, which now also lifts shadowed parts (shadow % is for the debug line).
     if(rawTier==='sure' && glare<GLARE_ALWAYS_TRY || raw.quality.faceDown && rawTier==='sure' || !raw.quality.cornersFound)
       return {...raw,preclean:{on:true,glare,shadow,used:'raw'}};
+    // A slow machine must not spend a second look it cannot afford: the clean pass costs about the warp and embeds of the raw one
+    // (one frame), or the whole raw pass again (several frames). The raw answer stays (the clean look may only raise a tier, so nothing a sure read had is lost).
+    // A budget is off unless the caller asks for one; several frames are judged per frame (the temporal retry keeps its clean look).
+    const budget=opts.budgetMs??0,spent=performance.now()-began,used=Math.min(frames.length,opts.maxFrames??3);
+    if(budget>0&&(frames.length===1&&raw.detectedCard?spent+raw.timingsMs.warp+raw.timingsMs.embed:2*spent/used)>budget)return {...raw,preclean:{on:true,glare,shadow,used:'raw'}};
     const stats:{value?:PrecleanStats}={};
     // Reuse the raw pass outline so the clean pass costs only warp + embed + search.
     // One frame: reuse its outline (warp + embed + search only). Temporal reads redo every frame so
     // a single clean frame never hides that the frames disagree.
     const {catalogTier:cleanCatalogTier,...clean}=frames.length===1 && raw.detectedCard
       ? await this.recognizePass(frames,{...opts,card:raw.detectedCard,clickPoint:undefined,region:undefined},stats)
-      : await this.recognizePass(frames,opts,stats);
+      : await this.recognizePass(frames,opts,stats,undefined,turned);
     const cleanTier=opts.priors?.decklist?.length?cleanCatalogTier:clean.tier;
     const tierOf=(tier:RecognitionResult['tier'])=>tier==='sure'?2:tier==='not sure'?1:0;
     const rank=(r:RecognitionResult,tier:RecognitionResult['tier'])=>tierOf(tier)*10+(r.candidates[0]?.score??0);
@@ -122,7 +158,7 @@ export class RecognitionPipeline {
     chosen.timingsMs.embed=raw.timingsMs.embed+clean.timingsMs.embed;
     return {...chosen,preclean:info};
   }
-  private async recognizePass(frames: RGBAImage[], opts: RecognizeOptions, precleanStats?:{value?:PrecleanStats}, probe?:{glare?:number;blobs?:number;shadow?:number}): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop;catalogTier:RecognitionResult['tier']}> {
+  private async recognizePass(frames: RGBAImage[], opts: RecognizeOptions, precleanStats?:{value?:PrecleanStats}, probe?:{glare?:number;blobs?:number;shadow?:number}, turned:TurnedLook[]=[]): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop;catalogTier:RecognitionResult['tier']}> {
     validateOptions(opts);
     if (!frames.length || frames.length > 12 || frames.some(f => f.width < 3 || f.height < 3 || f.width * f.height > 16_000_000 || f.data.length !== f.width * f.height * 4)) throw new Error('Supply 1–12 valid frames, each at most 16 MP');
     const start = performance.now();
@@ -232,6 +268,17 @@ export class RecognitionPipeline {
         scene=await detect(this.detector,this.Tensor,frame,448,CARD_DETECTOR.minScore);
         card=chooseCard(scene.filter(c=>c.conf>=CARD_DETECTOR.minConfidence),frame,clickPoint);
       }
+      // A card in Defense Position lies sideways: the model scores it low or misses it. Look at the area turned a quarter.
+      if (!selected && !card?.kind.startsWith('face-down') && (card?.conf ?? 0) < SIDEWAYS_CHECK_BELOW && clickPoint) {
+        // Without an outline the click only tells where: a card is about a quarter of the frame's height.
+        const long = Math.min(frame.height, frame.width) * .25;
+        const near = card ?? { cx: clickPoint.x * frame.width, cy: clickPoint.y * frame.height, w: long * this.profile.card.width / this.profile.card.height, h: long };
+        // The same weak spot in another frame of this read (a resting card) keeps the first look.
+        const seen = turned.find(t => t.width === frame.width && t.height === frame.height && Math.hypot(t.cx - near.cx, t.cy - near.cy) <= long * .2);
+        const sideways = seen ? seen.card : await findSidewaysCard(this.detector, this.Tensor, frameArea(frame), near, card?.conf);
+        if (!seen) turned.push({ width: frame.width, height: frame.height, cx: near.cx, cy: near.cy, card: sideways });
+        if (sideways) { card = sideways; scene = [sideways, ...scene.filter(c => c !== near)]; }
+      }
       if(card) {
         const quad=(c:typeof card):DetectedQuad=>({quad:c!.pts.map(([x,y])=>({x:x/frame.width,y:y/frame.height})),kind:c!.kind,confidence:c!.conf,partial:false});
         covered ||= isCovered(quad(card),scene.map(c=>quad(c)));
@@ -253,6 +300,8 @@ export class RecognitionPipeline {
       }
       if(precleanStats) { const cleaned=precleanCrop(warped);warped=cleaned.image;precleanStats.value??=cleaned.stats; }
       const partial = Boolean(selected?.partial) || Boolean(roi && card && card.pts.some(([x,y])=>x<=roiX+2 || y<=roiY+2 || x>=roiX+roi.width-2 || y>=roiY+roi.height-2)) || found && (mask.seenShare<.995 || corners.some(p=>p.x<0 || p.y<0 || p.x>frame.width || p.y>frame.height));
+      // A sideways card (found turned, or a quad lying on its side) has its top on either side, so its view may come upside down, where a normal card reads as full art.
+      if (found && (card?.turned || boundsOf(corners).w > boundsOf(corners).h * 1.2) && detectFullArtLayout(warped, this.profile)) { const flipped = rotate180(warped); if (!detectFullArtLayout(flipped, this.profile)) warped = flipped; }
       const fullArt = detectFullArtLayout(warped, this.profile);
       const frameClass = !fullArt && found && (selected?.kind ?? card?.kind) === 'face-up' ? classifyBorder(warped, this.profile) : undefined;
       const hypotheses = [this.profile.artWindow, ...(this.profile.alternateArtWindows ?? [])].flatMap(artWindow =>
@@ -434,13 +483,24 @@ export class RecognitionPipeline {
         searchSource='deck';
       }
     }
-    const tier=replayTier(raw,thresholds);
+    // Closed read: the listed cards are a small set, so one search of the full index guards against a proxy or unlisted card being named with a large margin.
+    let decklistVeto=false;
+    if(this.veto&&candidates[0]&&views[0]){
+      const full=views[0].index===this.fullArtIndex?this.veto.fullArt:this.veto.index;
+      if(full){
+        this.listed??=new Set(this.index.meta.entries.map(e=>e.cardId));
+        const off=topK(views[0].vector,full,1)[0];
+        decklistVeto=Boolean(off&&off.cardId!==this.profile.cardBack.cardId&&!this.listed.has(off.cardId)&&off.score-candidates[0].score>=CLOSED_ACCEPT.margin);
+      }
+    }
+    const capped=(value:RecognitionResult['tier']):RecognitionResult['tier']=>decklistVeto&&value==='sure'?'not sure':value;
+    const tier=capped(replayTier(raw,thresholds));
     timings.search += performance.now() - t; timings.total = performance.now() - start;
     const evidence=views[0];
     const safeEvidence=evidence?.corners && !fallback && !covered && !views.some(v=>v.partial) && !views.some(v=>v.faceDown) && candidates[0]?.cardId!==this.profile.cardBack.cardId;
     const collect=opts.includeFeedback && safeEvidence;
     const feedback=collect?{embedding:Array.from(evidence.vector),gameId:this.profile.id,modelId:this.profile.embedding.id,modelSha256:this.profile.embedding.sha256,indexVersion:indexVersion(evidence.index.meta),layoutKey:evidence.index.meta.layoutKey??'',space:evidence.index===this.fullArtIndex?'whole-card' as const:'art-box' as const,deltaVersion:this.learning.version}:undefined;
     const identityEmbedding=opts.includeIdentityEmbedding && safeEvidence && !opts.card?.partial && evidence.vector.every(Number.isFinite)?{values:Array.from(evidence.vector),space:evidence.index===this.fullArtIndex?'whole-card' as const:'art-box' as const,...(this.profile.embedding.referenceTag?{modelId:this.profile.embedding.referenceTag}:{})}:undefined;
-    return { catalogTier, ...(identityEmbedding?{identityEmbedding}:{}), ...(opts.includeRaw?{raw}:{}), ...(views[0]?.deferredAICrop?{deferredAICrop:views[0].deferredAICrop}:{}), ...(opts.includeCrop?{aiCandidateNames:visual.map(c=>this.catalog.get(c.cardId)?.name).filter((name):name is string=>Boolean(name)).slice(0,10)}:{}), ...(opts.includeCrop && views[0]?.aiCrop?{aiWarpedCard:views[0].aiCrop}:{}), prior:candidates[0]?.prior, candidates: withDeckSuggestions(deckSuggestions,candidates,k), detectedCard, feedback, ...((opts.includeCrop || opts.includeDiagnosticCrop || collect) && views[0] ? {warpedCard: views[0].crop} : {}), tier, quality: { searchSource, faceDown:views.some(v=>v.faceDown) || candidates[0]?.cardId===this.profile.cardBack.cardId, framesAgree:frameEvidence.length>0 && frameEvidence.every(f=>f.clean[0]?.cardId===visual[0]?.cardId),notInDecklist:Boolean(opts.priors?.decklist?.length && candidates[0] && candidates[0].cardId!==this.profile.cardBack.cardId && !opts.priors.decklist.includes(candidates[0].cardId)), confusionChecked:views.some(v=>v.confusionChecked), sharpness: ranked[0]?.sharpness ?? 0, detected: views.some(v => v.detected), cornersFound: views.some(v => v.corners), framesUsed: views.length, selectedFrameIndices: usedIndices, fallback, frameClass, covered, fullArt:views.some(v=>v.fullArt), fullArtReferences:this.fullArtIndex?.meta.count ?? 0, partial:views.some(v=>v.partial), hypothesis:views[0]?.index===this.fullArtIndex?'whole-card':'art-box' }, timingsMs: timings, backend: this.detector.backend === 'webgpu' && this.embedder.backend === 'webgpu' ? 'webgpu' : 'wasm' };
+    return { catalogTier:capped(catalogTier), ...(identityEmbedding?{identityEmbedding}:{}), ...(opts.includeRaw?{raw}:{}), ...(views[0]?.deferredAICrop?{deferredAICrop:views[0].deferredAICrop}:{}), ...(opts.includeCrop?{aiCandidateNames:visual.map(c=>this.catalog.get(c.cardId)?.name).filter((name):name is string=>Boolean(name)).slice(0,10)}:{}), ...(opts.includeCrop && views[0]?.aiCrop?{aiWarpedCard:views[0].aiCrop}:{}), prior:candidates[0]?.prior, candidates: withDeckSuggestions(deckSuggestions,candidates,k), detectedCard, feedback, ...((opts.includeCrop || opts.includeDiagnosticCrop || collect) && views[0] ? {warpedCard: views[0].crop} : {}), tier, quality: { searchSource, faceDown:views.some(v=>v.faceDown) || candidates[0]?.cardId===this.profile.cardBack.cardId, framesAgree:frameEvidence.length>0 && frameEvidence.every(f=>f.clean[0]?.cardId===visual[0]?.cardId),...(decklistVeto?{decklistVeto:true}:{}),notInDecklist:Boolean(opts.priors?.decklist?.length && candidates[0] && candidates[0].cardId!==this.profile.cardBack.cardId && !opts.priors.decklist.includes(candidates[0].cardId)), confusionChecked:views.some(v=>v.confusionChecked), sharpness: ranked[0]?.sharpness ?? 0, detected: views.some(v => v.detected), cornersFound: views.some(v => v.corners), framesUsed: views.length, selectedFrameIndices: usedIndices, fallback, frameClass, covered, fullArt:views.some(v=>v.fullArt), fullArtReferences:this.fullArtIndex?.meta.count ?? 0, partial:views.some(v=>v.partial), hypothesis:views[0]?.index===this.fullArtIndex?'whole-card':'art-box' }, timingsMs: timings, backend: this.detector.backend === 'webgpu' && this.embedder.backend === 'webgpu' ? 'webgpu' : 'wasm' };
   }
 }

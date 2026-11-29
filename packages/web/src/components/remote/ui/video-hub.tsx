@@ -13,6 +13,7 @@ import type { CameraTraffic } from "@/lib/remote/video-stats";
 import { cardInfo, loadCards } from "./catalog";
 import { FIELD_CAMERA_CONSTRAINTS, readSavedCamera, savedCameraIfPresent } from "./camera-choice";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
+import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
 import { currentZoneGrid, useCardDetection } from '@/lib/remote/zone-grid';
@@ -22,7 +23,7 @@ import { readVideoRate, saveVideoRate, type VideoRate } from '@/lib/remote/video
 import { loadFieldCalibrationRecord } from '@/lib/remote/use-field-watcher';
 import { e2eRecognize } from "@/lib/remote/e2e-field-hook";
 import type { TapCrop } from "./tap-crop";
-import { readerBusy, makeRecognizeRawFeed, readCard, readTapCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
+import { readerBusy, makeRecognizeRawFeed, readCard, readTapCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type Peek, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
 
 export type Health = { q: "good" | "warn" | "bad" | "off"; label: string; detail: string };
 /** Something a <video> element can show. Local previews and LiveKit tracks look the same to the tile. */
@@ -87,23 +88,29 @@ type Hub = {
   /** This seat's player uses Tap to identify. */
   tapMode(seat:number):boolean;
   /** Reads the card at a normalized point of a seat's feed. */
-  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult>;
+  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal;/** When the caller gives up, in `performance.now()` ms (the tap limit counted from the press). The decklist check and the owner fallback stop before it. */deadline?:number}): Promise<ReadResult>;
   /** Optional AI second opinion on a read. Owner only; answers "off" where the server has it disabled. */
   askAi(token: number): Promise<AiAnswer>;
   /** Saves a confirmed card as a training sample (only when this person opted in). Never throws. */
   recordFeedback(token: number, passcode: number, source: FeedbackSource): Promise<{ ok: boolean; note: string }>;
   /** Names one outlined card of a frozen frame. Local only. */
   peek(seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean): Promise<PeekAnswer>;
+  /** Peeks several cards of one frame (a pile scan). A private-deck seat gets ONE decklist check for all of them, not one request per card. */
+  peekMany(seat: number, frame: HTMLCanvasElement, items: { card: ReadCard; cards: ReadCard[] }[], signal: AbortSignal): Promise<PeekAnswer[]>;
   /** Reads all outlined cards of a frozen frame. Local only. */
   readBoard(seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal): Promise<BoardAnswer>;
 };
 const emptyBacks:FieldBack[]=[];
 const noop = async () => undefined;
+/** One budget for the decklist check and the feed owner's closed read together, counted from the start of the local read. A later caller deadline (a cold reader waits up to 20 s) only shortens it. */
+const OWNER_BUDGET_MS = 1500;
+/** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
+const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
 const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
   read: async () => ({ guesses: [], reader: "none", frames: 0, note: "" }), askAi: async () => ({ status: "off", note: "" }), recordFeedback: async () => ({ ok: false, note: "" }),
-  peek: async () => ({ status: "unavailable", note: "" }), readBoard: async () => ({ status: "unavailable", note: "" }) });
+  peek: async () => ({ status: "unavailable", note: "" }), peekMany: async (_seat, _frame, items) => items.map(() => ({ status: "unavailable" as const, note: "" })), readBoard: async () => ({ status: "unavailable", note: "" }) });
 export const useVideoHub = () => useContext(Ctx);
 export function useTapSeat(seat:number){
   const {tapMode,subscribeFieldBacks}=useVideoHub();
@@ -327,11 +334,40 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [snap.result]);
 
   const snapRef = useRef(snap); snapRef.current = snap;
-  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult> => {
+  // Another player's registered decklist is private. This browser reads the card against the full catalog, then the server keeps at most one candidate that is in that list.
+  const privateDeckSeat = useCallback((seat: number) => { const info = roomRef.current.seats.find(s => s.seat === seat); return mySeat >= 0 && seat !== mySeat && !!info?.deckRegistered && !info.deck && !info.bot; }, [mySeat]);
+  // One closed read on the feed owner's device. Resolves with no guesses when the signal aborts or the request fails.
+  const askOwner = useCallback((seat: number, x: number, y: number, force: boolean, signal: AbortSignal) => new Promise<ReadResult>(resolve => {
+    const none = (note: string): ReadResult => ({ guesses: [], reader: "none", frames: 0, note });
+    if (!controller || signal.aborted) return resolve(none("No answer from the feed owner"));
+    let id = "";
+    const finish = (result: ReadResult) => { if (id) wait.current.delete(id); resolve(result); };
+    controller.requestRecognition(seat, x, y, force).then(requestId => { id = requestId; if (signal.aborted) wait.current.delete(id); else wait.current.set(id, finish); })
+      .catch(() => finish(none("No answer from the feed owner")));
+    signal.addEventListener("abort", () => finish(none("No answer from the feed owner")), { once: true });
+  }), [controller]);
+  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal;/** When the caller gives up, in `performance.now()` ms (the tap limit counted from the press). The decklist check and the owner fallback stop before it. */deadline?:number}): Promise<ReadResult> => {
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
-      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
+      // The budget counts from when the read began to run (from its end on a cold reader), not from the queue wait before it.
+      let localStart = performance.now();
+      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh, click.deadline, at => { localStart = at; });
+      // Time left for the decklist check and the owner fallback together: the shared budget from the start of the local read, cut short by the caller's deadline minus a margin.
+      const budget = localStart + OWNER_BUDGET_MS;
+      const until = click.deadline !== undefined ? Math.min(click.deadline - DEADLINE_MARGIN_MS, budget) : budget;
+      if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
+        const checkMs = Math.min(READ_CHECK_TIMEOUT_MS, until - performance.now());
+        const check = checkMs > 0 ? await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal, checkMs) : null;
+        const scoped = scopeReadResult(local, check);
+        const feed = snapRef.current.feeds.find(f => f.seat === seat)?.video;
+        if (scoped.guesses.length || !check || check.open || !controller || !feed) return scoped;
+        // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: it only gets what is left.
+        const left = until - performance.now();
+        if (left < MIN_OWNER_MS) return scoped;
+        const owner = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(left)]));
+        return owner.guesses.length ? owner : scoped;
+      }
       if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
     }
     const signal = click?.signal ?? new AbortController().signal;
@@ -359,11 +395,33 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
       const fallback = await readCard(null, { x, y }, priors, noSignal);
       return { ...fallback, note: answer.note || "The feed owner's reader found no card. Showing cards from the decklist." };
     } finally { clearTimeout(timer); if (requestId) wait.current.delete(requestId); }
-  }, [mySeat, localOnly, controller]);
+  }, [mySeat, localOnly, controller, privateDeckSeat, askOwner]);
 
   const priorsOf = useCallback((seat: number) => recognitionPriorsFor(roomRef.current, seat), []);
-  const peek = useCallback((seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean) => peekCard(frame, card, cards, priorsOf(seat), signal, background), [priorsOf]);
-  const board = useCallback((seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal) => readBoard(frame, cards, priorsOf(seat), signal), [priorsOf]);
+  const peek = useCallback(async (seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean): Promise<PeekAnswer> => {
+    const answer = await peekCard(frame, card, cards, priorsOf(seat), signal, background);
+    if (answer.status !== "ready" || !privateDeckSeat(seat) || !answer.peek.cardId) return answer;
+    const check = await checkDecklistReads(roomRef.current.slug, seat, [peekCandidates(answer.peek)], signal);
+    return { status: "ready", peek: scopePeek(answer.peek, check) };
+  }, [priorsOf, privateDeckSeat]);
+  const peekMany = useCallback(async (seat: number, frame: HTMLCanvasElement, items: { card: ReadCard; cards: ReadCard[] }[], signal: AbortSignal): Promise<PeekAnswer[]> => {
+    const answers: PeekAnswer[] = [];
+    for (const item of items) answers.push(await peekCard(frame, item.card, item.cards, priorsOf(seat), signal));
+    if (!privateDeckSeat(seat)) return answers;
+    const named = answers.flatMap((answer, at) => answer.status === "ready" && answer.peek.cardId ? [at] : []);
+    if (!named.length) return answers;
+    const check = await checkDecklistReads(roomRef.current.slug, seat, named.map(at => peekCandidates((answers[at] as { peek: Peek }).peek)), signal);
+    return answers.map((answer, at) => answer.status === "ready" && named.includes(at) ? { status: "ready" as const, peek: scopePeek(answer.peek, check, named.indexOf(at)) } : answer);
+  }, [priorsOf, privateDeckSeat]);
+  const board = useCallback(async (seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal): Promise<BoardAnswer> => {
+    const answer = await readBoard(frame, cards, priorsOf(seat), signal);
+    if (answer.status !== "ready" || !privateDeckSeat(seat)) return answer;
+    const named = [...answer.near, ...answer.far].filter(r => r.cardId);
+    if (!named.length) return answer;
+    const check = await checkDecklistReads(roomRef.current.slug, seat, named.map(peekCandidates), signal);
+    const scoped = (list: typeof answer.near) => list.map(r => { const at = named.indexOf(r); return at < 0 ? r : scopePeek(r, check, at); });
+    return { ...answer, near: scoped(answer.near), far: scoped(answer.far) };
+  }, [priorsOf, privateDeckSeat]);
 
   const value = useMemo<Hub>(() => ({
     solo, rosterReady, phones, phoneScan, manual, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
@@ -375,7 +433,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     error: localError || snap.error, devices: localOnly ? localDevices : snap.devices, cameraId: localOnly ? localCamera : snap.cameraId, micPublished: micOn && connected,
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
     sourceFor, health, trafficStats: () => controller?.trafficStats() ?? Promise.resolve([]), setFrozen, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, tapMode,
-    enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, readBoard: board,
-  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
+    enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
+  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
   return <Ctx value={value}>{children}</Ctx>;
 }

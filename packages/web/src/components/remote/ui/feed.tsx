@@ -96,7 +96,7 @@ function FirstRunHint({ camRef }: { camRef: { current: HTMLElement | null } }) {
   return <div className={s.firstHint} role="status" data-testid="first-run-hint"><span><span className={s.hintClick}>Click a card to see it and act</span><span className={s.hintTap}>Tap a card to see it and act</span></span><button type="button" onClick={dismiss} aria-label="Dismiss hint" data-testid="first-run-hint-close">Got it</button></div>;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones }: {
+export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss }: {
   seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
@@ -104,6 +104,8 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   onPoint: (seat: number, x: number, y: number, extra: FeedPoint) => void;
   /** A click found no card (live or on a frozen frame). The table clears its mark. */
   onMiss: (seat: number, point?: { x: number; y: number }) => void;
+  /** Where a Tap read just ended on No match. The pre-scan is watched there for a while: a card it reads opens as a normal pre-scan read. */
+  tapMiss?: { x: number; y: number } | null;
   /** The "Search card" link on the no-card note: opens the popup for a manual search at that point. */
   onSearch: (seat: number, start: FeedStart) => void;
   onSelect: (seat: number, hit: FeedHit) => void; onAdd: (mark: FeedMark) => void;
@@ -378,20 +380,40 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     return true;
   }
 
+  /** Opens a card the pre-scan has read at p, the way a tap on it does. False when there is none. */
+  function openPreread(match: ReturnType<NonNullable<typeof preread.current>["hit"]>, p: Pt, pressedAt: number) {
+    if (!match?.identity) return false;
+    const { card, identity, invalidate } = match;
+    const start = { ...fieldCenter(card), anchor: anchorOf(card.quad), feed: feedRect(), tap: true, pressedAt };
+    if (onZoneCard?.(seat, { ...start, preread: identity }) || onBegin(seat, start) === 0) return true;
+    onSelect(seat, { ...start, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
+      index: 0, count: 1, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
+    return true;
+  }
+  // After a Tap read ends on No match, the background scan may still read the card there. Look for it every half second for 8 s,
+  // and stop at the first key or press inside the tray (the person is searching by hand). The latest openPreread is read through a ref.
+  const openPrereadRef = useRef(openPreread); openPrereadRef.current = openPreread;
+  useEffect(() => {
+    if (!tapMiss || !prereadEnabled) return;
+    const p = { x: tapMiss.x, y: tapMiss.y }, since = performance.now();
+    const stop = () => clearInterval(timer);
+    const input = (event: Event) => { if (event.type === "keydown" || (event.target as Element | null)?.closest?.('[data-testid="recognition-tray"]')) stop(); };
+    const timer = setInterval(() => {
+      if (performance.now() - since > 8000) { stop(); return; }
+      if (openPrereadRef.current(preread.current?.hit(p), p, performance.now())) stop();
+    }, 500);
+    const events = ["keydown", "pointerdown", "focusin", "input"] as const;
+    for (const name of events) document.addEventListener(name, input, true);
+    return () => { stop(); for (const name of events) document.removeEventListener(name, input, true); };
+  }, [tapMiss, prereadEnabled]);
+
   function liveClick(p: Pt, pressedAt: number, clickAnchor?: Rect) {
     ++run.current;
     setMiss(null);
     noteFrame();
     const anchor = around(p), feed = feedRect();
     const match = prereadEnabled ? preread.current?.hit(p) : undefined;
-    if (match?.identity) {
-      const { card, identity, invalidate } = match;
-      const start = { ...fieldCenter(card), anchor: anchorOf(card.quad), feed, tap: true, pressedAt };
-      if (onZoneCard?.(seat, { ...start, preread: identity }) || onBegin(seat, start) === 0) return;
-      onSelect(seat, { ...start, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
-        index: 0, count: 1, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
-      return;
-    }
+    if (openPreread(match, p, pressedAt)) return;
     const start = { ...p, anchor, feed, tap, pressedAt, changedRef: match?.changedRef };
     if ((tapOwn || clickAnchor) && onZoneCard?.(seat, { ...start, anchor: clickAnchor ?? anchor })) return;
     if (onBegin(seat, start) === 0) return;

@@ -8,7 +8,7 @@ import { remoteUndoLabel, remoteUndoLinkedIds } from "../remote/undo.js";
 import { projectRemoteSnapshot, projectRemoteSpectator, projectRemoteState, projectRemoteTable } from "../remote/privacy.js";
 import { randomInt, randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
-import { applyRemoteFormat, REMOTE_REDUCTION_VERSIONS, initialDeckChecks, isInRemoteDeck, normalizeRemoteFormat, proposeRemoteDeckAddition, REMOTE_OPEN_FORMATS, type RemoteDeckRegistration, type RemoteFormat, type RemoteReductionContext } from "../remote/deck-checks.js";
+import { applyRemoteFormat, REMOTE_REDUCTION_VERSIONS, initialDeckChecks, isInRemoteDeck, remotePublicCard, normalizeRemoteFormat, proposeRemoteDeckAddition, REMOTE_OPEN_FORMATS, type RemoteDeckRegistration, type RemoteFormat, type RemoteReductionContext } from "../remote/deck-checks.js";
 import { createSavedDeckService } from "./saved-decks.js";
 import { createRemoteDeckRules } from "./remote-deck-rules.js";
 import { openRemoteChainLink, remoteAliveSeats, REMOTE_CHAIN_EVENT_WINDOW } from "../remote/chain.js";
@@ -26,7 +26,7 @@ import { REMOTE_DEFAULT_VISIBILITY, getRemoteGame, remoteActionSchema, remoteAss
 
 import { applyRemoteOpening, applyRemoteOwnFirst, ensureRemoteMatch, initialRemoteMatch, remoteFirstPending, remoteSideTimeoutAt, remoteSideTimeoutDue, rollRemoteOpening, validateRemoteSideChange } from "../remote/match.js";
 import { DEFAULT_REMOTE_MATCH_MINUTES, REMOTE_MATCH_MINUTES, remoteMatchMinutesSchema, type RemoteBestOf, type RemoteFirstPlayerMode, type RemoteMatch, type RemoteTimeEvent } from "../remote/match-contract.js";
-import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
+import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteGameTimed, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
 
 export const REMOTE_IDLE_WARNING_MS = 8 * 60_000;
 export const REMOTE_IDLE_CLOSE_MS = 10 * 60_000;
@@ -323,8 +323,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
 
   function writeSideTimeout(row: Row, before: RemoteState, at: number): RemoteState {
     const action: RemoteAction = { type: "side.timeout", actorSeat: 0, idempotencyKey: `sys:${randomUUID()}`, at };
-    const { matchFlowVersion, matchTimerEdits } = REMOTE_REDUCTION_VERSIONS;
-    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits };
+    const { matchFlowVersion, matchTimerEdits, matchTimerReset } = REMOTE_REDUCTION_VERSIONS;
+    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits, matchTimerReset };
     const state = getRemoteGame(row.game_id).reduce(before, action, effects);
     append(row, action, at, null, null, at >= row.last_event_at, effects);
     db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
@@ -336,13 +336,22 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const clock = before.match.clock;
     const deadline = remoteMatchDeadline(clock);
     if (deadline === undefined || deadline > now || clock?.called) return before;
-    const calledAt = Math.max(deadline, restoredAt ?? deadline);
+    // A casual game has its own timer: the result screen and siding wait, and the next game starts the clock again.
+    // A tournament table keeps one timer for the whole match, so time can run out between games.
+    if (before.match.phase !== "duel" && remoteGameTimed(before)) return before;
+    let calledAt = Math.max(deadline, restoredAt ?? deadline);
     // If the sweep was delayed, apply any earlier siding deadlines first so Turn 0 is attached to the correct game.
     let state = before;
     let sideAt: number;
     while ((sideAt = Math.max(remoteSideTimeoutAt(state), state.updatedAt)) < calledAt) {
       state = writeSideTimeout(row, state, sideAt);
       row = load(row.slug, row.guild_id);
+    }
+    // A game that started in that sweep restarted the timer: the old deadline no longer applies.
+    if (state !== before) {
+      const current = remoteMatchDeadline(state.match.clock);
+      if (current === undefined || current > now || state.match.clock?.called) return state;
+      calledAt = Math.max(current, restoredAt ?? current);
     }
     const playing = state.match.phase === "duel";
     const call: RemoteTimeEvent = { type: "time.called", turn: playing ? state.turn : null, seat: playing ? state.turnSeat : null };
@@ -365,6 +374,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       and json_extract(state_json,'$.match.clock.minutes') > 0
       and json_extract(state_json,'$.match.clock.offAt') is null
       and json_extract(state_json,'$.match.clock.called') is null
+      and (t.tournament_match_id is not null or coalesce(json_extract(state_json,'$.match.phase'),'')!='result')
       and json_extract(state_json,'$.match.clock.startedAt') + json_extract(state_json,'$.match.clock.minutes') * 60000 <= ?`)
       .all(now - REMOTE_MATCH_MINUTES[1] * 60_000, ...(seatedUserId === undefined ? [] : [seatedUserId]), now) as { slug: string; guild_id: string }[];
   }
@@ -561,6 +571,37 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(privateSeats(row, userId).has(seat), 'Only the seat owner can query its deck', 403);
         remoteAssert(Number.isSafeInteger(recentCardId) && recentCardId > 0 && recentCardId <= 0xffffffff, 'Invalid source card');
         return deckRules.search(readState(row), seat, recentCardId);
+      })();
+    },
+    /**
+     * A reader that cannot see a seat's private decklist asks which of its candidate cards (best first) belongs at that seat.
+     * Each read gets at most ONE id back: the best candidate that is in the seat's decklist, already public at the table or a token,
+     * else the best one in another seated player's decklist (a card that changed control). Nothing else about any list leaves here.
+     * `open` is true when the seat has no decklist, so the reader keeps its own answer.
+     */
+    checkDecklistReads(slug: string, guildId: string, userId: number, seat: number, reads: { cardId: number; score: number }[][]): { open: boolean; results: { cardId?: number }[] } {
+      return db.transaction(() => {
+        const row = load(slug, guildId); member(row, userId);
+        const all = seats(row), target = all.find(s => s.seat === seat);
+        remoteAssert(target, "Invalid seat");
+        const decks = (list: RemoteSeat[]) => list.flatMap(s => s.deck?.deck ? [s.deck.deck] : []);
+        const own = target.deck?.deck;
+        if (!own) return { open: true, results: reads.map(() => ({})) };
+        const others = decks(all.filter(s => s.seat !== seat));
+        const codesOf = (deck: typeof own) => [...deck.main, ...deck.extra, ...deck.side, ...(deck.deckMaster ? [deck.deckMaster] : [])];
+        const state = readState(row);
+        const candidates = [...new Set(reads.flatMap(read => read.map(c => c.cardId)))];
+        const facts = deckRules.facts(format(row), [...new Set([...candidates, ...codesOf(own), ...others.flatMap(codesOf)])]);
+        const isIn = (deck: typeof own, code: number) => facts[code] ? isInRemoteDeck(deck, facts[code], facts) : codesOf(deck).includes(code);
+        const seen = new Set(state.seats.flatMap(s => s.twin.filter(c => c.zone !== "hand" && remotePublicCard(c)).flatMap(c => (c.cardId ?? c.passcode) ? [(c.cardId ?? c.passcode)!] : [])));
+        const TOKEN_TYPE = 0x4000, tokens = deckRules.tokenIds(candidates);
+        const results = reads.map(read => {
+          const ranked = [...read].sort((a, b) => b.score - a.score);
+          const hit = ranked.find(c => seen.has(c.cardId) || tokens.has(c.cardId) || ((facts[c.cardId]?.type ?? 0) & TOKEN_TYPE) !== 0 || isIn(own, c.cardId))
+            ?? ranked.find(c => others.some(deck => isIn(deck, c.cardId)));
+          return hit ? { cardId: hit.cardId } : {};
+        });
+        return { open: false, results };
       })();
     },
     /**
