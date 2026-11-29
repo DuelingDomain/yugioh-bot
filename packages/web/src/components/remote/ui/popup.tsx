@@ -137,6 +137,8 @@ export function cardFacts(info: CardInfo | undefined): { facts: string; combat: 
   return { facts, combat: link ? (info.level ? `${atk} / LINK-${info.level}` : atk) : `${atk} / DEF ${info.def ?? "?"}` };
 }
 
+/** Card text up to this many characters shows in full; only a longer text scrolls inside its own block. */
+const LONG_TEXT = 900;
 /** Name, facts, combat line and the full card text. `children` sit between the facts and the text. `art` puts a card image beside the name and facts, with the text full width under both. */
 export function CardText({ id, info: given, name, fallbackName, art, split, children }: { id?: number; info?: CardInfo | undefined; name?: string; fallbackName: string; art?: ReactNode;
   /** The name on top, then the picture beside the facts and the full card text (the tile card popup). `children` sit under the name. */ split?: boolean; children?: ReactNode }) {
@@ -158,11 +160,11 @@ export function CardText({ id, info: given, name, fallbackName, art, split, chil
       : <div className={s.bfacts}><p className={s.bdetails}>Loading card…</p></div>;
     return <>
       <div className={pop.head}>{title}{children}</div>
-      <div className={pop.split}>{art}<div className={pop.text}>{facing}{info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text">{info.effectText}</p> : null}</div></div>
+      <div className={pop.split}>{art}<div className={pop.text}>{facing}{info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text" data-long={info.effectText.length > LONG_TEXT ? "" : undefined}>{info.effectText}</p> : null}</div></div>
     </>;
   }
   return <>
     {art ? <div className={s.bhead}>{art}<div className={s.bheadText}>{head}</div></div> : head}
-    {info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text">{info.effectText}</p> : null}
+    {info?.effectText ? <p className={s.btext} tabIndex={0} aria-label="Card text" data-long={info.effectText.length > LONG_TEXT ? "" : undefined}>{info.effectText}</p> : null}
   </>;
 }

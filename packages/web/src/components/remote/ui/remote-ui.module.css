@@ -788,24 +788,26 @@
 /* Card popup inside the stack: small art beside the text, no pointer arrow. */
 .pop.big.show.docked{position:relative;flex:none;display:grid;grid-template-columns:96px minmax(0,1fr);--aw:96px;width:100%;max-width:100%;max-height:none;padding:10px;gap:8px 10px;left:auto!important;top:auto!important;right:auto;bottom:auto;box-shadow:0 12px 36px rgb(0 0 0/.6)}
 .pop.big.show.docked::before{display:none!important}
-/* A card choice in the stack: it never scrolls. The card popup holds the full text. */
+/* A card choice in the stack shows the full card text. */
 .bigTray.docked .bmain{max-height:none;gap:6px}
 .bigTray.docked .bname{font-size:calc(17*var(--u))}
 .bigTray.docked .bcombat{font-size:calc(15*var(--u))}
 .bigTray.docked .bdetails{font-size:calc(12*var(--u))}
-.bigTray.docked .btext{flex:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;padding-top:6px;font-size:calc(12*var(--u));line-height:1.35;white-space:normal}
-.bigTray.docked .bstrip li{flex:0 0 calc((100% - 24px) / 5);width:auto;min-width:0}
+.bigTray.docked .btext{flex:0 1 auto;min-height:48px;display:block;overflow:auto;overscroll-behavior:contain;padding-top:8px;font-size:calc(13*var(--u));line-height:1.45;white-space:normal}
+/* The full text shows. It scrolls inside its own block only when it is very long (over 900 characters) or the seat has too little room; the picks, the search and the button stay in view. */
+.bigTray.docked .btext[data-long]{max-height:min(240px,32dvh)}
+.bigTray.docked .bstrip li{flex:0 0 48px;width:48px;min-width:0}
 .bigTray.docked .bbar{gap:6px;padding-top:8px}
-@container seat (max-height:420px){.bigTray.docked .btext{-webkit-line-clamp:2;line-clamp:2}.bigTray.docked .bhint{display:none}.pop.big.show.bigTray.docked{--aw:72px;grid-template-columns:72px minmax(0,1fr);padding:8px;gap:6px 8px}.bigTray.docked .bstrip li{flex-basis:36px}.bigTray.docked .bbar{padding-top:6px}}
-/* Little room above the LP buttons: this is the only case where the card text scrolls. */
+@container seat (max-height:420px){.bigTray.docked .bhint{display:none}.pop.big.show.bigTray.docked{--aw:72px;grid-template-columns:72px minmax(0,1fr);padding:8px;gap:6px 8px}.bigTray.docked .bstrip li{flex:0 0 36px;width:36px}.bigTray.docked .bbar{padding-top:6px}}
+@container seat (max-height:720px){.bigTray.docked .bhint{display:none}.bigTray.docked .bbar:not(:has(.btn)){display:none}}
+/* Little room above the LP buttons: the stack is cut at its edge, so the card choice shrinks its text block (see the docked rules above). */
 .seatDock[data-tight] .ndSlot{overflow:hidden}
 /* Under the Auto-detect banner the list scrolls inside instead of running over it. */
 .seatDock[data-capped] .ndSlot{overflow:auto}
 @media (pointer:coarse){.ndSlot [data-testid="proxy-clash"] button{min-height:44px}}
-.seatDock[data-tight] .pop.big.show.bigTray.docked{flex:0 1 auto;min-height:0;grid-template-rows:minmax(0,1fr) auto}
-.seatDock[data-tight] .bigTray.docked .bmain{align-self:stretch;min-height:0;overflow:hidden}
-.seatDock[data-tight] .bigTray.docked .btext{display:block;-webkit-line-clamp:none;line-clamp:none;flex:0 1 auto;min-height:24px;overflow:auto}
-@container seat (max-height:300px){.bigTray.docked .bmain:has(.bstrip) :is(.btext,.bfacts){display:none}.bigTray.docked .bstrip li{flex-basis:30px}}
+.pop.big.show.bigTray.docked{flex:0 1 auto;min-height:0;grid-template-rows:minmax(0,1fr) auto}
+.bigTray.docked .bmain{align-self:stretch;min-height:0;overflow:hidden}
+@container seat (max-height:300px){.bigTray.docked .bmain:has(.bstrip) :is(.btext,.bfacts){display:none}.bigTray.docked .bstrip li{flex:0 0 30px;width:30px}}
 
 /* ============ overlay: banner + arrow ============ */
 .banner{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:8;overflow:hidden}
@@ -984,8 +986,8 @@
 .seat[data-wc] .seatDock{--dock-anchor:bottom;top:auto;bottom:8px;width:min(280px,calc(100% - 20px));max-height:min(34%,240px,var(--dock-cap,9999px));justify-content:flex-end}
 /* One notice, or a card choice, shows in full. It may cover the camera and grows away from its anchor; only a longer list scrolls. */
 .seat .seatDock:is([data-count="1"],:has(.bigTray)){max-height:min(var(--dock-room,calc(100% - 44px)),var(--dock-cap,9999px))}
-.seat .seatDock:has(.bigTray){width:min(340px,calc(100% - 16px))}
-@container seat (max-height:420px){.seat .seatDock:has(.bigTray){width:min(400px,calc(100% - 16px))}}
+.seat .seatDock:has(.bigTray){width:min(560px,calc(100% - 16px))}
+@container seat (max-height:420px){.seat .seatDock:has(.bigTray){width:min(560px,calc(100% - 16px))}}
 @media (max-width:900px){
   .vlong,.rslabel{display:none}.vhide kbd{display:none}.viewseg .vbeta,.vhide .vbeta{display:none}
   .viewseg button{padding:6px 9px}
@@ -1004,7 +1006,7 @@
   .app:has(.seat.mine .seatDock:not([data-count="0"])) .seat:not(.mine) .seatDock{display:none}
   .seat .seatDock[data-count="1"]{max-height:45dvh}
   /* A card choice is shorter: its list scrolls, and the field above it stays in view. */
-  .seat .seatDock:has(.bigTray){max-height:36dvh}
+  .seat .seatDock:has(.bigTray){max-height:60dvh}
   .seat .seatDock:has(.bigTray),.seatDock:has(.bigTray){width:auto}
   .seatDock .ndSlot,.seatDock[data-tight] .ndSlot{flex:1 1 auto;overflow:auto;overscroll-behavior:contain}
   .seatDock .ndGrip,.seatDock .ndBtn[aria-label="Reset notification position"]{display:none}
@@ -1012,8 +1014,12 @@
   .seatDock .ndLp{display:inline-flex;align-items:baseline;gap:4px;flex:none;color:var(--ink2);font-weight:700;letter-spacing:.12em}
   .seatDock .ndLp i{font-style:normal;font-size:11px;letter-spacing:0;max-width:8ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .seatDock .ndLp b{font:600 16px/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:0;color:var(--ink)}
-  .seatDock[data-tight] .bigTray.docked .btext{display:-webkit-box;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
-  .pop.big.show.docked{grid-template-columns:72px minmax(0,1fr);--aw:72px}
+    .pop.big.show.docked{grid-template-columns:72px minmax(0,1fr);--aw:72px}
+  /* On a phone the panel scrolls as a whole, so the text is never clamped or shrunk. */
+  .pop.big.show.bigTray.docked{flex:none;grid-template-rows:none}
+  .bigTray.docked .bmain{overflow:visible}
+  .bigTray.docked .btext{flex:none;overflow:visible}
+  .bigTray.docked .btext[data-long]{overflow:auto}
   .app{overflow-x:hidden;overflow-y:auto}
   .app,.app:has(.bar){--hdr:50px;--dock:0px;--gap:10px;--bar:64px}
   .shell{display:block;height:auto;padding-bottom:calc(var(--dockh,128px) + max(var(--noticeh-0,0px),var(--noticeh-1,0px),var(--noticeh-2,0px),var(--noticeh-3,0px)))}
@@ -1264,6 +1270,15 @@
 .bbar{grid-column:1 / -1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:10px}
 .bbar .dact{margin:0}
 .bbar .btn.go{margin-left:auto}
+/* The search and the main action share one row. */
+.srow{display:flex;align-items:center;gap:8px}
+.srow .srch{flex:1 1 auto;min-width:0}
+.srow .btn.go{flex:none;margin-left:auto}
+/* No gold button text: the main action is the primary purple with white text. */
+:is(.bbar,.srow) .btn.go{background:var(--pen-deep);border-color:var(--pen);color:#fff}:is(.bbar,.srow) .btn.go:hover{background:#6a44e4;filter:none}
+:is(.bbar,.srow) .btn.go:disabled{background:none;border-color:var(--line2);color:var(--ink3)}
+.bigTray :is(.bbar,.srow) .btn{height:40px;padding:0 16px}
+.bigTray .srch{height:40px}
 .bbar .bhintRow{flex:1 0 100%}
 .bhint{color:var(--ink3);font-size:calc(12*var(--u));display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap}
 @media (max-width:900px){
@@ -1312,7 +1327,7 @@
 .effectPicker select{max-width:100%;background:var(--p0);color:var(--ink);border:1px solid var(--line2);border-radius:6px;padding:4px 6px;font-size:calc(13*var(--u))}
 .fact select{max-width:220px;background:var(--p0);color:var(--ink);border:1px solid var(--line2);border-radius:6px;padding:4px 6px;font-size:calc(13*var(--u))}
 @media (max-width:700px){.fpop{right:8px;left:8px;transform:none;width:auto;bottom:140px}}
-@media (pointer:coarse){.bbar .btn.sm{height:32px}}
+@media (pointer:coarse){.bbar .btn.sm{height:32px}.bigTray :is(.bbar,.srow) .btn{height:44px}}
 /* Short laptop screens: the art sits beside the name, so the controls fit with no scroll. */
 @media (max-height:850px) and (min-width:701px),(max-width:700px){
   .dhead{display:grid;grid-template-columns:104px minmax(0,1fr);gap:12px;align-items:start}
@@ -1711,7 +1726,7 @@
 .zmCard .bname{font-size:calc(16*var(--u))}
 .zmCard .bdetails{font-size:calc(12*var(--u))}
 .zmCard .bcombat{font-size:calc(14*var(--u))}
-.zmCard .btext{flex:0 1 auto;min-height:48px;max-height:min(150px,22dvh);overscroll-behavior:contain;font-size:calc(12.5*var(--u));line-height:1.4;padding:6px 4px 2px 0}
+.zmCard .btext{flex:none;overflow:visible;overscroll-behavior:contain;font-size:calc(12.5*var(--u));line-height:1.4;padding:6px 4px 2px 0}
 .zaList{display:flex;flex-direction:column;gap:6px}
 /* The one "..." button on a webcam, and its menu. It replaces the old camera tool row. */
 .toolsBar{position:absolute;right:8px;top:8px;z-index:5;display:flex;align-items:center;gap:6px}
@@ -1941,7 +1956,7 @@
 .cardPop .bname{padding:0;font-size:calc(24*var(--u));line-height:1.15}
 .cardPop .bdetails{font-size:calc(13.5*var(--u))}
 .cardPop .bcombat{font-size:calc(17*var(--u))}
-.cardPop .btext{flex:1 1 auto;min-height:48px;overscroll-behavior:contain;font-size:calc(13.5*var(--u));line-height:1.5;padding:8px 6px 4px 0}
+.cardPop .btext{flex:none;overflow:visible;overscroll-behavior:contain;font-size:calc(13.5*var(--u));line-height:1.5;padding:8px 6px 4px 0}
 @media(min-width:901px) and (max-height:860px){.pop.big.show.cardPop{gap:12px;padding:16px}.cardPop .bname{font-size:calc(20*var(--u))}}
 @media(pointer:coarse),(max-width:720px){.cardPop .cb button{min-height:32px}}
 @media(max-width:900px){.pop.big.show.cardPop{left:8px!important;right:8px;top:auto!important;bottom:max(8px,env(safe-area-inset-bottom));width:auto;max-height:90dvh;gap:12px;padding:16px 12px 12px;border-radius:16px 16px 12px 12px}.cardPop .bname{font-size:calc(20*var(--u))}.cardPop .btext{font-size:calc(13*var(--u))}}
@@ -2069,3 +2084,5 @@
 .cmWrong{padding:0;border:0;background:none;color:var(--ink2);font-size:calc(12.5*var(--u));font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 .cmWrong:hover{color:var(--ink)}
 .cmWrong:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+/* Card text shows in full in every card panel; only a text over 900 characters scrolls inside its own block. */
+.cardPop .btext[data-long],.zmCard .btext[data-long],.pilePrev .btext[data-long]{max-height:min(240px,32dvh);overflow:auto}

@@ -137,6 +137,8 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const searchHint = `Search for the card below${onSay ? " or say its name" : ""}.`;
   // The reader's own debug text ("Sharpest of 5 frames") is for the plain popup only; the correction tray never shows it.
   const note = tray.faceDown ? `The reader sees a card back. ${searchHint}` : deckFirst ? askName || (!list.length ? searchHint : "") : tray.note || (!list.length ? searchHint : "");
+  // The main action sits beside the search, so the choice needs one row less.
+  const confirmShown = !!current || (deckFirst && list.length > 0);
   return <PopupFrame dock={dock} at={tray.at} layer="tray" timing={tray.tapStarted} label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt ? "" : s.noArt}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Close without choosing" onClick={onClose}><Icon name="x" /></button>
     {current ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
@@ -163,8 +165,11 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
             <em>{g.score === null ? "–" : `${Math.round(g.score * 100)}%`}</em>
           </li></Fragment>)}
       </ul> : null}
-      {strip || tray.status === "empty" ? <div className={s.srch}><Icon name="search" /><input ref={input} type="text" placeholder="Not it? Search any card" aria-label="Search any card" autoComplete="off" value={query} data-autofocus={!startsSelected && !coarse ? "" : undefined}
+      {strip || tray.status === "empty" || confirmShown ? <div className={s.srow}>
+        {strip || tray.status === "empty" ? <div className={s.srch}><Icon name="search" /><input ref={input} type="text" placeholder="Search a card" aria-label="Search any card" autoComplete="off" value={query} data-autofocus={!startsSelected && !coarse ? "" : undefined}
         onChange={event => { setQuery(event.target.value); setCursor(null); }} onKeyDown={event => { if (event.key === "Enter" && found && current) { event.preventDefault(); choose(current, "typed"); } }} /></div> : null}
+        {confirmShown ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} disabled={!current} onClick={() => { if (current) choose(current, found ? "typed" : "click"); }} data-testid="confirm-card"><Icon name="check" />This is it</button> : null}
+      </div> : null}
       {ai.note ? <p className={s.bnote} role="status" data-testid="ask-ai-note">{ai.status === "off" ? "AI second opinion is not available for this account." : ai.note}</p> : null}
     </div>
     <div className={s.bbar}>
@@ -174,7 +179,6 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
       {alone ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={() => { setWrong(true); setCursor(null); }} data-testid="wrong-card">Wrong card?</button> : null}
       {tray.placedRef && onRemovePlaced ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={() => onRemovePlaced(tray.placedRef!)} data-testid="remove-placed">Remove card</button> : null}
       {onSay ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-pressed={saying} onClick={onSay}><Icon name="mic" />{saying ? "Listening…" : "Say the name"}</button> : null}
-      {current || deckFirst && list.length > 0 ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} disabled={!current} onClick={() => { if (current) choose(current, found ? "typed" : "click"); }} data-testid="confirm-card"><Icon name="check" />This is it</button> : null}
     </div>
   </PopupFrame>;
 }
