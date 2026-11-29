@@ -947,7 +947,7 @@
 @container seat (max-height:560px){
   @media (min-width:901px){
     .seat[data-wc] .sbody{--ledge-h:96px}
-    .seat[data-wc] .fside{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:2px;padding:6px 8px 8px}
+    .seat[data-wc] .fside{flex-direction:row;flex-wrap:wrap;align-items:center;column-gap:10px;row-gap:6px;padding:6px 8px 8px}
     .seat[data-wc] .fside>.lp{display:contents}
     .seat[data-wc] .lpl{order:0;padding:0;align-self:center}
     .seat[data-wc] .lpn{order:1;--lp-size:clamp(30px,5cqw,44px)}
@@ -2043,6 +2043,7 @@
   /* 3-way / 4-way phone: my tile comes first among the tiles. */
   .app:is([data-mode="3"],[data-mode="4"]) .stage>.seat[data-mine]{order:-1}
   /* "REVEALED IN HAND None" is not cut by the count buttons: the count drops to its own line when the row is tight. */
+  .seat[data-wc] .fside>.htray{padding-top:6px}
   .handrow{flex-wrap:wrap;height:auto;row-gap:2px}
   .handmain{flex:1 1 160px;height:37px}
   .hnone{white-space:nowrap}
