@@ -406,8 +406,35 @@ test('a missed click keeps the existing 448 close-up rescue after both scene pas
 test('unrelated outlines never turn a missed explicit click into a different detected target',async()=>{
   const f=clickFixture(()=>[{x:.2}]);
   const result=await f.pipeline.recognize([f.image],{clickPoint:{x:.7,y:.5}});
-  assert.deepEqual(f.calls,[[1,3,384,640],[1,3,544,960],[1,3,256,448]]);
+  assert.deepEqual(f.calls,[[1,3,384,640],[1,3,544,960],[1,3,256,448],[1,3,448,448]],'the last run is the quarter-turned look for a card lying sideways');
   assert.equal(result.detectedCard,undefined);assert.equal(result.quality.fallback,true);assert.notEqual(result.tier,'sure');
+});
+// A card lying sideways (Defense Position), its top to the left or to the right: the detector only sees an upright card,
+// so the scene shows a weak wrong outline and the quarter-turned look finds the card; the reader then tries both ways up.
+for(const top of ['left','right'] as const) test(`a card lying sideways with its top to the ${top} is found and read sure`,async()=>{
+  const image={width:1280,height:720,data:new Uint8ClampedArray(1280*720*4).fill(120)};
+  const x0=538,x1=742,y0=290,y1=430;
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const along=(top==='left'?x-x0:x1-1-x)/(x1-x0),v=250-70*along,i=(y*1280+x)*4;image.data[i]=image.data[i+1]=image.data[i+2]=v;}
+  const profile={...yugioh,id:'fixture',card:{...yugioh.card,warpWidth:10,warpHeight:15},embedding:{...yugioh.embedding,dim:2,inputSize:2}};
+  class Tensor {constructor(public type:unknown,public data:unknown,public dims:number[]) {}}
+  const detector={backend:'wasm',run:async(feeds:Record<string,Tensor>)=>{
+    const [, ,height,width]=feeds.image.dims,data=feeds.image.data as Float32Array,gh=height/4,gw=width/4,plane=gh*gw;
+    let minX=width,maxX=-1,minY=height,maxY=-1;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(data[y*width+x]>.6){minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}
+    const bw=maxX-minX+1,bh=maxY-minY+1,upright=bh>bw,cx=(minX+maxX+1)/2,cy=(minY+maxY+1)/2,col=Math.floor(cx/4),row=Math.floor(cy/4),cell=row*gw+col;
+    const heat=new Float32Array(plane*2),box=new Float32Array(plane*6);
+    // An upright card scores high; a sideways one only a weak, wrongly shaped outline (the real model's failure).
+    heat[cell]=upright?.95:.5;box[cell]=cx/4-col-.5;box[plane+cell]=cy/4-row-.5;
+    box[2*plane+cell]=Math.log((upright?bw:bh)/4);box[3*plane+cell]=Math.log((upright?bh:bw)/4);box[5*plane+cell]=1;
+    return {heat:{dims:[1,2,gh,gw],data:heat},box:{dims:[1,6,gh,gw],data:box}};
+  }} as unknown as ModelSession;
+  // Upside down (the bright side at the bottom) is no card the index knows.
+  const embedder={backend:'wasm',run:async(feeds:Record<string,Tensor>)=>{const d=feeds[profile.embedding.inputName].data as Float32Array;return {[profile.embedding.outputName]:{dims:[1,2],data:new Float32Array(d[0]+d[1]>d[2]+d[3]?[.95,.3]:[.6,.6])}};}} as unknown as ModelSession;
+  const pipeline=new RecognitionPipeline(profile,searchIndex(['1','2'],[1,0,0,1]),detector,embedder,Tensor as unknown as TensorCtor);
+  const result=await pipeline.recognize([image],{clickPoint:{x:.5,y:.5},regionFallback:false});
+  const quad=result.detectedCard!.quad,span=(k:'x'|'y')=>Math.max(...quad.map(p=>p[k]))-Math.min(...quad.map(p=>p[k]));
+  assert.ok(span('x')*1280>span('y')*720*1.3,'the outline lies sideways');
+  assert.equal(result.tier,'sure');assert.equal(result.candidates[0].cardId,'1');
 });
 test('explicit quads, temporal reads and reads without a click retain their detector paths',async()=>{
   const f=clickFixture(()=>[{x:.5}]);

@@ -19,7 +19,7 @@ import { glareMask, darkShare, precleanCrop, GLARE_ALWAYS_TRY, type PrecleanStat
 import { clipToConvex, polygonArea, type Quad } from './geometry';
 import { warpQuadMasked, fillUnseen } from './truncation';
 import { buildHypotheses } from './hypotheses';
-import { detect, chooseCard, refinedCorners } from './detector/run';
+import { detect, chooseCard, refinedCorners, findSidewaysCard, frameArea, SIDEWAYS_CHECK_BELOW } from './detector/run';
 import { sharpness, classifyBorder } from './quality';
 import { normalize, topK, prepareSearch, mergeCandidates, decide, preferDeck, withDeckSuggestions, rankWithPriors, CLOSED_ACCEPT, DECK_ACCEPT } from './search';
 import type { GameProfile, LoadedIndex, RecognizeOptions, RecognitionResult, Point, Candidate, IndexEntry, PeekOptions, PeekResult, ReadAllOptions, BoardResult, RecognitionEvidence } from './types';
@@ -232,6 +232,14 @@ export class RecognitionPipeline {
         scene=await detect(this.detector,this.Tensor,frame,448,CARD_DETECTOR.minScore);
         card=chooseCard(scene.filter(c=>c.conf>=CARD_DETECTOR.minConfidence),frame,clickPoint);
       }
+      // A card in Defense Position lies sideways: the model scores it low or misses it. Look at the area turned a quarter.
+      if (!selected && !card?.kind.startsWith('face-down') && (card?.conf ?? 0) < SIDEWAYS_CHECK_BELOW && clickPoint) {
+        // Without an outline the click only tells where: a card is about a quarter of the frame's height.
+        const long = Math.min(frame.height, frame.width) * .25;
+        const near = card ?? { cx: clickPoint.x * frame.width, cy: clickPoint.y * frame.height, w: long * this.profile.card.width / this.profile.card.height, h: long };
+        const sideways = await findSidewaysCard(this.detector, this.Tensor, frameArea(frame), near, card?.conf);
+        if (sideways) { card = sideways; scene = [sideways, ...scene.filter(c => c !== near)]; }
+      }
       if(card) {
         const quad=(c:typeof card):DetectedQuad=>({quad:c!.pts.map(([x,y])=>({x:x/frame.width,y:y/frame.height})),kind:c!.kind,confidence:c!.conf,partial:false});
         covered ||= isCovered(quad(card),scene.map(c=>quad(c)));
@@ -253,6 +261,8 @@ export class RecognitionPipeline {
       }
       if(precleanStats) { const cleaned=precleanCrop(warped);warped=cleaned.image;precleanStats.value??=cleaned.stats; }
       const partial = Boolean(selected?.partial) || Boolean(roi && card && card.pts.some(([x,y])=>x<=roiX+2 || y<=roiY+2 || x>=roiX+roi.width-2 || y>=roiY+roi.height-2)) || found && (mask.seenShare<.995 || corners.some(p=>p.x<0 || p.y<0 || p.x>frame.width || p.y>frame.height));
+      // A sideways card has its top on either side, so its view may come upside down, where a normal card reads as full art.
+      if (found && detectFullArtLayout(warped, this.profile)) { const flipped = rotate180(warped); if (!detectFullArtLayout(flipped, this.profile)) warped = flipped; }
       const fullArt = detectFullArtLayout(warped, this.profile);
       const frameClass = !fullArt && found && (selected?.kind ?? card?.kind) === 'face-up' ? classifyBorder(warped, this.profile) : undefined;
       const hypotheses = [this.profile.artWindow, ...(this.profile.alternateArtWindows ?? [])].flatMap(artWindow =>
