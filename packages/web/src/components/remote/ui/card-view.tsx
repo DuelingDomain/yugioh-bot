@@ -29,6 +29,8 @@ export type Subject = {
   tier?: Tier; covered?: boolean; bestMatch?:boolean; revealed?:boolean;
   /** From this browser's Tap to identify memory: only this player sees it, and it offers only "Wrong card?". */
   remembered?: boolean; rememberedAt?: number;
+  /** The name of the player whose camera showed this public card: the table already knew its name, so no read ran on this device. */
+  knownFrom?: string;
 };
 
 export function liveCardSubject(subject: Subject | null, card: TwinCard | undefined): Subject | null {
@@ -39,7 +41,7 @@ export function liveCardSubject(subject: Subject | null, card: TwinCard | undefi
   const changed = cardId !== subject.cardId;
   return { ...subject, cardId, name: cardId ? card.name ?? (changed ? undefined : subject.name) : card.faceUp ? "Unidentified card" : "Face-down card",
     bestMatch: card.bestMatch, revealed: !!card.publicIdentity && !card.faceUp,
-    ...(changed ? { tier: undefined, covered: undefined, notInDecklist: null, addErrors: [] } : {}) };
+    ...(changed ? { tier: undefined, covered: undefined, notInDecklist: null, addErrors: [], knownFrom: undefined } : {}) };
 }
 
 function Art({ id }: { id: number }) {
@@ -166,10 +168,11 @@ const FROM_LABEL: Record<CardSource, string> = { camera: "Webcam card", board: "
  */
 function IdentChips({ subject, actions, warning, drawer }: { subject: Subject; actions: CardActions; warning?: string; /** The drawer stays mounted next to the popup, so its chips carry no test ids. */ drawer?: boolean }) {
   const full = subject.from !== "camera";
-  if (!(full || subject.revealed || subject.bestMatch || subject.notInDecklist === true || warning || subject.remembered)) return null;
+  if (!(full || subject.knownFrom || subject.revealed || subject.bestMatch || subject.notInDecklist === true || warning || subject.remembered)) return null;
   return <div className={s.cbadges} data-testid={drawer ? undefined : "card-menu-notes"}>
     {full ? <TierChip tier={subject.tier} /> : null}
     {full && subject.covered ? <span className={`${s.tier} ${s.tierLow}`}>Covered</span> : null}
+    {subject.knownFrom ? <span className={s.cb} data-testid={drawer ? undefined : "card-known-from"}>Known from {subject.knownFrom}</span> : null}
     {subject.bestMatch ? <span className={`${s.cb} ${s.w}`} data-testid={drawer ? undefined : "card-best-match"}>Best match</span> : null}
     {subject.remembered ? <span className={s.cb} data-testid={drawer ? undefined : "card-last-read"}>Last read here, may have changed {"·"} {readAge(subject.rememberedAt)}</span> : null}
     {subject.revealed ? <span className={s.cb}>Revealed</span> : null}

@@ -441,7 +441,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     if (!f && onPick && onPick(seat, p.x, p.y)) return;
     const tracked = !f ? hub.trackedAt(seat, p.x, p.y) : undefined;
     if (!f && openTappedPile(p, tracked)) return;
-    const cached=!tapOwn&&!tapSeat&&!opponentTap?tracked:undefined;
+    // Tap mode publishes only cards the owner tapped and still sees in place; while the owner's board syncs (Auto rebuilding), the stream is not trusted.
+    const syncing=tapSeat&&peerVision?.detect==='auto';
+    const cached=!tapOwn&&!syncing&&(tapSeat||!opponentTap)?tracked:undefined;
     if(cached){
       ++run.current; setMiss(null);
       onSelect(seat,{x:p.x,y:p.y,quad:cached.quad,kind:'face-up',confidence:1,refined:true,covered:false,index:0,count:1,anchor:anchorOf(cached.quad),feed:feedRect(),cached,pressedAt});

@@ -95,7 +95,7 @@ it('only Auto-detect shows the grid, and both modes open the GY from the camera'
   const {result}=renderHookHub();
   const trackedAt=vi.fn(()=>({ref:'top',cardId:46986414,quad:[{x:.85,y:.4},{x:.95,y:.4},{x:.95,y:.6},{x:.85,y:.6}]}));
   const source={attach:()=>noop};
-  const spy=vi.spyOn(videoHub,'useVideoHub').mockReturnValue({...result,sourceFor:()=>source as never,trackedAt});
+  const spy=vi.spyOn(videoHub,'useVideoHub').mockReturnValue({...result,sourceFor:()=>source as never,trackedAt,tapMode:()=>true});
   const onSelect=vi.fn(),onBegin=vi.fn(),onPoint=vi.fn();
   const calibration=createFieldCalibration([{x:0,y:0},{x:1,y:1}],{playerSide:'bottom',mirrored:false});
   publishZoneGrid({ownSeat:0,format:'normal',calibration,placed:true,tracks:[]});
@@ -137,6 +137,30 @@ it('only Auto-detect shows the grid, and both modes open the GY from the camera'
   } finally {
     cleanup(); spy.mockRestore(); clearZoneGrid(); publishFieldScan({seat:null,scanning:false,enabled:false,ready:false});
   }
+});
+
+it('a click on an opponent card uses the cards their device published, and reads locally when their mode is unknown', async () => {
+  vi.stubGlobal('ResizeObserver',class { observe() {} disconnect() {} });
+  const noop=()=>{};
+  const {result}=renderHookHub(),source={attach:()=>noop};
+  const trackedAt=vi.fn(()=>({ref:'top',cardId:46986414,quad:[{x:.4,y:.4},{x:.6,y:.4},{x:.6,y:.6},{x:.4,y:.6}]}));
+  const spy=vi.spyOn(videoHub,'useVideoHub').mockReturnValue({...result,sourceFor:()=>source as never,trackedAt});
+  const onSelect=vi.fn(),onBegin=vi.fn(),onPoint=vi.fn(),twin=[monster('top')];
+  try {
+    const view=render(<Feed seat={1} name="Yugi" you={false} announcedMode="auto" twin={twin} health={result.health(1)} marks={[]} reticles={[]} onBegin={onBegin} onPoint={onPoint} onMiss={noop} onSearch={noop} onSelect={onSelect} onAdd={noop} onReset={noop} holdSelection={false} emptyText="Camera off" onTapPile={noop}/>);
+    const feed=screen.getByTestId('feed-1'),video=view.container.querySelector('video')!;
+    Object.defineProperties(feed,{clientWidth:{value:100},clientHeight:{value:100}});
+    Object.defineProperties(video,{videoWidth:{value:100},videoHeight:{value:100}});
+    fireEvent.loadedMetadata(video);
+    fireEvent.click(feed,{clientX:50,clientY:50});
+    expect(onSelect).toHaveBeenCalledWith(1,expect.objectContaining({cached:expect.objectContaining({ref:'top'})}));
+    expect(onBegin).not.toHaveBeenCalled();
+    onSelect.mockClear();
+    view.rerender(<Feed seat={1} name="Yugi" you={false} twin={twin} health={result.health(1)} marks={[]} reticles={[]} onBegin={onBegin} onPoint={onPoint} onMiss={noop} onSearch={noop} onSelect={onSelect} onAdd={noop} onReset={noop} holdSelection={false} emptyText="Camera off" onTapPile={noop}/>);
+    fireEvent.click(feed,{clientX:50,clientY:50});
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onBegin).toHaveBeenCalledOnce();
+  } finally { cleanup(); spy.mockRestore(); clearZoneGrid(); }
 });
 
 function renderHookHub() {
@@ -373,6 +397,14 @@ it('the card sheet exposes all destinations, battle pose, attach and detach', ()
   for(const [label,zone] of [['Graveyard','graveyard'],['Banish','banished'],['Hand','hand'],['Deck','deck'],['Extra Deck','extra'],['Field','field']]){fireEvent.click(screen.getByRole('button',{name:label}));expect(move).toHaveBeenLastCalledWith(zone);}
   fireEvent.click(screen.getByRole('button',{name:'Turn face down'}));expect(flip).toHaveBeenCalledOnce();fireEvent.click(screen.getByRole('button',{name:'Change to Defense'}));expect(pose).toHaveBeenCalledOnce();
   fireEvent.change(screen.getByRole('combobox',{name:'Attach Xyz material'}),{target:{value:'source'}});expect(attach).toHaveBeenCalledWith('source');fireEvent.click(screen.getByRole('button',{name:'Detach'}));expect(detach).toHaveBeenCalledOnce();fireEvent.click(screen.getByRole('button',{name:'Remove'}));expect(remove).toHaveBeenCalledOnce();
+});
+
+it('a card named from another player\u2019s camera says whose camera it is', () => {
+  const actions:CardActions={canAdd:false,adding:false,onAdd:()=>{},canAttack:false,attackHint:'',onAttack:()=>{}};
+  const view=render(<InspectorBody subject={{from:'camera',seat:1,ref:'paper',cardId:46986414,name:'Dark Magician',notInDecklist:null,addErrors:[],via:'tracked',knownFrom:'Yugi'}} info={undefined} actions={actions} sourceLine=""/>);
+  expect(screen.getByText('Known from Yugi')).toBeInTheDocument();
+  view.rerender(<InspectorBody subject={{from:'camera',seat:1,ref:'paper',cardId:46986414,name:'Dark Magician',notInDecklist:null,addErrors:[],via:'field'}} info={undefined} actions={actions} sourceLine=""/>);
+  expect(screen.queryByText(/Known from/)).toBeNull();
 });
 
 it('queues departures immediately and resolves a choice or five-second pile default exactly once', async () => {

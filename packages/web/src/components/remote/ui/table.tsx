@@ -202,6 +202,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const seatCount = room.seatCount;
   const seatIds = useMemo(() => room.seats.map(seat => seat.seat), [room.seats]);
   const name = useCallback((seat: number) => room.seats.find(item => item.seat === seat)?.displayName ?? `Seat ${seat + 1}`, [room.seats]);
+  /** Another player's public face-up card, named from the table with no local read: the label says whose camera it is. Never for your own cards or a solo table. */
+  const knownFrom = (seat: number, card: TwinCard | undefined) => !solo && seat !== mySeat && seat >= 0 && card?.faceUp && cardCode(card) ? { knownFrom: name(seat) } : {};
   const lpOf = (seat: number) => state.seats[seat]?.resources.lp ?? 0;
   const startingLp = room.format?.settings.startingLP ?? 8000;
   const extraZones = hasExtraZones(room.format?.id);
@@ -1014,7 +1016,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       card.ref === point.changedRef && card.identityConfirmed && onField(card))?.ref : undefined;
     ctx.current = { seat, x, y, quad: hit?.quad, ...(spot ? { spot } : {}), ...(setClick ? { hidden: true, setClick } : {}), tapStarted,tap:point?.tap,tapBoundRef,copyWitnesses:hit?.copyWitnesses??point?.copyWitnesses,capturedAt:hit?.capturedAt??tapStarted?.at??performance.now(),at, id,...(ctx.current?.seat===seat && ctx.current.cardRef ? {cardRef:ctx.current.cardRef} : {}),ref:targetRef??hit?.cached?.ref,frozenFrame:hit?.frozenFrame, ...(hit?.covered ? { covered: true } : {}) };
     if(cached){
-      setTray(null);setSubject({from:'camera',cardId:cached.cardId,seat,ref:cached.ref,name:cached.name,tapStarted,bestMatch:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch,tier:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch?'not sure':'sure',notInDecklist:flagFor(seat,cached.cardId),addErrors:[],via:'tracked'});
+      setTray(null);setSubject({from:'camera',cardId:cached.cardId,seat,ref:cached.ref,name:cached.name,tapStarted,bestMatch:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch,tier:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch?'not sure':'sure',notInDecklist:flagFor(seat,cached.cardId),addErrors:[],via:'tracked',...knownFrom(seat,state.seats[seat].twin.find(c=>c.ref===cached.ref))});
       setSelected({seat,ref:cached.ref});setPopAt(at);layers.open('card');return;
     }
     if (extra?.live) beginId.current = id;
@@ -2125,7 +2127,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const id = cardCode(card);
     // Your own card with no name still gets its actions (move, flip, Graveyard, Wrong card?). cardId 0 = not identified.
     if (!id && !(solo || seat === mySeat)) { toast(card.setBy ? "Face-down · Set by "+card.setBy.name : card.faceUp?"This card is not identified yet. Click it on the camera feed.":"Face-down card"); return; }
-    setSubject({ from, cardId: id ?? 0, seat, ref: card.ref, name: id ? card.name : card.faceUp ? "Unidentified card" : "Face-down card", tapStarted, bestMatch:card.bestMatch, notInDecklist: id && card.ownerSeat === undefined ? flagFor(seat, id) : null, addErrors: [], via: "field" });
+    setSubject({ from, cardId: id ?? 0, seat, ref: card.ref, name: id ? card.name : card.faceUp ? "Unidentified card" : "Face-down card", tapStarted, bestMatch:card.bestMatch, notInDecklist: id && card.ownerSeat === undefined ? flagFor(seat, id) : null, addErrors: [], via: "field", ...(from === "camera" ? knownFrom(seat, card) : {}) });
     setSelected({ seat, ref: card.ref });
     // From a pile tile the popup points at the tile, so it opens over the viewer and the viewer stays.
     // A card of the virtual field opens the same popup as a camera card, beside its cell. The drawer is only the fallback when the cell is not on screen.
