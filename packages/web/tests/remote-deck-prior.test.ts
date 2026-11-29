@@ -4,6 +4,7 @@ import {migrate} from '@yugidraft/shared/db';
 import {createRemoteDuelService,createSavedDeckService} from '@yugidraft/shared/services';
 import {seedIdentity} from '../../shared/tests/helpers/identity';
 import {recognitionPriorsFor} from '../src/lib/remote/recognition-priors';
+import {scopeReadResult} from '../src/lib/remote/read-check';
 import {ownFieldResources} from '../src/components/remote/ui/recognizer';
 
 const model=vi.hoisted(()=>({recognize:vi.fn(async(_frames:unknown,_options:unknown)=>({tier:'sure',candidates:[],quality:{},timingsMs:{}})),prepare:vi.fn(async()=>({backend:'wasm'}))}));
@@ -28,6 +29,13 @@ it('a real registered table sends only my Main, Extra, Side and Deck Master thro
     expect(recognitionPriorsFor(room,0).decklist).toEqual(expected);
     // Real server snapshots, also through event history, never expose the other seat's registration.
     expect(JSON.stringify(room)).not.toContain('Theirs');
+    // The opponent's list is never returned; a read of their card gets back at most one listed id, or nothing.
+    const read=[{cardId:999,score:.9},{cardId:902,score:.85},{cardId:901,score:.8}];
+    expect(service.checkDecklistReads(room.slug,'prior',101,1,[read,[read[0]]])).toEqual({open:false,results:[{cardId:901},{}]});
+    expect(service.checkDecklistReads(room.slug,'prior',101,0,[read])).toEqual({open:false,results:[{cardId:901}]});
+    const guesses=read.map(c=>({...c,name:`Card ${c.cardId}`}));
+    expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'sure'},{open:false,results:[{cardId:901}]})).toMatchObject({guesses:[{cardId:901}],tier:'not sure',note:'Card may not be in the decklist'});
+    expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'sure'},{open:false,results:[{}]})).toMatchObject({guesses:[],tier:'low match'});
     const other=service.get(room.slug,'prior',102);
     expect(other.seats[0].deck).toBeUndefined();
     expect(recognitionPriorsFor(other,0).decklist).toEqual([]);

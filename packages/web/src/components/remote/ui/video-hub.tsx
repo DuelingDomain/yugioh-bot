@@ -13,6 +13,7 @@ import type { CameraTraffic } from "@/lib/remote/video-stats";
 import { cardInfo, loadCards } from "./catalog";
 import { FIELD_CAMERA_CONSTRAINTS, readSavedCamera, savedCameraIfPresent } from "./camera-choice";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
+import { checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
 import { currentZoneGrid, useCardDetection } from '@/lib/remote/zone-grid';
@@ -327,14 +328,14 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [snap.result]);
 
   const snapRef = useRef(snap); snapRef.current = snap;
-  const privateDeckSeat = useCallback((seat: number) => { const info = roomRef.current.seats.find(s => s.seat === seat); return seat !== mySeat && !!info?.deckRegistered && !info.deck && !info.bot; }, [mySeat]);
-  const privateDeckAnswer = { status: "unavailable" as const, note: "This player's decklist is private. Tap the card to read it on their device." };
+  // Another player's registered decklist is private. This browser reads the card against the full catalog, then the server keeps at most one candidate that is in that list.
+  const privateDeckSeat = useCallback((seat: number) => { const info = roomRef.current.seats.find(s => s.seat === seat); return mySeat >= 0 && seat !== mySeat && !!info?.deckRegistered && !info.deck && !info.bot; }, [mySeat]);
   const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult> => {
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
-    // Another player's registered decklist is private, so this browser cannot restrict a read to it. That player's own device reads (below).
-    if (click?.crop && !privateDeckSeat(seat)) {
+    if (click?.crop) {
       const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
+      if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) return scopeReadResult(local, await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal));
       if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
     }
     const signal = click?.signal ?? new AbortController().signal;
@@ -365,8 +366,21 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [mySeat, localOnly, controller, privateDeckSeat]);
 
   const priorsOf = useCallback((seat: number) => recognitionPriorsFor(roomRef.current, seat), []);
-  const peek = useCallback((seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean): Promise<PeekAnswer> => privateDeckSeat(seat) ? Promise.resolve(privateDeckAnswer) : peekCard(frame, card, cards, priorsOf(seat), signal, background), [priorsOf, privateDeckSeat]);
-  const board = useCallback((seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal): Promise<BoardAnswer> => privateDeckSeat(seat) ? Promise.resolve(privateDeckAnswer) : readBoard(frame, cards, priorsOf(seat), signal), [priorsOf, privateDeckSeat]);
+  const peek = useCallback(async (seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean): Promise<PeekAnswer> => {
+    const answer = await peekCard(frame, card, cards, priorsOf(seat), signal, background);
+    if (answer.status !== "ready" || !privateDeckSeat(seat) || !answer.peek.cardId) return answer;
+    const check = await checkDecklistReads(roomRef.current.slug, seat, [peekCandidates(answer.peek)], signal);
+    return { status: "ready", peek: scopePeek(answer.peek, check) };
+  }, [priorsOf, privateDeckSeat]);
+  const board = useCallback(async (seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal): Promise<BoardAnswer> => {
+    const answer = await readBoard(frame, cards, priorsOf(seat), signal);
+    if (answer.status !== "ready" || !privateDeckSeat(seat)) return answer;
+    const named = [...answer.near, ...answer.far].filter(r => r.cardId);
+    if (!named.length) return answer;
+    const check = await checkDecklistReads(roomRef.current.slug, seat, named.map(peekCandidates), signal);
+    const scoped = (list: typeof answer.near) => list.map(r => { const at = named.indexOf(r); return at < 0 ? r : scopePeek(r, check, at); });
+    return { ...answer, near: scoped(answer.near), far: scoped(answer.far) };
+  }, [priorsOf, privateDeckSeat]);
 
   const value = useMemo<Hub>(() => ({
     solo, rosterReady, phones, phoneScan, manual, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
