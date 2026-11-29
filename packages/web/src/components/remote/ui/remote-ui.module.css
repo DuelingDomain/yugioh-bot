@@ -1356,9 +1356,11 @@
   .insp .dact{margin-top:8px}
 }
 
-.effectControls { position: absolute; top: 6px; right: 18px; z-index: 12; max-width: min(560px, calc(100% - 36px)); max-height: 30vh; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--p1); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--ink2); font-size: 13px; }
-.effectControls > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.effectControls p { margin: 0; }
+/* Effect notices live in the seat's "Card notices" panel. Calm spacing on the 8 px scale, 40 px buttons. */
+.effectNotice { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 12px; border: 1px solid var(--line2); border-radius: 8px; background: rgb(20 13 38/.96); color: var(--ink2); font-size: calc(13*var(--u)); line-height: 1.4; }
+.effectNotice p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.effectNotice > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.effectNotice .btn { height: 40px; min-height: 40px; padding: 0 16px; }
 .effectPicker { display: flex; flex-direction: column; gap: 12px; padding: 20px; max-height: min(650px, 85dvh); overflow: auto; }
 .effectPicker h3, .effectPicker p { margin: 0; }
 .effectCandidates { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -2321,7 +2321,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           <b>You are out of this game.</b>
           <span>You are watching. The others play on.</span>
         </div> : null}
-        <EffectControls room={room} act={act} onOpen={id=>{setEffectOrigin(id);layers.open("effect");}} />
+        <EffectControls room={room} act={act} docks={seatDocks} onOpen={id=>{setEffectOrigin(id);layers.open("effect");}} />
         {mySeat >= 0 ? <RecentDepartures room={room} seat={mySeat} onAction={action => void act(action)} /> : null}
         <Banner banner={banner} />
         <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
