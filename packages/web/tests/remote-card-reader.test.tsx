@@ -233,3 +233,26 @@ it('says "no GPU support" only when the browser has no WebGPU',async()=>{
   vi.stubGlobal('navigator',{gpu:{}});
   expect(s.recognitionCpuReason(s.recognitionBackendNow())).toBe('GPU not available on this device');
 });
+it('shows the backend of each part, and says why when the person chose GPU and it did not start',async()=>{
+  vi.stubGlobal('navigator',{gpu:{}});
+  const s=await import('../src/components/remote/ui/recognition-backend');
+  const {RecognitionBadge}=await import('../src/components/remote/ui/recognition-setting');
+  const badge=()=>host.querySelector('[data-testid="recognition-backend"]') as HTMLElement;
+  const hybrid={backend:'wasm' as const,models:[{model:'detector',backend:'webgpu' as const},{model:'hybrid-first',backend:'wasm' as const},{model:'hybrid-light',backend:'wasm' as const}]};
+  s.reportBackend(hybrid,false);
+  await act(async()=>root.render(<RecognitionBadge bare/>));
+  expect(badge().textContent).toBe('GPU (matching on CPU)');
+  expect(badge().title).toContain('Detector: GPU. Matcher: CPU');
+  // The person chose GPU and the detector fell back: the badge says so and gives the reason.
+  s.setRecognitionMode('gpu');
+  s.reportBackend({backend:'wasm',fallbackReason:'detector: no adapter',models:[{model:'detector',backend:'wasm',fallbackReason:'no adapter'},{model:'embedder',backend:'wasm',fallbackReason:'no adapter'}]},false);
+  await act(async()=>{});
+  expect(badge().textContent).toBe('CPU · GPU failed');
+  expect(badge().title).toContain('You chose GPU, but it did not start: no adapter');
+  expect(s.recognitionCpuReason(s.recognitionBackendNow())).toBe('GPU did not start: no adapter');
+  // Auto mode keeps the quiet fallback.
+  s.setRecognitionMode('auto');
+  s.reportBackend({backend:'wasm',fallbackReason:'no adapter',models:[{model:'detector',backend:'wasm',fallbackReason:'no adapter'}]},false);
+  await act(async()=>{});
+  expect(badge().textContent).toBe('CPU');
+});

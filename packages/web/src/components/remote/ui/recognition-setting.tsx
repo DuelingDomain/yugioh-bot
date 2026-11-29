@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
-import { CARD_READERS, gpuLossReason, hasBrowserGpu, recognitionCpuReason, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode, useRecognitionBackend } from "./recognition-backend";
+import { CARD_READERS, describeBackend, gpuLossReason, hasBrowserGpu, recognitionCpuReason, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode, useRecognitionBackend } from "./recognition-backend";
 import { useCardDetection } from "@/lib/remote/zone-grid";
 import { useVideoHub } from "./video-hub";
 import s from "./remote-ui.module.css";
@@ -42,10 +42,11 @@ export function RecognitionSetting({ variant = "sheet" }: { variant?: "sheet" | 
   const readers = hybridEnabled ? CARD_READERS : currentReader;
   const hintId = useId();
   const hint = RECOGNITION_MODES.find(item => item.value === mode)?.hint;
-  const engine = backend === "webgpu" ? "Running on the GPU" : onCpu ? "Running on the CPU" : "Waiting for the reader";
-  const dot = backend === "webgpu" ? "rgb(88 214 141)" : onCpu ? "rgb(232 185 79)" : "";
+  const shown = describeBackend(recognition);
+  const engine = shown.label ? `Running on the ${shown.label}` : "Waiting for the reader";
+  const dot = shown.gpu && !shown.failure ? "rgb(88 214 141)" : onCpu ? "rgb(232 185 79)" : "";
   const engineStatus = <>
-    <p role="status" className={ui.hint} style={{ margin: 0, overflowWrap: "anywhere" }} title={note || undefined} data-testid="recognition-status">
+    <p role="status" className={ui.hint} style={{ margin: 0, overflowWrap: "anywhere" }} title={[...shown.lines, note].filter(Boolean).join(". ") || undefined} data-testid="recognition-status">
       <span style={{ color: "var(--ink)" }}>{dot ? <span aria-hidden="true" style={{ display: "inline-block", width: 7, height: 7, borderRadius: "50%", marginRight: 6, background: dot }} /> : null}{engine}</span>
       {reason ? <><br /><span data-testid="recognition-reason">{reason}</span></> : null}</p>
     {canRetry ? <SheetButton size="sm" onClick={retryRecognitionGpu}>Try GPU again</SheetButton> : null}
@@ -86,7 +87,8 @@ export function CardDetectionSetting() {
  * `phoneCamera`: the camera is a phone, but recognition still runs on this computer, so this computer's backend is shown.
  */
 export function RecognitionBadge({ phoneCamera = false, bare = false }: { phoneCamera?: boolean; bare?: boolean }) {
-  const { mode, backend, ms, note, readerNote } = useRecognitionBackend();
+  const recognition = useRecognitionBackend();
+  const { mode, backend, ms, note, readerNote } = recognition;
   const [say, setSay] = useState("");
   useEffect(() => {
     setSay("");
@@ -95,18 +97,20 @@ export function RecognitionBadge({ phoneCamera = false, bare = false }: { phoneC
     const timer = setTimeout(() => setSay(""), 8000);
     return () => clearTimeout(timer);
   }, [mode, note]);
-  const gpu = backend === "webgpu";
-  // The badge shows where recognition runs; camera settings show the fallback reason and retry.
-  const where = gpu ? "GPU" : backend === "wasm" || mode === "cpu" ? "CPU" : "";
+  const shown = describeBackend(recognition);
+  const gpu = shown.gpu && !shown.failure;
+  // The badge shows where each part of recognition runs; camera settings show the fallback reason and retry.
+  const where = shown.label;
   const label = `${bare ? "" : "Reading on: "}${phoneCamera && where ? "Computer · " : ""}${where || "this PC"}${ms === null ? "" : ` · ${ms} ms`}`;
   const title = [
-    backend ? `Cards are read on the ${gpu ? "graphics card (GPU)" : "processor (CPU)"}${ms === null ? "." : `. Last read: ${ms} ms.`}` : "Card recognition starts with the first read.",
+    backend ? `Cards are read on ${shown.lines.length ? shown.lines.join(". ") : backend === "webgpu" ? "the graphics card (GPU)" : "the processor (CPU)"}${ms === null ? "." : `. Last read: ${ms} ms.`}` : "Card recognition starts with the first read.",
+    shown.failure ? `You chose GPU, but it did not start: ${shown.failure}.` : "",
     phoneCamera ? "Your phone is the camera. It sends frames, and this computer reads them." : "",
-    note,
+    note && note !== shown.failure ? note : "",
     "Change it in the camera menu.",
   ].filter(Boolean).join(" ");
   return <>
-    <span className={`${s.backendBadge} ${gpu ? s.backendGpu : ""} ${say ? s.backendWarn : ""}`} title={title} data-testid="recognition-backend" data-backend={backend ?? "pending"}>{label}</span>
+    <span className={`${s.backendBadge} ${gpu ? s.backendGpu : ""} ${say || shown.failure ? s.backendWarn : ""}`} title={title} data-testid="recognition-backend" data-backend={backend ?? "pending"}>{label}</span>
     {say ? <span className={s.srOnly} role="status" data-testid="recognition-note">{say}</span> : null}
     {readerNote?<span className={s.backendNote} role="status" data-testid="reader-note">{readerNote}</span>:null}
   </>;

@@ -6,6 +6,8 @@ import type { BackendStatus, CardReader, ReaderDiagnostics } from "@yugidraft/vi
 /** Auto and GPU both let the engine try WebGPU first (it falls back to WASM on its own); CPU skips WebGPU. */
 export type RecognitionMode = "auto" | "gpu" | "cpu";
 export type EngineBackend = "webgpu" | "wasm";
+/** One half of the reader: the detector (finds the card) or the matcher (names it: the embedder, or Hybrid's two matching models). */
+export type BackendPart = { part: "detector" | "matcher"; backend: EngineBackend; /** Why this part left the GPU. Empty when it never asked for it (Hybrid matching) or runs on it. */ reason?: string };
 export type RecognitionBackendState = {
   hybridEnabled: boolean;
   reader: CardReader;
@@ -14,6 +16,8 @@ export type RecognitionBackendState = {
   mode: RecognitionMode;
   /** Where the card reader runs now; null until the reader has started. */
   backend: EngineBackend | null;
+  /** The backend of each part of the reader; empty until the reader has started. */
+  parts: readonly BackendPart[];
   /** Last read time in ms; null until a read is done. */
   ms: number | null;
   /** Why the reader uses the CPU, when known. */
@@ -26,7 +30,7 @@ export type RecognitionBackendState = {
 
 export const RECOGNITION_MODES: readonly { value: RecognitionMode; label: string; hint: string }[] = [
   { value: "auto", label: "Auto (GPU when available)", hint: "Uses the graphics card when this browser can. Uses the processor if not." },
-  { value: "gpu", label: "GPU", hint: "Asks for the graphics card. If this browser cannot give it, the processor is used." },
+  { value: "gpu", label: "GPU", hint: "Asks for the graphics card. If this browser cannot give it, the processor is used and the reason shows here." },
   { value: "cpu", label: "CPU", hint: "Always uses the processor. Slower, but works on every device." },
 ];
 
@@ -35,7 +39,7 @@ const READER_KEY = "dd-remote-card-reader";
 /** Set when the person picks a reader in the menu. A saved "current" without it is from before Hybrid became the default: it is ignored once. */
 const READER_CHOICE_KEY = "dd-remote-card-reader-chosen";
 export const CARD_READERS: readonly {value:CardReader;label:string}[] = [{value:"current",label:"Current"},{value:"hybrid",label:"Hybrid"}];
-const DEFAULT: RecognitionBackendState = { hybridEnabled: false, reader:"current",readerNote:"",read:null,mode: "auto", backend: null, ms: null, note: "", gpuRetryAt: null, generation: 0 };
+const DEFAULT: RecognitionBackendState = { hybridEnabled: false, reader:"current",readerNote:"",read:null,mode: "auto", backend: null, parts: [], ms: null, note: "", gpuRetryAt: null, generation: 0 };
 let state: RecognitionBackendState | null = null;
 let forcedCpu = false;
 const FIRST_GPU_RETRY_MS = 30_000;
@@ -104,7 +108,7 @@ export function engineBackend(): "auto" | "wasm" {
 export const cardReader=():CardReader=>load().reader;
 function restartReader(patch: Partial<RecognitionBackendState>, eager = false) {
   endGpuRun();
-  update({ backend: null, ms: null, note: "", readerNote: "", read: null, ...patch, generation: load().generation + 1 });
+  update({ backend: null, parts: [], ms: null, note: "", readerNote: "", read: null, ...patch, generation: load().generation + 1 });
   for (const reset of resetters.keys()) reset(eager);
 }
 function updateReader(reader: CardReader, hybridEnabled: boolean) {
@@ -231,7 +235,17 @@ export function onRecognitionReset(reset: (eager: boolean) => void, busy?: (pati
   return () => { resetters.delete(reset); };
 }
 
-/** The reader started or finished a read. Hybrid's matching models always use WASM. */
+/** Groups the per-model backends into the two parts a person understands. A part is on the GPU only when every model of it is. */
+export function backendParts(models: BackendStatus["models"]): BackendPart[] {
+  return (["detector", "matcher"] as const).flatMap(part => {
+    const group = models.filter(model => (model.model === "detector") === (part === "detector"));
+    if (!group.length) return [];
+    const reason = group.find(model => model.backend === "wasm" && model.fallbackReason)?.fallbackReason;
+    return [{ part, backend: group.every(model => model.backend === "webgpu") ? "webgpu" as const : "wasm" as const, ...(reason ? { reason } : {}) }];
+  });
+}
+
+/** The reader started or finished a read. Hybrid's matching models always use WASM; the detector may still use the GPU. */
 export function reportBackend({ backend, fallbackReason: reason, models }: BackendStatus, retryable: boolean) {
   const now = load();
   let note = "";
@@ -248,7 +262,8 @@ export function reportBackend({ backend, fallbackReason: reason, models }: Backe
     }
     if (!retryable && !forcedCpu) clearGpuRetry();
   }
-  update({ backend, note });
+  const parts = backendParts(models);
+  update({ backend, note, parts: JSON.stringify(parts) === JSON.stringify(now.parts) ? now.parts : parts });
   if (backend === "wasm" && now.mode !== "cpu" && retryable) scheduleGpuRetry();
 }
 /** A read time without a backend (a board read): keeps the known backend. */
@@ -290,8 +305,36 @@ export function finishGpuRestart(ready: boolean, reason?: string) {
 /** The last reason the reader left the GPU in this page, for the Debug view. */
 export const gpuLossReason = () => lastGpuLoss;
 
+const REASON_LIMIT = 160;
+const shorten = (text: string) => text.length > REASON_LIMIT ? `${text.slice(0, REASON_LIMIT - 1)}…` : text;
+/** Why the GPU did not start, when the person picked GPU and the detector runs on the CPU. Empty otherwise: no silent fallback for a GPU choice. */
+export function gpuRequestFailure(state: RecognitionBackendState): string {
+  if (state.mode !== "gpu" || state.backend === null) return "";
+  const detector = state.parts.find(part => part.part === "detector");
+  if ((detector ? detector.backend : state.backend) === "webgpu") return "";
+  const reason = detector?.reason || state.note || lastGpuLoss?.reason;
+  return shorten(reason || (hasBrowserGpu() ? "GPU not available on this device" : "This browser has no GPU support"));
+}
+/** The badge and settings text for the backend of each part: "GPU", "CPU" or "GPU (matching on CPU)". `lines` is the tooltip, one line per part. */
+export function describeBackend(state: RecognitionBackendState): { label: string; gpu: boolean; failure: string; lines: string[] } {
+  const { backend, parts, mode } = state;
+  const where = (value: EngineBackend | undefined) => value === "webgpu" ? "GPU" : "CPU";
+  const detector = parts.find(part => part.part === "detector"), matcher = parts.find(part => part.part === "matcher");
+  const failure = gpuRequestFailure(state);
+  let label = backend === "webgpu" ? "GPU" : backend === "wasm" || mode === "cpu" ? "CPU" : "";
+  if (detector && matcher && detector.backend !== matcher.backend) label = `${where(detector.backend)} (matching on ${where(matcher.backend)})`;
+  else if (detector && matcher) label = where(detector.backend);
+  const lines = parts.map(part => `${part.part === "detector" ? "Detector" : "Matcher"}: ${where(part.backend)}${part.reason ? ` (${shorten(part.reason)})` : ""}`);
+  return { label: failure ? `${label} · GPU failed` : label, gpu: parts.length ? parts.some(part => part.backend === "webgpu") : backend === "webgpu", failure, lines };
+}
+
 export function recognitionCpuReason(state: RecognitionBackendState, now = Date.now()): string {
   if (state.mode === "cpu") return "Set to CPU in settings";
+  const failure = gpuRequestFailure(state);
+  if (failure) {
+    const retry = state.gpuRetryAt === null ? "" : `. Next try in ${Math.max(1, Math.ceil((state.gpuRetryAt - now) / 60_000))} min`;
+    return `GPU did not start: ${failure}${retry}`;
+  }
   if (state.gpuRetryAt !== null) {
     const minutes = Math.max(1, Math.ceil((state.gpuRetryAt - now) / 60_000));
     return `The GPU stopped. Next try in ${minutes} min`;
