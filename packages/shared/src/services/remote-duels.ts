@@ -109,7 +109,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
   function rematchOf(row: Pick<TableRow, "id" | "status">): { rematch: RemoteRematch } | undefined {
     if (row.status !== "ended") return undefined;
     const r = db.prepare("select requested_by,accepted_json,declined_by,new_slug from remote_rematches where table_id=?").get(row.id) as { requested_by: number; accepted_json: string; declined_by: number | null; new_slug: string | null } | undefined;
-    return r ? { rematch: { requestedBy: r.requested_by, accepted: JSON.parse(r.accepted_json) as number[], ...(r.declined_by !== null ? { declinedBy: r.declined_by } : {}), ...(r.new_slug ? { slug: r.new_slug } : {}) } } : undefined;
+    return r ? { rematch: { requestedBy: r.requested_by, accepted: JSON.parse(r.accepted_json) as number[], ...(r.declined_by !== null ? { declinedBy: r.declined_by } : {}), ...(r.new_slug ? { slug: r.new_slug, started: (db.prepare("select status from remote_tables where slug=?").get(r.new_slug) as { status: string } | undefined)?.status !== "lobby" } : {}) } } : undefined;
   }
   /**
    * Writes the "stopped watching" line of every admin watch that is over: the last tab left more than the grace ago, or the slot ran out.
@@ -400,7 +400,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       state = replayEvent(row, state, JSON.parse(e.action_json), e.created_at, readRemoteEffects(db, e.effects_json, e.facts_hash));
     }
     const kept: RemoteState["deckChecks"]["registrations"] = {};
-    for (const seat of Object.keys(current.deckChecks.registrations).map(Number)) kept[seat] = state.deckChecks.registrations[seat] ?? current.deckChecks.registrations[seat] ?? null;
+    for (const seat of Object.keys(current.deckChecks.registrations).map(Number)) kept[seat] = state.deckChecks.registrations[seat] ?? null;
     return kept;
   }
   /** The table of a rematch: the same players in the same seats, format, settings and registered deck choices, a new match at 0-0. Returns its slug. */
@@ -876,6 +876,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
         // An idle table the sweep has not closed yet closes here, so the player sees the ended table at once instead of a refused move.
         if (row.status === "active" && idleExpired(row, now) && command.type !== "player.leave") { closeIdle(row, now); return room(load(slug, guildId), userId); }
         remoteAssert(row.status === "active" || (row.end_reason === "game" && command.type === "undo"), "Table is not active", 409, "TABLE_ENDED");
+        // Once the rematch table exists the old match stays as history: no Undo can reopen it, so two live tables never share one match.
+        if (row.status === "ended" && command.type === "undo") remoteAssert(!db.prepare("select 1 from remote_rematches where table_id=? and new_slug is not null").get(row.id), "The rematch has started, so this match cannot be undone", 409, "TABLE_ENDED");
         // One response per seat per cooldown: a held key must not keep the other players' voice phase lines waiting or flood the log.
         if (command.type === "chain.respond") remoteAssert(!db.prepare(
           "select 1 from remote_events where table_id=? and actor_seat=? and json_extract(action_json,'$.type')='chain.respond' and created_at>? limit 1",

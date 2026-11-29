@@ -118,7 +118,7 @@ export type RemoteEvent = {
   messages?: string[];
 };
 /** A rematch asked for after a finished match. Seats, not user ids; `slug` is the new table once every player agreed. */
-export type RemoteRematch = { requestedBy: number; accepted: number[]; declinedBy?: number; slug?: string };
+export type RemoteRematch = { requestedBy: number; accepted: number[]; declinedBy?: number; slug?: string; /** The new table started at once; false when it waits in its lobby. */ started?: boolean };
 export type RemoteTable = {
   /** Only on a table read for a room view, after the match ended and someone asked for a rematch. */
   rematch?: RemoteRematch;

@@ -2199,6 +2199,8 @@ describe("remote foundation", () => {
     expect(next.state.deckChecks.registrations[0]!.savedDeckId).toBe(saved.id);
     expect(rematchService.replay(next.slug, "g", users[0])).toEqual(next.state);
     expect(rematchService.rematch(room.slug, "g", users[1], "request", 488024).rematch?.slug).toBe(next.slug);
+    // The rematch table is live, so the old match can no longer be reopened with Undo.
+    expect(() => service.act(room.slug, "g", users[1], { baseSeq: room.lastSeq, action: remoteActionSchema.parse({ type: "undo", actorSeat: 1, targetActionId: concessionId, idempotencyKey: "undo-after-rematch", at: 99999999 }) }, 488025)).toThrow(/rematch has started/i);
     expect(service.get(room.slug, "g", users[0])).toMatchObject({ status: "ended", lastSeq: room.lastSeq });
     const endedSeq = room.lastSeq;
     room = service.act(room.slug, "g", users[0], { baseSeq: 0, action: { type: "side.timeout", actorSeat: 0, idempotencyKey: "ended-timeout" } }, 488019);
