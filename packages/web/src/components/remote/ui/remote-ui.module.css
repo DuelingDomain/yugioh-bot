@@ -1355,6 +1355,12 @@
 .tapBoardText b{font-weight:700;color:var(--gold-ink)}
 /* The 128px side column of the wide layout has room for the short line only: the full text is the tooltip. */
 @container seat (min-aspect-ratio:1.55){.seat[data-wc] .tapBoardMore{display:none}.seat[data-wc] .tapBoardOff{padding:5px 8px}.seat[data-wc] .tapBoardText{flex-basis:100%;font-size:calc(11*var(--u))}}
+/* Space above the note on the 8 px scale, so it never touches the LP row or its bar. Stacked seats: 8 px under the LP panel. Desktop ledge: the LP bar hangs 9 px below the LP row, so 9 px plus 8 px. A short seat (one wrapped row): 6 px row gap plus 2 px, ordered after the LP buttons so they stay on the LP row. */
+.tapUnderLp{margin-top:8px}
+@media (min-width:901px){
+  .seat[data-wc] .tapUnderLp{margin-top:calc(9px + 8px)}
+  @container seat (max-height:560px){.seat[data-wc] .tapUnderLp{order:5;margin-block:2px}}
+}
 .feedTagRow .tapChip{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:auto;cursor:default;letter-spacing:.04em;font-size:calc(11*var(--u));color:var(--gold-ink);border:1px solid rgb(232 185 79/.5)}
 .watcherStatusSlot{display:block;min-width:0;max-width:300px;pointer-events:auto}
 .watcherControlsSlot{display:flex;flex:none;pointer-events:none}
