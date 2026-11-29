@@ -2087,6 +2087,9 @@
 .departureChip[data-quiet] .departureHeading b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;color:var(--ink2);font-weight:500}
 .departureChip[data-quiet] .btn{min-height:40px;padding-inline:12px;flex:none}
 .departureChip[data-quiet] .departureOptions{gap:8px;padding:0 0 8px}
+@media(max-width:600px){
+  .departureChip[data-quiet] .departureHeading b{white-space:normal;overflow:visible;line-height:1.3}
+}
 @media(pointer:coarse),(max-width:900px){
   .departureChip .btn{min-height:40px}
 }
