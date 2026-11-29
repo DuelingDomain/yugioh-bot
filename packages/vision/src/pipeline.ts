@@ -4,7 +4,7 @@ import { fieldEmbeddingSimilarity } from './field-motion';
 // Modified: browser-frame API, game profile, sharpest-three temporal fusion and priors.
 // Retains warp -> hypotheses -> staged embedding -> per-card search -> decide flow.
 // Extension-only badge rescues are omitted. See licenses/duel-lens.LICENSE.
-import { filterPhysicalIndex } from './physical-index';
+import { filterPhysicalIndex, restrictIndex } from './physical-index';
 import { catalogConfidenceThresholds, deckRescueWinner, replayTier } from './decision';
 import { emptyLearning, indexVersion, learnedTopK, type LearningSnapshot } from './learning';
 import { boardSide, isCovered, validateBoard } from './board';
@@ -88,7 +88,30 @@ export class RecognitionPipeline {
    * glare, read again on the pre-cleaned crop (same outline, no new detection) and keep the
    * more confident result. The clean pass never replaces a sure raw read with a weaker one.
    */
+  private scoped=new Map<string,RecognitionPipeline|null>();
+  /**
+   * A closed read (priors.closed with a decklist) runs on a copy of this pipeline whose indexes hold only the decklist, the cards seen
+   * this duel, the session gallery, Field Tokens and the card back. The copy is cached by card set; nothing outside it is proposed.
+   */
+  private closedPipeline(opts:RecognizeOptions):RecognitionPipeline|undefined {
+    const priors=opts.priors;
+    if(!priors?.closed||!priors.decklist?.length)return undefined;
+    const ids=[...new Set([...priors.decklist,...(priors.seen??[]),...(opts.gallery??[]).flatMap(e=>e.cardId?[e.cardId]:[])])].sort();
+    const key=ids.join(',');
+    let found=this.scoped.get(key);
+    if(found===undefined){
+      const index=restrictIndex(this.index,new Set(ids),this.profile.cardBack.cardId);
+      const fullArt=this.fullArtIndex?restrictIndex(this.fullArtIndex,new Set(ids),this.profile.cardBack.cardId):undefined;
+      found=index?new RecognitionPipeline(this.profile,index,this.detector,this.embedder,this.Tensor,fullArt):null;
+      if(this.scoped.size>=3)this.scoped.delete(this.scoped.keys().next().value!);
+    } else this.scoped.delete(key);
+    this.scoped.set(key,found);
+    found?.setLearning(this.learning);
+    return found??undefined;
+  }
   async recognize(frames: RGBAImage[], opts: RecognizeOptions = {}): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop}> {
+    const closed=this.closedPipeline(opts);
+    if(closed)return closed.recognize(frames,{...opts,priors:{...opts.priors,closed:false}});
     const probe:{glare?:number;blobs?:number;shadow?:number}={};
     const {catalogTier:rawCatalogTier,...raw}=await this.recognizePass(frames,opts,undefined,probe);
     const rawTier=opts.priors?.decklist?.length?rawCatalogTier:raw.tier;

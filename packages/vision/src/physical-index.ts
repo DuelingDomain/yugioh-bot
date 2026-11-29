@@ -29,3 +29,20 @@ export function filterPhysicalIndex(index: LoadedIndex): LoadedIndex {
   rows.forEach((row,i)=>vectors.set(index.vectors.subarray(row*index.meta.dim,(row+1)*index.meta.dim),i*index.meta.dim));
   return {meta:{...index.meta,count:rows.length,entries:rows.map(row=>index.meta.entries[row])},vectors};
 }
+
+/**
+ * A copy of the index with only the allowed cards, the card back and Field Tokens, so a closed read searches this subset instead of
+ * masking the whole catalog. Returns undefined when no allowed card is in the index (the caller then reads the whole catalog).
+ */
+export function restrictIndex(index: LoadedIndex, ids: ReadonlySet<string>, cardBackId: string): LoadedIndex | undefined {
+  const rows:number[]=[];let listed=0;
+  index.meta.entries.forEach((entry,row)=>{
+    const named=ids.has(entry.cardId);
+    if(named)listed++;
+    if(named||entry.cardId===cardBackId||(/\btoken\b/i.test(entry.name)&&!entry.frameClass))rows.push(row);
+  });
+  if(!listed)return undefined;
+  const vectors=index.vectors instanceof Int8Array?new Int8Array(rows.length*index.meta.dim):new Float32Array(rows.length*index.meta.dim);
+  rows.forEach((row,i)=>vectors.set(index.vectors.subarray(row*index.meta.dim,(row+1)*index.meta.dim),i*index.meta.dim));
+  return {meta:{...index.meta,count:rows.length,entries:rows.map(row=>index.meta.entries[row])},vectors};
+}
