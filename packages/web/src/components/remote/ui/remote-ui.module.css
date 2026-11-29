@@ -1639,7 +1639,7 @@
   /* Little room: the caption shortens to "Revealed 3" and the region keeps its full label for screen readers. */
   .htop .hmore{display:none}
   .htray{min-height:66px;gap:2px}.htop{gap:0}
-  .seat[data-wc] .fside{gap:4px}.seat[data-wc] .lp{gap:4px}
+  .seat[data-wc] .fside{gap:6px 4px}.seat[data-wc] .lp{gap:4px}
   .seat[data-wc] .lpbtn button,.seat[data-wc] .lpin{height:22px}.seat[data-wc] .lpn{--lp-size:28px}
   .htop .hcount button{width:20px;height:20px}
 }
