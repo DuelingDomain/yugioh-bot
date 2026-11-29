@@ -8,8 +8,10 @@ const last = new Map<string, number>();
 /**
  * A seated player's card reader sends how its reads went: the reader, the backend of each part and counts by outcome.
  * It writes one server log line and stores nothing. This is not the training or diagnostics path, which stay off on prod.
+ * Off unless REMOTE_READ_STATS=1: the route answers 404 and the browser stops sending after that.
  */
 export async function POST(request: Request, context: RemoteRouteContext) {
+  if (process.env.REMOTE_READ_STATS !== '1') return new Response(null, { status: 404 });
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params;

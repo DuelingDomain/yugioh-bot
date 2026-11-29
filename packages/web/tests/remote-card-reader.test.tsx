@@ -277,4 +277,17 @@ it('counts read outcomes per seat with the reader and backend, and the server ac
   expect(parseReadStats({...stats,viewed:{'1':{ok:-1}}})).toBeNull();
   expect(parseReadStats({...stats,viewed:{'1':{ok:1,cardName:2}}})).toBeNull();
   expect(parseReadStats({...stats,fallback:'x\n"y'})!.fallback).toBe('x??y');
+  // Switched off on the server (404): the browser sends once, then stops and drops its counts.
+  const {startReadStats}=await import('../src/components/remote/ui/read-stats');
+  vi.useFakeTimers();
+  const send=vi.fn(async()=>new Response(null,{status:404}));vi.stubGlobal('fetch',send);
+  const stop=startReadStats('abc');
+  noteRead(1,'ok');await vi.advanceTimersByTimeAsync(30_000);
+  noteRead(1,'ok');await vi.advanceTimersByTimeAsync(30_000);
+  expect(send).toHaveBeenCalledTimes(1);
+  stop();vi.useRealTimers();
+  // The route answers 404 unless REMOTE_READ_STATS=1.
+  const {POST}=await import('../app/api/remote/[slug]/read-stats/route');
+  delete process.env.REMOTE_READ_STATS;
+  expect((await POST(new Request('http://x',{method:'POST',body:'{}'}),{params:Promise.resolve({slug:'abc'})} as any)).status).toBe(404);
 });

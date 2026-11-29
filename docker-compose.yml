@@ -124,6 +124,8 @@ services:
       - REMOTE_RECORDINGS_DIR=${REMOTE_RECORDINGS_DIR:-}
       - REMOTE_RECORDINGS_MAX_BYTES=${REMOTE_RECORDINGS_MAX_BYTES:-}
       - REMOTE_RECORDINGS_MIN_FREE_BYTES=${REMOTE_RECORDINGS_MIN_FREE_BYTES:-}
+      # Card read stats for test sessions: one log line per seated player every 30 s, no images or names. Off by default.
+      - REMOTE_READ_STATS=${REMOTE_READ_STATS:-0}
       - SENTRY_DSN=${SENTRY_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-}
       - SENTRY_RELEASE=${SENTRY_RELEASE:-}

@@ -21,11 +21,14 @@ export function takeReadStats(): ReadStats | null {
   return { reader: state.reader, mode: state.mode, detector: where(detector?.backend ?? state.backend ?? undefined), matcher: where(matcher?.backend ?? state.backend ?? undefined), fallback, viewed };
 }
 const FLUSH_MS = 30_000;
-/** Sends the counts now and every 30 s while the table is open. The reporter is the stop function; a failed send drops the counts. */
+/** Sends the counts now and every 30 s while the table is open. The reporter is the stop function; a failed send drops the counts. A 404 means the server has read stats off: the browser sends nothing more. */
 export function startReadStats(slug: string): () => void {
+  let off = false;
   const send = () => {
+    if (off) return;
     const stats = takeReadStats(); if (!stats) return;
-    void fetch(`/api/remote/${encodeURIComponent(slug)}/read-stats`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(stats), keepalive: true }).catch(() => undefined);
+    void fetch(`/api/remote/${encodeURIComponent(slug)}/read-stats`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(stats), keepalive: true })
+      .then(response => { if (response.status === 404) { off = true; counts.clear(); } }, () => undefined);
   };
   const timer = setInterval(send, FLUSH_MS);
   return () => { clearInterval(timer); send(); };
