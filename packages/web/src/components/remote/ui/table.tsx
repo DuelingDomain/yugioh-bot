@@ -595,7 +595,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // The server keeps the player's own last 20 actions (this turn and the one before) with a rejection reason when one cannot be undone now.
   const ownUndo = ownUndoEntries(state, solo, mySeat);
   const newestUndo = ownUndo[0];
-  const canUndo = !!newestUndo && (room.status === "active" || room.status === "ended");
+  // Once the rematch table exists this match is history: Undo is refused there too.
+  const canUndo = !!newestUndo && (room.status === "active" || (room.status === "ended" && !room.rematch?.slug));
   const cardLabel = (seat: number, ref: string) => { const card = state.seats[seat]?.twin.find(item => item.ref === ref); return card ? cardName(card, info(cardCode(card))) : undefined; };
   const entryText = (entry: RemoteUndoEntry) => { const event = room.events.find(item => item.id === entry.actionId); return undoLabel(describeEvent(event ?? { id: entry.actionId, seq: 0, actorSeat: entry.actorSeat, action: entry.action, messages: [] } as unknown as RemoteEvent, name, nameOfCard, refNameOf)?.text ?? "last action"); };
   // Short label for the field Undo button ("Dark Magician → M3"). The dock keeps the longer log line.

@@ -181,7 +181,7 @@ function rematchView(room: RemoteRoom, mySeat: number, name: (seat: number) => s
   const mine = open && offer.accepted.includes(mySeat);
   const waitingOn = open ? voters.filter(seat => !offer.accepted.includes(seat)) : [];
   let line: string | null = null;
-  if (offer?.slug) line = "Starting the rematch. Rolling for first turn.";
+  if (offer?.slug) line = offer.started ? "Starting the rematch. Rolling for first turn." : "Rematch table is ready in the lobby.";
   else if (offer && offer.declinedBy !== undefined) line = offer.declinedBy === mySeat ? "You cancelled the rematch." : `${name(offer.declinedBy)} declined the rematch.`;
   else if (open && mine) line = `${offer.accepted.length} of ${voters.length} agreed. Waiting for ${waitingOn.map(name).join(", ")}.`;
   else if (open) line = `${name(offer.requestedBy)} wants a rematch. ${offer.accepted.length} of ${voters.length} agreed.`;
