@@ -8,7 +8,7 @@
 .checkHigh{bottom:20px}
 .checkIcon{display:none;font-weight:800}
 .checkText{overflow:hidden;text-overflow:ellipsis}
-.link{position:absolute;left:14px;right:14px;top:3px;z-index:4;overflow:hidden;text-overflow:ellipsis;padding:1px 4px;border-radius:9px;white-space:nowrap;text-align:center;
+.link{position:absolute;left:2px;right:2px;top:2px;z-index:4;overflow:hidden;text-overflow:ellipsis;padding:1px 4px;border-radius:9px;white-space:nowrap;text-align:center;
   background:rgb(7 4 14/.92);border:1px solid #8f82c9;color:#d9cffd;font:700 10px/13px var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.02em;pointer-events:none}
 /* An empty Spell & Trap Zone that a Trap Monster still occupies. */
 .held{position:absolute;inset:3px;display:grid;place-items:center;align-content:center;gap:2px;border-radius:5px;border:1px dashed rgb(201 126 214/.75);
@@ -37,7 +37,9 @@
 .owner i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--oc,#e8b94f)}
 @media (max-width:700px){.owner{font-size:8px;line-height:11px;gap:2px;padding:0 3px 0 2px;max-width:70%}}
 
-.counters{position:absolute;right:2px;bottom:2px;animation:cpop .22s cubic-bezier(.2,.9,.3,1.3) both;z-index:5;min-width:16px;padding:0 4px;border-radius:9px;background:#e8b94f;color:#1a1405;box-shadow:0 0 6px rgb(232 185 79/.75);font:800 10px/16px var(--font-duel-display),Oxanium,sans-serif;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
+.counters{position:absolute;left:2px;top:2px;animation:cpop .22s cubic-bezier(.2,.9,.3,1.3) both;z-index:5;min-width:16px;padding:0 4px;border-radius:9px;background:#e8b94f;color:#1a1405;box-shadow:0 0 6px rgb(232 185 79/.75);font:800 10px/16px var(--font-duel-display),Oxanium,sans-serif;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
 
+/* The top-left corner: the bottom edge belongs to the ATK / DEF plate. Under the Equip pill when the card has one. */
+.countersLow{top:20px}
 @keyframes cpop{from{opacity:0;scale:.4}to{opacity:1;scale:1}}
 @media (prefers-reduced-motion:reduce){.counters{animation:none}}

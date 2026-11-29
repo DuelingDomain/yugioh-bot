@@ -197,7 +197,7 @@ function FeedStats({ seat, frame, format, read }: { seat: number; frame: CSSProp
       // Top-left of the card, clear of the counter badge (top right) and of the ATK / DEF label (bottom).
       const at = through(calibration, cell, { x: .3, y: .14 });
       if (!inView(at)) return null;
-      return <span key={`${key}-marks`} className={t.markAt} style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%` }}><MarkList marks={marks} /></span>;
+      return <span key={`${key}-marks`} className={t.markAt} style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%` }}><MarkList marks={marks} big /></span>;
     })}
     {items.map(({ key, card, stats, cell }) => {
       // A token's label sits at the middle of its card; a real card keeps its picture clear, so its label goes near the lower edge.
