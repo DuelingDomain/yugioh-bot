@@ -1720,7 +1720,7 @@
 .depDock>*{pointer-events:auto}
 .depChip,.depNote{display:inline-flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--line2);border-radius:999px;background:rgb(20 13 38/.94);color:var(--ink2);box-shadow:0 6px 20px rgb(0 0 0/.5);font-size:calc(12*var(--u));font-weight:600;line-height:1}
 .depChip{height:26px;padding:0 11px}
-.depChip:hover,.depChip[aria-expanded=true],.depNote:hover{border-color:var(--gold);color:var(--gold-ink)}
+.depChip:hover,.depChip[aria-expanded=true],.depNote:hover{border-color:var(--gold);color:var(--ink)}
 .depNotes{display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:100%}
 .depNote{min-height:30px;padding:5px 12px;animation:pop .25s var(--ease)}
 .depNote b{min-width:0;text-align:left;overflow-wrap:anywhere;color:var(--ink);font-weight:700}
@@ -2079,6 +2079,12 @@
 .departureHeading .departureStatus{color:var(--gold-ink);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
 .departureOptions{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:4px}
 .departureChip [role="alert"]{flex-basis:100%;color:var(--loss);font-size:12px}
+/* Tap mode: one calm line. It never counts down; the player opens it, answers it or dismisses it. */
+.departureChip[data-quiet]{gap:0;padding:0 8px;border-color:var(--line);background:rgb(20 13 38/.9)}
+.departureChip[data-quiet] .departureHeading{flex-wrap:nowrap;gap:8px;min-height:48px}
+.departureChip[data-quiet] .departureHeading b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;color:var(--ink2);font-weight:500}
+.departureChip[data-quiet] .btn{min-height:40px;padding-inline:12px;flex:none}
+.departureChip[data-quiet] .departureOptions{gap:8px;padding:0 0 8px}
 @media(pointer:coarse),(max-width:900px){
   .departureChip .btn{min-height:40px}
 }
@@ -2086,7 +2092,7 @@
   .departureSlot{position:fixed}
   .departureSlot>.departureChoices{display:flex;flex-direction:column;align-items:stretch;top:var(--departure-top,4px);max-height:min(144px,var(--departure-room,calc(100dvh - var(--hdr) - var(--dockh,128px) - 8px)));overflow:hidden}
   .departureSlot .departureRows{display:grid;grid-auto-rows:max-content;gap:6px;overflow:auto;overscroll-behavior:contain;pointer-events:auto}
-  .departureSlot .departureSummary{display:inline-flex;align-self:flex-start;flex:none;height:40px;border-color:var(--gold);color:var(--gold-ink);pointer-events:auto}
+  .departureSlot .departureSummary{display:inline-flex;align-self:flex-start;flex:none;height:40px;border-color:var(--line2);color:var(--ink);pointer-events:auto}
   .departureSlot .departureSummary:focus-visible{outline-offset:-3px}
   .departureSlot [data-collapsed] .departureRows{display:none}
 }

@@ -2109,7 +2109,7 @@ describe('typed watcher zone projection',()=>{
      expect(fixture.post).not.toHaveBeenCalled();
      expect(disabled).not.toHaveBeenCalled();
      expect(hand).toBeEnabled();
-     expect(chip).toHaveTextContent('left the field - where did it go?');
+     expect(chip).toHaveTextContent('left — choose where it went');
     }finally{observer.disconnect();}
     fixture.reviewingPile.current=null;
    }
@@ -2136,7 +2136,7 @@ describe('typed watcher zone projection',()=>{
   try{
    fixture.track.zone='BANISHED';
    await fixture.emit({result:undefined});
-   expect(screen.getByRole('group',{name:`${old.name} left the field - where did it go?`})).not.toHaveTextContent(/GY in/);
+   expect(screen.getByRole('group',{name:`${old.name} left — choose where it went`})).not.toHaveTextContent(/GY in/);
    expect(fixture.post).not.toHaveBeenCalled();
    fireEvent.click(screen.getByRole('button',{name:'Banished'}));
    await waitFor(()=>expect(fixture.room().state.seats[0].twin[0].zone).toBe('banished'));
@@ -2237,7 +2237,7 @@ describe('typed watcher zone projection',()=>{
    await advance(1600);
    await fixture.emit({type:'removed',reason:'empty',removedAt:now});
    await advance(1500);
-   expect(screen.getByRole('group',{name:`${man.name} left the field - where did it go?`})).toHaveTextContent('→ GY in 4 s');
+   expect(screen.getByRole('group',{name:`${man.name} left — choose where it went`})).toHaveTextContent('→ GY in 4 s');
    expect(fixture.post.mock.calls.map(([p]:any[])=>p).filter((p:any)=>p.type==='twin.move'&&p.cardRef===man.ref)).toEqual([]);
    expect(fixture.room().state.seats[0].twin.find((c:any)=>c.ref===man.ref)?.zone).toBe('monster');
   }finally{fixture.dispose();vi.mocked(performance.now).mockRestore();vi.useRealTimers();}
@@ -2315,7 +2315,7 @@ describe('typed watcher zone projection',()=>{
    for(const old of [a,b]){
     Object.assign(fixture.track,{id:old.ref,removed:true,visible:false});fixture.refresh();
     await fixture.emit({type:'removed'});
-    await screen.findByRole('group',{name:`${old.name} left the field - where did it go?`});
+    await screen.findByRole('group',{name:`${old.name} left — choose where it went`});
     await chooseHand(fixture,old.ref);fixture.refresh();
    }
    fixture.addTrack({id:'fw-1',zone:'GY',faceDown:false,cardId:undefined,state:'candidate',visible:true,removed:false,firstSeen:performance.now()});
@@ -2333,7 +2333,7 @@ describe('typed watcher zone projection',()=>{
    await screen.findByRole('button',{name:'Hand'},{timeout:6000});
    expect(fixture.post).not.toHaveBeenCalled();
    expect(fixture.room().state.seats[0].twin).toEqual([old]);
-   const chip=screen.getByRole('group',{name:`${old.name} left the field - where did it go?`});
+   const chip=screen.getByRole('group',{name:`${old.name} left — choose where it went`});
    fireEvent.click(within(chip).getByRole('button',{name:'More…'}));
    await act(async()=>{fireEvent.click(within(chip).getByRole('button',{name:'Banished face-down'}));});
    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({

@@ -21,6 +21,8 @@ export type PendingFieldDeparture = {
   removalProven?: boolean;
   arrival?: { zone: 'graveyard' | 'banished'; faceUp: boolean };
   tapDefault?: { startedAt: number; clearMatSince: ClearMatSince };
+  /** Tap mode: a quiet single line. It has no countdown and no automatic destination; the player opens it, answers it or dismisses it. */
+  quiet?: boolean;
 };
 type DepartureRow = PendingFieldDeparture & { secondsLeft?: number; busy?: boolean; playerChoice?: boolean; error?: string };
 type DepartureTimer = { remaining: number; deadline?: number; timeout?: ReturnType<typeof setTimeout> };
@@ -78,9 +80,11 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
   const queue = useMemo(() => {
     const items = new Map<string, DepartureRow>();
     const timers = new Map<string, DepartureTimer>();
+    // A quiet line the player dismissed stays away until the card is seen on the field again (cancel).
+    const dismissed = new Set<string>();
     const show = () => setRows([...items.values()]);
     const untimer = (ref: string) => { clearTimeout(timers.get(ref)?.timeout); timers.delete(ref); };
-    const cancel = (ref: string) => { untimer(ref); if (items.delete(ref)) show(); };
+    const cancel = (ref: string) => { untimer(ref); dismissed.delete(ref); if (items.delete(ref)) show(); };
     async function choose(ref: string, choice?: FieldDepartureChoice, seenOnly = false) {
       const item = items.get(ref);
       if (!item || item.busy) return;
@@ -128,6 +132,11 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
     }
     return {
       items, cancel, choose, show,
+      dismiss(ref: string) {
+        if (items.get(ref)?.busy) return;
+        untimer(ref); dismissed.add(ref);
+        if (items.delete(ref)) show();
+      },
       settleSeen(ref: string) {
         if (!items.get(ref)?.error) void choose(ref, undefined, true);
       },
@@ -137,7 +146,8 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
           tick(ref, timer);
         }
       },
-      add(card: TwinCard, observedAt: number, wait: number | null = WAIT_MS, clearMatSince?: ClearMatSince, removalProven = !!clearMatSince) {
+      add(card: TwinCard, observedAt: number, wait: number | null = WAIT_MS, clearMatSince?: ClearMatSince, removalProven = !!clearMatSince, quiet = false) {
+        if (dismissed.has(card.ref)) return;
         const existing = items.get(card.ref);
         if (existing && (!removalProven || existing.removalProven || existing.busy) || card.token || card.ownerSeat !== undefined) return;
         const origin = card.zone === 'departing' ? card.departedFrom : card;
@@ -145,7 +155,7 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
         untimer(card.ref);
         items.set(card.ref, { ref: card.ref, name: card.faceUp ? card.name ?? 'Card' : 'Set card',
           origin: { zone: origin.zone, slot: origin.slot }, observedAt, cardId: card.cardId ?? card.passcode,
-          ...(removalProven ? { removalProven } : {}),
+          ...(removalProven ? { removalProven } : {}), ...(quiet ? { quiet } : {}),
           tapDefault: clearMatSince ? { startedAt: performance.now(), clearMatSince } : undefined });
         if (wait === null) { show(); return; }
         const timer: DepartureTimer = { remaining: wait };
@@ -153,7 +163,7 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
         if (wait > 0) tick(card.ref, timer, true);
         else { timer.timeout = setTimeout(() => tick(card.ref, timer), 0); show(); }
       },
-      clear() { if (!items.size) return; for (const ref of items.keys()) untimer(ref); items.clear(); show(); },
+      clear() { dismissed.clear(); if (!items.size) return; for (const ref of items.keys()) untimer(ref); items.clear(); show(); },
     };
   }, [key]);
   useEffect(() => {
@@ -165,25 +175,34 @@ export function useFieldDepartures(scope: string, seat: number, save: (item: Pen
 }
 
 type DepartureQueue = ReturnType<typeof useFieldDepartures>;
-function FieldDepartureChip({ item, choose, destination }: { item: DepartureRow; choose: DepartureQueue['choose']; destination?: FieldDepartureChoice }) {
+function FieldDepartureChip({ item, choose, dismiss, destination }: { item: DepartureRow; choose: DepartureQueue['choose']; dismiss: DepartureQueue['dismiss']; destination?: FieldDepartureChoice }) {
   const [expanded, setExpanded] = useState(false);
+  const [opened, setOpened] = useState(false);
   const primary = DESTINATIONS.find(([choice]) => choice === destination) ?? DESTINATIONS[0];
   const likely = [primary[0] === 'gy' ? 'banish' : 'gy', 'hand', 'set'];
   const countdown = destination !== undefined && item.secondsLeft !== undefined && !item.busy;
   const button = ([choice, text]: typeof DESTINATIONS[number]) => <button type="button" key={choice}
     className={`${s.btn} ${s.sm} ${s.q}`} disabled={item.busy} onClick={() => void choose(item.ref, choice)}>{text}</button>;
-  const question = `${item.name} left the field - where did it go?`;
-  return <div className={s.departureChip} role="group" aria-label={question}>
-    <div className={s.departureHeading}>
-      <b role="status">{question}</b>
-      {countdown ? <span className={s.departureStatus}>→ {primary[1]} in {item.secondsLeft} s</span>
-        : item.busy ? <span>Saving…</span> : null}
-    </div>
+  const question = `${item.name} left — choose where it went`;
+  const quiet = !!item.quiet;
+  const choices = <>
     {[primary, ...DESTINATIONS.filter(([choice]) => likely.includes(choice))].map(button)}
     <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Less' : 'More…'}</button>
     {expanded ? <div className={s.departureOptions}>
       {DESTINATIONS.filter(([choice]) => choice !== primary[0] && !likely.includes(choice)).map(button)}
     </div> : null}
+  </>;
+  return <div className={s.departureChip} role="group" aria-label={question} data-quiet={quiet || undefined}>
+    <div className={s.departureHeading}>
+      <b role="status">{question}</b>
+      {countdown ? <span className={s.departureStatus}>→ {primary[1]} in {item.secondsLeft} s</span>
+        : item.busy ? <span>Saving…</span> : null}
+      {quiet ? <>
+        <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-expanded={opened} onClick={() => setOpened(!opened)}>{opened ? 'Close' : 'Choose'}</button>
+        <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} disabled={item.busy} onClick={() => dismiss(item.ref)}>Dismiss</button>
+      </> : null}
+    </div>
+    {quiet ? (opened ? <div className={s.departureOptions}>{choices}</div> : null) : choices}
     {item.error ? <span role="alert">{item.error}</span> : null}
   </div>;
 }
@@ -256,7 +275,7 @@ export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartu
       Left the field ({count})
     </button> : null}
     <div id={rowsId} className={s.departureRows}>
-      {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
+      {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} dismiss={queue.dismiss} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
     </div>
   </div>;
 }

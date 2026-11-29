@@ -1682,7 +1682,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     if(!card)return;
     if(event.present){if(card.zone!=='departing')cancelDepartureRef(card.ref);return;}
     if(card.identityConfirmed&&!event.clearMatSince)return;
-    if(publicField(card.zone))fieldDepartures.add(card,event.at,event.clearMatSince&&knownDepartureName(card)?undefined:null,event.clearMatSince);
+    // Tap mode: a quiet line the player answers or dismisses. No countdown, no automatic destination, so the camera writes nothing here.
+    if(publicField(card.zone))fieldDepartures.add(card,event.at,null,event.clearMatSince,undefined,true);
   }),[departureScope,seat,fieldDepartures.items]);
   useEffect(()=>{
     if(room.status!=='active'||room.state.ended||room.state.seats[seat].eliminated){fieldDepartures.clear();return;}

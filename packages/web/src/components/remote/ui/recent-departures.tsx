@@ -112,7 +112,7 @@ export function RecentDepartures({ room, seat, onAction }: { room: RemoteRoom; s
     {shown.length ? <div className={s.depPanel}>
       {shown.map(({ card, event }) => {
       const change = [...room.state.undoHistory??[]].sort((a,b)=>b.order-a.order).find(e => !e.undone && e.actorSeat === (room.solo ? seat : room.mySeat) && e.cards.includes(`${seat}:${card.ref}`));
-      const question = `${cardName(card, cardInfo(cardCode(card)))} left the field - where did it go?`;
+      const question = `${cardName(card, cardInfo(cardCode(card)))} left — choose where it went`;
       return <div key={event.id} role="group" aria-label={question}>
         <b>{question}</b><span> → {fieldLeaveLabel(card.zone,card.faceUp)}</span>
         {FIELD_LEAVE_DESTINATIONS.map(d => <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} key={d.title} disabled={!live || !PILES.includes(card.zone) || card.zone === d.zone && (d.zone !== 'banished' || card.faceUp === !('down' in d))} onClick={() => onAction({type:'twin.move',actorSeat:room.solo?seat:room.mySeat,seat,cardRef:card.ref,zone:d.zone,confirmed:true,cam:playerStamp('recent-departure'),...(d.zone === 'banished' ? {faceUp:!('down' in d)} : d.zone === 'graveyard' ? {faceUp:true} : d.zone === 'extra'&&card.faceUp&&/pendulum/i.test(cardInfo(cardCode(card))?.type??'')?{faceUp:true,pendulum:true}:d.zone === 'deck' || d.zone === 'extra' ? {faceUp:false} : {})})}>{d.title}</button>)}
@@ -122,7 +122,7 @@ export function RecentDepartures({ room, seat, onAction }: { room: RemoteRoom; s
     </div> : null}
     <div className={s.depNotes} role="status">
       {notes.map(({ card, event }) => <button type="button" key={event.id} className={s.depNote} onClick={() => { setOpen(event.id); setGone(g => new Set(g).add(event.id)); }}>
-        <b>{cardName(card, cardInfo(cardCode(card)))} left the field - where did it go?</b>
+        <b>{cardName(card, cardInfo(cardCode(card)))} left — choose where it went</b>
       </button>)}
       {!open && fresh.length > NOTE_MAX ? <span className={s.depMore}>+{fresh.length - NOTE_MAX}</span> : null}
     </div>

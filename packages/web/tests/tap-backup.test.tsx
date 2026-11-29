@@ -396,7 +396,7 @@ it('queues departures immediately and resolves a choice or five-second pile defa
   }
   render(<Queue />);
   fireEvent.click(screen.getByText('Observe'));
-  const rows = screen.getAllByRole('group', {name:/left the field - where did it go/});
+  const rows = screen.getAllByRole('group', {name:/left — choose where it went/});
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getAllByRole('button').map(button => button.textContent)).toEqual(['Banished', 'GY', 'Hand', 'Set face-down', 'More…']);
   const more = within(rows[0]).getByRole('button', {name:'More…'});
@@ -415,7 +415,7 @@ it('queues departures immediately and resolves a choice or five-second pile defa
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ref:'first'}), undefined);
   expect(post).toHaveBeenLastCalledWith(expect.objectContaining({cardRef:'first',zone:'banished',source:'auto',cam:expect.objectContaining({by:'camera'})}),expect.any(String));
   expect(room.state.seats[0].twin.map(card => [card.ref,card.zone])).toEqual([['second','hand'],['first','banished']]);
-  expect(screen.queryByRole('group', {name:/left the field - where did it go/})).toBeNull();
+  expect(screen.queryByRole('group', {name:/left — choose where it went/})).toBeNull();
 });
 
 it('keeps a fan read of an ambiguous departure on the original refs', async () => {
@@ -454,7 +454,7 @@ it('several departures remain separately correctable after the toast window, wit
    expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
    vi.stubGlobal('innerWidth',390);fireEvent.resize(window);
    expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
-  fireEvent.click(screen.getByText('Left the field (2)'));const rows=screen.getAllByRole('group',{name:/left the field - where did it go/});expect(rows).toHaveLength(2);
+  fireEvent.click(screen.getByText('Left the field (2)'));const rows=screen.getAllByRole('group',{name:/left — choose where it went/});expect(rows).toHaveLength(2);
   fireEvent.click(within(rows[1]).getByRole('button',{name:'GY'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'twin.move',cardRef:'one',zone:'graveyard',confirmed:true,cam:expect.objectContaining({by:'player'})}));
   fireEvent.click(within(rows[0]).getByRole('button',{name:'Undo'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'undo',targetActionId:'action-2'}));
   }finally{feed.remove();}
@@ -913,11 +913,11 @@ describe('remote table Tap reads', () => {
     ]);
   });
 
-  it.each(['clear mat', 'hidden tab', 'flip at report', 'covered at deadline', 'hand at deadline', 'stale frame', 'camera off', 'detection mode changed'] as const)('checks the Tap departure default with %s', async scenario => {
+  it.each(['clear mat', 'hidden tab', 'camera off'] as const)('shows a quiet Tap departure line with no countdown and no default (%s)', async scenario => {
     vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
     departureClock += 20_000;
     vi.advanceTimersByTime(departureClock);
-    const { area, post, peek, takePaper, flipPaper, coverWithHand, freezeVideo, turnOffCamera } = await setup(true, { preread: true, departures: true });
+    const { area, post, peek, takePaper, turnOffCamera } = await setup(true, { preread: true, departures: true });
     let hidden = false;
     vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
     const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -927,61 +927,41 @@ describe('remote table Tap reads', () => {
     fireEvent.click(area, {clientX:640, clientY:360});
     await advance(20);
     expect(post.mock.calls.some(([proposal]) => proposal.type === 'twin.place')).toBe(true);
-    if (scenario === 'flip at report') flipPaper(); else takePaper();
+    takePaper();
     await advance(800);
     const chips = screen.getByTestId('field-departures');
-    if (scenario === 'flip at report') {
-      expect(chips).toHaveTextContent('left the field - where did it go?');
-    } else {
-      expect(chips).toHaveTextContent('→ GY in 5 s');
-    }
-    await advance(2000);
-    expect(moves()).toHaveLength(0);
+    expect(chips).toHaveTextContent('left — choose where it went');
+    // One quiet line: the destinations stay closed until the player opens it.
+    expect(within(chips).queryByRole('button', {name:'Hand'})).toBeNull();
     if (scenario === 'hidden tab') {
       const visibility = (value: boolean) => act(() => { hidden = value; document.dispatchEvent(new Event('visibilitychange')); });
       visibility(true);
       await advance(6000);
-      expect(moves()).toHaveLength(0);
-      expect(chips).toHaveTextContent('→ GY in 3 s');
       visibility(false);
-      await advance(1500);
-      expect(moves()).toHaveLength(0);
     }
-    if (scenario === 'covered at deadline') flipPaper();
-    if (scenario === 'hand at deadline') coverWithHand();
-    if (scenario === 'stale frame') freezeVideo();
     if (scenario === 'camera off') {
       vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
         matches: query === '(max-width: 900px)', addEventListener: vi.fn(), removeEventListener: vi.fn(),
       })));
       act(turnOffCamera);
     }
-    if (scenario === 'detection mode changed') {
-      const key = 'dd-remote-tap-offer:v1:1', previous = localStorage.getItem(key);
-      try {
-        const toggle = screen.getByLabelText('Auto-detect cards');
-        fireEvent.click(toggle);
-        expect(toggle).toBeChecked();
-      } finally {
-        if (previous === null) localStorage.removeItem(key); else localStorage.setItem(key, previous);
-      }
-    }
-    if (scenario === 'camera off' || scenario === 'detection mode changed') {
-      expect(chips).toHaveTextContent('left the field - where did it go?');
-    }
-    await advance(1200);
-    if (scenario === 'covered at deadline' || scenario === 'hand at deadline' || scenario === 'stale frame') {
-      expect(chips).toHaveTextContent('left the field - where did it go?');
-      expect(chips).not.toHaveTextContent(/in \d s/);
-    }
-    await advance(1900);
-    if (scenario === 'clear mat' || scenario === 'hidden tab') {
-      expect(moves()).toEqual([[expect.objectContaining({zone:'graveyard', source:'auto', cam:expect.objectContaining({by:'camera'})}), expect.any(String)]]);
+    // No countdown and no automatic destination, however long the line waits: the camera writes nothing in Tap mode.
+    await advance(12_000);
+    expect(moves()).toHaveLength(0);
+    expect(chips).toHaveTextContent('left — choose where it went');
+    expect(chips).not.toHaveTextContent(/ in \d s/);
+    if (scenario === 'hidden tab') {
+      fireEvent.click(within(chips).getByRole('button', {name:'Dismiss'}));
+      await advance(20);
       expect(screen.queryByTestId('field-departures')).toBeNull();
-    } else {
       expect(moves()).toHaveLength(0);
-      expect(screen.getByTestId('field-departures')).toBeInTheDocument();
-      expect(chips).not.toHaveTextContent(/in \d s/);
+    }
+    if (scenario === 'clear mat') {
+      fireEvent.click(within(chips).getByRole('button', {name:'Choose'}));
+      fireEvent.click(within(chips).getByRole('button', {name:'Hand'}));
+      await advance(20);
+      expect(moves()).toEqual([[expect.objectContaining({zone:'hand', confirmed:true}), expect.any(String)]]);
+      expect(screen.queryByTestId('field-departures')).toBeNull();
     }
     if (scenario === 'camera off') {
       const table = screen.getByTestId('remote-table');
@@ -1009,6 +989,7 @@ describe('remote table Tap reads', () => {
       fireEvent.click(summary);
       expect(summary).toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(summary);
+      fireEvent.click(within(chips).getByRole('button', {name:'Choose'}));
       fireEvent.click(within(chips).getByRole('button', {name:'Hand'}));
       await advance(20);
       expect(moves()).toEqual([[expect.objectContaining({zone:'hand', confirmed:true}), expect.any(String)]]);
