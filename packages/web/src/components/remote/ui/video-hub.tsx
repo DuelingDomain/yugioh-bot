@@ -102,6 +102,8 @@ type Hub = {
 };
 const emptyBacks:FieldBack[]=[];
 const noop = async () => undefined;
+/** How long a tap waits for the feed owner's closed read after the server found no listed card. */
+const OWNER_FALLBACK_MS = 1500;
 const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
@@ -332,12 +334,30 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const snapRef = useRef(snap); snapRef.current = snap;
   // Another player's registered decklist is private. This browser reads the card against the full catalog, then the server keeps at most one candidate that is in that list.
   const privateDeckSeat = useCallback((seat: number) => { const info = roomRef.current.seats.find(s => s.seat === seat); return mySeat >= 0 && seat !== mySeat && !!info?.deckRegistered && !info.deck && !info.bot; }, [mySeat]);
+  // One closed read on the feed owner's device. Resolves with no guesses when the signal aborts or the request fails.
+  const askOwner = useCallback((seat: number, x: number, y: number, force: boolean, signal: AbortSignal) => new Promise<ReadResult>(resolve => {
+    const none = (note: string): ReadResult => ({ guesses: [], reader: "none", frames: 0, note });
+    if (!controller || signal.aborted) return resolve(none("No answer from the feed owner"));
+    let id = "";
+    const finish = (result: ReadResult) => { if (id) wait.current.delete(id); resolve(result); };
+    controller.requestRecognition(seat, x, y, force).then(requestId => { id = requestId; if (signal.aborted) wait.current.delete(id); else wait.current.set(id, finish); })
+      .catch(() => finish(none("No answer from the feed owner")));
+    signal.addEventListener("abort", () => finish(none("No answer from the feed owner")), { once: true });
+  }), [controller]);
   const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult> => {
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
       const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
-      if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) return scopeReadResult(local, await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal));
+      if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
+        const check = await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal);
+        const scoped = scopeReadResult(local, check);
+        const feed = snapRef.current.feeds.find(f => f.seat === seat)?.video;
+        if (scoped.guesses.length || !check || check.open || !controller || !feed) return scoped;
+        // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: give it a short moment.
+        const owner = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(OWNER_FALLBACK_MS)]));
+        return owner.guesses.length ? owner : scoped;
+      }
       if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
     }
     const signal = click?.signal ?? new AbortController().signal;
@@ -365,7 +385,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
       const fallback = await readCard(null, { x, y }, priors, noSignal);
       return { ...fallback, note: answer.note || "The feed owner's reader found no card. Showing cards from the decklist." };
     } finally { clearTimeout(timer); if (requestId) wait.current.delete(requestId); }
-  }, [mySeat, localOnly, controller, privateDeckSeat]);
+  }, [mySeat, localOnly, controller, privateDeckSeat, askOwner]);
 
   const priorsOf = useCallback((seat: number) => recognitionPriorsFor(roomRef.current, seat), []);
   const peek = useCallback(async (seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean): Promise<PeekAnswer> => {
