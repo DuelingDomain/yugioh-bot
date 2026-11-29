@@ -50,7 +50,7 @@
 @media(min-width:901px) and (min-height:861px) and (max-height:1100px){.split{--cpArt:168px;--cpArtH:244px}}
 @media(min-width:901px) and (max-height:860px){
   .head{gap:6px}
-  .split{--cpArt:108px;--cpArtH:157px;gap:12px}
+  .split{--cpArt:100px;--cpArtH:145px;gap:12px}
   .block{gap:6px}
   .grid{gap:6px}
   .tile{min-height:44px;padding:4px;gap:2px}
@@ -87,5 +87,14 @@
 .inline{flex-direction:row;min-height:40px;padding:8px 16px;gap:8px}
 .inline svg{width:18px;height:18px}
 .row{display:flex;flex-wrap:wrap;gap:8px}
-/* The drawer is narrow (352 px): the main action and the counters each take a full row so the stepper keeps its 40 px buttons. */
-.stack .primary.wide,.stack .cnt{grid-column:1/-1}
+/* The drawer is narrow (352 px): two sideways tiles to a row (name and icon on one line, 40 px high), the main action and the counters a full row. Tighter gaps on short screens. */
+.stack{gap:8px;margin-top:8px}
+.stack .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stack .tile{flex-direction:row;justify-content:flex-start;min-height:40px;padding:4px 10px;gap:6px;text-align:left;font-size:13px;line-height:1.15}
+.stack .tile svg{width:16px;height:16px;flex:none}
+.stack .block{gap:4px}
+.stack .grid{gap:4px}
+.stack .slot{min-height:40px}
+.stack .kbd{position:static;margin-left:auto}
+.stack .primary.wide,.stack .cnt,.stack .wide{grid-column:1/-1}
+.stack .cnt{justify-content:space-between;padding:0 4px 0 12px}

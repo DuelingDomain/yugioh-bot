@@ -185,8 +185,8 @@ function IdentChips({ subject, actions, warning, drawer }: { subject: Subject; a
  * zones to send the card to, and a row to fix the table (give control, read again, wrong card, remove). Anything else the card can do sits under "This card".
  * The keys work only while `enabled` (the popup is open, the drawer is open).
  */
-function CardTiles({ subject, info, actions, onClose, enabled = true, focusFirst = true }: {
-  subject: Subject; info: CardInfo | undefined; actions: CardActions; onClose: () => void; enabled?: boolean; focusFirst?: boolean;
+function CardTiles({ subject, info, actions, onClose, enabled = true, focusFirst = true, drawer = false }: {
+  subject: Subject; info: CardInfo | undefined; actions: CardActions; onClose: () => void; enabled?: boolean; focusFirst?: boolean; /** The inspector drawer: it stays open beside the table, so only E (Activate) is a key here. */ drawer?: boolean;
 }) {
   const from = subject.from, board = from === "board", full = from !== "camera", known = subject.cardId > 0, edit = actions.edit;
   const name = info?.name ?? subject.name ?? `Card ${subject.cardId}`;
@@ -209,8 +209,9 @@ function CardTiles({ subject, info, actions, onClose, enabled = true, focusFirst
   const forget = readOnly ? undefined : actions.onForgetHand;
   const wrong = readOnly || !actions.onWrong || !(known || full || edit) ? undefined : actions.onWrong;
   const readAgain = readOnly ? undefined : actions.onReadAgain;
-  const [moveOpen, setMoveOpen] = useState(false);
-  useTileKeys({ e: activate, y: sends.find(t => t.id === "grave")?.run, b: sends.find(t => t.id === "banish")?.run, n: sends.find(t => t.id === "hand")?.run, d: sends.find(t => t.id === "deck")?.run,
+  // A pile card has no zone menu on the table, so its zones (Summon from the Graveyard) show at once in the popup.
+  const [moveOpen, setMoveOpen] = useState(from === "pile" && !drawer);
+  useTileKeys(drawer ? { e: activate } : { e: activate, y: sends.find(t => t.id === "grave")?.run, b: sends.find(t => t.id === "banish")?.run, n: sends.find(t => t.id === "hand")?.run, d: sends.find(t => t.id === "deck")?.run,
     c: give?.run, z: readAgain, Delete: remove?.run ?? forget }, enabled);
   const primary = !readOnly && (activate || actions.counters || (!known && actions.onPeek));
   // "This card": what is left after the fixed tiles. Position, Set, attack and moves belong to the virtual board; the camera shows how a card lies.
@@ -244,16 +245,16 @@ function CardTiles({ subject, info, actions, onClose, enabled = true, focusFirst
       {actions.counters ? <CounterTile count={actions.counters.count} onChange={actions.counters.onChange} /> : null}
     </TileBlock> : null}
     {sends.length ? <TileBlock label="Send to" testid="card-send-to">
-      {SEND_TILES.map(tile => { const send = sends.find(t => t.id === tile.id); return send ? <Tile key={tile.id} icon={tile.icon} label={tile.label} hotkey={tile.key} onClick={send.run} testid={`quick-${tile.id}`} /> : <Slot key={tile.id} />; })}
+      {SEND_TILES.map(tile => { const send = sends.find(t => t.id === tile.id); return send ? <Tile key={tile.id} icon={tile.icon} label={tile.label} hotkey={drawer ? undefined : tile.key} onClick={send.run} testid={`quick-${tile.id}`} /> : <Slot key={tile.id} />; })}
     </TileBlock> : null}
     {fixSlots ? <TileBlock label="Fix the table" testid="card-fix">
-      {give ? <Tile icon="swap" label={give.label} hotkey="C" onClick={give.run} testid={give.id} /> : null}
-      {readAgain ? <Tile icon="refresh" label="Read again" hotkey="Z" onClick={readAgain} testid="card-read-again" /> : null}
+      {give ? <Tile icon="swap" label={give.label} hotkey={drawer ? undefined : "C"} onClick={give.run} testid={give.id} /> : null}
+      {readAgain ? <Tile icon="refresh" label="Read again" hotkey={drawer ? undefined : "Z"} onClick={readAgain} testid="card-read-again" /> : null}
       {wrong ? <Tile icon="eye" label="Wrong card?" onClick={wrong} testid="card-menu-wrong" /> : null}
       {full && !readOnly && actions.onAddToHand ? <Tile icon="plus" label={"Add to hand…"} onClick={actions.onAddToHand} testid="add-to-hand" /> : null}
       {full && !readOnly && actions.onActivateFromHand ? <Tile icon="bolt" label={"Activate from hand…"} onClick={actions.onActivateFromHand} testid="activate-from-hand" /> : null}
-      {forget ? <Tile icon="trash" tone="danger" wide label="Remove from revealed hand" hotkey="Del" onClick={forget} testid="forget-hand" /> : null}
-      {remove ? <Tile icon="trash" tone="danger" label={remove.label} hotkey="Del" onClick={remove.run} testid={remove.id} /> : null}
+      {forget ? <Tile icon="trash" tone="danger" wide label="Remove from revealed hand" hotkey={drawer ? undefined : "Del"} onClick={forget} testid="forget-hand" /> : null}
+      {remove ? <Tile icon="trash" tone="danger" label={remove.label} hotkey={drawer ? undefined : "Del"} onClick={remove.run} testid={remove.id} /> : null}
     </TileBlock> : null}
     {own.length ? <TileBlock label="This card" testid="card-own">{own}</TileBlock> : null}
     {full && actions.undo?.reason ? <p className={pop.note} id="card-undo-reason" data-testid="card-undo-reason">{actions.undo.reason}</p> : null}
@@ -265,7 +266,7 @@ function CardTiles({ subject, info, actions, onClose, enabled = true, focusFirst
     {actions.attach?.options.length && !readOnly ? <label className={pop.pick}>{actions.attach.label}
       <select aria-label={actions.attach.label} value="" onChange={event => { if (event.target.value) actions.attach?.onPick(event.target.value); }}><option value="">Choose a card…</option>{actions.attach.options.map(o => <option key={o.ref} value={o.ref}>{o.label}</option>)}</select></label> : null}
     {full && edit && moveOpen ? <MoveTiles edit={edit} tiles={sends.length > 0} /> : null}
-    {activate && enabled ? <p className={`${pop.note} ${pop.tip}`} data-testid="card-menu-tip">Faster: hover + <kbd>E</kbd>{known && actions.voice ? <>, or say {"“"}effect {name}{"”"}</> : null}.</p> : null}
+    {activate && enabled && !drawer ? <p className={`${pop.note} ${pop.tip}`} data-testid="card-menu-tip">Faster: hover + <kbd>E</kbd>{known && actions.voice ? <>, or say {"“"}effect {name}{"”"}</> : null}.</p> : null}
   </>;
 }
 
@@ -303,7 +304,7 @@ export function CardPopover({ subject, info, at, warning, actions, onClose }: {
   return <CardTilePopup subject={subject} info={info} at={at} warning={warning} actions={actions} onClose={onClose} />;
 }
 
-/** The same card in the left inspector drawer, with bigger art. The actions are the tiles of the card popup; their keys work while the drawer is open. */
+/** The same card in the left inspector drawer, with bigger art. The actions are the tiles of the card popup, two to a row. The drawer stays open beside the table, so E (Activate) is its only key. */
 export function InspectorBody({ subject, info, warning, actions, sourceLine, open = true }: {
   subject: Subject | null; info: CardInfo | undefined; warning?: string; actions: CardActions; sourceLine: string; open?: boolean;
 }) {
@@ -313,7 +314,8 @@ export function InspectorBody({ subject, info, warning, actions, sourceLine, ope
     {actions.onActivateFromHand ? <TileBlock testid="card-fix"><Tile icon="bolt" wide label={"Activate from hand…"} onClick={actions.onActivateFromHand} testid="activate-from-hand" /></TileBlock> : null}
   </div>;
   const shown = { ...actions, onPin: undefined };
-  const tiles = <div className={pop.stack}><CardTiles subject={subject} info={info} actions={shown} onClose={() => undefined} enabled={open} focusFirst={false} /></div>;
+  // The closed drawer stays mounted but draws no tiles, so a test id or an id (card-undo-reason) is never twice in the page.
+  const tiles = open ? <div className={pop.stack}><CardTiles subject={subject} info={info} actions={shown} onClose={() => undefined} enabled focusFirst={false} drawer /></div> : null;
   // cardId 0: your own card the table cannot name. Its actions (move, flip, Graveyard, Wrong card?) still work.
   if (!subject.cardId) return <div data-testid="inspector-body">
     <h3 className={s.dname} style={{ margin: 0 }}>{subject.name ?? "Face-down card"}</h3>
