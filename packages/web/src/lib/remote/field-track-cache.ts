@@ -99,3 +99,18 @@ export function publicTrackedTwin(cached:RemoteFieldCard,twins:readonly TwinCard
   if(!twin?.faceUp||!twin.cardId||['hand','deck'].includes(twin.zone))return;
   return {ref:twin.ref,cardId:twin.cardId,name:twin.name};
 }
+
+/**
+ * Tap mode: the owner reads no field, so the message carries only the cards the owner tapped and still sees in the same spot, if the table also holds them as
+ * public face-up cards in that spot. Face-down, hand and deck cards never go in. A viewer still checks `publicTrackedTwin` against the table at its own tap.
+ */
+export function tapFieldTrackMessage(verified:readonly {ref:string;zone:string;slot?:number;quad:readonly {x:number;y:number}[]}[],twins:readonly TwinCard[]):RemoteFieldTracks {
+  const cards:RemoteFieldCard[]=[];
+  for(const item of verified){
+    const twin=twins.find(card=>card.ref===item.ref);
+    if(!twin?.faceUp||!twin.cardId||['hand','deck'].includes(twin.zone)||twin.zone!==item.zone||twin.slot!==item.slot)continue;
+    cards.push({ref:twin.ref,cardId:twin.cardId,...(twin.name?{name:twin.name}:{}),quad:item.quad.map(p=>({x:Math.round(p.x*10000)/10000,y:Math.round(p.y*10000)/10000}))});
+  }
+  const message=remoteFieldTracksSchema.safeParse({type:'field.tracks',cards:cards.slice(0,20),mode:'tap'});
+  return message.success?message.data:{type:'field.tracks',cards:[],mode:'tap'};
+}

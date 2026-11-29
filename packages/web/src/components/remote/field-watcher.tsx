@@ -16,7 +16,7 @@ import {e2eFieldHook} from '@/lib/remote/e2e-field-hook';
 import {fieldPositionMatches,applyFieldFaceFlip,fieldFaceProposal,fieldSetMove,fieldStrongBack,fieldTwinPosition,fieldNamedBanish,fieldPileEvidence,fieldPileTrackEvidence,fieldLeaveLabel,FIELD_LEAVE_DESTINATIONS,heldFieldReadPending,fieldPlacementProposals,fieldCameraWriteAllowed,fieldReadingOnly,fieldNeedsName,fieldPromptCurrent,fieldEvidenceMatches,simultaneousFieldCopies,applyVerifiedFieldMutation,StaleFieldPlacementError,observedFieldZone,staleFieldOccupant,retryFieldMutation} from '@/lib/remote/field-proposals';
 import {OutageGaveUpError,onOutageEnd,outageDown} from '@/lib/remote/outage';
 import {createFieldFaceCheck,type FieldFaceFix} from '@/lib/remote/field-face';
-import {fieldTrackMessage} from '@/lib/remote/field-track-cache';
+import {fieldTrackMessage,tapFieldTrackMessage} from '@/lib/remote/field-track-cache';
 import {givenSpotHolds,type GivenSpot} from '@/lib/remote/given-hold';
 import {onManualMove,requestManualZone} from '@/lib/remote/manual-moves';
 import {correctionsFor,cameraCorrectionBlocked} from '@/lib/remote/manual-corrections';
@@ -41,7 +41,7 @@ import {publishScanAdvice,clearScanAdvice,scanReason,type ScanAdvice} from '@/li
 import {clipAction} from '@/lib/remote/clip-capture';
 import {nextFieldGhosts,setFieldGhosts,blockGhostCell,newGhostState} from '@/lib/remote/field-ghosts';
 import {FieldDepartureList,fieldDepartureDefault,fieldDepartureMove,useFieldDepartures,type FieldDepartureChoice,type PendingFieldDeparture} from './ui/field-departures';
-import {onTapFieldDeparture} from './ui/tap-preread';
+import {onTapFieldDeparture,tapFieldCards} from './ui/tap-preread';
 import {FieldWatcherUI} from './field-watcher-ui';
 import {serverNow} from './ui/api';
 import {cardFailed,cardInfo,loadCards,useCardInfo} from './ui/catalog';
@@ -2188,7 +2188,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     });
   }
   useEffect(()=>{
-    const message={...(watch.enabled?fieldTrackMessage(watch.snapshot,entries.current,known(),watch.placed?watch.calibration:undefined):{type:'field.tracks' as const,cards:[]}),...(watch.enabled&&!syncHold?{}:{mode:'tap' as const})},key=JSON.stringify(message);lastMessage.current=message;
+    const message={...(watch.enabled?fieldTrackMessage(watch.snapshot,entries.current,known(),watch.placed?watch.calibration:undefined):tapFieldTrackMessage(tapFieldCards(seat),room.state.seats[seat].twin)),...(watch.enabled&&!syncHold?{}:{mode:'tap' as const})},key=JSON.stringify(message);lastMessage.current=message;
     if(key!==published.current){published.current=key;hub.publishFieldTracks(message);}
   },[watch.snapshot,watch.calibration,watch.placed,watch.enabled,syncHold,hub.publishFieldTracks,room.state]);
   // The feeds draw the zone grid from the saved calibration and the cards the watcher sees.
@@ -2646,6 +2646,16 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   useEffect(()=>{if(!fieldDebugEnabled())return;const m=watch.snapshot.metrics,boardTwin=current.current.room.state.seats[seat].twin;publishFieldDebug({faces:Object.fromEntries(watch.snapshot.tracks.flatMap(t=>{const card=t.state==='identified'&&!t.removed?boardTwin.find(c=>c.ref===(bindings.current.get(t.id)??t.id)&&publicField(c.zone)):undefined;return card&&card.faceUp===t.faceDown?[[t.id,`board: ${card.faceUp?'up':'down'} · track: ${t.faceDown?'down':'up'}`]]:[];})),blur:watch.snapshot.blur,shadow:watch.snapshot.shadow,debug:watch.snapshot.debug,tracks:watch.snapshot.tracks,status:watch.snapshot.status,error:watch.snapshot.error,detectorMs:m.detectorMs,priorityPassMs:m.priorityPassMs,zoomMs:m.zoomMs,dutyPercent:m.dutyPercent,intervalMs:m.intervalMs,writeError:lastWriteError.current,backend:debugBackend(),gate:{live:live(),enabled:watch.enabled,syncHold,calibrationNeeded:watch.calibrationNeeded,deferred:heldPlaced.current.deferred,dropped:heldPlaced.current.dropped},gridShift:watch.snapshot.gridShift});},[watch.snapshot,syncHold]);
   useEffect(()=>()=>publishFieldDebug(null),[]);
   useEffect(()=>{const timer=setInterval(()=>hub.publishFieldTracks(lastMessage.current),1000);return()=>clearInterval(timer);},[hub.publishFieldTracks]);
+  // Tap mode: the tapped cards come and go with the paper on the table, so the published list follows them between board changes.
+  useEffect(()=>{
+    if(watch.enabled)return;
+    const timer=setInterval(()=>{
+      const message=tapFieldTrackMessage(tapFieldCards(seat),current.current.room.state.seats[seat].twin),key=JSON.stringify(message);
+      if(key===published.current)return;
+      published.current=key;lastMessage.current=message;hub.publishFieldTracks(message);
+    },500);
+    return()=>clearInterval(timer);
+  },[watch.enabled,seat,hub.publishFieldTracks]);
   useEffect(()=>()=>hub.publishFieldTracks({type:'field.tracks',cards:[]}),[hub.publishFieldTracks]);
   useEffect(()=>{for(const [id,away] of tokenAway.current)if(!tokenInCell(room.state.seats[seat].twin,away.cell))tokenAway.current.delete(id);},[room.state.seats,seat]);
   useEffect(()=>{if(!tokenPrompt)return;if(!room.state.seats[seat].twin.some(c=>c.ref===tokenPrompt.token.ref)||!watch.getTrack(tokenPrompt.event.track.id)||watch.isRemoved(tokenPrompt.event.track.id))setTokenPrompt(null);},[room.state.seats,tokenPrompt,seat,watch]);

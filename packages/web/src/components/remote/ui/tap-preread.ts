@@ -27,6 +27,13 @@ type CardOrigin = Pick<TwinCard, "ref" | "zone" | "slot" | "faceUp">;
 type Identity = { cardId: number; name: string };
 type Capture = (quad: Pt[]) => ((card: CardOrigin) => void) | undefined;
 const captures = new Map<string, Capture>();
+/** One tap-verified card of this camera: its shared ref, where it sits in the video (0..1) and the spot it was confirmed in. */
+export type TapFieldCard = { ref: string; zone: string; slot?: number; quad: Pt[] };
+/** A card counts as still there when a presence sample matched its look within this time (the tap itself counts as a sample). */
+const VERIFIED_MS = 2500;
+const verifiedCards = new Map<number, () => TapFieldCard[]>();
+/** The paper cards this camera's owner tapped and that are still seen in the same spot, face up. Local to this page: the caller decides what is public. */
+export const tapFieldCards = (seat: number): TapFieldCard[] => verifiedCards.get(seat)?.() ?? [];
 const scopeKey = (scope: string, seat: number) => `${scope}:${seat}`;
 /** Capture at the tap. The saved ref can arrive later, after the paper card moved. */
 export const captureTapFieldCard = (scope: string, seat: number, quad: Pt[]) => captures.get(scopeKey(scope, seat))?.(quad);
@@ -63,6 +70,8 @@ type FieldPresence = {
   card: DetectedQuad;
   look: number[];
   halo?: number[];
+  /** The last time the card was seen in its spot (the tap, then each matching sample). */
+  verifiedAt?: number;
   missingSince?: number;
   missing?: 'clear' | 'changed';
   reported?: 'clear' | 'changed';
@@ -175,7 +184,7 @@ export function watchTapFeed(options: {
     if (!selected || !look?.length || (frame.touched?.(card) ?? 0) > .035 || frame.edgeGrip?.(card) === "grip") return;
     return (origin: CardOrigin) => {
       if (tracker !== selected || stop.signal.aborted) return;
-      observed.set(origin.ref, { origin, card, look, halo });
+      observed.set(origin.ref, { origin, card, look, halo, verifiedAt: performance.now() });
       feed.nextAt = Math.min(feed.nextAt, performance.now() + PRESENCE_SAMPLE_MS);
       schedule();
     };
@@ -201,9 +210,10 @@ export function watchTapFeed(options: {
         // A one-tap Set kept this copy in its slot. Its new face is its baseline.
         if (presence === undefined) continue;
         const look = frame.appearance?.(entry.card);
-        if (look?.length) observed.set(ref, { origin: current, card: entry.card, look, halo: frame.halo?.(entry.card) });
+        if (look?.length) observed.set(ref, { origin: current, card: entry.card, look, halo: frame.halo?.(entry.card), verifiedAt: at });
         continue;
       }
+      if (presence === 'present') entry.verifiedAt = at;
       if (presence === undefined || presence === 'present') {
         entry.missingSince = undefined;
         entry.missing = undefined;
@@ -298,6 +308,15 @@ export function watchTapFeed(options: {
   };
   document.addEventListener("visibilitychange", visibility);
   if (key) captures.set(key, capture);
+  const verified = () => {
+    const now = performance.now();
+    return [...observed.values()].flatMap(({ origin, card, verifiedAt, missing, reported }) => {
+      const saved = field?.current(origin.ref);
+      return saved?.faceUp && origin.faceUp && saved.zone === origin.zone && saved.slot === origin.slot && !missing && !reported && verifiedAt !== undefined && now - verifiedAt <= VERIFIED_MS && !stop.signal.aborted
+        ? [{ ref: origin.ref, zone: origin.zone, ...(origin.slot !== undefined ? { slot: origin.slot } : {}), quad: card.quad }] : [];
+    });
+  };
+  if (field) verifiedCards.set(field.seat, verified);
   if (field) { rescanners.set(field.seat, rescan); notifyRescan(); }
   feeds.add(feed);
   schedule();
@@ -326,6 +345,7 @@ export function watchTapFeed(options: {
     stop() {
       stop.abort();
       if (key && captures.get(key) === capture) captures.delete(key);
+      if (field && verifiedCards.get(field.seat) === verified) verifiedCards.delete(field.seat);
       if (field && rescanners.get(field.seat) === rescan) { rescanners.delete(field.seat); notifyRescan(); }
       feeds.delete(feed);
       if (!feeds.size) nextJobAt = -Infinity;

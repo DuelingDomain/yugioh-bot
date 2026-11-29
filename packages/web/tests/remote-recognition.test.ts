@@ -475,6 +475,25 @@ it('track snapshots use the canonical catalog ID for Tokens and alternate image 
     expect(fieldTrackMessage(snapshot,new Map([['100000001',{cardId:'100000001',passcode,name:'Token'}]]),[{id:'token',zone:'M2',cardId:'100000001'}]).cards[0].cardId).toBe(100000001);
   }
 });
+it('a tap-mode owner publishes only tapped, still-seen public face-up cards, and a viewer still checks the table before naming one',async()=>{
+  const {tapFieldTrackMessage,FieldTrackCache,hitTrackedCards,publicTrackedTwin}=await import('../src/lib/remote/field-track-cache');
+  const quad=[{x:.2,y:.2},{x:.4,y:.2},{x:.4,y:.5},{x:.2,y:.5}];
+  const twin=(ref:string,patch:object)=>({ref,cardId:46986414,name:'Dark Magician',zone:'monster',slot:2,faceUp:true,...patch}) as any;
+  const verified=[{ref:'up',zone:'monster',slot:2,quad},{ref:'set',zone:'monster',slot:3,quad},{ref:'hand',zone:'hand',quad},{ref:'moved',zone:'monster',slot:1,quad}];
+  const twins=[twin('up',{}),twin('set',{slot:3,faceUp:false}),twin('hand',{zone:'hand',slot:undefined}),twin('moved',{slot:4})];
+  const message=tapFieldTrackMessage(verified,twins);
+  // Face-down, hand and moved cards stay out; the message keeps the tap flag.
+  expect(message).toMatchObject({mode:'tap',cards:[{ref:'up',cardId:46986414,name:'Dark Magician'}]});
+  expect(message.cards).toHaveLength(1);
+  let now=0;const cache=new FieldTrackCache(()=>now);
+  expect(cache.receive(1,message)).toBe(true);
+  expect(cache.tap(1)).toBe(true);
+  const hit=hitTrackedCards(cache.snapshot(1),.3,.3);
+  expect(hit?.ref).toBe('up');
+  expect(publicTrackedTwin(hit!,twins)).toMatchObject({ref:'up',cardId:46986414});
+  // The table turned the card face down after the owner published: the viewer gets no name.
+  expect(publicTrackedTwin(hit!,[twin('up',{faceUp:false})])).toBeUndefined();
+});
 it('Wrong card reacquires the same physical ref or rereads its bound frozen pixels',async()=>{
   const {trackedRereadTarget}=await import('../src/lib/remote/field-track-cache');
   const quad=[{x:.2,y:.2},{x:.4,y:.2},{x:.4,y:.5},{x:.2,y:.5}];
