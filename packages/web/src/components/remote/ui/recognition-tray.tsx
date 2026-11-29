@@ -45,7 +45,7 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<{ query: string; guesses: Guess[] } | null>(null);
   const [, tick] = useState(0);
-  const [cursor, setCursor] = useState<number | null>(null); const [wrong, setWrong] = useState(false);
+  const [cursor, setCursor] = useState<number | null>(null); const [wrong, setWrong] = useState(false); const [peek, setPeek] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const stripRef = useRef<HTMLUListElement>(null);
   /** A touch screen has no hardware keys, so the search field must not take focus (it would open the keyboard over the choices). */
@@ -142,12 +142,14 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const searchHint = `Search for the card below${onSay ? " or say its name" : ""}.`;
   // The reader's own debug text ("Sharpest of 5 frames") is for the plain popup only; the correction tray never shows it.
   const note = tray.faceDown ? `The reader sees a card back. ${searchHint}` : deckFirst ? askName || (!list.length ? searchHint : "") : tray.note || (!list.length ? searchHint : "");
-  return <PopupFrame dock={dock} at={tray.at} layer="tray" timing={tray.tapStarted} label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt ? "" : s.noArt}`}>
+  // The main action sits beside the search, so the choice needs one row less.
+  const confirmShown = !!current || (deckFirst && list.length > 0);
+  return <PopupFrame dock={dock} at={tray.at} layer="tray" timing={tray.tapStarted} label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt && !dock ? "" : s.noArt} ${dock ? s.artIn : ""}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Close without choosing" onClick={onClose}><Icon name="x" /></button>
-    {current ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
+    {dock ? null : current ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
     <div className={s.bmain}>
       {current ? <>
-        <CardText id={current.cardId} info={info} name={nameOf(current)} fallbackName={`Card ${current.cardId}`}>
+        <CardText id={current.cardId} info={info} name={nameOf(current)} fallbackName={`Card ${current.cardId}`} art={dock ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : undefined}>
           <div className={s.bchips}>
             {found ? <span className={s.tier}>Search result</span> : alone ? <span className={s.tier} data-testid="best-match">Best match</span> : current.cardId === tray.guesses[0]?.cardId ? <TierChip tier={tray.tier} /> : null}
             {tray.covered ? <span className={`${s.tier} ${s.tierLow}`}>Covered</span> : null}
@@ -157,19 +159,22 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
         </CardText>
       </> : <div className={`${s.bsk} ${waiting ? s.askFill : ""}`}><b className={s.skbig}>{tray.faceDown ? "Face-down card" : askName ? "Which card is this?" : list.length ? "Choose a card" : "No match"}</b>{tray.notInDecklist && !list.length ? <div className={s.bchips}><span className={`${s.cb} ${s.w}`} data-testid="not-in-decklist"><Icon name="warn" />NOT IN DECKLIST</span></div> : null}{note ? <p className={s.bdetails}>{note}</p> : null}</div>}
       {strip && deckFirst && !found && list.length > 0 ? <div className={s.stripCap}>{guessedInDeck > 0 ? <span>Reader guesses</span> : null}<span>Your deck ({deckIds.length})</span></div> : null}
-      {strip ? <ul ref={stripRef} className={`${s.bstrip} ${deckFirst ? s.deckStrip : ""}`} data-l={edges.l || undefined} data-r={edges.r || undefined} tabIndex={coarse && !startsSelected ? -1 : undefined} data-autofocus={coarse && !startsSelected ? "" : undefined} role="listbox" aria-label={found ? "Search results" : deckFirst ? "Card choices" : "Top 5 guesses"}>
+      {strip ? <ul ref={stripRef} className={`${s.bstrip} ${deckFirst ? s.deckStrip : ""}`} data-l={edges.l || undefined} data-r={edges.r || undefined} tabIndex={coarse && !startsSelected ? -1 : undefined} data-autofocus={coarse && !startsSelected ? "" : undefined} onMouseLeave={() => setPeek(false)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPeek(false); }} role="listbox" aria-label={found ? "Search results" : deckFirst ? "Card choices" : "Top 5 guesses"}>
         {list.length === 0 ? <li className={s.noGuess} role="presentation">No guesses. Type the name below.</li> : list.map((g, i) => <Fragment key={g.cardId}>
           {deckFirst && !found && i === guessedInDeck && guessedInDeck > 0 ? <li className={s.deckDiv} role="presentation" aria-hidden="true" /> : null}
           <li data-i={i} role="option" aria-selected={i === selected} tabIndex={0} data-testid="guess" data-on={i === selected} aria-label={`${i + 1}. ${nameOf(g)}${g.score === null ? "" : `, ${Math.round(g.score * 100)} percent`}`}
-            onMouseEnter={() => setCursor(i)} onFocus={() => setCursor(i)} onClick={() => choose(g, found ? "typed" : "click")}
+            onMouseEnter={() => { setCursor(i); setPeek(true); }} onFocus={() => { setCursor(i); setPeek(true); }} onClick={() => choose(g, found ? "typed" : "click")}
             onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); choose(g, found ? "typed" : "click"); } }}>
             <img src={cardArt(g.cardId, "small")} alt="" loading="lazy" onError={event => { event.currentTarget.style.visibility = "hidden"; }} />
             {i < 5 ? <kbd>{i + 1}</kbd> : null}
             <em>{g.score === null ? "–" : `${Math.round(g.score * 100)}%`}</em>
           </li></Fragment>)}
       </ul> : null}
-      {strip || tray.status === "empty" ? <div className={s.srch}><Icon name="search" /><input ref={input} type="text" placeholder="Not it? Search any card" aria-label="Search any card" autoComplete="off" value={query} data-autofocus={!startsSelected && !coarse ? "" : undefined}
+      {strip || tray.status === "empty" || confirmShown ? <div className={s.srow}>
+        {strip || tray.status === "empty" ? <div className={s.srch}><Icon name="search" /><input ref={input} type="text" placeholder="Search a card" aria-label="Search any card" autoComplete="off" value={query} data-autofocus={!startsSelected && !coarse ? "" : undefined}
         onChange={event => { setQuery(event.target.value); setCursor(null); }} onKeyDown={event => { if (event.key === "Enter" && found && current) { event.preventDefault(); choose(current, "typed"); } }} /></div> : null}
+        {confirmShown ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} disabled={!current} onClick={() => { if (current) choose(current, found ? "typed" : "click"); }} data-testid="confirm-card"><Icon name="check" />This is it</button> : null}
+      </div> : null}
       {ai.note ? <p className={s.bnote} role="status" data-testid="ask-ai-note">{ai.status === "off" ? "AI second opinion is not available for this account." : ai.note}</p> : null}
     </div>
     <div className={s.bbar}>
@@ -179,7 +184,7 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
       {alone ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={() => { setWrong(true); setCursor(null); }} data-testid="wrong-card">Wrong card?</button> : null}
       {tray.placedRef && onRemovePlaced ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={() => onRemovePlaced(tray.placedRef!)} data-testid="remove-placed">Remove card</button> : null}
       {onSay ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-pressed={saying} onClick={onSay}><Icon name="mic" />{saying ? "Listening…" : "Say the name"}</button> : null}
-      {current || deckFirst && list.length > 0 ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} disabled={!current} onClick={() => { if (current) choose(current, found ? "typed" : "click"); }} data-testid="confirm-card"><Icon name="check" />This is it</button> : null}
     </div>
+      {dock && current ? <div className={s.peek} data-on={peek || undefined} aria-hidden="true" data-testid="pick-peek"><img key={current.cardId} src={cardArt(current.cardId, "full")} alt="" /></div> : null}
   </PopupFrame>;
 }
