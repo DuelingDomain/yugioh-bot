@@ -5,7 +5,7 @@ import { pickZoneTier, relatedPriors, toRemoteRecognitionResult, type RelatedCar
 import { voiceHintFor, type Priors } from '@/lib/remote/recognition-priors';
 import { useSyncExternalStore } from "react";
 import { TAP_READ_LIMIT_MS } from "./tap-timing";
-import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, reportTapReadTime, recognitionBackendNow, stopGpuRecovery, subscribeRecognitionBackend, type EngineBackend } from "./recognition-backend";
+import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, reportTapReadTime, tapReadMsNow, recognitionBackendNow, stopGpuRecovery, subscribeRecognitionBackend, type EngineBackend } from "./recognition-backend";
 
 /** One guess shown in the tray. `score` is null for guesses that are not image matches. */
 export type Guess = { cardId: number; name: string; score: number | null; source?: "ai" };
@@ -457,7 +457,8 @@ export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: num
     }
     finally {
       // A read the caller stopped still counts: a slow device that never finishes must not keep the last fast time. A cold read is the model load, not the speed.
-      if (!cold) reportTapReadTime(performance.now() - started);
+      // A stopped read (the owner answered first) only raises the time, so a slow device stays slow and keeps asking the owner.
+      if (!cold) { const ms = performance.now() - started; reportTapReadTime(signal.aborted ? Math.max(tapReadMsNow() ?? 0, ms) : ms); }
       console.debug("[tap] local read", { queueMs: Math.round(started - queuedAt), readMs: Math.round(performance.now() - started), attempts, backend: recognitionBackendNow().backend, reader: cardReader() }); }
   }, false, 2);
 }
