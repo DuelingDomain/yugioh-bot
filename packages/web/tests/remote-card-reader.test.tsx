@@ -256,3 +256,25 @@ it('shows the backend of each part, and says why when the person chose GPU and i
   await act(async()=>{});
   expect(badge().textContent).toBe('CPU');
 });
+it('counts read outcomes per seat with the reader and backend, and the server accepts only that shape',async()=>{
+  vi.stubGlobal('navigator',{gpu:{}});
+  const s=await import('../src/components/remote/ui/recognition-backend');
+  const {noteRead,takeReadStats}=await import('../src/components/remote/ui/read-stats');
+  const {parseReadStats,formatReadStats}=await import('../src/lib/remote/read-stats');
+  expect(takeReadStats()).toBeNull();
+  s.setHybridReaderEnabled(true);s.setRecognitionMode('gpu');
+  s.reportBackend({backend:'wasm',fallbackReason:'detector: no adapter',models:[{model:'detector',backend:'wasm',fallbackReason:'no adapter'},{model:'embedder',backend:'wasm'}]},false);
+  for(const outcome of ['ok','ok','failed','timeout','noMatch','lowMatch'] as const)noteRead(1,outcome);
+  noteRead(0,'wrongCard');
+  const stats=takeReadStats()!;
+  expect(stats).toMatchObject({reader:'hybrid',mode:'gpu',detector:'cpu',matcher:'cpu',fallback:'no adapter'});
+  expect(stats.viewed['1']).toEqual({ok:2,failed:1,timeout:1,noMatch:1,lowMatch:1,wrongCard:0});
+  expect(stats.viewed['0'].wrongCard).toBe(1);
+  expect(takeReadStats()).toBeNull();
+  expect(parseReadStats(JSON.parse(JSON.stringify(stats)))).toEqual(stats);
+  expect(formatReadStats('abc',0,stats)).toBe('remote read-stats room=abc seat=0 reader=hybrid mode=gpu detector=cpu matcher=cpu fallback="no adapter" viewed[0:wrongCard=1 1:ok=2,failed=1,timeout=1,noMatch=1,lowMatch=1]');
+  expect(parseReadStats({...stats,image:'data:image/jpeg;base64,AAAA'})).toBeNull();
+  expect(parseReadStats({...stats,viewed:{'1':{ok:-1}}})).toBeNull();
+  expect(parseReadStats({...stats,viewed:{'1':{ok:1,cardName:2}}})).toBeNull();
+  expect(parseReadStats({...stats,fallback:'x\n"y'})!.fallback).toBe('x??y');
+});

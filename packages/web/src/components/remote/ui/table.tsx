@@ -46,6 +46,7 @@ import { RecognitionTray, type Pick, type TrayState } from "./recognition-tray";
 import { readableCards, toFeedCards } from "./quads";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
 import { markTapStart, type TapTiming } from "./tap-timing";
+import { noteRead, startReadStats } from "./read-stats";
 import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, readerLoading, tapReadLimitMs, tapWasRetried, type FeedbackSource, type Guess, type PeekAnswer } from "./recognizer";
 import { SeatPanel } from "./seat-panel";
 import type { RescanResult } from "@/lib/remote/video-protocol";
@@ -299,6 +300,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     void cameraPermissionGranted().then(granted => { if (granted) void hub.enableCamera(); });
   }, [live, hub, room.slug, mySeat]);
   useEffect(() => { if (hub.cameraOn) rememberCameraWanted(room.slug, true); }, [hub.cameraOn, room.slug]);
+  // Seated players report how their card reads went: counts and backend names only, as one server log line.
+  useEffect(() => (mySeat >= 0 && !room.spectator ? startReadStats(room.slug) : undefined), [room.slug, mySeat, room.spectator]);
 
   // Nobody has the turn until the opening die roll is decided: no turn glow, tag or banner before that.
   // "Roll your own dice" tables wait the same way, with no dice screen: the bottom bar asks who goes first.
@@ -671,7 +674,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     reticle(read.seat, null, BEGIN_RETICLE); if (read.rid) reticle(read.seat, null, read.rid);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const stopLateRead = useCallback(() => { if (!inFlight.current) return; cancelRead(); toast("The card read did not finish. Click the card again.", 4200); }, [cancelRead, toast]);
+  const stopLateRead = useCallback(() => { if (!inFlight.current) return; noteRead(inFlight.current.seat, "timeout"); cancelRead(); toast("The card read did not finish. Click the card again.", 4200); }, [cancelRead, toast]);
 
   /** Where a new card goes on a field: its row, the first free slot and a fresh ref. */
   const layoutFor = (seat: number, cardId: number, found: ReturnType<typeof cardInfo>, current=R.current.room, twins=current.state.seats[seat].twin, preferredZone?: FieldZone) => {
@@ -1072,6 +1075,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     catch {
       // The read failed or was cut off. Never leave the popup on "Reading…".
       if (readCounter.current !== id) return;
+      noteRead(seat, readSignal && tapWasRetried(readSignal) ? "timeout" : "failed");
       const keptOnFail = keptHere();
       if (keptOnFail) { showKept(keptOnFail); return; }
       reticle(seat, { id: rid, x, y, state: "fail", text: "No match", quad: hit?.quad }, rid);
@@ -1086,7 +1090,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       const quad = result.outline.quad.map(point.crop.toFeed);
       // Auto-detect clicks keep the same shape and size checks as the full-scene click path.
       if (!point.tap && !readableCards(toFeedCards([{ ...result.outline, quad, refined: !result.outline.partial }]), point.crop.sourceSize).length) {
-        reticle(seat, null, rid);
+        noteRead(seat, "noMatch"); reticle(seat, null, rid);
         ask({ status: "empty", guesses: [], note: `No card here. Search for the card${sayItsName}.`, reader: "none" });
         return;
       }
@@ -1112,12 +1116,14 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       return;
     }
     if (point?.local && result.noCard) {
+      noteRead(seat, "noMatch");
       const memory = tapMemory(seat);
       if (memory) memory.forget(memory.spot(x, y));
       reticle(seat, null, rid);
       ask({ status: "empty", guesses: [], note: `No card here. Search for the card${sayItsName}.`, reader: "none" });
       return;
     }
+    noteRead(seat, result.tier === "low match" || !result.guesses.length ? "lowMatch" : "ok");
     const top = result.guesses[0];
     if (ctx.current?.id === id && setTwin && top && result.reader === "vision" && !result.faceDown && !result.covered && !hit?.covered &&
         result.outline?.kind !== "face-down" && (result.tier === "sure" || result.outline?.kind === "face-up")) {
@@ -1978,6 +1984,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   };
   /** "Wrong card? Pick the right one": opens the search tray at `popAt`. Shared by the card panel and the board zone menu. */
   const wrongCard = (subject: Subject, popAt: PopAt) => {
+    noteRead(subject.seat, "wrongCard");
     cancelRead();
     if (subject.via === "preread") ctx.current?.invalidatePreread?.();
     if(subject.via==='tracked'&&ctx.current&&ctx.current.ref&&ctx.current.ref===subject.ref){
