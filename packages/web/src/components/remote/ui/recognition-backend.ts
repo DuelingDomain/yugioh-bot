@@ -32,6 +32,8 @@ export const RECOGNITION_MODES: readonly { value: RecognitionMode; label: string
 
 const KEY = "dd-remote-recognition-mode";
 const READER_KEY = "dd-remote-card-reader";
+/** Set when the person picks a reader in the menu. A saved "current" without it is from before Hybrid became the default: it is ignored once. */
+const READER_CHOICE_KEY = "dd-remote-card-reader-chosen";
 export const CARD_READERS: readonly {value:CardReader;label:string}[] = [{value:"current",label:"Current"},{value:"hybrid",label:"Hybrid"}];
 const DEFAULT: RecognitionBackendState = { hybridEnabled: false, reader:"current",readerNote:"",read:null,mode: "auto", backend: null, ms: null, note: "", gpuRetryAt: null, generation: 0 };
 let state: RecognitionBackendState | null = null;
@@ -71,9 +73,10 @@ function load(): RecognitionBackendState {
   try { const stored = localStorage.getItem(KEY); if (stored === "auto" || stored === "gpu" || stored === "cpu") mode = stored; } catch { /* Private mode: memory only. */ }
   return state = { ...DEFAULT, mode };
 }
+/** Hybrid is the default. Only a "current" the person chose after that change (marked by READER_CHOICE_KEY) keeps Current. */
 function preferredReader(): CardReader {
-  let reader: CardReader = "current";
-  try {const stored=localStorage.getItem(READER_KEY);if(stored==="hybrid")reader=stored;}catch{}
+  let reader: CardReader = "hybrid";
+  try {if(localStorage.getItem(READER_KEY)==="current"&&localStorage.getItem(READER_CHOICE_KEY)==="1")reader="current";}catch{}
   try {const forced=new URL(location.href).searchParams.get("visionReader");if(forced==="current"||forced==="hybrid")reader=forced;}catch{}
   return reader;
 }
@@ -109,8 +112,8 @@ export function setHybridReaderEnabled(enabled: boolean) {
 }
 export function setCardReader(reader:CardReader) {
   const now = load();
-  if (now.reader === reader || (reader === "hybrid" && !now.hybridEnabled)) return;
-  try {localStorage.setItem(READER_KEY,reader);}catch{}
+  if (reader === "hybrid" && !now.hybridEnabled) return;
+  try {localStorage.setItem(READER_KEY,reader);localStorage.setItem(READER_CHOICE_KEY,"1");}catch{}
   updateReader(reader, now.hybridEnabled);
 }
 export function reportReaderNote(readerNote:string) {update({readerNote});}
