@@ -73,6 +73,8 @@ const READ_TIMEOUT_MS = 10_000;
 // Give a read that missed the UI deadline time to finish without dropping
 // the warm session. Restart a stuck worker before it can block later taps.
 const TAP_WORKER_STALL_MS = 3_000;
+/** A tap read keeps its pre-cleaned second look only if it still ends inside the tap limit (1500 ms) with room to spare. */
+const TAP_READ_BUDGET_MS = 1_300;
 
 let meta: Promise<Meta | null> | null = null;
 let recognizer: Promise<VisionRecognizer | null> | null = null;
@@ -459,7 +461,7 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
       void prewarmRecognizer();
     }, TAP_WORKER_STALL_MS);
     const result = await vision.recognize(frames, {
-      clickPoint: point, k: 5, regionFallback: false, maxFrames: 1,
+      clickPoint: point, k: 5, regionFallback: false, maxFrames: 1, budgetMs: TAP_READ_BUDGET_MS,
       ...(card ? { card: toQuad(card) } : {}),
       ...(tap ? { region: { x: 0, y: 0, w: 1, h: 1 }, preferUpright: !nextCrop } : {}),
       ...(keepCrop ? { includeCrop: true, deferAICrop: true, includeFeedback: feedbackCapture } : {}),
