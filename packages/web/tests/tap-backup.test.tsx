@@ -635,8 +635,8 @@ describe('remote table Tap reads', () => {
   const setDetection = () => undefined;
   let departureClock = 0;
 
-  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false } :
-    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean } = {}) {
+  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false } :
+    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean } = {}) {
     vi.restoreAllMocks();
     let room = tapRoom();
     if (previous) room = applyTap(room, previous);
@@ -680,7 +680,7 @@ describe('remote table Tap reads', () => {
     };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage, getImageData } as unknown as CanvasRenderingContext2D);
     const peek = vi.fn(async (): Promise<recognition.PeekAnswer> => ({
-      status: "ready", peek: { cardId: paperCard().id, name: paperCard().name, tier: "sure", faceDown: false, covered: false },
+      status: "ready", peek: { cardId: paperCard().id, name: paperCard().name, tier: unsurePreread ? "not sure" : "sure", faceDown: false, covered: false },
     }));
     const { result } = renderHookHub();
     const ownSource = { ...source, local: true };
@@ -729,6 +729,7 @@ describe('remote table Tap reads', () => {
     try {
       fireEvent.click(area, { clientX: 640, clientY: 360 });
       expect(screen.getByRole("dialog", { name: "Reading card" })).toHaveAttribute("aria-busy", "true");
+      expect(screen.getByTestId("click-flash")).toHaveStyle({ left: "640px", top: "360px" });
       expect(drawImage).toHaveBeenCalledWith(expect.any(HTMLVideoElement), 381, 101, 518, 518, 0, 0, 518, 518);
       expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
       expect(within(screen.getByTestId("card-popover")).getByText(card.effectText)).toBeInTheDocument();
@@ -787,6 +788,17 @@ describe('remote table Tap reads', () => {
     expect(post.mock.calls[0][0]).toMatchObject({ type: "card.identified", cardRef: twin.ref, zone: "monster", slot: 3 });
     const saved = await act(async () => await post.mock.results[0].value);
     expect(saved.state.seats[0].twin).toEqual([expect.objectContaining(twin)]);
+  });
+
+  it("closes an optimistic name popup when the table returns no card in the requested cell", async () => {
+    const twin = { ref: "paper", cardId: card.id, name: card.name, slot: 3, faceUp: false, position: "defense" as const };
+    const { area, post } = await setup(true, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster", card: twin } });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "twin.place", zone: "monster", card: expect.objectContaining({ slot: 1 }) }), undefined));
+    const saved = await act(async () => await post.mock.results[0].value);
+    expect(saved.state.seats[0].twin).toEqual([expect.objectContaining(twin)]);
+    expect(await screen.findByText("Card not found here")).toBeInTheDocument();
+    expect(screen.queryByTestId("card-popover")).toBeNull();
   });
 
   it("brings back the destination board for give-control from the Tap camera view", async () => {
@@ -851,24 +863,42 @@ describe('remote table Tap reads', () => {
     ]);
   });
 
-  it("shows a confirmed Tap name immediately and asks before accepting a different Field Spell", async () => {
-    const { area, post, swapPaper } = await setup(true, { fieldSwap: true });
+  it.each([false, true])("asks before accepting a different Field Spell in Tap (changed appearance tracked: %s)", async preread => {
+    const { area, post, swapPaper } = await setup(true, { fieldSwap: true, preread, unsurePreread: true });
+    const cropQuad = quad.map(({ x, y }) => ({ x: (x * 1280 - 381) / 518, y: (y * 720 - 101) / 518 }));
     read.mockResolvedValueOnce({ reader: "vision", frames: 1, tier: "not sure", note: "", guesses: [
       { cardId: oldField.id, name: oldField.name, score: .84 },
-    ] });
+    ], outline: { quad: cropQuad, kind: "face-up", confidence: .98, partial: false } });
     fireEvent.click(area, { clientX: 640, clientY: 360 });
     fireEvent.click(await screen.findByTestId("confirm-card"));
     await waitFor(() => expect(post).toHaveBeenCalledOnce());
     const first = await act(async () => await post.mock.results[0].value);
     expect(first.state.seats[0].twin[0].identityConfirmed).toBeDefined();
     fireEvent.keyDown(document, { key: "Escape" });
-    swapPaper();
     read.mockClear();
     fireEvent.click(area, { clientX: 640, clientY: 360 });
     expect(screen.getByTestId("popover-name")).toHaveTextContent(oldField.name);
     expect(read).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    if (preread) {
+      fireEvent.keyDown(document, { key: "Escape" });
+      const observed = vi.fn();
+      const stop = tapPreread.onTapFieldDeparture(observed);
+      try {
+        swapPaper();
+        await waitFor(() => expect(observed).toHaveBeenCalledWith(expect.objectContaining({
+          ref: first.state.seats[0].twin[0].ref, present: false, clearMatSince: undefined,
+        })));
+        fireEvent.click(area, { clientX: 640, clientY: 360 });
+        expect(screen.getByRole("dialog", { name: "Reading card" })).toHaveAttribute("aria-busy", "true");
+        expect(screen.queryByTestId("popover-name")).toBeNull();
+      } finally { stop(); }
+    } else {
+      swapPaper();
+      fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    }
     const prompt = await screen.findByRole("group", { name: "Different card here?" });
+    expect(read).toHaveBeenCalledOnce();
+    expect(prompt).toHaveAttribute("data-testid", "tap-different-field-card");
     expect(prompt).toHaveTextContent(newField.name);
     fireEvent.click(within(prompt).getByRole("button", { name: "Keep" }));
     expect(post).toHaveBeenCalledOnce();

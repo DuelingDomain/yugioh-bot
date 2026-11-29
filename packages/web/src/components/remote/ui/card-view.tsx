@@ -6,6 +6,7 @@ import { cardArt, hasBattleStats, isLinkInfo, useCardStatus, type CardInfo } fro
 import { Icon } from "./icons";
 import { useTapTiming, type TapTiming } from "./tap-timing";
 import { BigArt, CardText, PopupFrame, TierChip, type PopAt, type Tier } from "./popup";
+import notice from "../field-watcher-ui.module.css";
 import s from "./remote-ui.module.css";
 import z from "./zone-rules.module.css";
 import { cardTypeLine } from "@/lib/remote/field-legality";
@@ -231,10 +232,10 @@ export function CardPopover({ subject, info, at, warning, actions, onClose }: {
       {viewOnly && actions.zoneCheck ? <ZoneCheck reason={actions.zoneCheck} /> : null}
     </div>
     <div className={s.bbar} data-testid="card-popover-footer">
-      {actions.replacement ? <div role="group" aria-label="Different card here?">
+      {actions.replacement ? <div className={`${notice.theme} ${notice.notice} ${notice.docked}`} role="group" aria-label="Different card here?" data-testid="tap-different-field-card">
         Different card here? {actions.replacement.name}{" "}
-        <button type="button" className={BTN} onClick={actions.replacement.onReplace}>Replace</button>{" "}
-        <button type="button" className={BTN} onClick={actions.replacement.onKeep}>Keep</button>
+        <button type="button" onClick={actions.replacement.onReplace}>Replace</button>{" "}
+        <button type="button" onClick={actions.replacement.onKeep}>Keep</button>
       </div> : null}
       {actions.onReadAgain ? <button type="button" className={BTN} onClick={actions.onReadAgain} data-testid="card-read-again">Read again</button> : null}
       {viewOnly ? <>

@@ -49,11 +49,11 @@ export type FeedHit = {
   frozenFrame?:HTMLCanvasElement;
 };
 /** Where a click landed, before the card under it is known. */
-export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect; tap?: boolean; pressedAt?: number; preread?: {cardId:number;name:string} };
+export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect; tap?: boolean; pressedAt?: number; preread?: {cardId:number;name:string}; changedRef?: string };
 export type FeedPoint = {
   anchor: Rect; feed: Rect; frames?: HTMLCanvasElement[]; live?: boolean; tap?: boolean;
   local?: boolean; crop?: TapCrop; nextCrop?: () => HTMLCanvasElement | undefined;
-  copyWitnesses?: FeedHit["copyWitnesses"];
+  copyWitnesses?: FeedHit["copyWitnesses"]; changedRef?: string;
 };
 type Box = { left: number; top: number; width: number; height: number };
 type Frozen = { capturedAt:number;pinned: boolean; status: "detecting" | "ready" | "unavailable" | "error"; cards: FeedCard[]; cached:RemoteFieldCard[]; note: string; ms: number; canvas: HTMLCanvasElement; pending: Pt | null };
@@ -127,6 +127,8 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   const [peekLabel, setPeekLabel] = useState<PeekLabel | null>(null); const [board, setBoard] = useState<BoardState | null>(null);
   const peekCache = useRef(new Map<string, PeekLabel>()); const boardRun = useRef<AbortController | null>(null);
   const [hovered, setHovered] = useState(false); const [auto, setAuto] = useState(false); const [say, setSay] = useState("");
+  const [flash, setFlash] = useState<{ point: Pt; key: number } | null>(null);
+  const flashAt = (point: Pt) => setFlash(previous => ({ point, key: (previous?.key ?? 0) + 1 }));
   const frozenRef = useRef<Frozen | null>(null); frozenRef.current = frozen;
   // "No card here" note at the click, with a link to search by hand. It fades after a few seconds.
   const [miss, setMiss] = useState<Pt | null>(null); const missTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -353,20 +355,6 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     return { cards: await copyWitnesses(selected, outlines, [], frame, matches, tapRefAt), capturedAt };
   };
 
-  function selectPreread(p: Pt, pressedAt = performance.now()) {
-    const match = prereadEnabled ? preread.current?.hit(p) : undefined;
-    if (!match) return false;
-    ++run.current; setMiss(null);
-    const { card, identity, invalidate } = match;
-    const { x, y } = fieldCenter(card);
-    const anchor = anchorOf(card.quad), feed = feedRect();
-    if (onZoneCard?.(seat, { x, y, anchor, feed, tap: true, pressedAt, preread: identity })) return true;
-    if (onBegin(seat, { x, y, anchor, feed, tap: true, pressedAt }) === 0) return true;
-    onSelect(seat, { x, y, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
-      index: 0, count: 1, anchor, feed, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
-    return true;
-  }
-
   function openTappedPile(p: Pt, tracked: RemoteFieldCard | undefined) {
     if (!onTapPile) return false;
     const trackedZone = tracked && twin?.find(card => card.ref === tracked.ref)?.zone;
@@ -379,13 +367,23 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     return true;
   }
 
-  function liveClick(p: Pt, pressedAt = performance.now()) {
+  function liveClick(p: Pt, pressedAt: number, clickAnchor?: Rect) {
     ++run.current;
     setMiss(null);
     noteFrame();
     const anchor = around(p), feed = feedRect();
-    if (tapOwn && onZoneCard?.(seat, { ...p, anchor, feed, tap, pressedAt })) return;
-    if (onBegin(seat, { ...p, anchor, feed, tap, pressedAt }) === 0) return;
+    const match = prereadEnabled ? preread.current?.hit(p) : undefined;
+    if (match?.identity) {
+      const { card, identity, invalidate } = match;
+      const start = { ...fieldCenter(card), anchor: anchorOf(card.quad), feed, tap: true, pressedAt };
+      if (onZoneCard?.(seat, { ...start, preread: identity }) || onBegin(seat, start) === 0) return;
+      onSelect(seat, { ...start, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
+        index: 0, count: 1, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
+      return;
+    }
+    const start = { ...p, anchor, feed, tap, pressedAt, changedRef: match?.changedRef };
+    if ((tapOwn || clickAnchor) && onZoneCard?.(seat, { ...start, anchor: clickAnchor ?? anchor })) return;
+    if (onBegin(seat, start) === 0) return;
     setSay("Reading card.");
     const local = tap || you && !hub.phones.some(phone => phone.seat === seat && phone.paired);
     const element = video.current;
@@ -396,7 +394,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
         element.videoWidth !== crop.sourceSize.w || element.videoHeight !== crop.sourceSize.h) return;
       return captureTapCrop(element, p)?.frame;
     } : undefined;
-    onPoint(seat, p.x, p.y, { anchor, feed, live: true, tap, local, crop, nextCrop, copyWitnesses: tapWitnesses(p) });
+    onPoint(seat, p.x, p.y, { anchor, feed, live: true, tap, local, crop, nextCrop, changedRef: start.changedRef, copyWitnesses: tapWitnesses(p) });
   }
   function click(event: React.MouseEvent<HTMLDivElement>) {
     const pressedAt = performance.now();
@@ -406,6 +404,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     const p = point(event.clientX, event.clientY); if (!p || !box) return;
     wrap.current?.focus({ preventScroll: true }); noteFrame();
     const f = frozenRef.current;
+    if (!f) flashAt(p);
     if (!f && onPick && onPick(seat, p.x, p.y)) return;
     const tracked = !f ? hub.trackedAt(seat, p.x, p.y) : undefined;
     if (!f && openTappedPile(p, tracked)) return;
@@ -415,10 +414,11 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       onSelect(seat,{x:p.x,y:p.y,quad:cached.quad,kind:'face-up',confidence:1,refined:true,covered:false,index:0,count:1,anchor:anchorOf(cached.quad),feed:feedRect(),cached,pressedAt});
       return;
     }
-    // A Tap seat's old virtual cells can still say Set after the paper card flips up.
-    if (!f && tapSeat && selectPreread(p, pressedAt)) return;
-    if (!f && onZoneCard && onZoneCard(seat, { x: p.x, y: p.y, anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect(), pressedAt })) { ++run.current; setMiss(null); return; }
-    if (!f) { if (tapSeat || !selectPreread(p, pressedAt)) liveClick(p, pressedAt); return; }
+    if (!f) {
+      const { clientX, clientY } = event;
+      liveClick(p, pressedAt, { left: clientX - 14, right: clientX + 14, top: clientY - 14, bottom: clientY + 14 });
+      return;
+    }
     setFrozenState(old => old && { ...old, pinned: true });
     if (f.status === "detecting") { setFrozenState(old => old && { ...old, pending: p }); return; }
     const hit = hitTest(f.cards, p, { w: box.width, h: box.height });
@@ -548,7 +548,19 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     aria-label={`${name}'s field camera. ${you ? "Your" : "Their"} view. Click a card to read it. Press F to freeze the frame and outline every card. Then Tab moves between cards and Enter opens one.`}
     data-testid={`feed-box-${seat}`} data-frozen={isFrozen ? frozen.status : "live"}>
     <div className={`${s.fcam} ${isFrozen ? s.fcamFrozen : ""}`} ref={cam} onClick={click} onPointerMove={move}
-      onPointerDown={event=>{lastPointer.current=event.pointerType;phonePointerHandled.current=false;if(closingPress.current||event.button!==0||!event.isPrimary||frozenRef.current||(event.target as HTMLElement).closest("button")||!hub.phones.some(phone=>phone.seat===seat&&phone.paired))return;const p=point(event.clientX,event.clientY);if(p){phonePointerHandled.current=true;if(dwell.current){clearTimeout(dwell.current);dwell.current=null;}wrap.current?.focus({preventScroll:true});if(!openTappedPile(p,hub.trackedAt(seat,p.x,p.y))&&!selectPreread(p))void liveClick(p);}}}
+      onPointerDown={event => {
+        lastPointer.current = event.pointerType;
+        phonePointerHandled.current = false;
+        if (closingPress.current || event.button !== 0 || !event.isPrimary || frozenRef.current || (event.target as HTMLElement).closest("button") ||
+            !hub.phones.some(phone => phone.seat === seat && phone.paired)) return;
+        const p = point(event.clientX, event.clientY);
+        if (!p) return;
+        phonePointerHandled.current = true;
+        if (dwell.current) { clearTimeout(dwell.current); dwell.current = null; }
+        wrap.current?.focus({ preventScroll: true });
+        flashAt(p);
+        if (!openTappedPile(p, hub.trackedAt(seat, p.x, p.y))) liveClick(p, performance.now());
+      }}
       onPointerCancel={()=>{phonePointerHandled.current=false;}}
       onContextMenu={event => {
         if (!onCardMenu || !source || event.shiftKey) return;
@@ -607,6 +619,8 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
         <button type="button" onClick={() => { const at = miss; setMiss(null); onSearch(seat, { x: at.x, y: at.y, anchor: around(at), feed: feedRect() }); }} data-testid="no-card-search">Search card</button>
       </div> : null}
       {source ? reticles.map(r => <div key={r.id} className={`${s.ret} ${r.state === "done" ? s.done : r.state === "fail" ? s.fail : ""}`} style={rect(r.x, r.y, r.quad)} data-testid="reticle"><i /><b className={s.sr}>{r.text}</b></div>) : null}
+      {source && !frozen && box && flash ? <span key={flash.key} className={s.qflash} aria-hidden="true" data-testid="click-flash"
+        style={{ left: box.left + flash.point.x * box.width, top: box.top + flash.point.y * box.height }} onAnimationEnd={() => setFlash(null)} /> : null}
     </div>
     <div className={s.feedTagRow}><span className={s.ctag}><i /><span className={s.ctagText}>{you ? "YOUR FIELD CAM" : "FIELD CAM"}</span></span>{!you && source && (tapSeat || peerVision?.detect === "tap") ? <TapModeChip name={name} syncing={tapSeat && peerVision?.detect === "auto"} /> : null}{!you && source ? <PeerVisionChip stats={peerVision} name={name} /> : null}<span className={s.watcherStatusSlot} data-field-watcher-status-slot /></div>
     {source ? <div className={`${s.fctl} ${isFrozen ? s.fctlOn : ""}`} data-feed-toolbar>

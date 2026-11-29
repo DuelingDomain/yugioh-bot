@@ -2483,8 +2483,17 @@ it('withdraws an unanswered name question on a sure read and keeps a confirmed n
     expect(screen.queryByTestId('field-watcher-prompt')).toBeNull();
     Object.assign(fixture.track,{state:'identified',cardId:observed.cardId,restSince:0});
     await fixture.emit({type:'placed',result:{...result,tier:'sure',candidates:[{cardId:observed.cardId,score:.99}]}});
+    await screen.findByTestId('different-field-card');
+    Object.assign(fixture.track,{revision:1});
+    await fixture.emit({type:'placed',result:{...result,tier:'sure',candidates:[{cardId:observed.cardId,score:.99}]}});
     const replacement=await screen.findByTestId('different-field-card');
     fireEvent.click(within(replacement).getByRole('button',{name:'Keep'}));
+    Object.assign(fixture.track,{revision:2});
+    await fixture.emit({type:'placed',result:{...result,tier:'sure',candidates:[{cardId:observed.cardId,score:.99}]}});
+    expect(screen.queryByTestId('different-field-card')).toBeNull();
+    Object.assign(fixture.track,{revision:3,cardId:cards[0].cardId});
+    await fixture.emit({type:'placed',result:{...result,tier:'sure',candidates:[{cardId:cards[0].cardId,score:.99}]}});
+    expect(await screen.findByTestId('different-field-card')).toHaveTextContent(cards[0].name);
     expect(fixture.post).not.toHaveBeenCalled();
     expect(fixture.room().state.seats[0].twin).toEqual(twins);
     continue;

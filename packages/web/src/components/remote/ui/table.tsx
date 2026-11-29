@@ -108,7 +108,7 @@ const typing = isTypingTarget;
 
 type ReadCtx = { from?: CardSource; cardRef?: string; seat: number; x: number; y: number; quad?: { x: number; y: number }[]; at: PopAt; id: number; ref?:string; frozenFrame?:HTMLCanvasElement; copyWitnesses?:FeedHit["copyWitnesses"]; capturedAt?:number; tier?: Tier; covered?: boolean; token?: number; guesses?: Guess[]; bestMatch?: boolean; placedRef?: string; invalidatePreread?: () => void;
   /** Tap to identify: the spot of this click in the local memory. */ spot?: TapSpot;
-  tapStarted?: TapTiming; tap?: boolean;
+  tapStarted?: TapTiming; tap?: boolean; tapBoundRef?: string;
   /** The open card comes from the local memory, so a correction stays in this browser too. */ hidden?: boolean;
   setClick?: boolean;
   /** The camera read a front at the spot of an existing face-down twin. */
@@ -594,7 +594,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const via = autoRead ? "camera" : source;
     const scope = `${R.current.room.slug}:${R.current.state.match.games.length}`;
     const memory=tapMemory(seat),remembered=at.spot?memory?.recall(at.spot):undefined;
-    const confirmedHere=R.current.state.seats[seat].twin.find(c=>c.identityConfirmed&&c.ref===(at.ref??at.cardRef??remembered?.ref));
+    const boundRef = at.ref ?? at.cardRef ?? at.tapBoundRef ?? remembered?.ref;
+    const confirmedHere=R.current.state.seats[seat].twin.find(c=>c.identityConfirmed&&c.ref===boundRef);
     const bindPaper = at.quad && !at.covered && seat === R.current.room.mySeat && tapToIdentifyNow(seat)
       ? captureTapFieldCard(scope, seat, at.quad) : undefined;
     if (tapStarted !== undefined && (!confirmedHere || sameObservedCard(confirmedHere,pick) || replaceRef)) {
@@ -641,7 +642,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         mapFieldZone({quad:at.quad,kind:'face-up',confidence:1,partial:false},zoneGrid.calibration,[],zoneGrid.format).zone:undefined;
       const physicalCell=physical?fieldZoneLocation(physical):undefined;
       const targetRef = at.ref ?? at.cardRef;
-      const confirmed=owns?twins.find(c=>c.identityConfirmed&&(c.ref===(targetRef??remembered?.ref)||
+      const confirmed=owns?twins.find(c=>c.identityConfirmed&&(c.ref===boundRef||
         physicalCell&&c.zone===physicalCell.zone&&c.slot===physicalCell.slot||
         c.zone==='field'&&isFieldSpell(found))):undefined;
       const conflict=confirmed&&!sameObservedCard(confirmed,pick)&&(autoRead||targetRef!==confirmed.ref||replaceRef)?confirmed:undefined;
@@ -681,6 +682,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       if(owns&&spot&&!same)updated=await apply({type:'twin.place',source:'auto',...(autoRead?{}:{confirmIdentity:true}),cam,actorSeat:current.solo?seat:current.mySeat,seat,zone:spot.row,...(vacated?{vacatedRef:vacated.ref}:{}),...(copyProof?{copyProof}:{}),card:{ref:spot.ref,cardId:pick.cardId,name:pick.name,...(spot.slot?{slot:spot.slot}:{}),...(at.bestMatch?{bestMatch:true}:{}),faceUp:true,position:physical&&(spot.row==='monster'||spot.row==='extra-monster')&&at.quad?.length===4&&zoneGrid.calibration?fieldOrientation({quad:at.quad,kind:'face-up',confidence:1,partial:false},1,1,zoneGrid.calibration):'attack'}});
       else updated=await apply({type:'card.identified',actorSeat:current.mySeat,seat,cardId:pick.cardId,name:pick.name,source:autoRead?'auto':source,cam,...(autoRead?{nameCandidates:null}:{}),...(at.bestMatch?{bestMatch:true}:{}),...(spot?{cardRef:spot.ref,zone:spot.row,...(spot.slot?{slot:spot.slot}:{})}:{})});
       const ref=updated&&owns&&spot ? (same?.ref ?? placedTwin(updated.state.seats[seat].twin,{...spot,zone:spot.row,cardId:pick.cardId})?.ref) : spot?.ref;
+      // A naming placement can return the same board when the only known copy is in another zone.
+      if (updated && spot && !same && !ref) return { missing: true };
       if(updated&&recovered&&recovered.ref===ref)confirmTapFieldPresence(scope,seat,recovered.ref);
       if(updated&&owns&&ref&&physical&&!matchedCopy)rememberFieldObservation(current.slug,seat,ref,physical);
       return {updated,owns,ref,row:spot?.row,slot:spot?.slot,requestRef:spot?.ref,placed:!!(owns&&spot&&!same)};
@@ -689,6 +692,14 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       return null;
     });
     if (!outcome) { bail(); return; }
+    if ("missing" in outcome) {
+      if (ctx.current === at) {
+        setSubject(null); setTray(null);
+        layers.close(tapStarted ? "card" : "tray");
+      }
+      toast("Card not found here", 4200);
+      return;
+    }
     if("different" in outcome&&outcome.different){
       if(ctx.current!==at)return;
       const card=outcome.different,cardId=cardCode(card);
@@ -865,7 +876,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       layers.open("card");
       return;
     }
-    ctx.current = { seat, x, y, quad: hit?.quad, ...(spot ? { spot } : {}), ...(setClick ? { hidden: true, setClick } : {}), tapStarted,tap:point?.tap,copyWitnesses:hit?.copyWitnesses??point?.copyWitnesses,capturedAt:hit?.capturedAt??tapStarted?.at??performance.now(),at, id,...(ctx.current?.seat===seat && ctx.current.cardRef ? {cardRef:ctx.current.cardRef} : {}),ref:targetRef??hit?.cached?.ref,frozenFrame:hit?.frozenFrame, ...(hit?.covered ? { covered: true } : {}) };
+    const tapBoundRef = point?.changedRef ? currentRoom.state.seats[seat].twin.find(card =>
+      card.ref === point.changedRef && card.identityConfirmed && onField(card))?.ref : undefined;
+    ctx.current = { seat, x, y, quad: hit?.quad, ...(spot ? { spot } : {}), ...(setClick ? { hidden: true, setClick } : {}), tapStarted,tap:point?.tap,tapBoundRef,copyWitnesses:hit?.copyWitnesses??point?.copyWitnesses,capturedAt:hit?.capturedAt??tapStarted?.at??performance.now(),at, id,...(ctx.current?.seat===seat && ctx.current.cardRef ? {cardRef:ctx.current.cardRef} : {}),ref:targetRef??hit?.cached?.ref,frozenFrame:hit?.frozenFrame, ...(hit?.covered ? { covered: true } : {}) };
     if(cached){
       setTray(null);setSubject({from:'camera',cardId:cached.cardId,seat,ref:cached.ref,name:cached.name,tapStarted,bestMatch:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch,tier:state.seats[seat].twin.find(c=>c.ref===cached.ref)?.bestMatch?'not sure':'sure',notInDecklist:flagFor(seat,cached.cardId),addErrors:[],via:'tracked'});
       setSelected({seat,ref:cached.ref});setPopAt(at);layers.open('card');return;
@@ -950,11 +963,11 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const clear = !point?.tap && isClearRead(result);
     // A read for a named card (Wrong card? still open) must not rename it by itself: the person chooses.
     const targeted = !!(ctx.current?.ref || ctx.current?.cardRef);
-    if (extra?.live && !found?.force && !targeted && !setClick && top && result.tier === "sure" &&
+    if (extra?.live && !found?.force && !targeted && !tapBoundRef && !setClick && top && result.tier === "sure" &&
       result.reader === "vision" && !result.faceDown && !result.covered && !hit?.covered &&
       (point?.tap || tapToIdentifyNow(seat)) && openReadPile(seat, top.cardId)) return;
     const current = R.current.room;
-    const needsDeckPick = !!top && hasDeck(current, seat) && !deckIdsOf(current, seat).includes(top.cardId);
+    const needsDeckPick = !tapBoundRef && !!top && hasDeck(current, seat) && !deckIdsOf(current, seat).includes(top.cardId);
     const explicit = !!found?.force || targeted || needsDeckPick;
     if(found?.compare){
       reticle(seat,null,rid);inFlight.current=null;
@@ -1916,7 +1929,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const card = tap ? state.seats[seat]?.twin.find(c => c.ref===ref&&c.identityConfirmed&&cardCode(c)&&
       !pendingFieldDeparture(`${room.slug}:${state.match.games.length}`,seat,c.ref)?.removalProven&&
       ['monster','spell-trap','extra-monster','field','pendulum'].includes(c.zone)) : twinAtPoint(seat, at.x, at.y);
-    if(tap&&(!card||at.preread&&!sameObservedCard(card,at.preread)))return false;
+    if (tap && (!card || card.ref === at.changedRef || (at.preread && !sameObservedCard(card, at.preread)))) return false;
     if (card?.token) { cancelRead(); tokens.open(seat, card); return true; }
     // Open actions for an own twin even if the camera has no name for it.
     // Keep the saved face-down read path when this browser has a name to show.

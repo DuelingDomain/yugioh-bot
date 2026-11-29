@@ -198,12 +198,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const [rowPrompts,setRowPrompts]=useState<{ref:string;name:string}[]>([]),rowKept=useRef(new Set<string>());
   const [tokenPrompt,setTokenPrompt]=useState<{event:FieldEvent;token:TwinCard;zone:FieldZone;name:string;facts?:ReturnType<typeof cardInfo>;choosing?:boolean}|null>(null);
   const [differentCard,setDifferentCard]=useState<{event:FieldEvent;ref:string;name:string;key:string}|null>(null);
-  const keptDifferentCard=useRef<string|undefined>(undefined);
+  const keptDifferentCards=useRef(new Set<string>());
   const [proxyClashes,setProxyClashes]=useState<{event:FieldEvent;zone:FieldZone;proxy:TwinCard;holder:number}[]>([]);
   const proxyBlockedTracks=useRef(new Map<string,FieldZone>());
   const proxyMarkers=useRef(new Set<string>());
   const proxyPrompt=proxyClashes[0];
-  useEffect(()=>{proxyBlockedTracks.current.clear();proxyMarkers.current.clear();setProxyClashes([]);setDifferentCard(null);keptDifferentCard.current=undefined;},[room.slug,seat,source]);
+  useEffect(()=>{proxyBlockedTracks.current.clear();proxyMarkers.current.clear();setProxyClashes([]);setDifferentCard(null);keptDifferentCards.current.clear();},[room.slug,seat,source]);
   /** One link per Undo-able action: the earlier actions that Undo takes back with it. A newer notice never overwrites an older link. */
   const setChain=(after:string,link:UndoLink)=>{const map=undoChain.current;map.delete(after);map.set(after,link);if(map.size>40)map.delete(map.keys().next().value!);};
   const [kept,setKept]=useState<KeptNotice[]>([]),[noticeHeld,setNoticeHeld]=useState(false);
@@ -269,8 +269,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       watch.getTracks().some(t=>ownsTrack(t)===card.ref&&t.zone===zone&&t.removed&&t.emptyProofAt!==undefined);
   };
   function offerReplacement(event:FieldEvent,card:TwinCard,name:string) {
-    const key=`${card.ref}:${event.track.id}:${event.track.revision??0}:${event.result?.candidates[0]?.cardId}`;
-    if(keptDifferentCard.current!==key)setDifferentCard(previous=>previous?.key===key?previous:{event,ref:card.ref,name,key});
+    const cardId = event.result?.candidates[0]?.cardId ?? event.track.cardId;
+    const key = `${card.ref}:${cardId}`;
+    if (!keptDifferentCards.current.has(key)) setDifferentCard({ event, ref: card.ref, name, key });
   }
   const fieldOriginSpot=(card:TwinCard)=>{
     const origin=card.departedFrom;
@@ -1685,7 +1686,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     setSyncHold(on&&!watch.enabled&&current.current.room.state.seats[seat].twin.some(card=>publicField(card.zone)));
     if(!on){
       enabledRef.current=false;setCalibrating(false);setShiftHint(false);setPrompts([]);setHeldPick(null);
-      setDifferentCard(null);keptDifferentCard.current=undefined;
+      setDifferentCard(null);keptDifferentCards.current.clear();
 
       if(departureRef.current?.zone==='pending'){setDeparture(null);setNotice('');}
     }
@@ -2814,7 +2815,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           setDifferentCard(null);
           void queue(act=>apply(event,act,chosen,0,undefined,false,ref),event,true);
         }}>Replace</button>
-        <button type="button" onClick={()=>{keptDifferentCard.current=replacement.key;setDifferentCard(null);}}>Keep</button>
+        <button type="button" onClick={()=>{keptDifferentCards.current.add(replacement.key);setDifferentCard(null);}}>Keep</button>
       </span>:tokenPrompt?.choosing?<span data-testid="token-clash-zones">Which zone is the card in?
         {freeFieldZones(room.state.seats[seat].twin,tokenPrompt.facts,tokenPrompt.event.track.faceDown).map(zone=><button type="button" key={zone} disabled={pending} data-testid={`token-clash-zone-${zone}`} onClick={()=>{const {event,zone:cell}=tokenPrompt;setTokenPrompt(null);tokenAway.current.set(event.track.id,{cell,zone});void queue(act=>apply(event,act),event);}}>{zone}</button>)}
         <button type="button" onClick={()=>setTokenPrompt({...tokenPrompt,choosing:false})}>Back</button></span>:tokenPrompt?<span data-testid="token-clash">A token is in {tokenPrompt.zone}. Tribute/remove the token and place {tokenPrompt.name} here?

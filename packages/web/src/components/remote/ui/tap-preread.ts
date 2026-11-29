@@ -1,5 +1,5 @@
 import type { TwinCard } from "@yugidraft/shared/remote";
-import { createFieldAnalyzer, createTapPreread, fieldCenter, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
+import { createFieldAnalyzer, createTapPreread, fieldCenter, hitTestQuad, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
 import { loadCards, warmCardArt } from "./catalog";
 import { detectCards, readerBusy, runUntilAbort, type PeekAnswer, type ReadCard } from "./recognizer";
@@ -270,9 +270,18 @@ export function watchTapFeed(options: {
       const pixels = sample(at);
       if (!pixels) return;
       const track = tracker.hit(point, pixels);
-      if (!track?.identity) return;
-      const current = tracker;
-      return { card: track.card, identity: track.identity, invalidate: () => current.finish(track) };
+      if (track?.identity) {
+        const current = tracker;
+        return { card: track.card, identity: track.identity, invalidate: () => current.finish(track) };
+      }
+      const bindings = [...observed.values()];
+      const bound = bindings[hitTestQuad(bindings.map(entry => entry.card), point)];
+      if (!bound) return;
+      const { origin, card, look, halo, reported } = bound;
+      const saved = field?.current(origin.ref);
+      if (!saved || saved.zone !== origin.zone || saved.slot !== origin.slot || saved.faceUp !== origin.faceUp) return;
+      const presence = tapFieldPresence(pixels, card, look, halo) ?? reported;
+      if (presence === 'changed') return { changedRef: origin.ref };
     },
     stop() {
       stop.abort();
