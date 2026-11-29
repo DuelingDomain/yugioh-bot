@@ -141,12 +141,14 @@ export type RemoteTable = {
   adminWatchers?: { userId: number; name: string }[];
   /** People who watch now. Only on a table read for a room view, so socket updates keep the count current. */
   spectatorCount?: number;
+  /** Present (true) when a seated player is a test-recording user: every seated player's own table camera is then recorded for the whole match. Only on a table read for a room view. */
+  recorded?: boolean;
 };
 /** `isDeveloper` is decided on the server (owner list); the browser only reads it to show developer tools. */
 export type RemoteRoom = RemoteTable & { state: RemoteState; events: RemoteEvent[]; mySeat: number; isDeveloper?: boolean;
   /** Viewer capabilities added by the web server, never inferred from browser env or room broadcasts. */
   unsureNamesEnabled?: boolean;
   voiceEnabled?: boolean; voiceDiagnosticsEnabled?: boolean;
-  /** The server allows test recording of this viewer's own table camera (REMOTE_RECORD_USERS). Players only; the browser never reads an env for it. */ recordingEnabled?: boolean;
+  /** The server allows test recording of this viewer's own table camera: the table is recorded (some seated player is in REMOTE_RECORD_USERS) and the viewer is seated. Players only; the browser never reads an env for it. */ recordingEnabled?: boolean;
   /** This viewer watches: mySeat is -1 and state/events are the spectator projection. */ spectator?: boolean;
   /** People who watch now. */ spectatorCount?: number };
