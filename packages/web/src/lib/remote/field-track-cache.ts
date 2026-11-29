@@ -109,8 +109,11 @@ export function tapFieldTrackMessage(verified:readonly {ref:string;zone:string;s
   for(const item of verified){
     const twin=twins.find(card=>card.ref===item.ref);
     if(!twin?.faceUp||!twin.cardId||['hand','deck'].includes(twin.zone)||twin.zone!==item.zone||twin.slot!==item.slot)continue;
-    cards.push({ref:twin.ref,cardId:twin.cardId,...(twin.name?{name:twin.name}:{}),quad:item.quad.map(p=>({x:Math.round(p.x*10000)/10000,y:Math.round(p.y*10000)/10000}))});
+    const card={ref:twin.ref,cardId:twin.cardId,...(twin.name?{name:twin.name}:{}),quad:item.quad.map(p=>({x:Math.round(p.x*10000)/10000,y:Math.round(p.y*10000)/10000}))};
+    // One bad quad (not convex, off the frame) drops that card only; the others still go out.
+    if(remoteFieldTracksSchema.safeParse({type:'field.tracks',cards:[card],mode:'tap'}).success)cards.push(card);
+    if(cards.length>=20)break;
   }
-  const message=remoteFieldTracksSchema.safeParse({type:'field.tracks',cards:cards.slice(0,20),mode:'tap'});
+  const message=remoteFieldTracksSchema.safeParse({type:'field.tracks',cards,mode:'tap'});
   return message.success?message.data:{type:'field.tracks',cards:[],mode:'tap'};
 }

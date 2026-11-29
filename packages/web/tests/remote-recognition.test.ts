@@ -485,6 +485,9 @@ it('a tap-mode owner publishes only tapped, still-seen public face-up cards, and
   // Face-down, hand and moved cards stay out; the message keeps the tap flag.
   expect(message).toMatchObject({mode:'tap',cards:[{ref:'up',cardId:46986414,name:'Dark Magician'}]});
   expect(message.cards).toHaveLength(1);
+  // One non-convex quad drops that card only.
+  const bowtie=[{x:.2,y:.2},{x:.4,y:.5},{x:.4,y:.2},{x:.2,y:.5}];
+  expect(tapFieldTrackMessage([{ref:'up',zone:'monster',slot:2,quad:bowtie},{ref:'other',zone:'monster',slot:4,quad}],[twin('up',{}),twin('other',{slot:4})]).cards.map(c=>c.ref)).toEqual(['other']);
   let now=0;const cache=new FieldTrackCache(()=>now);
   expect(cache.receive(1,message)).toBe(true);
   expect(cache.tap(1)).toBe(true);
