@@ -33,7 +33,9 @@ export function applyLiveDeckChecks(input: RemoteState, action: RemoteAction, co
   };
   if (action.type === "card.identified" || action.type === "cards.identified") {
     const sightings = action.type === "card.identified" ? [action] : action.cards;
-    const confirmed = (!context.replay || context.playerIdentityLock === 1) && (action.source === 'click' || action.source === 'typed');
+    const confirmed = (!context.replay || context.playerIdentityLock !== undefined) &&
+      (action.source === 'click' || action.source === 'typed' ||
+        action.source === 'voice' && (!context.replay || context.playerIdentityLock === 2));
     for (const card of sightings) {
       const twin = card.cardRef ? next.seats[action.seat].twin.find(t => t.ref === card.cardRef) : undefined;
       // A new physical Set has no catalog instance until its first reveal.

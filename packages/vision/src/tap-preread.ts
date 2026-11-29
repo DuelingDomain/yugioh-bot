@@ -43,6 +43,7 @@ export function createTapPreread(calibration: FieldCalibration | undefined, form
   const currentFront = (track: Track, frame: FieldAnalysis) => {
     if (!track.ready || frame.motion(track.card) > .025 || !handFree(frame, track.card)) return false;
     const look = frame.appearance?.(track.card);
+    if (look?.length && !sameLook(track.look, look)) track.identity = undefined;
     return sameLook(track.look, look) && !sameLook(track.blockedLook, look);
   };
 
@@ -77,7 +78,10 @@ export function createTapPreread(calibration: FieldCalibration | undefined, form
         if (!clear) track.blockedLook = look;
         const resting = clear && frame.motion(track.card) <= .025 && !sameLook(track.blockedLook, look);
         const same = resting && sameLook(track.look, look);
-        if (resting && !same) changed = true;
+        if (resting && look?.length && !same) {
+          track.identity = undefined;
+          changed = true;
+        }
         track.stillSince = same ? track.stillSince ?? at : undefined;
         track.ready = track.stillSince !== undefined && at - track.stillSince >= REST_MS;
       }

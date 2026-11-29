@@ -36,7 +36,8 @@ type FieldPresence = {
   look: number[];
   halo?: number[];
   missingSince?: number;
-  reported: boolean;
+  missing?: 'clear' | 'changed';
+  reported?: 'clear' | 'changed';
 };
 
 // All feeds share one sampler and inference budget. Pixel samples continue while a reader job runs.
@@ -145,7 +146,7 @@ export function watchTapFeed(options: {
     if (!selected || !look?.length || (frame.touched?.(card) ?? 0) > .035 || frame.edgeGrip?.(card) === "grip") return;
     return (origin: CardOrigin) => {
       if (tracker !== selected || stop.signal.aborted) return;
-      observed.set(origin.ref, { origin, card, look, halo, reported: false });
+      observed.set(origin.ref, { origin, card, look, halo });
       feed.nextAt = Math.min(feed.nextAt, performance.now() + PRESENCE_SAMPLE_MS);
       schedule();
     };
@@ -171,17 +172,20 @@ export function watchTapFeed(options: {
         // A one-tap Set kept this copy in its slot. Its new face is its baseline.
         if (presence === undefined) continue;
         const look = frame.appearance?.(entry.card);
-        if (look?.length) observed.set(ref, { ...entry, origin: current, look, halo: frame.halo?.(entry.card), missingSince: undefined, reported: false });
+        if (look?.length) observed.set(ref, { origin: current, card: entry.card, look, halo: frame.halo?.(entry.card) });
         continue;
       }
       if (presence === undefined || presence === 'present') {
         entry.missingSince = undefined;
+        entry.missing = undefined;
         if (presence === undefined || !entry.reported) continue;
-        entry.reported = false;
+        entry.reported = undefined;
       } else {
+        if (entry.missing !== presence) entry.missingSince = at;
+        entry.missing = presence;
         entry.missingSince ??= at;
-        if (entry.reported || at - entry.missingSince < 110) continue;
-        entry.reported = true;
+        if (entry.reported === presence || entry.reported === 'clear' || at - entry.missingSince < 110) continue;
+        entry.reported = presence;
       }
       const location = { scope: field.scope, seat: field.seat, ref, at };
       const event: Observation = presence === 'present' ? { ...location, present: true } : {

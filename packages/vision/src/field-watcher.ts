@@ -163,7 +163,7 @@ export interface FieldSnapshot {
   /** True once per watcher, while a resting card has never been sharp enough to read (soft camera): the page shows one focus hint instead of a prompt per card. */ softCamera?:boolean; held?:HeldCardTrack[]; /** Frame sharpness vs its recent baseline (ratio) and whether removals hold for blur (debug line). */ blur?:{sharpness:number;ratio:number;hold:boolean;/** Crop sharpness a card needs to be read now (12 on a good camera, lower on a soft one). */limit:number}; /** Shadow over the mat (share 0..1) and whether removals wait for it to settle (debug line). */ shadow?:{share:number;hold:boolean}; /** Field twin refs whose zone showed no outline in 2 full scans (no hand, no moving shadow): the re-sync removes them. */ missingTwins?:string[]; /** Pile zones with no stack outline in 2 full scans in a row (no hand over them). */ missingPiles?:FieldZone[]; /** Last time a hand moved over the GY / banished pile (watcher clock). */ pileTouchedAt?:Partial<Record<'GY'|'BANISHED',number>>; /** Last time a hand moved over the Deck / Extra Deck (watcher clock). */ deckTouchedAt?:Partial<Record<'DECK'|'EXTRA',number>>; /** Hand contact within a tracked public pile, excluding motion nearby. */ pileContactAt?:Partial<Record<'GY'|'BANISHED',number>>; /** Since when the GY / banished cell shows the empty mat on sharp frames with no hand over it (watcher clock). */ pileClearSince?:Partial<Record<'GY'|'BANISHED',number>>; /** Spell/Trap zones that looked occupied in a still, hand-free cell on the last full pass. */ blindZones?:FieldZone[]; /** Recently vacated slots with a resting object awaiting a zoom check. */ zoomPendingZones?:FieldZone[]; /** Time of the latest clean full scan with sleeve edges in a blind Spell/Trap cell. */ blindSleeveAt?:Partial<Record<FieldZone,number>>; /** First full scan that saw the current stable blind sleeve. */ blindSleeveSince?:Partial<Record<FieldZone,number>>; /** Main Monster and Spell/Trap zones with a hand over the cell on the last full pass. */ handZones?:FieldZone[]; /** Sample time of the last full detector pass (watcher clock). */ lastFullAt?:number; /** Sample time when the last Scan field sweep (two fresh full passes) finished (watcher clock). */ lastScanAt?:number; /** Field zones with a card on the board that the sweep could not judge: the spot lies mostly outside the frame. */ lastScanOffFrame?:FieldZone[]; /** Field zones where that sweep saw a back resting on the mat (weak boxes count), over no front that still looks like itself. */ lastScanBacks?:FieldZone[]; status:'stopped'|'starting'|'watching'|'hidden'|'busy'|'budget'|'error'; tracks:FieldTrack[]; piles?:{zone:'DECK'|'EXTRA';card:DetectedQuad}[]; metrics:FieldMetrics; error?:string; debug?:FieldDebug; /** Resting cards whose centres fall in a gap between cells or outside the grid, seen in several full passes in a row: the grid is probably shifted (Recalibrate). */ gridShift?:{gap:number;outside:number;suspect:boolean}; /** Watcher clock time of the last sample that showed motion on the mat. */ lastMotionAt?:number; /** Resting cards inside a zone in the last full pass that no track follows and that nothing skipped, so the board may miss them. */ untracked?:number
 }
 export interface FieldBuffer { /** `urgent`: a new card is settling, so the buffer must not add a wait before this sample. */ sample(options?:{maxAgeMs?:number;urgent?:boolean}):Promise<{frame:FieldFrame;at:number}>; /** A small grey picture of the live camera for the instant zone path, or nothing when there is no new frame. */ gray?():GrayFrame|undefined }
-export interface KnownFieldCard { id:string; card?:DetectedQuad; zone:FieldZone|'HAND'; cardId?:string; faceDown?:boolean; position?:FieldTrack['position']; /** Recent automatic orders that moved this ref off the top, on the watcher clock. */ pileDisplacedAt?:number[] }
+export interface KnownFieldCard { id:string; card?:DetectedQuad; zone:FieldZone|'HAND'; cardId?:string; faceDown?:boolean; position?:FieldTrack['position']; identityConfirmed?:true; /** Recent automatic orders that moved this ref off the top, on the watcher clock. */ pileDisplacedAt?:number[] }
 export interface FieldWatcherOptions {
   recognizer:Pick<Recognizer,'detectCards'|'recognize'>&Partial<Pick<Recognizer,'prepare'|'detectorBackend'|'detectorTimingsMs'|'separateDetector'>>; buffer:FieldBuffer; profile:GameProfile;
   onHeldCard?:(event:HeldCardEvent)=>void;
@@ -977,7 +977,8 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
     if(!vacantFront&&shadowOver(card)&&at-t.clearWindowAt<DEPARTURE_HOLD_MS){note(t,shadowNote());return;}
     t.view.removed=true;t.restoredAt=undefined;
     if(fieldSlot(t.view.zone))t.view.removedFrameAt=t.clearWindowAt;
-    if(t.view.state==='identified'||t.placeholder)emit('removed',t,{reason:'empty',...(vacantSet?{evidence:{basis:'pixel',emptyProofAt:at}}:{})});
+    const confirmed=options.getKnownCards?.().some(k=>k.identityConfirmed&&k.id===t.view.id&&k.zone===t.view.zone);
+    if(t.view.state==='identified'||t.placeholder)emit('removed',t,{reason:'empty',...(vacantSet||confirmed?{evidence:{basis:'pixel',emptyProofAt:at}}:{})});
     // A candidate lost from view is dismissed softly: it reads again when it shows again.
     if(t.view.state!=='identified'){t.softDismiss=t.view.state==='candidate';t.view.state='dismissed';}
   }
@@ -1308,7 +1309,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
           t.view.zone===zone&&(t.view.state==='candidate'||t.view.state==='prompt'&&!!t.nameRetry&&t.nameRetry.attempts<NAME_RETRY_ATTEMPTS)&&!t.view.removed&&!t.view.faceDown&&!t.view.cardId&&!t.nameZoomed&&
           !t.userDismissed&&!t.promptOnly&&!t.identityCheck&&t.view.card.kind==='face-up'&&
           t.view.card.confidence>=.5&&!t.view.card.partial&&!t.view.card.covered);
-        if(!nameCandidate&&!setFollowUpZone(zone))continue;
+        if(!nameCandidate&&!setFollowUpZone(zone)&&zone!=='FIELD')continue;
         const box=cellQuad(cell);
         if(visibleShare(box.quad)<MIN_VISIBLE||!canZoomCell(current,box)){clearEmptyZoom(zoomCells.get(zone));continue;}
         const state=zoomCells.get(zone)??{};
@@ -1334,7 +1335,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
             }
           }
         }
-        if(!setFollowUpZone(zone))continue;
+        if(!setFollowUpZone(zone)&&zone!=='FIELD')continue;
         const at=sample.at,motion=evidence.motion(box),moving=motion>.025;
         const here=tracks.filter(t=>t.view.zone===zone||t.announcedZone===zone);
         const departed=here.filter(t=>t.view.removed&&at-departureAt(t.view)<=FIELD_SET_RETURN_MS);
@@ -1342,7 +1343,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         const front=pendingFront||liveFronts.length>0;
         const occupied=here.some(t=>!t.view.removed&&t.view.state==='identified')||
           known.some(k=>k.zone===zone&&!departed.some(t=>t.view.id===k.id||t.binding?.id===k.id));
-        const forced=!front&&!occupied&&departed.some(t=>t.view.removedAt!==undefined&&(zoomCheckedAt.get(zone)??-Infinity)<=t.view.removedAt);
+        const forced=zone!=='FIELD'&&!front&&!occupied&&departed.some(t=>t.view.removedAt!==undefined&&(zoomCheckedAt.get(zone)??-Infinity)<=t.view.removedAt);
         if(forced){zoomPendingZones.add(zone);zoomDeparturePending.add(zone);}
         let contact=handContact(evidence,box);
         // For a possible in-place flip, judge nearby skin at the last card
@@ -1380,6 +1381,19 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         const requestZoom=(centre:number[],priority:number,emptyMatLook?:number[],owner?:InternalTrack)=>{
           zoomCandidates.push({zone,box,since,attemptedAt:state.attemptedAt??-Infinity,priority,look,centre,emptyMatLook,owner});
         };
+        if(zone==='FIELD'){
+          // The far-edge Field Zone can miss an outline in the wide scan.
+          // Check its new front after the cell settles, even with a card on the board.
+          const owner=liveFronts[0],prior=owner?.announced??owner?.view.card;
+          const pixels=prior&&evidence.appearance?.(prior);
+          const changedLook=owner?.identityAppearance?.length&&pixels?.length&&
+            !matchesLook(owner,pixels)&&!sameShadedFieldAppearance(owner.identityAppearance,pixels);
+          if((occupied||departed.length)&&!pendingFront&&!empty&&settled&&canCheck&&(freshChange||changedLook)&&!sameZoomLook(state.checkedLook,look)){
+            const centre=centreLook(look);
+            if(centre)requestZoom(centre,1);
+          }
+          continue;
+        }
         if(front){
           // A live front keeps its detector outline. A witnessed, flat sleeve
           // replacing its own pixels can confirm an in-place flip without a zoom.
@@ -1649,6 +1663,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
             const restSince=nameCheck&&!sameContactBox(nameCheck.nameRest!.card,c)?sample.at:since;
             checkedCells.set(c,{zone,since:restSince,crop,observation,owner:nameCheck});break;
           }
+          if(zone==='FIELD')continue;
           if(overlapsFront(c,owner)||owner&&quadIou(owner.announced!,c)<.5||stackFootprint(c,zone,evidence,box))continue;
           if(observation.state==='up')continue;
           const flat=plainSleeve(pixels,ring,centreLook(emptyLooks.get(zone)?.look));
@@ -2127,7 +2142,8 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
           const box=cellQuad(cell),cellBounds=boundsOf(box.quad);
           const seen=outlines.some(c=>!tooBig(c)&&planeVerdict(c).ok&&(zoneOf(c)===k.zone||overlapFraction(boundsOf(c.quad),cellBounds)>=.5));
           const covered=handNear(evidence,box)||evidence.motion(box)>.06;
-          if(seen||covered){twinMisses.delete(k.id);missingTwins.delete(k.id);continue;}
+          const confirmedVacant=k.identityConfirmed&&clearFieldBackground(evidence.appearance?.(box),evidence.halo?.(box),true)&&!flatSleeveQuad(box,evidence);
+          if(seen||covered||k.identityConfirmed&&!confirmedVacant){twinMisses.delete(k.id);missingTwins.delete(k.id);continue;}
           if(removalBlurred||blurHold){twinMisses.delete(k.id);continue;}
           const miss=twinMisses.get(k.id)??{misses:0,at:sample.at,emits:0};miss.misses++;twinMisses.set(k.id,miss);
           if(miss.misses<2||sample.at-miss.at<250)continue;
@@ -2136,11 +2152,12 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
           if(removalHold(box)||miss.emits>=2||miss.emittedAt!==undefined&&sample.at-miss.emittedAt<3000)continue;
           miss.emits++;miss.emittedAt=sample.at;
           const old=own[0];
-          if(old){old.view.removed=true;old.view.removedFrameAt??=miss.at;old.view.visible=false;note(old,`no outline on ${k.zone} in ${miss.misses} full scans`);emit('removed',old,{reason:'empty'});continue;}
+          const removal={reason:'empty' as const,...(confirmedVacant?{evidence:{basis:'pixel' as const,emptyProofAt:sample.at}}:{})};
+          if(old){old.view.removed=true;old.view.removedFrameAt??=miss.at;old.view.visible=false;note(old,`no outline on ${k.zone} in ${miss.misses} full scans`);emit('removed',old,removal);continue;}
           const card=k.card??box,position=k.position??'attack';
           const ghost:InternalTrack={view:{id:k.id,card,zone:k.zone,position,faceDown:!!k.faceDown,cardId:k.cardId,state:'identified',firstSeen:sample.at,lastSeen:sample.at,removed:true,removedFrameAt:miss.at,visible:false},
             anchor:card,missed:true,stableSince:NaN,observations:0,missingSamples:0,kind:card.kind,position,needsRead:false,resolvedAt:sample.at};
-          note(ghost,`no outline on ${k.zone} in ${miss.misses} full scans`);tracks.push(ghost);emit('removed',ghost,{reason:'empty'});
+          note(ghost,`no outline on ${k.zone} in ${miss.misses} full scans`);tracks.push(ghost);emit('removed',ghost,removal);
         }
       }
       if(detectorRan&&!region&&calibration){
@@ -2380,7 +2397,8 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
               matchesLook(t,look))t.view.visible=true;
             // A committed back can lose both its outline and its previous
             // look under glare. The Spell/Trap source still needs clear mat.
-            const needsVacancy=options.zoomSets&&back&&!weak&&/^S[1-5]$/.test(t.view.zone)&&
+            const confirmed=fieldSlot(t.view.zone)&&options.getKnownCards?.().some(k=>k.identityConfirmed&&k.id===t.view.id&&k.zone===t.view.zone);
+            const needsVacancy=(confirmed||options.zoomSets&&back&&!weak&&/^S[1-5]$/.test(t.view.zone))&&
               !clearFieldBackground(look,ring);
             if(removalBlurred||blurHold){t.fullMisses=0;t.fullMissAt=undefined;note(t,shadowNote());}
             else if(spotSeen||handOn||stillLooks||needsVacancy||!weak&&evidence.motion(t.view.card)>.06){t.fullMisses=0;t.fullMissAt=undefined;note(t,spotSeen?'an outline still covers its spot':handOn?'a hand is over its spot':stillLooks?'its spot still looks like the card':needsVacancy?'its Set spot is not clear mat':'its spot is moving');}
@@ -2403,7 +2421,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
               else if(removalHold(t.view.card)&&t.fullMisses<DEPARTURE_SCANS)note(t,shadowNote());
               else if(t.fullMisses>=2&&sample.at-t.fullMissAt>=250&&!stackWaiting.has(t.view.id)&&(!pendingNew||weak)){
                 note(t,`${phantom?'phantom (no box on the mat plane)':empty?'its cell shows the empty mat':'no outline'} in ${t.fullMisses} full passes over ${Math.round(sample.at-t.fullMissAt)} ms`);
-                t.view.removed=true;t.view.removedFrameAt=t.fullMissAt;t.restoredAt=undefined;t.fullMisses=0;t.fullMissAt=undefined;emit('removed',t,phantom?{reason:'phantom'}:empty?{reason:'empty'}:{});
+                t.view.removed=true;t.view.removedFrameAt=t.fullMissAt;t.restoredAt=undefined;t.fullMisses=0;t.fullMissAt=undefined;emit('removed',t,phantom?{reason:'phantom'}:confirmed?{reason:'empty',evidence:{basis:'pixel',emptyProofAt:sample.at}}:empty?{reason:'empty'}:{});
                 // A candidate lost from view is dismissed softly: it reads again when it shows again.
                 if(t.view.state!=='identified'){t.softDismiss=t.view.state==='candidate';t.view.state='dismissed';}
               }

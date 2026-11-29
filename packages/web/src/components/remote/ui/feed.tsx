@@ -49,7 +49,7 @@ export type FeedHit = {
   frozenFrame?:HTMLCanvasElement;
 };
 /** Where a click landed, before the card under it is known. */
-export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect; tap?: boolean; pressedAt?: number };
+export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect; tap?: boolean; pressedAt?: number; preread?: {cardId:number;name:string} };
 export type FeedPoint = {
   anchor: Rect; feed: Rect; frames?: HTMLCanvasElement[]; live?: boolean; tap?: boolean;
   local?: boolean; crop?: TapCrop; nextCrop?: () => HTMLCanvasElement | undefined;
@@ -360,6 +360,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     const { card, identity, invalidate } = match;
     const { x, y } = fieldCenter(card);
     const anchor = anchorOf(card.quad), feed = feedRect();
+    if (onZoneCard?.(seat, { x, y, anchor, feed, tap: true, pressedAt, preread: identity })) return true;
     if (onBegin(seat, { x, y, anchor, feed, tap: true, pressedAt }) === 0) return true;
     onSelect(seat, { x, y, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
       index: 0, count: 1, anchor, feed, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
@@ -383,6 +384,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     setMiss(null);
     noteFrame();
     const anchor = around(p), feed = feedRect();
+    if (tapOwn && onZoneCard?.(seat, { ...p, anchor, feed, tap, pressedAt })) return;
     if (onBegin(seat, { ...p, anchor, feed, tap, pressedAt }) === 0) return;
     setSay("Reading card.");
     const local = tap || you && !hub.phones.some(phone => phone.seat === seat && phone.paired);

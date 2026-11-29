@@ -102,6 +102,7 @@ export type CardActions = {
   onForgetHand?: () => void;
   /** A remembered card: read the camera again. */
   onReadAgain?: () => void;
+  replacement?: { name: string; onReplace(): void; onKeep(): void };
   /** Opens the card search; the chosen card goes to the hand (hand.add). */
   onAddToHand?: () => void;
   /** Opens the deck warning layer. Set only when this card's seat has a live warning. */
@@ -230,11 +231,16 @@ export function CardPopover({ subject, info, at, warning, actions, onClose }: {
       {viewOnly && actions.zoneCheck ? <ZoneCheck reason={actions.zoneCheck} /> : null}
     </div>
     <div className={s.bbar} data-testid="card-popover-footer">
+      {actions.replacement ? <div role="group" aria-label="Different card here?">
+        Different card here? {actions.replacement.name}{" "}
+        <button type="button" className={BTN} onClick={actions.replacement.onReplace}>Replace</button>{" "}
+        <button type="button" className={BTN} onClick={actions.replacement.onKeep}>Keep</button>
+      </div> : null}
+      {actions.onReadAgain ? <button type="button" className={BTN} onClick={actions.onReadAgain} data-testid="card-read-again">Read again</button> : null}
       {viewOnly ? <>
         {actions.quick?.length ? <Group label="Card" testid="card-quick-moves">
           {actions.quick.map(move => <button type="button" key={move.id} className={BTN} onClick={() => { onClose(); move.run(); }} data-testid={`quick-${move.id}`}>{move.label}</button>)}
         </Group> : null}
-        {actions.onReadAgain ? <button type="button" className={BTN} onClick={actions.onReadAgain} data-testid="card-read-again">Read again</button> : null}
         {actions.onWrong ? <button type="button" className={BTN} onClick={actions.onWrong}>Wrong card?</button> : null}
       </> : <Actions a={{ ...actions, onPin: undefined }} subject={subject} />}
     </div>

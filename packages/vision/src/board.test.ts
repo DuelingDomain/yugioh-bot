@@ -2844,3 +2844,29 @@ test('a still unnamed front gets one native cell check despite an ambiguous full
     assert.equal(r.reads,1);
   } finally { r.watcher.dispose(); }
 });
+
+test('checks a changed occupied Field Zone even when the wide detector misses its new front', async () => {
+  const r=fieldRig('sure',20,undefined,{width:1600,height:900},{zoomSets:true,nameVoting:false});
+  try {
+    const calibration=zones.createFieldCalibration([{x:0,y:0},{x:1,y:1}],{playerSide:'top',mirrored:false});
+    const cell=zones.fieldZoneCells().find(c=>c.zone==='FIELD')!;
+    const center=zones.fieldMatPoint({x:cell.x+cell.w/2,y:cell.y+cell.h/2},calibration);
+    const front=card(center.x-.044,center.y-.105,.088,.21);
+    const inField=(c:DetectedQuad)=>zones.fieldCenter(c).x>.84&&Math.abs(zones.fieldCenter(c).y-center.y)<.15;
+    const look=(a:number,b:number)=>Array.from({length:288},(_,i)=>i%6<3?a:b);
+    r.watcher.setCalibration(calibration);r.decklist=['A','B'];
+    r.outlines=[front];r.appearanceAt=c=>inField(c)?look(.33,.75):look(.2,.2);
+    for(let i=0;i<20&&!r.events.some(e=>e.type==='placed');i++)await r.tick(100);
+    const previous=r.events.find(e=>e.type==='placed')!;
+    assert.equal(previous?.track.zone,'FIELD');
+    r.known=[{id:previous.track.id,zone:'FIELD',cardId:'A'}];r.watcher.confirm(previous.track.id,'A');
+    r.outlines=[];r.identity='B';r.appearanceAt=c=>inField(c)?look(.85,.15):look(.2,.2);
+    r.zoom=frame=>[{...front,quad:front.quad.map(p=>({
+      x:(p.x*1600-(1600-frame.width))/frame.width,y:(p.y*900-(900-frame.height)/2)/frame.height,
+    }))}];
+    for(let i=0;i<15&&!r.events.some(e=>e.type==='placed'&&e.track.cardId==='B');i++)await r.tick(100);
+    const next=r.events.find(e=>e.type==='placed'&&e.track.cardId==='B');
+    assert.equal(next?.track.zone,'FIELD');
+    assert.notEqual(next?.track.id,previous.track.id);
+  } finally {r.watcher.dispose();}
+});

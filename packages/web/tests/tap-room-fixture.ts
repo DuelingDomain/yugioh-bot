@@ -1,4 +1,4 @@
-import { ygoModule, type RemoteActionProposal, type RemoteRoom } from '@yugidraft/shared/remote';
+import { ygoModule, type RemoteActionProposal, type RemoteReductionContext, type RemoteRoom } from '@yugidraft/shared/remote';
 
 let counter = 0;
 export function tapRoom(): RemoteRoom {
@@ -7,7 +7,7 @@ export function tapRoom(): RemoteRoom {
     seats:[0,1].map(seat=>({seat,userId:seat+1,displayName:`Player ${seat+1}`,bot:false,ready:true})),
     state:ygoModule.initialState({seatCount:2}),events:[] };
 }
-export function applyTap(room: RemoteRoom, action: RemoteActionProposal): RemoteRoom {
+export function applyTap(room: RemoteRoom, action: RemoteActionProposal, context?: RemoteReductionContext): RemoteRoom {
   const id=`action-${room.lastSeq+1}`,full={...action,idempotencyKey:id,at:1000+room.lastSeq};
-  return {...room,lastSeq:room.lastSeq+1,state:ygoModule.reduce(room.state,full),events:[...room.events,{id,seq:room.lastSeq+1,at:full.at,actorSeat:action.actorSeat,userId:1,action:full}]};
+  return {...room,lastSeq:room.lastSeq+1,state:ygoModule.reduce(room.state,full,context),events:[...room.events,{id,seq:room.lastSeq+1,at:full.at,actorSeat:action.actorSeat,userId:1,action:full}]};
 }

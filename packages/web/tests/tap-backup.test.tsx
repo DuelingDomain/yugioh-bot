@@ -392,7 +392,7 @@ it('queues departures immediately and resolves a choice or five-second pile defa
   }
   render(<Queue />);
   fireEvent.click(screen.getByText('Observe'));
-  const rows = screen.getAllByRole('group', {name:/left - where/});
+  const rows = screen.getAllByRole('group', {name:/left the field - where did it go/});
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getAllByRole('button').map(button => button.textContent)).toEqual(['Banished', 'GY', 'Hand', 'Set face-down', 'More…']);
   const more = within(rows[0]).getByRole('button', {name:'More…'});
@@ -411,7 +411,7 @@ it('queues departures immediately and resolves a choice or five-second pile defa
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ref:'first'}), undefined);
   expect(post).toHaveBeenLastCalledWith(expect.objectContaining({cardRef:'first',zone:'banished',source:'auto',cam:expect.objectContaining({by:'camera'})}),expect.any(String));
   expect(room.state.seats[0].twin.map(card => [card.ref,card.zone])).toEqual([['second','hand'],['first','banished']]);
-  expect(screen.queryByRole('group', {name:/left - where/})).toBeNull();
+  expect(screen.queryByRole('group', {name:/left the field - where did it go/})).toBeNull();
 });
 
 it('keeps a fan read of an ambiguous departure on the original refs', async () => {
@@ -439,10 +439,21 @@ it('keeps a fan read of an ambiguous departure on the original refs', async () =
 it('several departures remain separately correctable after the toast window, with targeted Undo', () => {
   vi.useFakeTimers();let room=tapRoom();room.state.seats[0].twin=[monster('one'),{...monster('two'),slot:2}];
   for(const ref of ['one','two'])room=applyTap(room,{type:'twin.move',actorSeat:0,seat:0,cardRef:ref,zone:'hand',source:'auto'});
-  const action=vi.fn();render(<RecentDepartures room={room} seat={0} onAction={action}/>);act(()=>vi.advanceTimersByTime(6000));
-  fireEvent.click(screen.getByText('Departures (2)'));const rows=screen.getAllByRole('group',{name:/Departure:/});expect(rows).toHaveLength(2);
+  vi.stubGlobal('innerWidth',1200);vi.stubGlobal('innerHeight',900);
+  const feed=document.createElement('div'),toolbar=document.createElement('div');
+  feed.dataset.testid='feed-box-0';toolbar.dataset.feedToolbar='';feed.append(toolbar);document.body.append(feed);
+  vi.spyOn(feed,'getBoundingClientRect').mockReturnValue(new DOMRect(100,100,450,300));
+  vi.spyOn(toolbar,'getBoundingClientRect').mockReturnValue(new DOMRect(108,344,430,50));
+  const action=vi.fn();
+  try {
+   render(<RecentDepartures room={room} seat={0} onAction={action}/>);act(()=>vi.advanceTimersByTime(6000));
+   expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
+   vi.stubGlobal('innerWidth',390);fireEvent.resize(window);
+   expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
+  fireEvent.click(screen.getByText('Left the field (2)'));const rows=screen.getAllByRole('group',{name:/left the field - where did it go/});expect(rows).toHaveLength(2);
   fireEvent.click(within(rows[1]).getByRole('button',{name:'GY'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'twin.move',cardRef:'one',zone:'graveyard',confirmed:true,cam:expect.objectContaining({by:'player'})}));
   fireEvent.click(within(rows[0]).getByRole('button',{name:'Undo'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'undo',targetActionId:'action-2'}));
+  }finally{feed.remove();}
 });
 
 it('uncertainty stays on its zone when ignored, with explicit choices and no automatic acceptance', () => {
@@ -612,21 +623,23 @@ describe('remote table Tap reads', () => {
   });
 
   const card = { id: 900001101, name: "Tap latency fixture", type: "Normal Monster", level: 7, atk: 2500, def: 2100, effectText: "The ultimate wizard in terms of attack and defense." };
+  const oldField = { id: 900001102, name: "Perfect Toon World", type: "Spell Card", race: "Field", effectText: "" };
+  const newField = { ...oldField, id: 900001103, name: "Replacement Field Spell" };
   const quad = [{ x: .44, y: .35 }, { x: .56, y: .35 }, { x: .56, y: .65 }, { x: .44, y: .65 }];
   const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
   const source = { attach: () => () => undefined };
   const setDetection = () => undefined;
   let departureClock = 0;
 
-  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous } :
-    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal } = {}) {
+  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false } :
+    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean } = {}) {
     vi.restoreAllMocks();
     let room = tapRoom();
     if (previous) room = applyTap(room, previous);
     room.lastEventAt = room.startedAt = Date.now();
     const post = vi.fn(async action => {
       await (typeof write === 'number' ? pause(write) : write);
-      room = applyTap(room, action);
+      room = applyTap(room, action, fieldSwap ? { spellTrapPlay: { field: true } } : undefined);
       ctl = { ...ctl, room };
       for (const listener of listeners) listener();
       return room;
@@ -637,22 +650,25 @@ describe('remote table Tap reads', () => {
       await pause(detector);
       return { status: "ready", cards: [{ quad, kind: "face-up", refined: true, confidence: .98 }], ms: detector };
     });
+    const firstCard = fieldSwap ? oldField : card;
+    let paper: 'front' | 'back' | 'hand' | 'mat' | 'replacement' = 'front';
+    const paperCard = () => paper === 'replacement' ? newField : firstCard;
     read.mockReset().mockImplementation(async (): Promise<recognition.ReadResult> => {
       await pause(reader);
-      return { reader: "vision", frames: 1, note: "", tier: "sure", guesses: [{ cardId: card.id, name: card.name, score: .98 }] };
+      const { id, name } = paperCard();
+      return { reader: "vision", frames: 1, note: "", tier: "sure", guesses: [{ cardId: id, name, score: .98 }] };
     });
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/cards/resolve" ? { cards: [card] } : {})));
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/cards/resolve" ? { cards: fieldSwap ? [oldField, newField] : [card] } : {})));
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("createImageBitmap", async (frame: HTMLCanvasElement) => ({ width: frame.width, height: frame.height, close() {} }));
     Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: () => undefined, configurable: true });
     const drawImage = vi.fn();
-    let paper: 'front' | 'back' | 'hand' | 'mat' = 'front';
     let frozenAt: number | undefined;
     const getImageData = (_x: number, _y: number, width: number, height: number) => {
       const data = new Uint8ClampedArray(width * height * 4);
       for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
         const inside = paper !== 'mat' && x / width >= .44 && x / width <= .56 && y / height >= .35 && y / height <= .65;
-        const value = inside ? paper === 'back' ? 45 : y / height < .45 ? 220 : 65 : 120;
+        const value = inside ? paper === 'back' ? 45 : paper === 'replacement' ? (x / width < .50 ? 25 : 230) : y / height < .45 ? 220 : 65 : 120;
         const index = (y * width + x) * 4;
         data.set(paper === 'hand' && x / width > .45 && y / height > .45 ? [210,155,122,255] : [value,value,value,255], index);
       }
@@ -660,7 +676,7 @@ describe('remote table Tap reads', () => {
     };
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage, getImageData } as unknown as CanvasRenderingContext2D);
     const peek = vi.fn(async (): Promise<recognition.PeekAnswer> => ({
-      status: "ready", peek: { cardId: card.id, name: card.name, tier: "sure", faceDown: false, covered: false },
+      status: "ready", peek: { cardId: paperCard().id, name: paperCard().name, tier: "sure", faceDown: false, covered: false },
     }));
     const { result } = renderHookHub();
     const ownSource = { ...source, local: true };
@@ -681,7 +697,7 @@ describe('remote table Tap reads', () => {
     vi.spyOn(recognition, 'ownFeedFrames').mockResolvedValue([]);
     vi.spyOn(recognition, 'detectCards').mockImplementation(detect);
     publishFieldScan({ seat: 0, enabled: !tap, loaded: true, scanning: false, ready: true, setDetection });
-    await loadCards([card.id]);
+    await loadCards([firstCard.id]);
     const view = render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />);
     const area = screen.getByTestId("feed-0");
     const video = view.container.querySelector("video")!;
@@ -690,7 +706,7 @@ describe('remote table Tap reads', () => {
     if (preread) Object.defineProperty(video, "currentTime", { get: () => frozenAt ?? performance.now() / 1000 });
     fireEvent.loadedMetadata(video);
     if (preread && !departures) await waitFor(() => expect(peek).toHaveBeenCalled(), { timeout: 2500 });
-    return { area, drawImage, post, peek, unmount: view.unmount, takePaper: () => { paper = 'mat'; },
+    return { area, drawImage, post, peek, unmount: view.unmount, takePaper: () => { paper = 'mat'; }, swapPaper: () => { paper = 'replacement'; },
       returnPaper: () => { paper = 'front'; }, flipPaper: () => { paper = 'back'; }, coverWithHand: () => { paper = 'hand'; },
       freezeVideo: () => { frozenAt = video.currentTime; }, turnOffCamera: () => {
         feedHub.cameraOn = false;
@@ -758,6 +774,57 @@ describe('remote table Tap reads', () => {
     } finally { stop(); }
   });
 
+  it("reads a swapped Field Spell at the same Tap spot and sends the earlier spell to the GY", async () => {
+    const { area, post, swapPaper } = await setup(true, { preread: true, fieldSwap: true });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(screen.getByTestId("popover-name")).toHaveTextContent(oldField.name);
+    expect(read).not.toHaveBeenCalled();
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const first = await act(async () => await post.mock.results[0].value);
+    fireEvent.keyDown(document, { key: "Escape" });
+    swapPaper();
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    await waitFor(() => expect(screen.getByTestId("popover-name")).toHaveTextContent(newField.name));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    const latest = await act(async () => await post.mock.results[1].value);
+    expect(latest.state.seats[0].twin).toEqual([
+      expect.objectContaining({ ref: first.state.seats[0].twin[0].ref, cardId: oldField.id, zone: "graveyard" }),
+      expect.objectContaining({ cardId: newField.id, zone: "field" }),
+    ]);
+  });
+
+  it("shows a confirmed Tap name immediately and asks before accepting a different Field Spell", async () => {
+    const { area, post, swapPaper } = await setup(true, { fieldSwap: true });
+    read.mockResolvedValueOnce({ reader: "vision", frames: 1, tier: "not sure", note: "", guesses: [
+      { cardId: oldField.id, name: oldField.name, score: .84 },
+    ] });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    fireEvent.click(await screen.findByTestId("confirm-card"));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const first = await act(async () => await post.mock.results[0].value);
+    expect(first.state.seats[0].twin[0].identityConfirmed).toBeDefined();
+    fireEvent.keyDown(document, { key: "Escape" });
+    swapPaper();
+    read.mockClear();
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(screen.getByTestId("popover-name")).toHaveTextContent(oldField.name);
+    expect(read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    const prompt = await screen.findByRole("group", { name: "Different card here?" });
+    expect(prompt).toHaveTextContent(newField.name);
+    fireEvent.click(within(prompt).getByRole("button", { name: "Keep" }));
+    expect(post).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("popover-name")).toHaveTextContent(oldField.name);
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    fireEvent.click(within(await screen.findByRole("group", { name: "Different card here?" })).getByRole("button", { name: "Replace" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    const latest = await act(async () => await post.mock.results[1].value);
+    expect(latest.state.seats[0].twin).toEqual([
+      expect.objectContaining({ ref: first.state.seats[0].twin[0].ref, cardId: oldField.id, zone: "graveyard" }),
+      expect.objectContaining({ cardId: newField.id, zone: "field" }),
+    ]);
+  });
+
   it.each(['clear mat', 'hidden tab', 'flip at report', 'covered at deadline', 'hand at deadline', 'stale frame', 'camera off', 'detection mode changed'] as const)('checks the Tap departure default with %s', async scenario => {
     vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
     departureClock += 20_000;
@@ -776,7 +843,7 @@ describe('remote table Tap reads', () => {
     await advance(800);
     const chips = screen.getByTestId('field-departures');
     if (scenario === 'flip at report') {
-      expect(chips).toHaveTextContent('Choose where it went');
+      expect(chips).toHaveTextContent('left the field - where did it go?');
     } else {
       expect(chips).toHaveTextContent('→ GY in 5 s');
     }
@@ -812,11 +879,11 @@ describe('remote table Tap reads', () => {
       }
     }
     if (scenario === 'camera off' || scenario === 'detection mode changed') {
-      expect(chips).toHaveTextContent('Choose where it went');
+      expect(chips).toHaveTextContent('left the field - where did it go?');
     }
     await advance(1200);
     if (scenario === 'covered at deadline' || scenario === 'hand at deadline' || scenario === 'stale frame') {
-      expect(chips).toHaveTextContent('Choose where it went');
+      expect(chips).toHaveTextContent('left the field - where did it go?');
       expect(chips).not.toHaveTextContent(/in \d s/);
     }
     await advance(1900);
@@ -845,7 +912,7 @@ describe('remote table Tap reads', () => {
       fireEvent.scroll(table);
       expect(chips.style.getPropertyValue('--departure-top')).toBe('259px');
 
-      const summary = within(chips).getByRole('button', {name:'1 card left - choose'});
+      const summary = within(chips).getByRole('button', {name:'Left the field (1)'});
       expect(summary).toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(summary);
       expect(summary).toHaveAttribute('aria-expanded', 'true');
@@ -899,6 +966,12 @@ describe('remote table Tap reads', () => {
       await screen.findByTestId("popover-name");
       expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.place", cam: { by: "player", ui: "identify" }, confirmIdentity: true });
       await act(async () => { await post.mock.results[0].value; });
+      fireEvent.keyDown(document, { key: "Escape" });
+      read.mockClear().mockResolvedValue({ reader: "vision", frames: 1, tier: "low match", note: "", guesses: [] });
+      fireEvent.click(area, { clientX: 640, clientY: 360 });
+      expect(screen.getByTestId("popover-name")).toHaveTextContent(card.name);
+      expect(screen.getByRole("button", { name: "Read again" })).toBeVisible();
+      expect(read).not.toHaveBeenCalled();
     } else {
       expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
       expect(detect).not.toHaveBeenCalled();

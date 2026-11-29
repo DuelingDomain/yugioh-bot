@@ -477,7 +477,8 @@ describe('field watcher presentation',()=>{
     const choose=vi.fn(),dismiss=vi.fn(),enable=vi.fn(),calibrate=vi.fn();
     const prompts=[{id:'first',zone:'M2',candidates:[{id:'46986414',label:'Dark Magician'}]},{id:'second',zone:'S4',candidates:[{id:'83764718',label:'Monster Reborn'}]},{id:'third',zone:'EMZ1',candidates:[]}];
     try{
-      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" calibrated={false} calibrationDisabled={false} onEnabledChange={enable} onCalibrate={calibrate} prompts={prompts} pending={false} onChoose={choose} onDismiss={dismiss}/>);
+      const ui=(enabled:boolean)=><FieldWatcherUI host={host} enabled={enabled} statusLabel={enabled?"Watching field":"Tap to identify"} calibrated={false} calibrationDisabled={false} onEnabledChange={enable} onCalibrate={calibrate} prompts={enabled?prompts:[]} pending={false} onChoose={choose} onDismiss={dismiss}/>;
+      const view=render(ui(true));
       expect(screen.getByTestId('detection-advanced')).not.toHaveAttribute('open');
       fireEvent.click(within(screen.getByTestId('detection-advanced')).getByText('Advanced'));
       expect(host.querySelector('[data-field-watcher-controls]')).toContainElement(screen.getByRole('checkbox',{name:'Auto-detect cards'}));
@@ -491,6 +492,7 @@ describe('field watcher presentation',()=>{
       fireEvent.click(within(prompt).getByRole('button',{name:'Dismiss'}));expect(dismiss).toHaveBeenCalledWith('first');
       fireEvent.click(screen.getByRole('checkbox',{name:'Auto-detect cards'}));expect(enable).toHaveBeenCalledWith(false);
       fireEvent.click(screen.getByRole('button',{name:'Calibrate zones'}));expect(calibrate).toHaveBeenCalledOnce();
+      view.rerender(ui(false));expect(screen.queryByRole('button',{name:/calibrate/i})).toBeNull();
     }finally{host.remove();}
   });
   it('keeps prompt choices and dismissal disabled while an action is pending',async()=>{
@@ -1353,19 +1355,42 @@ async function readRestart(known:()=>any[],outlines:DetectedQuad[],winner:(card:
  const events:any[]=[];reader.subscribe(event=>events.push(event));try{for(let i=0;i<12;i++){at+=333;await reader.tick();}return {events,recognize};}finally{reader.dispose();}
 }
 describe('typed watcher zone projection',()=>{
+ it.each([false,true])('requires confirmation of a Field Spell replacement unless the old cell was seen empty (empty: %s)',async empty=>{
+  const old={ref:'confirmed-field',cardId:76375913,name:'Perfect Toon World',zone:'field',faceUp:true,position:'attack',identityConfirmed:{seat:0,zone:'field'}};
+  const fixture=await typedWatcherFixture(zoneEntries[1],'FIELD',[old]);
+  try{
+   Object.assign(fixture.track,{id:old.ref,restSince:0});
+   await fixture.emit();
+   expect(fixture.post).not.toHaveBeenCalled();
+   if(empty)state.fieldWatch.watch.snapshot.emptyProofAt={FIELD:performance.now()-100};
+   await fixture.emit({result:{...result,tier:'sure',candidates:[{cardId:zoneEntries[1].cardId,score:.99}]}});
+   if(!empty){
+    await screen.findByText(/Different card here\?/);
+    expect(fixture.room().state.seats[0].twin).toEqual([old]);
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Replace'})));
+   }
+   await waitFor(()=>expect(fixture.room().state.seats[0].twin).toEqual([
+    expect.objectContaining({ref:old.ref,cardId:old.cardId,zone:'graveyard'}),
+    expect.objectContaining({cardId:zoneEntries[1].passcode,zone:'field'}),
+   ]));
+  }finally{fixture.dispose();}
+ });
  it.each([
   ['Solemn Judgment in monster row',0,'M4','spell-trap',4],
   ['Field Spell in occupied Field Zone',1,'FIELD','field',undefined],
+  ['Field Spell re-read on the previous Field Spell ref',1,'FIELD','field',undefined],
   ['Fusion monster in Extra Monster Zone',2,'EMZ1','extra-monster',1],
   ['Pendulum at left edge',3,'S1','spell-trap',1],
   ['Pendulum at right edge',3,'S5','spell-trap',5],
   ['Pendulum in middle Spell/Trap Zone (an exception card: kept, Check zone)',3,'S3','spell-trap',3],
   ['Extra Deck Pendulum in Extra Monster Zone',4,'EMZ2','extra-monster',2],
- ] as const)('places %s in its legal row',async(_name,index,observed,zone,slot)=>{
+ ] as const)('places %s in its legal row',async(name,index,observed,zone,slot)=>{
   const field=index===1,previous={ref:'previous-field',cardId:76375913,zone:'field',faceUp:true,position:'attack'};
   const fixture=await typedWatcherFixture(zoneEntries[index],observed,field?[previous]:[]);
+  if(field)fixture.track.restSince=0;
+  if(name.includes('re-read'))Object.assign(fixture.track,{id:previous.ref,bestMatch:true});
   try{
-   await fixture.emit();await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());
+   await fixture.emit(field?{result:{...result,tier:'sure',candidates:[{cardId:zoneEntries[index].cardId,score:.99}]}}:undefined);await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());
    expect(fixture.room().state.seats[0].twin).toEqual([
     ...(field?[{...previous,zone:'graveyard'}]:[]),expect.objectContaining({zone,...(slot?{slot}:{}),cardId:zoneEntries[index].passcode}),
    ]);
@@ -2021,7 +2046,7 @@ describe('typed watcher zone projection',()=>{
      expect(fixture.post).not.toHaveBeenCalled();
      expect(disabled).not.toHaveBeenCalled();
      expect(hand).toBeEnabled();
-     expect(chip).toHaveTextContent('Choose where it went');
+     expect(chip).toHaveTextContent('left the field - where did it go?');
     }finally{observer.disconnect();}
     fixture.reviewingPile.current=null;
    }
@@ -2048,7 +2073,7 @@ describe('typed watcher zone projection',()=>{
   try{
    fixture.track.zone='BANISHED';
    await fixture.emit({result:undefined});
-   expect(screen.getByRole('group',{name:`${old.name} left - where?`})).toHaveTextContent('→ GY in 5 s');
+   expect(screen.getByRole('group',{name:`${old.name} left the field - where did it go?`})).toHaveTextContent('→ GY in 5 s');
    expect(fixture.post).not.toHaveBeenCalled();
    fireEvent.click(screen.getByRole('button',{name:'Banished'}));
    await waitFor(()=>expect(fixture.room().state.seats[0].twin[0].zone).toBe('banished'));
@@ -2143,7 +2168,7 @@ describe('typed watcher zone projection',()=>{
    await advance(1600);
    await fixture.emit({type:'removed',reason:'empty',removedAt:now});
    await advance(1500);
-   expect(screen.getByRole('group',{name:`${man.name} left - where?`})).toHaveTextContent('→ GY in 4 s');
+   expect(screen.getByRole('group',{name:`${man.name} left the field - where did it go?`})).toHaveTextContent('→ GY in 4 s');
    expect(fixture.post.mock.calls.map(([p]:any[])=>p).filter((p:any)=>p.type==='twin.move'&&p.cardRef===man.ref)).toEqual([]);
    expect(fixture.room().state.seats[0].twin.find((c:any)=>c.ref===man.ref)?.zone).toBe('monster');
   }finally{fixture.dispose();vi.mocked(performance.now).mockRestore();vi.useRealTimers();}
@@ -2221,7 +2246,7 @@ describe('typed watcher zone projection',()=>{
    for(const old of [a,b]){
     Object.assign(fixture.track,{id:old.ref,removed:true,visible:false});fixture.refresh();
     await fixture.emit({type:'removed'});
-    await screen.findByRole('group',{name:`${old.name} left - where?`});
+    await screen.findByRole('group',{name:`${old.name} left the field - where did it go?`});
     await chooseHand(fixture,old.ref);fixture.refresh();
    }
    fixture.addTrack({id:'fw-1',zone:'GY',faceDown:false,cardId:undefined,state:'candidate',visible:true,removed:false,firstSeen:performance.now()});
@@ -2239,7 +2264,7 @@ describe('typed watcher zone projection',()=>{
    await screen.findByRole('button',{name:'Hand'},{timeout:6000});
    expect(fixture.post).not.toHaveBeenCalled();
    expect(fixture.room().state.seats[0].twin).toEqual([old]);
-   const chip=screen.getByRole('group',{name:`${old.name} left - where?`});
+   const chip=screen.getByRole('group',{name:`${old.name} left the field - where did it go?`});
    fireEvent.click(within(chip).getByRole('button',{name:'More…'}));
    await act(async()=>{fireEvent.click(within(chip).getByRole('button',{name:'Banished face-down'}));});
    expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -2429,7 +2454,7 @@ it('saves the watcher tentative candidates on the real twin through the owner ac
  }finally{fixture.dispose();}
 });
 
-it('a sure automatic placement withdraws an unanswered name question without a tap',async()=>{
+it('withdraws an unanswered name question on a sure read and keeps a confirmed name on Keep',async()=>{
  for(const locked of [undefined,cards[1]]){
   const ref='physical-typed',location={zone:'monster',slot:4};
   const twins=locked?[{ref,...location,cardId:locked.passcode,name:locked.name,faceUp:true,position:'attack',identityConfirmed:{seat:0,...location}}]:[];
@@ -2437,13 +2462,23 @@ it('a sure automatic placement withdraws an unanswered name question without a t
   const fixture=await typedWatcherFixture(observed,'M4',twins,'prompt');
   try{
    await fixture.emit({type:'prompt',reason:'uncertain',result:{...result,tier:'low match'}});
+   if(locked){
+    expect(screen.queryByTestId('field-watcher-prompt')).toBeNull();
+    Object.assign(fixture.track,{state:'identified',cardId:observed.cardId,restSince:0});
+    await fixture.emit({type:'placed',result:{...result,tier:'sure',candidates:[{cardId:observed.cardId,score:.99}]}});
+    const replacement=await screen.findByTestId('different-field-card');
+    fireEvent.click(within(replacement).getByRole('button',{name:'Keep'}));
+    expect(fixture.post).not.toHaveBeenCalled();
+    expect(fixture.room().state.seats[0].twin).toEqual(twins);
+    continue;
+   }
    await screen.findByTestId('field-watcher-prompt');
    Object.assign(fixture.track,{state:'identified',cardId:observed.cardId});
    await fixture.emit({type:'placed',result:{...result,tier:'sure'}});
-   await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(ref,locked?.cardId??observed.cardId,ref,!!locked));
-   expect(fixture.track.cardId).toBe(locked?.cardId??observed.cardId);
+   await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledExactlyOnceWith(ref,observed.cardId,ref,false));
+   expect(fixture.track.cardId).toBe(observed.cardId);
    expect(screen.queryByTestId('field-watcher-prompt')).toBeNull();
-   expect(fixture.post.mock.calls.map(([proposal])=>proposal.type)).toEqual([locked?'card.identified':'twin.place']);
+   expect(fixture.post.mock.calls.map(([proposal])=>proposal.type)).toEqual(['twin.place']);
   }finally{fixture.dispose();}
  }
 });

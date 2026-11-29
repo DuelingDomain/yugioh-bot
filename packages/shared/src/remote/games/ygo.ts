@@ -191,11 +191,13 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   if (cameraTwinGuardOn(context) && obsoleteCameraTwinAction(state, action)) return state;
   let next: RemoteState = { ...cloneRemoteCurrent(state), updatedAt: at };
   const fieldFaceVersion = context?.replay ? context.fieldFaceState : 2;
-  const identityLock = !context?.replay || context.playerIdentityLock === 1;
+  const identityLock = !context?.replay || context.playerIdentityLock !== undefined;
+  const strictIdentityLock = !context?.replay || context.playerIdentityLock === 2;
   const cameraIdentity = identityLock && 'source' in action && action.source === 'auto';
   next.deckChecks ??= initialDeckChecks();
   const keepsConfirmedIdentity = (seat: number, card: TwinCard, read: { cardId?: number; passcode?: number; bestMatch?: boolean; nameCandidates?: unknown }) => {
     if (!cameraIdentity || !card.identityConfirmed) return false;
+    if (strictIdentityLock) return true;
     const deck = next.deckChecks.registrations[seat]?.deck;
     const previous = card.cardId ?? card.passcode, observed = read.cardId ?? read.passcode;
     if (!deck || !previous || !observed || read.bestMatch || read.nameCandidates) return true;
@@ -234,6 +236,11 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
     const proxy = !context?.replay && remoteProxyInSlot(holder.twin, { zone: "field" }, incomingRef);
     if (proxy) remoteAssert(false, remoteProxyClashMessage(proxy), 409, "TWIN_SLOT_OCCUPIED");
     for (const old of holder.twin.filter(c => c.zone === "field" && c.ref !== incomingRef)) {
+      if (strictIdentityLock && cameraIdentity && old.identityConfirmed) {
+        remoteAssert(action.cam?.by === "player" && action.cam.ui === "replace-card" ||
+          action.cam?.by === "camera" && action.cam.ui === "field-replace-clear",
+        "Confirm the Field Spell replacement", 409, "TWIN_SLOT_OCCUPIED");
+      }
       delete old.slot; delete old.departedFrom;
       old.faceUp = true; old.position = "attack";
       sendToGrave(next.seats, holder, old, givenCardsOn);
@@ -569,6 +576,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         if (card.zone === "extra" && card.faceUp === true && action.pendulum && (leavesField || handLift) && (faceUpBefore || action.fieldDeparture)) card.pendulumUp = true; else delete card.pendulumUp;
       }
       if (action.type === "twin.flip") {
+        if (strictIdentityLock && cameraIdentity && card.identityConfirmed && action.identityUncertain) return state;
         const clearsIdentity = !fieldFaceVersion || (fieldFaceVersion === 1 && cameraSet) ||
           (action.identityUncertain && (card.faceUp || !card.setBy));
         const ignoredIdentity = !!action.cardId && !action.confirmIdentity && keepsConfirmedIdentity(action.seat, card, action);
