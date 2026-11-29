@@ -327,10 +327,13 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [snap.result]);
 
   const snapRef = useRef(snap); snapRef.current = snap;
+  const privateDeckSeat = useCallback((seat: number) => { const info = roomRef.current.seats.find(s => s.seat === seat); return seat !== mySeat && !!info?.deckRegistered && !info.deck && !info.bot; }, [mySeat]);
+  const privateDeckAnswer = { status: "unavailable" as const, note: "This player's decklist is private. Tap the card to read it on their device." };
   const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult> => {
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
-    if (click?.crop) {
+    // Another player's registered decklist is private, so this browser cannot restrict a read to it. That player's own device reads (below).
+    if (click?.crop && !privateDeckSeat(seat)) {
       const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
       if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
     }
@@ -359,11 +362,11 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
       const fallback = await readCard(null, { x, y }, priors, noSignal);
       return { ...fallback, note: answer.note || "The feed owner's reader found no card. Showing cards from the decklist." };
     } finally { clearTimeout(timer); if (requestId) wait.current.delete(requestId); }
-  }, [mySeat, localOnly, controller]);
+  }, [mySeat, localOnly, controller, privateDeckSeat]);
 
   const priorsOf = useCallback((seat: number) => recognitionPriorsFor(roomRef.current, seat), []);
-  const peek = useCallback((seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean) => peekCard(frame, card, cards, priorsOf(seat), signal, background), [priorsOf]);
-  const board = useCallback((seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal) => readBoard(frame, cards, priorsOf(seat), signal), [priorsOf]);
+  const peek = useCallback((seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean): Promise<PeekAnswer> => privateDeckSeat(seat) ? Promise.resolve(privateDeckAnswer) : peekCard(frame, card, cards, priorsOf(seat), signal, background), [priorsOf, privateDeckSeat]);
+  const board = useCallback((seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal): Promise<BoardAnswer> => privateDeckSeat(seat) ? Promise.resolve(privateDeckAnswer) : readBoard(frame, cards, priorsOf(seat), signal), [priorsOf, privateDeckSeat]);
 
   const value = useMemo<Hub>(() => ({
     solo, rosterReady, phones, phoneScan, manual, refreshPhones: roster.mutate, cameraLock, setRescanHandler,

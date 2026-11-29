@@ -192,6 +192,8 @@ const priorsFor = (found: Meta, priors: Priors, voice = true): RecognitionPriors
   }
   return {
   decklist: idsFor(found, priors.decklist), seen: idsFor(found, priors.seen),
+  // A registered decklist closes the read: nothing outside it (and the cards already seen at the table) is proposed.
+  closed: priors.decklist.length > 0,
   voiceMentioned: idsFor(found, hint.cards), voiceExpiresAt: hint.expiresAt,
   related: cache.get(key),
   forbidden: idsFor(found, priors.forbidden ?? []),
