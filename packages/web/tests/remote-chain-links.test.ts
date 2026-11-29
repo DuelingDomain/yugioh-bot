@@ -29,7 +29,7 @@ it("keeps the chain link when an undone activation is retried and reopens it on 
   const cards: Record<number, string> = { 14087893: "Book of Moon", 5318639: "Mystical Space Typhoon" };
   const line = describeEvent(retry, seat => ["Alice", "Bob"][seat], id => id === undefined ? undefined : cards[id],
     undefined, chainOf(closed, [0, 1]).links.get(retry.id));
-  expect(line?.text).toBe("Bob activates Mystical Space Typhoon in response to Alice's Book of Moon");
+  expect(line?.text).toBe("Bob activated Mystical Space Typhoon in response to Alice's Book of Moon");
 });
 
 it("marks the cards of an open chain: a fresh label first, then a small Chain N, and none once the chain closes", () => {
