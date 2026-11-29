@@ -26,7 +26,7 @@ import { REMOTE_DEFAULT_VISIBILITY, getRemoteGame, remoteActionSchema, remoteAss
 
 import { applyRemoteOpening, applyRemoteOwnFirst, ensureRemoteMatch, initialRemoteMatch, remoteFirstPending, remoteSideTimeoutAt, remoteSideTimeoutDue, rollRemoteOpening, validateRemoteSideChange } from "../remote/match.js";
 import { DEFAULT_REMOTE_MATCH_MINUTES, REMOTE_MATCH_MINUTES, remoteMatchMinutesSchema, type RemoteBestOf, type RemoteFirstPlayerMode, type RemoteMatch, type RemoteTimeEvent } from "../remote/match-contract.js";
-import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
+import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteExtraTurnEvent, remoteGameTimed, remoteMatchDeadline, remoteTimeResult, remoteTimeResultAfterGame, startRemoteMatchClock } from "../remote/match-clock.js";
 
 export const REMOTE_IDLE_WARNING_MS = 8 * 60_000;
 export const REMOTE_IDLE_CLOSE_MS = 10 * 60_000;
@@ -320,8 +320,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
 
   function writeSideTimeout(row: Row, before: RemoteState, at: number): RemoteState {
     const action: RemoteAction = { type: "side.timeout", actorSeat: 0, idempotencyKey: `sys:${randomUUID()}`, at };
-    const { matchFlowVersion, matchTimerEdits } = REMOTE_REDUCTION_VERSIONS;
-    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits };
+    const { matchFlowVersion, matchTimerEdits, matchTimerReset } = REMOTE_REDUCTION_VERSIONS;
+    const effects: RemoteReductionContext = { matchFlowVersion, matchTimerEdits, matchTimerReset };
     const state = getRemoteGame(row.game_id).reduce(before, action, effects);
     append(row, action, at, null, null, at >= row.last_event_at, effects);
     db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
@@ -333,13 +333,22 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const clock = before.match.clock;
     const deadline = remoteMatchDeadline(clock);
     if (deadline === undefined || deadline > now || clock?.called) return before;
-    const calledAt = Math.max(deadline, restoredAt ?? deadline);
+    // A casual game has its own timer: the result screen and siding wait, and the next game starts the clock again.
+    // A tournament table keeps one timer for the whole match, so time can run out between games.
+    if (before.match.phase !== "duel" && remoteGameTimed(before)) return before;
+    let calledAt = Math.max(deadline, restoredAt ?? deadline);
     // If the sweep was delayed, apply any earlier siding deadlines first so Turn 0 is attached to the correct game.
     let state = before;
     let sideAt: number;
     while ((sideAt = Math.max(remoteSideTimeoutAt(state), state.updatedAt)) < calledAt) {
       state = writeSideTimeout(row, state, sideAt);
       row = load(row.slug, row.guild_id);
+    }
+    // A game that started in that sweep restarted the timer: the old deadline no longer applies.
+    if (state !== before) {
+      const current = remoteMatchDeadline(state.match.clock);
+      if (current === undefined || current > now || state.match.clock?.called) return state;
+      calledAt = Math.max(current, restoredAt ?? current);
     }
     const playing = state.match.phase === "duel";
     const call: RemoteTimeEvent = { type: "time.called", turn: playing ? state.turn : null, seat: playing ? state.turnSeat : null };
@@ -362,6 +371,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       and json_extract(state_json,'$.match.clock.minutes') > 0
       and json_extract(state_json,'$.match.clock.offAt') is null
       and json_extract(state_json,'$.match.clock.called') is null
+      and (t.tournament_match_id is not null or coalesce(json_extract(state_json,'$.match.phase'),'')!='result')
       and json_extract(state_json,'$.match.clock.startedAt') + json_extract(state_json,'$.match.clock.minutes') * 60000 <= ?`)
       .all(now - REMOTE_MATCH_MINUTES[1] * 60_000, ...(seatedUserId === undefined ? [] : [seatedUserId]), now) as { slug: string; guild_id: string }[];
   }

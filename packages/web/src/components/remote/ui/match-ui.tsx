@@ -18,7 +18,7 @@ import {
   hasMarks, isExtraDeckType, isMarkedIn, isMarkedOut, NO_MARKS, planSideDeck, toggleIn, toggleOut, type SideMarks, type SwapSection,
 } from "@/components/duel/side-deck-model";
 import {
-  attachedDeck, clock, HEADLINE, matchScore, matchTimeReason, outcomeFor, reasonLine, seatDeadline, SIDE_DECK_MS, SIDE_MS, winsBySeat, type Match,
+  attachedDeck, clock, HEADLINE, matchScore, matchTimeReason, outcomeFor, reasonLine, seatDeadline, SIDE_MS, sidingHasSeatDeadlines, sidingTotalMs, winsBySeat, type Match,
 } from "./match-model";
 import { MatchTimer } from "./chrome";
 import s from "./match-ui.module.css";
@@ -153,7 +153,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
       </ul>
 
       {tournamentResult}
-      {!final && match.clock ? <div><MatchTimer match={match} turn={room.state.turn} /> {matchTimeControl}</div> : null}
+      {!final && match.clock ? <div><MatchTimer match={match} turn={room.state.turn} tournament={room.state.tournament} /> {matchTimeControl}</div> : null}
       {error ? <p className={s.resultError} role="alert" data-testid="match-error">{error}</p> : null}
       {final && rematch && mySeat >= 0 ? <RematchPanel room={room} mySeat={mySeat} name={name} busy={rematch.busy} onAnswer={rematch.onAnswer} /> : null}
       <div className={resultStyles.actions} data-count={final || undo ? 2 : 1}>
@@ -269,11 +269,11 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
   // A spectator has no seat: the clock shows the latest end of all seats.
   const myEnd = siding ? (readOnly ? Math.max(...room.seats.map(item => seatDeadline(siding, item.seat)), siding.deadline) : seatDeadline(siding, seatNo)) : 0;
   const left = siding ? myEnd - clockNow : 0;
-  const total = deck ? SIDE_DECK_MS : SIDE_MS;
+  const total = siding ? sidingTotalMs(siding, seatNo) : SIDE_MS;
   const expired = !!siding && left <= 0;
   // A room with a mix of physical and deck seats: a seat can be out of time while the next game still waits for the others.
   const finalLeft = siding ? siding.deadline - clockNow : 0;
-  const mixed = !!siding && siding.extendedFor.length > 0 && siding.extendedFor.length < room.seats.length;
+  const mixed = !!siding && sidingHasSeatDeadlines(siding) && siding.extendedFor.length < room.seats.length;
   const waitsForOthers = expired && finalLeft > 0;
   // Everyone is Ready and the first-player choice is open: the server runs a short choice clock.
   const choiceEnd = siding?.firstChoiceDeadline;
@@ -412,7 +412,7 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
     <span className={s.timerBar} aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, (left / total) * 100))}%` }} /></span>
   </div>;
   const matchTimer = match.clock || matchTimeControl
-    ? <div><MatchTimer match={match} turn={room.state.turn} /> {matchTimeControl}</div> : null;
+    ? <div><MatchTimer match={match} turn={room.state.turn} tournament={room.state.tournament} /> {matchTimeControl}</div> : null;
 
   if (!deck) {
     return <div ref={rootRef} className={cx(sheetRoot, s.sidingRoot, s.plainRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="false" data-readonly={readOnly ? "true" : undefined}>
