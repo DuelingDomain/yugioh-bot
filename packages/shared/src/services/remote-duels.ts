@@ -581,10 +581,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
         const facts = deckRules.facts(format(row), [...new Set([...candidates, ...codesOf(own), ...others.flatMap(codesOf)])]);
         const isIn = (deck: typeof own, code: number) => facts[code] ? isInRemoteDeck(deck, facts[code], facts) : codesOf(deck).includes(code);
         const seen = new Set(state.seats.flatMap(s => s.twin.filter(c => c.zone !== "hand" && remotePublicCard(c)).flatMap(c => (c.cardId ?? c.passcode) ? [(c.cardId ?? c.passcode)!] : [])));
-        const TOKEN_TYPE = 0x4000;
+        const TOKEN_TYPE = 0x4000, tokens = deckRules.tokenIds(candidates);
         const results = reads.map(read => {
           const ranked = [...read].sort((a, b) => b.score - a.score);
-          const hit = ranked.find(c => seen.has(c.cardId) || ((facts[c.cardId]?.type ?? 0) & TOKEN_TYPE) !== 0 || isIn(own, c.cardId))
+          const hit = ranked.find(c => seen.has(c.cardId) || tokens.has(c.cardId) || ((facts[c.cardId]?.type ?? 0) & TOKEN_TYPE) !== 0 || isIn(own, c.cardId))
             ?? ranked.find(c => others.some(deck => isIn(deck, c.cardId)));
           return hit ? { cardId: hit.cardId } : {};
         });

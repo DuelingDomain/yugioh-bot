@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadEngineCardFacts } from './engine-card-facts.js';
 import { searchCandidates, type RemoteSearchKnowledge } from '../remote/search-candidates.js';
@@ -16,6 +16,19 @@ import { deriveRemoteEffectPlans, remoteEffectMatches, REMOTE_SEARCH_SOURCE_ZONE
 import type { TwinCard } from "../remote/actions.js";
 import { remoteActivationLimit, remoteAssert } from "../remote/actions.js";
 import { pinnedVisionIndexDirectory, visionDataDirectory } from '../vision-assets.js';
+
+// Field Token ids of the vision index (a token entry with no card frame), cached until the index file changes.
+const tokenIdCache=new Map<string,{mtime:number;ids:ReadonlySet<number>}>();
+function visionTokenIds(path:string):ReadonlySet<number>{
+  try {
+    const mtime=statSync(path).mtimeMs,saved=tokenIdCache.get(path);
+    if(saved?.mtime===mtime)return saved.ids;
+    const meta=JSON.parse(readFileSync(path,'utf8')) as {entries?:{cardId?:string|number;name?:string;frameClass?:string}[]};
+    const ids=new Set((meta.entries??[]).filter(e=>/\btoken\b/i.test(e.name??'')&&!e.frameClass).map(e=>Number(e.cardId)).filter(Number.isSafeInteger));
+    tokenIdCache.set(path,{mtime,ids});
+    return ids;
+  } catch { return new Set(); }
+}
 
 // Cache catalog inputs, not results: current state and each seat's deck still filter every request.
 const searchKnowledgeCache=new WeakMap<Database.Database,Map<string,{until:number;knowledge:RemoteSearchKnowledge}>>();
@@ -103,6 +116,12 @@ export function createRemoteDeckRules(db: Database.Database, directory = deckEng
       } catch (error) {
         return { issues: [{ message: "Deck validation unavailable: " + (error instanceof Error ? error.message : String(error)), cards: [] }] };
       }
+    },
+    /** Field Token ids among `codes`. Engine facts can be missing, so the vision index's token entries count too. */
+    tokenIds(codes: readonly number[]): Set<number> {
+      const visionDirectory = pinnedVisionIndexDirectory() ?? visionDataDirectory(resolve(directory, '../vision'));
+      const known = visionTokenIds(resolve(visionDirectory, 'yugioh-index.meta.json'));
+      return new Set(codes.filter(code => known.has(code)));
     },
     facts(format: RemoteFormat, codes: readonly number[]) {
       try { return remoteDeckCardFacts(format.mode, directory, format.settings, codes); }
