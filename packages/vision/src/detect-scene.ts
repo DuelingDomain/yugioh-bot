@@ -1,6 +1,6 @@
 import type { ScenePixelSource } from './scene-pixels';
 import type { SceneRefiner } from './scene-refiner';
-import { detect, refinedCorners } from './detector/run';
+import { detect, refinedCorners, findSidewaysCard, frameArea, SIDEWAYS_CHECK_BELOW } from './detector/run';
 import { CARD_DETECTOR } from './detector/spec';
 import { isCovered } from './board';
 import type { ModelSession } from './runtime';
@@ -15,6 +15,8 @@ import { darkShare, shadowLift } from './preclean';
 export const KEEP_MIN_CONFIDENCE=.25;
 /** A frame with this much dark region (or dim overall) also runs the shadow-lifted pass for known cards. */
 export const SHADOW_PASS_SHARE=.15;
+/** Weak face-up outlines checked for a sideways card in one scene (each costs one detector run on a small crop). */
+const SIDEWAYS_PER_SCENE=2;
 let shadowPasses=0;
 /** Profile only: number of shadow-lifted detector passes in the last detectScene(). */
 export const lastShadowPasses=()=>shadowPasses;
@@ -64,6 +66,21 @@ export async function detectScene(frame:RGBAImage,profile:GameProfile,detector:M
     // A face-down outline in a calibrated field cell is returned from the decode floor, flagged `cell`: light
     // (white) sleeves on a dark mat score .3-.45, below minConfidence (the model trained on digital backs).
     const result=quads.flatMap(c=>c.confidence>=CARD_DETECTOR.minConfidence?[c]:c.confidence>=KEEP_MIN_CONFIDENCE&&known(c)?[Object.assign(c,{kept:true})]:inPile(c)?[Object.assign(c,{kept:true,pile:true})]:inCell(c)?[Object.assign(c,{cell:true})]:[]),scene=[...quads];
+    // A card in Defense Position lies sideways, and the model scores it low with a wrong box: a weak face-up outline is checked
+    // in a view turned a quarter, and replaced by the card found there. At most `SIDEWAYS_PER_SCENE` checks a scene (one run each).
+    let turnedChecks=0;
+    for(let i=0;i<result.length&&turnedChecks<SIDEWAYS_PER_SCENE&&!opts.region;i++){
+      const c=result[i];
+      if(c.kind!=='face-up'||c.confidence>=SIDEWAYS_CHECK_BELOW||(c as {pile?:boolean}).pile)continue;
+      const b=boundsOf(c.quad.map(p=>({x:p.x*width,y:p.y*height})));
+      turnedChecks++;
+      const area=pixels?{width,height,sample:(x:number,y:number,w:number,h:number)=>pixels.sample({x:x/width,y:y/height,w:w/width,h:h/height},448)}:frameArea(frame);
+      const found=await findSidewaysCard(detector,Tensor,area,{cx:b.x+b.w/2,cy:b.y+b.h/2,w:Math.min(b.w,b.h),h:Math.max(b.w,b.h)},c.confidence);
+      if(!found)continue;
+      const quad=found.pts.map(([x,y])=>({x:x/width,y:y/height}));
+      const turned={...c,quad,confidence:found.conf,partial:quad.some(p=>p.x<0||p.y<0||p.x>1||p.y>1)};
+      result[i]=turned;scene[scene.indexOf(c)]=turned;
+    }
     // A big dark region (a player's shadow, or a shadow from above): one more pass on the
     // shadow-lifted frame, only for known cards that the normal pass lost.
     const lost=(opts.shadowKeep??keep).filter(q=>q.length===4&&q.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y))&&!result.some(c=>overlap(c.quad,q)>=.6));
