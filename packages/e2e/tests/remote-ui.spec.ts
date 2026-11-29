@@ -3047,7 +3047,7 @@ test.describe("remote duels screen, card logic", () => {
     const field = page.getByTestId("field-0");
     await expect(field.locator('[data-zone="s1"]')).toBeVisible();
     await field.locator('[data-zone="s1"]').click({ button: "right" });
-    await page.getByTestId("card-popover").getByRole("button", { name: "Activate" }).click();
+    await page.getByTestId("card-popover").getByTestId("quick-activate").click();
     // The card logic knows Monster Reborn revives from a Graveyard, so the table asks. The player picks the card.
     const dialog = page.getByTestId("control-dialog");
     await expect(dialog).toContainText("Revive from which Graveyard?", { timeout: 60_000 });
@@ -3223,14 +3223,14 @@ test.describe("remote duels Thinking, OK and E", () => {
     await Promise.all([page.goto(`/duels/remote/${slug}`), other.goto(`/duels/remote/${slug}`)]);
     const cell = page.getByTestId("field-0").locator('[data-zone="m1"]');
     await cell.click();
-    await expect(page.getByTestId("counters-count")).toHaveText("0");
-    await page.getByTestId("counters-plus").click();
-    await expect(page.getByTestId("counters-count")).toHaveText("1");
-    await page.getByTestId("counters-plus").click();
-    await expect(page.getByTestId("counters-count")).toHaveText("2");
-    await page.getByTestId("counters-minus").click();
-    await page.getByTestId("counters-plus").click();
-    await expect(page.getByTestId("counters-count")).toHaveText("2");
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("0");
+    await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("1");
+    await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("2");
+    await page.getByTestId("card-popover").getByTestId("counters-minus").click();
+    await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+    await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("2");
     await page.keyboard.press("Escape");
     // The badge shows on the virtual board of both screens.
     await expect(cell.getByTestId("card-counters")).toHaveText("2");
@@ -3248,8 +3248,8 @@ test.describe("remote duels Thinking, OK and E", () => {
     await act({ type: "twin.place", zone: "monster", card: { ref: "tk", slot: 3, faceUp: true, position: "attack", name: "Test Token", token: { atk: 0, def: 0 } } });
     for (const [zone, ref] of [["m2", "fd"], ["m3", "tk"]] as const) {
       await page.getByTestId("field-0").locator(`[data-zone="${zone}"]`).click();
-      await page.getByTestId("counters-plus").click();
-      await expect(page.getByTestId("counters-count")).toHaveText("1");
+      await page.getByTestId("card-popover").getByTestId("counters-plus").click();
+      await expect(page.getByTestId("card-popover").getByTestId("counters-count")).toHaveText("1");
       await page.keyboard.press("Escape");
       expect((await room()).state.seats[0].twin.find((card: { ref: string }) => card.ref === ref).counters, ref).toBe(1);
       await expect(page.getByTestId("field-0").locator(`[data-zone="${zone}"]`).getByTestId("card-counters")).toHaveText("1");
