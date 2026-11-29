@@ -350,8 +350,9 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
-      const localStart = performance.now();
-      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh, click.deadline);
+      // The budget counts from when the read began to run (from its end on a cold reader), not from the queue wait before it.
+      let localStart = performance.now();
+      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh, click.deadline, at => { localStart = at; });
       // Time left for the decklist check and the owner fallback together: the shared budget from the start of the local read, cut short by the caller's deadline minus a margin.
       const budget = localStart + OWNER_BUDGET_MS;
       const until = click.deadline !== undefined ? Math.min(click.deadline - DEADLINE_MARGIN_MS, budget) : budget;

@@ -423,14 +423,18 @@ export const tapWasRetried = (signal: AbortSignal) => retriedTaps.has(signal);
  * One foreground read of the visible video crop, in this browser.
  * A miss is read again inside the same queue slot (so the "Reading…" state stays and no scan can slip between): first the same frame
  * with every turn tried (a Tap read on the Current reader only), then the newest frame. A retry starts only if it can end inside the tap budget.
- * The caller's `tapDeadline` (a `performance.now()` time) replaces the default end of the tap budget, and every read in this slot takes its time budget from it.
+ * The caller's `tapDeadline` (a `performance.now()` time) can only shorten the default end of the tap budget, and every read in this slot takes its time budget from it.
+ * `onStart` gets the `performance.now()` time the read began to run, after the queue wait. A cold reader loads its models inside that read and the load is not budgeted, so it gets the time the read ended instead.
  */
-export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined, fresh?: () => HTMLCanvasElement | undefined, tapDeadline?: number) {
+export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined, fresh?: () => HTMLCanvasElement | undefined, tapDeadline?: number, onStart?: (at: number) => void) {
   const queuedAt = performance.now(), cold = tapReadLimitMs() !== TAP_READ_LIMIT_MS;
   return enqueue(async () => {
     const started = performance.now();
     // A cold reader's load is not part of the budget: it counts from the moment the read can run.
-    const limitAt = tapDeadline ?? (cold ? started : queuedAt) + TAP_READ_LIMIT_MS;
+    onStart?.(started);
+    // A cold reader's 20 s caller deadline must not loosen the retry cutoff: the default end (counted from the start for a cold reader) still applies.
+    const ownEnd = (cold ? started : queuedAt) + TAP_READ_LIMIT_MS;
+    const limitAt = Math.min(tapDeadline ?? ownEnd, ownEnd);
     const deadline = limitAt - RETRY_MARGIN_MS;
     let attempts = 1;
     try {
@@ -448,6 +452,7 @@ export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: num
         attempts++; retriedTaps.add(signal);
         read = await readCardNow(null, point, priors, signal, undefined, [next], own, true, true, nextCrop, retry === "every turn", limitAt);
       }
+      if (cold) onStart?.(performance.now());
       return read;
     }
     finally { console.debug("[tap] local read", { queueMs: Math.round(started - queuedAt), readMs: Math.round(performance.now() - started), attempts, backend: recognitionBackendNow().backend, reader: cardReader() }); }
