@@ -23,7 +23,7 @@ import { readVideoRate, saveVideoRate, type VideoRate } from '@/lib/remote/video
 import { loadFieldCalibrationRecord } from '@/lib/remote/use-field-watcher';
 import { e2eRecognize } from "@/lib/remote/e2e-field-hook";
 import type { TapCrop } from "./tap-crop";
-import { readerBusy, makeRecognizeRawFeed, readCard, readTapCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
+import { readerBusy, makeRecognizeRawFeed, readCard, readTapCard, askAi, recordFeedback, peekCard, readBoard, disposeRecognizer, prewarmRecognizer, type AiAnswer, type BoardAnswer, type FeedbackSource, type Peek, type PeekAnswer, type ReadCard, type ReadResult } from "./recognizer";
 
 export type Health = { q: "good" | "warn" | "bad" | "off"; label: string; detail: string };
 /** Something a <video> element can show. Local previews and LiveKit tracks look the same to the tile. */
@@ -95,6 +95,8 @@ type Hub = {
   recordFeedback(token: number, passcode: number, source: FeedbackSource): Promise<{ ok: boolean; note: string }>;
   /** Names one outlined card of a frozen frame. Local only. */
   peek(seat: number, frame: HTMLCanvasElement, card: ReadCard, cards: ReadCard[], signal: AbortSignal, background?: boolean): Promise<PeekAnswer>;
+  /** Peeks several cards of one frame (a pile scan). A private-deck seat gets ONE decklist check for all of them, not one request per card. */
+  peekMany(seat: number, frame: HTMLCanvasElement, items: { card: ReadCard; cards: ReadCard[] }[], signal: AbortSignal): Promise<PeekAnswer[]>;
   /** Reads all outlined cards of a frozen frame. Local only. */
   readBoard(seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal): Promise<BoardAnswer>;
 };
@@ -104,7 +106,7 @@ const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRe
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
   read: async () => ({ guesses: [], reader: "none", frames: 0, note: "" }), askAi: async () => ({ status: "off", note: "" }), recordFeedback: async () => ({ ok: false, note: "" }),
-  peek: async () => ({ status: "unavailable", note: "" }), readBoard: async () => ({ status: "unavailable", note: "" }) });
+  peek: async () => ({ status: "unavailable", note: "" }), peekMany: async (_seat, _frame, items) => items.map(() => ({ status: "unavailable" as const, note: "" })), readBoard: async () => ({ status: "unavailable", note: "" }) });
 export const useVideoHub = () => useContext(Ctx);
 export function useTapSeat(seat:number){
   const {tapMode,subscribeFieldBacks}=useVideoHub();
@@ -372,6 +374,15 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const check = await checkDecklistReads(roomRef.current.slug, seat, [peekCandidates(answer.peek)], signal);
     return { status: "ready", peek: scopePeek(answer.peek, check) };
   }, [priorsOf, privateDeckSeat]);
+  const peekMany = useCallback(async (seat: number, frame: HTMLCanvasElement, items: { card: ReadCard; cards: ReadCard[] }[], signal: AbortSignal): Promise<PeekAnswer[]> => {
+    const answers: PeekAnswer[] = [];
+    for (const item of items) answers.push(await peekCard(frame, item.card, item.cards, priorsOf(seat), signal));
+    if (!privateDeckSeat(seat)) return answers;
+    const named = answers.flatMap((answer, at) => answer.status === "ready" && answer.peek.cardId ? [at] : []);
+    if (!named.length) return answers;
+    const check = await checkDecklistReads(roomRef.current.slug, seat, named.map(at => peekCandidates((answers[at] as { peek: Peek }).peek)), signal);
+    return answers.map((answer, at) => answer.status === "ready" && named.includes(at) ? { status: "ready" as const, peek: scopePeek(answer.peek, check, named.indexOf(at)) } : answer);
+  }, [priorsOf, privateDeckSeat]);
   const board = useCallback(async (seat: number, frame: HTMLCanvasElement, cards: ReadCard[], signal: AbortSignal): Promise<BoardAnswer> => {
     const answer = await readBoard(frame, cards, priorsOf(seat), signal);
     if (answer.status !== "ready" || !privateDeckSeat(seat)) return answer;
@@ -392,7 +403,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     error: localError || snap.error, devices: localOnly ? localDevices : snap.devices, cameraId: localOnly ? localCamera : snap.cameraId, micPublished: micOn && connected,
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
     sourceFor, health, trafficStats: () => controller?.trafficStats() ?? Promise.resolve([]), setFrozen, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, tapMode,
-    enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, readBoard: board,
-  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
+    enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
+  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
   return <Ctx value={value}>{children}</Ctx>;
 }
