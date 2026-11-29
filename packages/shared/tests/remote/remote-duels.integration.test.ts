@@ -5368,6 +5368,9 @@ describe("account deletion in live remote rooms", () => {
     expect(table.state.undo ?? null).toBeNull();
     expect(()=>step(0,{type:"undo",targetActionId:table.events.at(-1)!.id},3011)).toThrow(/not active/);
     expect(service.replay(table.slug,"g",users[0])).toEqual(table.state);
+    // A quit forfeit leaves one player: there is nobody to rematch, and the one who quit cannot ask.
+    expect(()=>service.rematch(table.slug,"g",users[0],"request",3012)).toThrow(/other players left/i);
+    expect(()=>service.rematch(table.slug,"g",users[2],"request",3012)).toThrow(/You left/i);
 
     // A table that nobody swept yet closes the moment a move arrives, and the player gets the ended table instead of a refused move.
     const idle=service.create({guildId:"g",userId:users[0],displayName:"Owner",gameId:"ygo",seatCount,bestOf:3},4000);
