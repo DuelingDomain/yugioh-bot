@@ -369,6 +369,7 @@ it('the card sheet exposes all destinations, battle pose, attach and detach', ()
   const move=vi.fn(),attach=vi.fn(),detach=vi.fn(),flip=vi.fn(),pose=vi.fn(),remove=vi.fn();
   const actions:CardActions={canAdd:false,adding:false,onAdd:()=>{},canAttack:false,attackHint:'',onAttack:()=>{},edit:{faceUp:true,zone:'monster',slot:1,extraZones:true,onCell:()=>{},onMove:move,onFlip:flip,onRemove:remove,position:{defense:false,onTurn:pose}},materials:[{ref:'material',name:'Material',onDetach:detach}],attach:{label:'Attach Xyz material',options:[{ref:'source',label:'Monster 2'}],onPick:attach}};
   render(<InspectorBody subject={{from:'board',seat:0,ref:'paper',cardId:0,notInDecklist:null,addErrors:[],via:'manual'}} info={undefined} actions={actions} sourceLine=""/>);
+  fireEvent.click(screen.getByRole('button',{name:'Move to a zone'}));
   for(const [label,zone] of [['Graveyard','graveyard'],['Banish','banished'],['Hand','hand'],['Deck','deck'],['Extra Deck','extra'],['Field','field']]){fireEvent.click(screen.getByRole('button',{name:label}));expect(move).toHaveBeenLastCalledWith(zone);}
   fireEvent.click(screen.getByRole('button',{name:'Turn face down'}));expect(flip).toHaveBeenCalledOnce();fireEvent.click(screen.getByRole('button',{name:'Change to Defense'}));expect(pose).toHaveBeenCalledOnce();
   fireEvent.change(screen.getByRole('combobox',{name:'Attach Xyz material'}),{target:{value:'source'}});expect(attach).toHaveBeenCalledWith('source');fireEvent.click(screen.getByRole('button',{name:'Detach'}));expect(detach).toHaveBeenCalledOnce();fireEvent.click(screen.getByRole('button',{name:'Remove'}));expect(remove).toHaveBeenCalledOnce();
@@ -807,7 +808,7 @@ describe('remote table Tap reads', () => {
     const destination = screen.getByTestId("seat-1");
     expect(destination).toHaveAttribute("data-wc");
     fireEvent.click(within(screen.getByTestId("wc-cards-0")).getByRole("button", { name: new RegExp(card.name) }));
-    fireEvent.click(await screen.findByRole("button", { name: "Give to opponent" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Give control" }));
     expect(destination).not.toHaveAttribute("data-wc");
     const slot = destination.querySelector<HTMLElement>('[data-zone="m2"][data-token-slot]');
     expect(slot).not.toBeNull();

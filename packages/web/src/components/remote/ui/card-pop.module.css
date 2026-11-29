@@ -50,7 +50,7 @@
 @media(min-width:901px) and (min-height:861px) and (max-height:1100px){.split{--cpArt:168px;--cpArtH:244px}}
 @media(min-width:901px) and (max-height:860px){
   .head{gap:6px}
-  .split{--cpArt:108px;--cpArtH:157px;gap:12px}
+  .split{--cpArt:100px;--cpArtH:145px;gap:12px}
   .block{gap:6px}
   .grid{gap:6px}
   .tile{min-height:44px;padding:4px;gap:2px}
@@ -75,3 +75,26 @@
   .kbd{display:none}
 }
 @media (prefers-reduced-motion:no-preference){.tile{transition:border-color .12s,background .12s}}
+
+/* The inspector drawer and the Xyz material list use the same tiles. */
+.stack{display:flex;flex-direction:column;gap:16px;margin-top:16px}
+.stack>*{flex:none}
+.dident{margin-top:8px}
+.detach{min-height:40px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;background:var(--p2);color:var(--ink);font:600 calc(13*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:pointer}
+.detach:hover{border-color:var(--pen);background:var(--p3)}
+.detach:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+/* A tile in a row of actions (the pile viewer): the same tile, laid out sideways. */
+.inline{flex-direction:row;min-height:40px;padding:8px 16px;gap:8px}
+.inline svg{width:18px;height:18px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+/* The drawer is narrow (352 px): two sideways tiles to a row (name and icon on one line, 40 px high), the main action and the counters a full row. Tighter gaps on short screens. */
+.stack{gap:8px;margin-top:8px}
+.stack .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.stack .tile{flex-direction:row;justify-content:flex-start;min-height:40px;padding:4px 10px;gap:6px;text-align:left;font-size:13px;line-height:1.15}
+.stack .tile svg{width:16px;height:16px;flex:none}
+.stack .block{gap:4px}
+.stack .grid{gap:4px}
+.stack .slot{min-height:40px}
+.stack .kbd{position:static;margin-left:auto}
+.stack .primary.wide,.stack .cnt,.stack .wide{grid-column:1/-1}
+.stack .cnt{justify-content:space-between;padding:0 4px 0 12px}
