@@ -392,25 +392,38 @@ export function readCard(track: MediaStreamTrack | null, point: { x: number; y: 
 const tapMissed = (read: ReadResult) => read.noCard || (read.reader === "vision" ? !read.guesses.length && !read.faceDown : /reader failed/.test(read.note));
 /** Another try must be able to end this long before the tap budget does. */
 const RETRY_MARGIN_MS = 100;
+/** The reader has answered a read or finished its setup in this epoch. Until then a Hybrid tap waits for the models instead of failing. */
+let readerReadyEpoch = -1;
+export const readerReady = () => readerReadyEpoch === recognizerEpoch;
+/** How long a tap may wait for a Hybrid reader that is still loading. The Current reader keeps TAP_READ_LIMIT_MS. */
+export const tapReadLimitMs = () => cardReader() === "hybrid" && !readerReady() ? COLD_TAP_WAIT_MS : TAP_READ_LIMIT_MS;
+const COLD_TAP_WAIT_MS = 20_000;
+/** Signals of tap reads that were tried again. The table words a late end of such a read as "No card here". */
+const retriedTaps = new WeakSet<AbortSignal>();
+export const tapWasRetried = (signal: AbortSignal) => retriedTaps.has(signal);
 /**
  * One foreground read of the visible video crop, in this browser.
  * A miss is read again inside the same queue slot (so the "Reading…" state stays and no scan can slip between): first the same frame
- * with every turn tried (sideways cards, Current reader only), then the newest frame. A retry starts only if it can end inside the tap budget.
+ * with every turn tried (a Tap read on the Current reader only), then the newest frame. A retry starts only if it can end inside the tap budget.
  */
 export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined, fresh?: () => HTMLCanvasElement | undefined) {
-  const queuedAt = performance.now();
+  const queuedAt = performance.now(), cold = tapReadLimitMs() !== TAP_READ_LIMIT_MS;
   return enqueue(async () => {
     const started = performance.now();
+    // A cold reader's load is not part of the budget: it counts from the moment the read can run.
+    const deadline = (cold ? started : queuedAt) + TAP_READ_LIMIT_MS - RETRY_MARGIN_MS;
     let attempts = 1;
     try {
       let read = await readCardNow(null, point, priors, signal, undefined, [frame], own, true, true, nextCrop);
-      // Hybrid already tries every turn on its first look, so only the Current reader gains from the first retry.
-      for (const retry of cardReader() === "hybrid" ? ["newest frame"] as const : ["every turn", "newest frame"] as const) {
+      if (!signal.aborted) readerReadyEpoch = recognizerEpoch;
+      // Hybrid already tries every turn on its first look, and a click with a next frame (not a tap) already tries every turn: a repeat would give the same read.
+      const everyTurn = cardReader() !== "hybrid" && !nextCrop;
+      for (const retry of everyTurn ? ["every turn", "newest frame"] as const : ["newest frame"] as const) {
         const tried = performance.now() - started;
-        if (!tapMissed(read) || signal.aborted || performance.now() + tried > queuedAt + TAP_READ_LIMIT_MS - RETRY_MARGIN_MS) break;
+        if (!tapMissed(read) || signal.aborted || performance.now() + tried > deadline) break;
         const next = retry === "every turn" ? frame : fresh?.();
         if (!next) break;
-        attempts++;
+        attempts++; retriedTaps.add(signal);
         read = await readCardNow(null, point, priors, signal, undefined, [next], own, true, true, nextCrop, retry === "every turn");
       }
       return read;
@@ -595,7 +608,7 @@ export async function prepareOwnReader(priors?:Priors) {
   await holdGpuRetry((async () => {
     const [reader,found]=await Promise.all([loadRecognizer(),loadMeta()]);
     try {
-      if(reader&&found)await enqueue(()=>reader.prepare(priors?{priors:priorsFor(found,priors,false)}:undefined));
+      if(reader&&found){await enqueue(()=>reader.prepare(priors?{priors:priorsFor(found,priors,false)}:undefined));if(epoch===recognizerEpoch)readerReadyEpoch=epoch;}
       if (epoch === recognizerEpoch) finishGpuRestart(Boolean(reader && found));
     } catch (error) {
       if (epoch === recognizerEpoch) finishGpuRestart(false, error instanceof Error ? error.message : undefined);

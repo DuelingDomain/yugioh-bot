@@ -12,6 +12,8 @@ import { useTapTiming, type TapTiming } from "./tap-timing";
 export type TrayState = {
   seat: number; ownerName: string; status: "reading" | "guesses" | "empty";
   tapStarted?: TapTiming;
+  /** Set on the No match tray of a Tap read: the spot the pre-scan is watched at while this tray is open. Any other tray replaces it. */
+  tapMiss?: { x: number; y: number };
   guesses: Guess[]; note: string; reader: string; at: PopAt;
   /** How sure the local reader was, and the kept crop for an optional AI second opinion (own camera reads only). */
   tier?: Tier; aiToken?: number; covered?: boolean; faceDown?: boolean;

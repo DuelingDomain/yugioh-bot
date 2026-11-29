@@ -324,8 +324,8 @@ for(const failure of ['init','prepare','recognize','crash'] as const)test(`Hybri
       // Recognition does not implicitly call prepare on the client; exercise the real warm-up boundary.
       await read;
       const warming=reader.prepare();for(let i=0;i<20;i++)await Promise.resolve();
-      t.mock.timers.tick(15_000);await warming;
-    }else{t.mock.timers.tick(15_000);assert.equal((await read).candidates[0].cardId,'B');}
+      t.mock.timers.tick(180_000);await warming;
+    }else{t.mock.timers.tick(failure==='init'?180_000:15_000);assert.equal((await read).candidates[0].cardId,'B');}
     assert.equal(workers[0].terminated,true);assert.equal(workers.length,2);
     assert.match(notes.at(-1)??'',/Using the current reader/);
     assert.ok(messages.filter(m=>m.type==='init').slice(1).every(m=>m.reader===undefined),'Current restart never opts back in');

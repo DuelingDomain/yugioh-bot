@@ -1,5 +1,5 @@
 export { createRecognizer, loadHybridCatalog } from './client';
-export { warmModelCache } from './model-cache';
+export { warmModelCache, warmHybridCache } from './model-cache';
 export {fitToMat} from './client';
 export {fitMat,matFitCalibration} from './mat-fit';
 export type {MatFitResult,MatFitOptions} from './mat-fit';

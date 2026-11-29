@@ -1,6 +1,6 @@
 # Hybrid card reader
 
-Remote Duels has two device-local readers: **Hybrid** (the default) and **Current**. The switch is inside the signed-in camera settings in the lobby and at a running table. It restarts the reader and watcher through the existing processor-switch lifecycle; the table, camera and saved board stay open. Hybrid is the default for everyone with access, including people who never changed the setting. If Hybrid cannot load, the reader falls back to Current for that session.
+Remote Duels has two device-local readers: **Hybrid** (the default) and **Current**. The switch is inside the signed-in camera settings in the lobby and at a running table. It restarts the reader and watcher through the existing processor-switch lifecycle; the table, camera and saved board stay open. Hybrid is the default for everyone with access, including people who never changed the setting, except on phones and devices with under 4 GB of memory, which default to Current (an explicit Hybrid choice is kept). If Hybrid cannot load, the reader falls back to Current for that session.
 
 Set `REMOTE_HYBRID_USER_IDS` on the web server to the comma-separated application `users.id` values for the rollout. The list applies after Remote Duels access is checked. An empty list allows nobody. Leaving it unset allows every Remote Duels user.
 
@@ -164,3 +164,5 @@ Sanitized local logs and an asset hash receipt are retained in ignored `data/vis
 ## Tap reads that miss
 
 A Tap read gets 1.5 s from the press (`TAP_READ_LIMIT_MS`). If the first read finds no card or fails, it is read again in the same queue slot while the table shows "Reading…": first the same frame with every turn tried (Current only), then the newest video frame. A retry starts only if it can end inside the budget. If the read still ends on No match, the background pre-scan is watched at that spot for 8 s. A card it reads opens as a normal pre-scan read, with the usual confirm rules; nothing is written to the board by the retry itself.
+
+The table warms the Hybrid files (the four data files and both models) into the model cache while the players set up. A cold Hybrid start gets 180 s in the worker (`HYBRID_SETUP_WAIT_MS`) before it counts as a hang and falls back to Current. A tap made while Hybrid is still loading waits for it (up to 20 s) instead of failing, and its 1.5 s budget starts when the read can run. The pre-scan watch after No match stops at the first key or press in the tray and only runs while that No match tray is the open tray.

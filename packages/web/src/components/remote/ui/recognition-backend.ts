@@ -73,10 +73,19 @@ function load(): RecognitionBackendState {
   try { const stored = localStorage.getItem(KEY); if (stored === "auto" || stored === "gpu" || stored === "cpu") mode = stored; } catch { /* Private mode: memory only. */ }
   return state = { ...DEFAULT, mode };
 }
-/** Hybrid is the default. Only a "current" the person chose after that change (marked by READER_CHOICE_KEY) keeps Current. */
+/** Phones and small-memory devices keep the lighter Current reader by default (the same test as the worker layout in packages/vision/src/client.ts). */
+function lowEndDevice() {
+  const nav = (globalThis as { navigator?: Navigator & { deviceMemory?: number; userAgentData?: { mobile?: boolean } } }).navigator;
+  const mobile = nav?.userAgentData?.mobile ?? /Android|iPhone|iPad|Mobile/i.test(nav?.userAgent ?? "");
+  return mobile || (nav?.deviceMemory !== undefined && nav.deviceMemory < 4);
+}
+/** Hybrid is the default, except on a low-end device. Only a "current" the person chose after that change (marked by READER_CHOICE_KEY) keeps Current; a saved "hybrid" was always a choice. */
 function preferredReader(): CardReader {
-  let reader: CardReader = "hybrid";
-  try {if(localStorage.getItem(READER_KEY)==="current"&&localStorage.getItem(READER_CHOICE_KEY)==="1")reader="current";}catch{}
+  let reader: CardReader = lowEndDevice() ? "current" : "hybrid";
+  try {
+    const saved = localStorage.getItem(READER_KEY);
+    if (saved === "hybrid" || saved === "current" && localStorage.getItem(READER_CHOICE_KEY) === "1") reader = saved;
+  } catch {}
   try {const forced=new URL(location.href).searchParams.get("visionReader");if(forced==="current"||forced==="hybrid")reader=forced;}catch{}
   return reader;
 }

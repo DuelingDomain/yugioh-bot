@@ -31,6 +31,15 @@ export async function warmModelCache(profile: GameProfile, gpu = typeof navigato
   if ((globalThis.navigator as { connection?: { saveData?: boolean } } | undefined)?.connection?.saveData) return;
   const variants = (m: { webgpu?: ModelVariant }) => gpu && m.webgpu ? [m.webgpu, ...(m.webgpu.fp32 ? [m.webgpu.fp32] : [])] : [];
   const models = [profile.detector, profile.embedding].flatMap(m => [{ url: m.url, sha256: m.sha256 }, ...variants(m)]);
+  await warmModels(models);
+}
+/** Lobby warm-up for the Hybrid reader: its two models and four data files (about 32 MB). The same rules as warmModelCache. */
+export async function warmHybridCache(): Promise<void> {
+  if ((globalThis.navigator as { connection?: { saveData?: boolean } } | undefined)?.connection?.saveData) return;
+  const { HYBRID_ASSETS, duelSightModel, lightModel } = await import('./hybrid-models');
+  await warmModels([...Object.values(HYBRID_ASSETS), duelSightModel, lightModel].map(m => ({ url: m.url, sha256: m.sha256 })));
+}
+async function warmModels(models: { url: string; sha256: string }[]): Promise<void> {
   const cache = await openModelCache();
   for (const model of models) {
     try {

@@ -390,16 +390,21 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       index: 0, count: 1, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
     return true;
   }
-  // After a Tap read ends on No match, the background scan may still read the card there. Look for it every half second for 8 s.
+  // After a Tap read ends on No match, the background scan may still read the card there. Look for it every half second for 8 s,
+  // and stop at the first key or press inside the tray (the person is searching by hand). The latest openPreread is read through a ref.
+  const openPrereadRef = useRef(openPreread); openPrereadRef.current = openPreread;
   useEffect(() => {
     if (!tapMiss || !prereadEnabled) return;
     const p = { x: tapMiss.x, y: tapMiss.y }, since = performance.now();
+    const stop = () => clearInterval(timer);
+    const input = (event: Event) => { if (event.type === "keydown" || (event.target as Element | null)?.closest?.('[data-testid="recognition-tray"]')) stop(); };
     const timer = setInterval(() => {
-      if (performance.now() - since > 8000) { clearInterval(timer); return; }
-      if (openPreread(preread.current?.hit(p), p, performance.now())) clearInterval(timer);
+      if (performance.now() - since > 8000) { stop(); return; }
+      if (openPrereadRef.current(preread.current?.hit(p), p, performance.now())) stop();
     }, 500);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const events = ["keydown", "pointerdown", "focusin", "input"] as const;
+    for (const name of events) document.addEventListener(name, input, true);
+    return () => { stop(); for (const name of events) document.removeEventListener(name, input, true); };
   }, [tapMiss, prereadEnabled]);
 
   function liveClick(p: Pt, pressedAt: number, clickAnchor?: Rect) {
