@@ -90,19 +90,23 @@ export type RemoteReductionContext = {
   /** A card can be given to an opponent's field as a proxy; the owner can edit it there and the camera never moves it. Absent on historic events. */
   givenCards?: 1;
   /** Preserve a player's confirmed identity against later camera reads of the same ref. */
-  playerIdentityLock?: 1;
+  playerIdentityLock?: 1 | 2;
   /** New camera placements only reuse physical copies. */
   proxyPlacementGuard?: 1;
   /** A confirmed replacement can use a just-vacated slot while the original card awaits its destination. */
   fieldDepartureVersion?: 1;
   /** A fan read can name an unread pile member in its existing position. */
   pileFanVersion?: 1;
+  /** A name confirmation keeps the card in its existing zone. */
+  nameInPlace?: 1;
+  namedPileDepartures?: 1;
+  provenDepartureDefaults?: 1;
 };
 /** Persist current reducer semantics for live actions and account-deletion concessions. */
 export const REMOTE_REDUCTION_VERSIONS = {
   undoVersion: 1, matchFlowVersion: 2, matchTimerEdits: 1, twinPlacementGuard: 11, fieldFaceState: 2, setReturnFaceState: 1,
-  pileArrivalGuard: 2, handKnowledge: 1, handReview: 1, handCountCorrections: 1, quitGameOnly: 1, foreignTokens: 1, givenCards: 1, playerIdentityLock: 1, proxyPlacementGuard: 1,
-  fieldDepartureVersion: 1, pileFanVersion: 1,
+  pileArrivalGuard: 2, handKnowledge: 1, handReview: 1, handCountCorrections: 1, quitGameOnly: 1, foreignTokens: 1, givenCards: 1, playerIdentityLock: 2, proxyPlacementGuard: 1,
+  fieldDepartureVersion: 1, pileFanVersion: 1, nameInPlace: 1, namedPileDepartures: 1, provenDepartureDefaults: 1,
 } as const satisfies RemoteReductionContext;
 
 export function initialDeckChecks(format = normalizeRemoteFormat()): RemoteDeckChecks {

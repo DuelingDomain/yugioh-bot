@@ -121,6 +121,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
       .refine(entries => new Set(entries.map(entry => entry.ref)).size === entries.length, "Duplicate pile card"),
     expectedRefs: z.array(id).max(100).optional(), source: z.literal("auto").optional() }),
   z.strictObject({ ...meta, type: z.literal("twin.move"), seat: remoteSeatSchema, zone, cardRef: id, slot: slot.optional(), position: z.enum(["attack", "defense"]).optional(), faceUp: z.boolean().optional(), source: z.literal("auto").optional(), name: z.string().trim().min(1).max(200).optional(),
+    /** A camera-confirmed public pile arrival can identify a previously unknown departure in the same write. */
+    cardId: cardId.optional(),
     /** Fresh public ref for a camera-confirmed face-down return from the hand. */
     setRef: id.optional(),
     /** The card moved between physical cells, even if its virtual slot stays the same. */

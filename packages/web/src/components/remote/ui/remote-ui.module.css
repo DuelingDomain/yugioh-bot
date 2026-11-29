@@ -722,6 +722,7 @@
 /* ============ popovers: tray, health, history, peek, toasts ============ */
 .pop{position:fixed;z-index:45;display:none;border:1px solid var(--line2);border-radius:12px;background:linear-gradient(180deg,#1a1030,#0d0819);box-shadow:0 24px 70px rgb(0 0 0/.7)}
 .pop.show{display:block;animation:pop .28s var(--ease)}
+.pop.show[data-camera-click]{animation:none}
 .modalBackdrop{position:fixed;inset:0;z-index:44;background:rgb(5 3 12/.6)}
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}}
 .why{display:inline-block;margin-left:5px;font:700 calc(9*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.08em;color:var(--pen-ink);border:1px solid var(--line2);border-radius:3px;padding:2px 4px;text-transform:uppercase;vertical-align:1px}
@@ -1300,9 +1301,9 @@
 }
 
 /* Gold flash on the live video where a click landed */
-.qflash{position:absolute;z-index:4;overflow:visible;pointer-events:none}
-.qflash polygon{fill:rgb(232 185 79/.12);stroke:var(--gold);stroke-width:2.5;vector-effect:non-scaling-stroke;stroke-linejoin:round;filter:drop-shadow(0 0 6px rgb(232 185 79/.8));animation:qflash 1.15s ease-out both}
-@keyframes qflash{0%{opacity:0;transform:scale(1.04);transform-origin:center}12%{opacity:1;transform:scale(1)}70%{opacity:1}100%{opacity:0}}
+.qflash{position:absolute;z-index:4;width:24px;height:24px;translate:-50% -50%;border:2px solid var(--gold);border-radius:50%;background:rgb(232 185 79/.18);box-shadow:0 0 10px rgb(232 185 79/.8);pointer-events:none;animation:qflash .65s ease-out both}
+@keyframes qflash{0%{opacity:1;scale:.65}35%{opacity:1}100%{opacity:0;scale:1.45}}
+@media(prefers-reduced-motion:reduce){.qflash{animation-name:qflashFade}@keyframes qflashFade{0%,35%{opacity:1}100%{opacity:0}}}
 
 /* ============ concede + idle warning ============ */
 .concede{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
@@ -1711,7 +1712,7 @@
 @media(max-width:900px){
   .pop.big.show.zonePicker{left:8px!important;right:8px;top:auto!important;bottom:max(8px,env(safe-area-inset-bottom));width:auto;max-height:62dvh;padding:10px 12px 12px;border-radius:14px 14px 12px 12px}
 }
-/* Recent departures: a floating overlay, never part of the layout. Notes stack above a "Departures (N)" chip; a click opens the destinations.
+/* Recent departures: a floating overlay, never part of the layout. Notes stack above a "Left the field (N)" chip; a click opens the destinations.
    Wide screens: bottom-left of the seat's camera box (--dep-* come from the component). Phones and unmeasured layouts: bottom-left above the dock. */
 .depDock{position:fixed;left:var(--dep-l,12px);bottom:var(--dep-b,calc(var(--dock) + var(--rail) + var(--gap) * 2 + 8px));z-index:34;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:min(var(--dep-w,440px),calc(100vw - 24px));pointer-events:none}
 .depDock>*{pointer-events:auto}
@@ -1719,10 +1720,8 @@
 .depChip{height:26px;padding:0 11px}
 .depChip:hover,.depChip[aria-expanded=true],.depNote:hover{border-color:var(--gold);color:var(--gold-ink)}
 .depNotes{display:flex;flex-direction:column;align-items:flex-start;gap:4px;max-width:100%}
-.depNote{height:30px;padding:0 6px 0 12px;animation:pop .25s var(--ease)}
-.depNote b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:700}
-.depNote span{flex:none;color:var(--gold-ink)}
-.depNote i{flex:none;font-style:normal;padding:4px 8px;border-radius:999px;background:var(--gold-soft);color:var(--gold-ink);font-size:calc(11*var(--u))}
+.depNote{min-height:30px;padding:5px 12px;animation:pop .25s var(--ease)}
+.depNote b{min-width:0;text-align:left;overflow-wrap:anywhere;color:var(--ink);font-weight:700}
 .depMore{padding:2px 8px;border-radius:999px;background:rgb(20 13 38/.94);border:1px solid var(--line2);color:var(--ink3);font-size:calc(11*var(--u));font-weight:700}
 .depPanel{display:flex;flex-direction:column;width:min(440px,100%);max-height:var(--dep-h,50vh);overflow-y:auto;border:1px solid var(--line2);border-radius:10px;background:rgb(20 13 38/.97);box-shadow:0 12px 36px rgb(0 0 0/.6);animation:pop .2s var(--ease)}
 .depPanel [role="group"]{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}
@@ -2078,7 +2077,7 @@
 .departureSlot .departureChip{pointer-events:auto}
 .departureChip .btn{padding-inline:6px;font-size:12px}
 .departureHeading{flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:6px}
-.departureHeading b{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.departureHeading b{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;font-size:13px}
 .departureHeading span{flex:none;color:var(--ink2);font-size:12px;white-space:nowrap}
 .departureHeading .departureStatus{color:var(--gold-ink);font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
 .departureOptions{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:4px}

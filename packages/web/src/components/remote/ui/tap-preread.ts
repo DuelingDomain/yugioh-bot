@@ -1,6 +1,7 @@
 import type { TwinCard } from "@yugidraft/shared/remote";
-import { createFieldAnalyzer, createTapPreread, fieldCenter, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
+import { createFieldAnalyzer, createTapPreread, fieldCenter, hitTestQuad, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
+import { loadCards, warmCardArt } from "./catalog";
 import { detectCards, readerBusy, runUntilAbort, type PeekAnswer, type ReadCard } from "./recognizer";
 import type { Pt } from "./quads";
 
@@ -35,7 +36,8 @@ type FieldPresence = {
   look: number[];
   halo?: number[];
   missingSince?: number;
-  reported: boolean;
+  missing?: 'clear' | 'changed';
+  reported?: 'clear' | 'changed';
 };
 
 // All feeds share one sampler and inference budget. Pixel samples continue while a reader job runs.
@@ -144,7 +146,7 @@ export function watchTapFeed(options: {
     if (!selected || !look?.length || (frame.touched?.(card) ?? 0) > .035 || frame.edgeGrip?.(card) === "grip") return;
     return (origin: CardOrigin) => {
       if (tracker !== selected || stop.signal.aborted) return;
-      observed.set(origin.ref, { origin, card, look, halo, reported: false });
+      observed.set(origin.ref, { origin, card, look, halo });
       feed.nextAt = Math.min(feed.nextAt, performance.now() + PRESENCE_SAMPLE_MS);
       schedule();
     };
@@ -170,17 +172,20 @@ export function watchTapFeed(options: {
         // A one-tap Set kept this copy in its slot. Its new face is its baseline.
         if (presence === undefined) continue;
         const look = frame.appearance?.(entry.card);
-        if (look?.length) observed.set(ref, { ...entry, origin: current, look, halo: frame.halo?.(entry.card), missingSince: undefined, reported: false });
+        if (look?.length) observed.set(ref, { origin: current, card: entry.card, look, halo: frame.halo?.(entry.card) });
         continue;
       }
       if (presence === undefined || presence === 'present') {
         entry.missingSince = undefined;
+        entry.missing = undefined;
         if (presence === undefined || !entry.reported) continue;
-        entry.reported = false;
+        entry.reported = undefined;
       } else {
+        if (entry.missing !== presence) entry.missingSince = at;
+        entry.missing = presence;
         entry.missingSince ??= at;
-        if (entry.reported || at - entry.missingSince < 110) continue;
-        entry.reported = true;
+        if (entry.reported === presence || entry.reported === 'clear' || at - entry.missingSince < 110) continue;
+        entry.reported = presence;
       }
       const location = { scope: field.scope, seat: field.seat, ref, at };
       const event: Observation = presence === 'present' ? { ...location, present: true } : {
@@ -222,6 +227,10 @@ export function watchTapFeed(options: {
         const identity = peek.tier === "sure" && !peek.faceDown && !peek.covered && peek.cardId
           ? { cardId: peek.cardId, name: peek.name ?? `Card ${peek.cardId}` } : undefined;
         current.finish(next, identity);
+        if (identity) {
+          void loadCards([identity.cardId], { preload: true });
+          warmCardArt([identity.cardId], ["full"]);
+        }
         // A saved tap can be reconnected after a feed restart only when the
         // same named paper card is visible in the remembered spot again.
         const recovered = identity && field?.recover(fieldCenter(next.card), identity);
@@ -261,14 +270,24 @@ export function watchTapFeed(options: {
       const pixels = sample(at);
       if (!pixels) return;
       const track = tracker.hit(point, pixels);
-      if (!track?.identity) return;
-      const current = tracker;
-      return { card: track.card, identity: track.identity, invalidate: () => current.finish(track) };
+      if (track?.identity) {
+        const current = tracker;
+        return { card: track.card, identity: track.identity, invalidate: () => current.finish(track) };
+      }
+      const bindings = [...observed.values()];
+      const bound = bindings[hitTestQuad(bindings.map(entry => entry.card), point)];
+      if (!bound) return;
+      const { origin, card, look, halo, reported } = bound;
+      const saved = field?.current(origin.ref);
+      if (!saved || saved.zone !== origin.zone || saved.slot !== origin.slot || saved.faceUp !== origin.faceUp) return;
+      const presence = tapFieldPresence(pixels, card, look, halo) ?? reported;
+      if (presence === 'changed') return { changedRef: origin.ref };
     },
     stop() {
       stop.abort();
       if (key && captures.get(key) === capture) captures.delete(key);
       feeds.delete(feed);
+      if (!feeds.size) nextJobAt = -Infinity;
       schedule();
       document.removeEventListener("visibilitychange", visibility);
     },

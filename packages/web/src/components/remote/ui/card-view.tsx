@@ -6,6 +6,7 @@ import { cardArt, hasBattleStats, isLinkInfo, useCardStatus, type CardInfo } fro
 import { Icon } from "./icons";
 import { useTapTiming, type TapTiming } from "./tap-timing";
 import { BigArt, CardText, PopupFrame, TierChip, type PopAt, type Tier } from "./popup";
+import notice from "../field-watcher-ui.module.css";
 import s from "./remote-ui.module.css";
 import z from "./zone-rules.module.css";
 import { cardTypeLine } from "@/lib/remote/field-legality";
@@ -111,6 +112,7 @@ export type CardActions = {
   onPeek?: () => void;
   /** Webcam card menu: the zone the card is in, for the line under its name ("Webcam card · M3"). */
   where?: string;
+  replacement?: { name: string; onReplace(): void; onKeep(): void };
   /** Opens the card search; the chosen card goes to the hand (hand.add). */
   onAddToHand?: () => void;
   onActivateFromHand?: () => void;
@@ -231,20 +233,26 @@ function CameraCardMenu({ subject, info, at, warning, actions, onClose }: {
   const activate = move("activate"), give = move("give") ?? move("return"), remove = move("remove");
   const sends = actions.quick?.filter(m => SEND_LABELS[m.id]) ?? [];
   const chips = subject.revealed || !!actions.materials?.length || subject.notInDecklist === true || warning || subject.remembered;
-  const wrong = known && actions.onWrong ? <button type="button" className={s.cmWrong} onClick={actions.onWrong} data-testid="card-menu-wrong">Wrong card?</button> : null;
+  const wrong = (known || actions.edit) && actions.onWrong ? <button type="button" className={s.cmWrong} onClick={actions.onWrong} data-testid="card-menu-wrong">Wrong card?</button> : null;
   const where = actions.where ? `Webcam card \u00b7 ${actions.where}` : "Webcam card";
   const ident = <div className={s.cmIdent}><span className={s.cmWhere}>{where}</span>{subject.bestMatch ? <span className={`${s.cb} ${s.w}`} data-testid="card-best-match">Best match</span> : null}{wrong}</div>;
-  return <PopupFrame at={at} layer="card" label={`${name}, card menu`} testid="card-popover" className={s.camMenu}>
+  return <PopupFrame at={at} layer="card" timing={subject.tapStarted} label={`${name}, card menu`} testid="card-popover" className={s.camMenu}>
     <div className={s.cmTools}>
       {actions.onPin ? <button type="button" className={s.ibtn} onClick={actions.onPin} aria-label="Pin to inspector" title="Pin to inspector" data-testid="pin-inspector"><Icon name="pin" /></button> : null}
       <button type="button" className={s.ibtn} onClick={onClose} aria-label="Close card menu" title="Close"><Icon name="x" /></button>
     </div>
-    {known ? <CardText id={subject.cardId} info={info} name={subject.name} fallbackName={`Card ${subject.cardId}`} art={<BigArt id={subject.cardId} label={name} />}>{ident}</CardText>
+    {known ? <CardText id={subject.cardId} info={info} name={subject.name} fallbackName={`Card ${subject.cardId}`} art={<BigArt id={subject.cardId} label={name} timing={subject.tapStarted} />}>{ident}</CardText>
       : <div className={s.cmUnknown}>
         <h2 className={s.bname} data-testid="popover-name">{name}</h2>
         <p className={s.bdetails}>{where} {"\u00b7"} Not identified yet.</p>
+        {wrong}
       </div>}
     <div className={s.cmBody}>
+      {actions.replacement ? <div className={`${notice.theme} ${notice.notice} ${notice.docked}`} role="group" aria-label="Different card here?" data-testid="tap-different-field-card">
+        Different card here? {actions.replacement.name}{" "}
+        <button type="button" onClick={actions.replacement.onReplace}>Replace</button>{" "}
+        <button type="button" onClick={actions.replacement.onKeep}>Keep</button>
+      </div> : null}
       {chips ? <div className={s.cbadges} data-testid="card-menu-notes">
         {subject.remembered ? <span className={s.cb} data-testid="card-last-read">Last read here, may have changed {"\u00b7"} {readAge(subject.rememberedAt)}</span> : null}
         {subject.revealed ? <span className={s.cb}>Revealed</span> : null}
@@ -276,13 +284,13 @@ function CameraCardMenu({ subject, info, at, warning, actions, onClose }: {
 export function CardPopover({ subject, info, at, warning, actions, onClose }: {
   subject: Subject; info: CardInfo | undefined; at: PopAt; warning?: string; actions: CardActions; onClose: () => void;
 }) {
-  useTapTiming(subject.tapStarted, !!(info?.name || subject.name), !!info);
+  useTapTiming(subject.tapStarted, subject.cardId > 0 && !!(info?.name || subject.name), !!info);
   if (subject.from === "camera") return <CameraCardMenu subject={subject} info={info} at={at} warning={warning} actions={actions} onClose={onClose} />;
   const name = info?.name ?? subject.name ?? (subject.cardId ? `Card ${subject.cardId}` : "Unidentified card");
-  return <PopupFrame at={at} layer="card" label={`${name}, card details`} testid="card-popover" className={`${s.bigCard} ${subject.from === "pile" ? s.fromPile : ""} ${subject.from === "board" ? s.fromBoard : ""} ${subject.cardId ? "" : s.noArt}`}>
+  return <PopupFrame at={at} layer="card" timing={subject.tapStarted} label={`${name}, card details`} testid="card-popover" className={`${s.bigCard} ${subject.from === "pile" ? s.fromPile : ""} ${subject.from === "board" ? s.fromBoard : ""} ${subject.cardId ? "" : s.noArt}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Close card" onClick={onClose}><Icon name="x" /></button>
     {actions.onPin ? <button type="button" className={`${s.ibtn} ${s.bpin}`} aria-label="Pin to inspector" title="Pin to inspector" onClick={actions.onPin} data-testid="pin-inspector"><Icon name="pin" /></button> : null}
-    {subject.cardId ? <BigArt id={subject.cardId} label={name} /> : null}
+    {subject.cardId ? <BigArt id={subject.cardId} label={name} timing={subject.tapStarted} /> : null}
     <div className={s.bmain}>
       {!subject.cardId ? <><h2 className={s.bname} data-testid="popover-name">{name}</h2><div className={s.bfacts}><p className={s.bdetails}>Not identified.</p></div></> : null}
       {subject.cardId ? <CardText id={subject.cardId} info={info} name={subject.name} fallbackName={`Card ${subject.cardId}`}>

@@ -52,10 +52,11 @@ export function measureSetEvidence(crop:RGBAImage|undefined,detector:Pick<Detect
   // A marginal texture verdict also describes small screens. Lower the pixel
   // gate only when the back stays still across scans and has a mat boundary.
   const pixelConfidence=steadyDown&&sleeveBoundary?.8:.9;
-  // Texture and a remembered sleeve cannot overrule a detector front: face art can supply both.
-  // A nearly uniform sleeve with an independent mat boundary retains its path despite a wrong detector class.
-  const positive=(detector.kind==='face-down'||uniform)&&(matching||uniform||!!pixels&&pixels.state==='down'&&pixels.confidence>=pixelConfidence&&sd!==null&&sd<=SET_MAX_SD);
-  return {look,evidence:{detector:detector.confidence,pixel:observation.state,pixelConfidence:observation.confidence,sd,backDistance,positive,basis:positive?(matching?'known-back':uniform?'uniform':'pixels'):'none',decision:'waiting'}};
+  // A uniform crop and visible card edge can also be a front hidden by glare.
+  // A known sleeve or a positive pixel verdict is needed in addition to the edge.
+  const pixelsDown=!!pixels&&pixels.state==='down'&&pixels.confidence>=pixelConfidence&&sd!==null&&sd<=SET_MAX_SD;
+  const positive=(detector.kind==='face-down'||uniform)&&(matching||pixelsDown);
+  return {look,evidence:{detector:detector.confidence,pixel:observation.state,pixelConfidence:observation.confidence,sd,backDistance,positive,basis:positive?(matching?'known-back':'pixels'):'none',decision:'waiting'}};
 }
 export function rememberSetBack(memory:SetCardMemory,look:number[]) {
   if(!look.length||memory.backs.some(b=>setLookDistance(b,look)<=SET_BACK_DISTANCE))return;

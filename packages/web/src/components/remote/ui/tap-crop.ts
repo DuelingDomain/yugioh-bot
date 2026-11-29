@@ -3,6 +3,7 @@ import type { Pt } from "./quads";
 export type TapCrop = {
   frame: HTMLCanvasElement;
   point: Pt;
+  sourceSize: { w: number; h: number };
   /** Maps a reader outline back onto the video. */
   toFeed(point: Pt): Pt;
 };
@@ -26,6 +27,7 @@ export function captureTapCrop(video: HTMLVideoElement, point: Pt): TapCrop | un
   return {
     frame,
     point: { x: (point.x * width - left) / w, y: (point.y * height - top) / h },
+    sourceSize: { w: width, h: height },
     toFeed: p => ({ x: (left + p.x * w) / width, y: (top + p.y * h) / height }),
   };
 }

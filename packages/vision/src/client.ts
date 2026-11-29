@@ -73,7 +73,7 @@ export interface Recognizer {
   /** Current detector provider, including fallback after a GPU failure. */
   readonly detectorBackend?: 'webgpu' | 'wasm';
   readonly detectorTimingsMs?:Record<string,number>;
-  /** True once the layout is split: detectCards() may then run while a read runs (it no longer shares the read's in-progress guard). */
+  /** True when detectCards() can run independently of the read worker. */
   readonly separateDetector?: boolean;
   /** Load the worker, index and model sessions before a person asks to read a card. Safe to call repeatedly. */
   warmup(): Promise<void>;
@@ -90,8 +90,8 @@ export interface Recognizer {
   recordFeedback(result:RecognitionResult,chosenCardId:string,source:FeedbackSource):Promise<{id:string}>;
   dispose(): void;
 }
-/** Worker layout. 'auto': split on a desktop WebGPU adapter, one worker on phones, low memory and WASM. */
-export type WorkerLayout = 'auto' | 'single' | 'split';
+/** The interactive layout keeps full-scene detection off the read worker even on small CPU devices. */
+export type WorkerLayout = 'auto' | 'single' | 'split' | 'interactive';
 const WASM_THREADS = (cores: number) => Math.max(1, Math.min(4, Math.floor(cores / 2)));
 /**
  * Two workers (a detector-only "scene" worker and a "read" worker with the embedder) let an outline pass
@@ -106,13 +106,14 @@ export async function chooseWorkerLayout(layout: WorkerLayout, backend: 'auto' |
   const half = Math.max(1, Math.floor(WASM_THREADS(cores) / 2));
   if (layout === 'single') return { split: false };
   if (layout === 'split') return backend==='wasm'?{split:true,threads:1,readThreads:WASM_THREADS(cores)}:{split:true,threads:half};
+  const cpuSplit = { split: true, threads: 1, readThreads: WASM_THREADS(cores) };
   const mobile = nav?.userAgentData?.mobile ?? /Android|iPhone|iPad|Mobile/i.test(nav?.userAgent ?? '');
-  const one = oneCpuWorker(cores);
+  const one = layout === 'interactive' ? cpuSplit : oneCpuWorker(cores);
   if (mobile || (nav?.deviceMemory !== undefined && nav.deviceMemory < 4) || cores < 4) return one;
   // CPU, 8+ cores: leave room for outgoing video. Detection uses one thread and reads keep the original budget.
   // Below 8 cores, on Safari and without SharedArrayBuffer, two runtimes are not worth their cost.
   const safari = /^((?!chrome|chromium|android|edg).)*safari/i.test(nav?.userAgent ?? '');
-  const cpu = cores >= 8 && !safari && typeof SharedArrayBuffer !== 'undefined' ? { split: true, threads: 1, readThreads: WASM_THREADS(cores) } : one;
+  const cpu = cores >= 8 && !safari && typeof SharedArrayBuffer !== 'undefined' ? cpuSplit : one;
   if (backend === 'wasm' || !nav?.gpu) return cpu;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -149,6 +150,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
   let selectedReader=config.reader, readerNote:string|undefined, lastPrepare:PrepareOptions|undefined;
   let restorePrepare = false;
   let layout: Promise<{ split: boolean; threads?: number; readThreads?: number }> | undefined;
+  const fixedSplit = config.workers === 'split' || config.workers === 'interactive';
   const single: Lane = { role: 'both', inFlight: false, pending: new Map() };
   let scene = single, read = single;
   const lanes = () => scene === read ? [read] : [scene, read];
@@ -244,7 +246,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
   }
   /** A split worker failed: the next request starts one worker instead of restarting this one on every tick. */
   function useOneWorker(failed: Lane) {
-    if (scene === read || config.workers === 'split') return;
+    if (scene === read || fixedSplit) return;
     const other = failed === scene ? read : scene;
     scene = read = single;prepared = undefined;
     layout = Promise.resolve(oneCpuWorker(globalThis.navigator?.hardwareConcurrency ?? 1));
@@ -362,7 +364,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     },
     get detectorBackend() { return detectorBackend; },
     get detectorTimingsMs() { return detectorTimingsMs; },
-    get separateDetector() { return scene !== read; },
+    get separateDetector() { return fixedSplit || scene !== read; },
     warmup: async()=>{await prepare();},
     prepare,
     async peek(frame, opts) { return await boardRequest('peek',frame,opts) as PeekResult; },

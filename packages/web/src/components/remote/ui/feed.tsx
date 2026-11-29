@@ -7,7 +7,7 @@ import {hitTrackedCards} from '@/lib/remote/field-track-cache';
 import { sameObservedCard } from "./model";
 import { Icon } from "./icons";
 import type { Rect } from "./popup";
-import { attachOwnFeed, detachOwnFeed, detectCards, ownFeedFrames, type BoardRead, type Peek } from "./recognizer";
+import { attachOwnFeed, detachOwnFeed, detectCards, type BoardRead, type Peek } from "./recognizer";
 import { hitTest, neighbour, readableCards, toFeedCards, type FeedCard, type Pt } from "./quads";
 import { useVideoHub, useFieldBacks, useTapSeat, usePeerVision, type Health } from "./video-hub";
 import { PeerVisionChip } from "./peer-vision-chip";
@@ -41,14 +41,19 @@ export type FeedHit = {
   frames?: HTMLCanvasElement[];
   /** True for a click on the live feed. The table then drops the result if the person closed the popup meanwhile. */
   live?: boolean;
+  pressedAt?: number;
   cached?:RemoteFieldCard;
   preread?: { cardId: number; name: string; invalidate(): void };
   copyWitnesses?:(matches:readonly TwinCard[],tapRefAt?:(card:FeedCard)=>string|undefined)=>Promise<{ cards: RemoteFieldCard[]; capturedAt?: number }>;capturedAt?:number;
   frozenFrame?:HTMLCanvasElement;
 };
 /** Where a click landed, before the card under it is known. */
-export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect; tap?: boolean; pressedAt?: number };
-export type FeedPoint = { anchor: Rect; feed: Rect; frames?: HTMLCanvasElement[]; live?: boolean; tap?: boolean; crop?: TapCrop; copyWitnesses?: FeedHit["copyWitnesses"] };
+export type FeedStart = { x: number; y: number; anchor: Rect; feed: Rect; tap?: boolean; pressedAt?: number; preread?: {cardId:number;name:string}; changedRef?: string };
+export type FeedPoint = {
+  anchor: Rect; feed: Rect; frames?: HTMLCanvasElement[]; live?: boolean; tap?: boolean;
+  local?: boolean; crop?: TapCrop; nextCrop?: () => HTMLCanvasElement | undefined;
+  copyWitnesses?: FeedHit["copyWitnesses"]; changedRef?: string;
+};
 type Box = { left: number; top: number; width: number; height: number };
 type Frozen = { capturedAt:number;pinned: boolean; status: "detecting" | "ready" | "unavailable" | "error"; cards: FeedCard[]; cached:RemoteFieldCard[]; note: string; ms: number; canvas: HTMLCanvasElement; pending: Pt | null };
 
@@ -60,7 +65,7 @@ const DEFAULT_RATIO = 16 / 9; const MIN_RATIO = 1; const MAX_RATIO = 2.4; // sha
 const CARD_H = 0.34; // card height as a share of the frame height
 const CARD_ASPECT = 0.686;
 const DWELL_MS = 650;
-const RING_SIZE = 6; const RING_GAP_MS = 140; const RING_MAX_AGE_MS = 1000; const RING_MAX_PX = 1280; const FLASH_MS = 1200;
+const PEER_MAX_PX = 1280;
 
 const bounds = (quad: Pt[]) => { const xs = quad.map(p => p.x); const ys = quad.map(p => p.y); return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }; };
 
@@ -69,22 +74,6 @@ export type BoardReading = { near: BoardRead[]; far: BoardRead[]; ms: number };
 type PeekLabel = { id: string; state: "loading" | "ready" | "none"; text: string; tier?: Peek["tier"]; covered?: boolean };
 type BoardState = { state: "reading" | "done" | "fail"; text: string };
 
-/** How sharp the frame is around a point (variance of a Laplacian over a small gray crop). Higher is sharper. */
-function sharpAt(canvas: HTMLCanvasElement, p: Pt, scratch: HTMLCanvasElement): number {
-  const side = Math.min(canvas.width, canvas.height, 256); const size = 128;
-  const sx = Math.max(0, Math.min(canvas.width - side, p.x * canvas.width - side / 2)); const sy = Math.max(0, Math.min(canvas.height - side, p.y * canvas.height - side / 2));
-  scratch.width = size; scratch.height = size;
-  const context = scratch.getContext("2d", { willReadFrequently: true }); if (!context) return 0;
-  context.drawImage(canvas, sx, sy, side, side, 0, 0, size, size);
-  const { data } = context.getImageData(0, 0, size, size); const gray = new Float32Array(size * size);
-  for (let i = 0; i < gray.length; i++) gray[i] = data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114;
-  let sum = 0; let sumSq = 0; let n = 0;
-  for (let y = 1; y < size - 1; y++) for (let x = 1; x < size - 1; x++) {
-    const i = y * size + x; const v = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - size] - gray[i + size];
-    sum += v; sumSq += v * v; n++;
-  }
-  return sumSq / n - (sum / n) ** 2;
-}
 function copyOf(canvas: HTMLCanvasElement) {
   const copy = document.createElement("canvas"); copy.width = canvas.width; copy.height = canvas.height;
   copy.getContext("2d")?.drawImage(canvas, 0, 0); return copy;
@@ -107,14 +96,10 @@ function FirstRunHint({ camRef }: { camRef: { current: HTMLElement | null } }) {
   return <div className={s.firstHint} role="status" data-testid="first-run-hint"><span><span className={s.hintClick}>Click a card to see it and act</span><span className={s.hintTap}>Tap a card to see it and act</span></span><button type="button" onClick={dismiss} aria-label="Dismiss hint" data-testid="first-run-hint-close">Got it</button></div>;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLive, onAbort, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones }: {
+export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones }: {
   seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
-  /** False once Esc, another layer or a newer click stopped that read. */
-  readLive?: (id: number) => boolean;
-  /** The feed dropped that read itself (for example F froze the frame). */
-  onAbort?: (seat: number, id: number) => void;
   /** A click that found no outlined card. The table reads at that point. */
   onPoint: (seat: number, x: number, y: number, extra: FeedPoint) => void;
   /** A click found no card (live or on a frozen frame). The table clears its mark. */
@@ -131,7 +116,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
   /** Zones ("M1", "S3" ...) that take the next click (a token or a given card is being placed). They glow on the zone grid, and the grid shows even when it is turned off. */
   openZones?: readonly string[];
   /** Webcam only: a click on a spot with no outline asks the table first. It answers true when the zone under the click holds a card it handled. */
-  onZoneCard?: (seat: number, at: { x: number; y: number; anchor: Rect; feed: Rect }) => boolean;
+  onZoneCard?: (seat: number, at: FeedStart) => boolean;
   onTapPile?: (seat: number, zone: PublicPile) => void;
   /** Webcam only, while the table waits for an attack target: a click on a card there picks it. It answers true when it took the click. */
   onPick?: (seat: number, x: number, y: number) => boolean;
@@ -165,9 +150,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
   const [peekLabel, setPeekLabel] = useState<PeekLabel | null>(null); const [board, setBoard] = useState<BoardState | null>(null);
   const peekCache = useRef(new Map<string, PeekLabel>()); const boardRun = useRef<AbortController | null>(null);
   const [hovered, setHovered] = useState(false); const auto = useHoverFreeze(); // Hover freeze is an opt-in mode now (Settings in the table drawer). A click on the live feed is the main way to read a card.
-   const [say, setSay] = useState("");
-  const [flash, setFlash] = useState<{ quad: Pt[]; key: number } | null>(null); const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const ring = useRef<{ canvas: HTMLCanvasElement; at: number }[]>([]); const scratch = useRef<HTMLCanvasElement | null>(null);
+  const [say, setSay] = useState("");
+  const [flash, setFlash] = useState<{ point: Pt; key: number } | null>(null);
+  const flashAt = (point: Pt) => setFlash(previous => ({ point, key: (previous?.key ?? 0) + 1 }));
   const frozenRef = useRef<Frozen | null>(null); frozenRef.current = frozen;
   // "No card here" note at the click, with a link to search by hand. It fades after a few seconds.
   const [miss, setMiss] = useState<Pt | null>(null); const missTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -220,19 +205,16 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     return () => { observer.disconnect(); element.removeEventListener("loadedmetadata", measure); element.removeEventListener("resize", measure); };
   }, [source]);
 
-  // While the pointer is over a live feed, the last few frames are kept. A click then reads the sharpest one at once.
-  const grab = useCallback((target?: HTMLCanvasElement) => {
+  const grab = useCallback(() => {
     const element = video.current; if (!element || !element.videoWidth || element.readyState < 2) return null;
-    // The own feed is read at the camera's own size; other feeds are capped so the ring stays light.
-    const scale = you ? 1 : Math.min(1, RING_MAX_PX / Math.max(element.videoWidth, element.videoHeight));
+    // The own feed is read at the camera's own size; other feeds are capped to limit the canvas size.
+    const scale = you ? 1 : Math.min(1, PEER_MAX_PX / Math.max(element.videoWidth, element.videoHeight));
     const w = Math.round(element.videoWidth * scale); const h = Math.round(element.videoHeight * scale);
-    const canvas = target ?? document.createElement("canvas");
+    const canvas = document.createElement("canvas");
     if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h;
     const context = canvas.getContext("2d"); if (!context) return null;
     context.drawImage(element, 0, 0, w, h); return canvas;
   }, [you]);
-  // The own feed has an always-on native-resolution ring (shared with remote reads), so it needs no hover ring.
-  // Tap to identify captures only the selected crop, so it needs no ring.
   const tapOwn = useTapToIdentify(seat) && you;
   const preread = useRef<ReturnType<typeof watchTapFeed> | null>(null);
   // The track stream can still say Tap while Auto rebuilds the board. Use the announced modes here.
@@ -271,41 +253,6 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     const element = video.current; if (!you || !source || !element || tapOwn) return;
     attachOwnFeed(element); return () => detachOwnFeed(element);
   }, [you, source, tapOwn]);
-  useEffect(() => {
-    if (!hovered || !source || frozen || you || tap) return;
-    const tick = () => {
-      const list = ring.current; const reuse = list.length >= RING_SIZE ? list.shift()?.canvas : undefined;
-      const canvas = grab(reuse); if (canvas) list.push({ canvas, at: performance.now() });
-    };
-    tick(); const timer = setInterval(tick, RING_GAP_MS);
-    // Frames from an earlier hover can show a card that has left.
-    return () => { clearInterval(timer); ring.current = []; };
-  }, [hovered, source, frozen, you, tap, grab]);
-  useEffect(() => { ring.current = []; return () => { ring.current = []; }; }, [source]);
-  useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current); }, []);
-  /** The two sharpest frames around a point, copied so the ring can go on. */
-  const sharpest = useCallback(async (p: Pt): Promise<HTMLCanvasElement[]> => {
-    const fresh = grab(); const now = performance.now(); let pool = [...ring.current.filter(item => now - item.at <= RING_MAX_AGE_MS).map(item => item.canvas), ...(fresh ? [fresh] : [])];
-    if (you) {
-      const bitmaps = await ownFeedFrames().catch(() => []);
-      const buffered = bitmaps.flatMap(bitmap => {
-        const canvas = document.createElement("canvas"); canvas.width = bitmap.width; canvas.height = bitmap.height;
-        const context = canvas.getContext("2d"); context?.drawImage(bitmap, 0, 0); bitmap.close(); return context ? [canvas] : [];
-      });
-      if (buffered.length) pool = buffered;
-    }
-    if (!pool.length) return [];
-    scratch.current ??= document.createElement("canvas");
-    let ranked: { canvas: HTMLCanvasElement; score: number }[];
-    try { ranked = pool.map(canvas => ({ canvas, score: sharpAt(canvas, p, scratch.current!) })).sort((a, b) => b.score - a.score); }
-    catch { ranked = pool.map(canvas => ({ canvas, score: 0 })); }
-    return ranked.slice(0, 2).map(({ canvas }) => canvas === fresh ? canvas : copyOf(canvas));
-  }, [grab, you]);
-  const flashQuad = useCallback((quad: Pt[]) => {
-    setFlash({ quad, key: Date.now() }); if (flashTimer.current) clearTimeout(flashTimer.current);
-    flashTimer.current = setTimeout(() => setFlash(null), FLASH_MS);
-  }, []);
-
   const readAfter = useRef(false);
   const unfreeze = useCallback((message = "") => {
     readAfter.current = false; run.current++; boardRun.current?.abort(); boardRun.current = null; setBoard(null); setPeekLabel(null); peekCache.current.clear(); if (dwell.current) clearTimeout(dwell.current);
@@ -419,65 +366,46 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     return { cards: await copyWitnesses(selected, outlines, [], frame, matches, tapRefAt), capturedAt };
   };
 
-  function selectPreread(p: Pt, pressedAt = performance.now()) {
-    const match = prereadEnabled ? preread.current?.hit(p) : undefined;
-    if (!match) return false;
-    ++run.current; setMiss(null);
-    const { card, identity, invalidate } = match;
-    const { x, y } = fieldCenter(card);
-    const anchor = anchorOf(card.quad), feed = feedRect();
-    if (onBegin(seat, { x, y, anchor, feed, tap: true, pressedAt }) === 0) return true;
-    onSelect(seat, { x, y, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
-      index: 0, count: 1, anchor, feed, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
-    return true;
-  }
-
-  function openTappedPile(p: Pt) {
-    if (!onTapPile || !showGridControls) return false;
+  function openTappedPile(p: Pt, tracked: RemoteFieldCard | undefined) {
+    if (!onTapPile) return false;
+    const trackedZone = tracked && twin?.find(card => card.ref === tracked.ref)?.zone;
     const own = zoneGrid.ownSeat === seat;
     const calibration = own ? zoneGrid.calibration : hub.trackedCalibration?.(seat);
-    if (!calibration?.orientation) return false;
-    const cell = zoneCellAt(onMat(p, calibration), fieldZoneCells(zoneGrid.format, calibration.zoneSpacing, calibration.zones));
-    const zone = cell?.zone === "GY" ? "graveyard" : cell?.zone === "BANISHED" ? "banished" : null;
-    if (!zone) return false;
-    ++run.current; setMiss(null); onTapPile(seat, zone);
+    const cell = calibration?.orientation ? zoneCellAt(onMat(p, calibration), fieldZoneCells(zoneGrid.format, calibration.zoneSpacing, calibration.zones)) : undefined;
+    const zone = trackedZone ?? cell?.zone;
+    if (zone !== "GY" && zone !== "BANISHED" && zone !== "graveyard" && zone !== "banished") return false;
+    ++run.current; setMiss(null); onTapPile(seat, zone === "GY" || zone === "graveyard" ? "graveyard" : "banished");
     return true;
   }
 
-  /** Tap reads one crop. Auto-detect retains the full-scene selection path. */
-  async function liveClick(p: Pt, pressedAt = performance.now()) {
-    if (!box) return;
+  function liveClick(p: Pt, pressedAt: number, clickAnchor?: Rect) {
+    ++run.current;
+    setMiss(null);
     noteFrame();
-    if (tap) {
-      ++run.current; setMiss(null);
-      const anchor = around(p), feed = feedRect();
-      if (onBegin(seat, { ...p, anchor, feed, tap: true, pressedAt }) === 0) return;
-      setSay("Reading card.");
-      const crop = video.current ? captureTapCrop(video.current, p) : undefined;
-      onPoint(seat, p.x, p.y, { anchor, feed, live: true, tap: true, crop, copyWitnesses: tapWitnesses(p) });
+    const anchor = around(p), feed = feedRect();
+    const match = prereadEnabled ? preread.current?.hit(p) : undefined;
+    if (match?.identity) {
+      const { card, identity, invalidate } = match;
+      const start = { ...fieldCenter(card), anchor: anchorOf(card.quad), feed, tap: true, pressedAt };
+      if (onZoneCard?.(seat, { ...start, preread: identity }) || onBegin(seat, start) === 0) return;
+      onSelect(seat, { ...start, quad: card.quad, kind: card.kind, confidence: card.confidence, refined: true, covered: false,
+        index: 0, count: 1, live: true, capturedAt: performance.now(), copyWitnesses: tapWitnesses(p), preread: { ...identity, invalidate } });
       return;
     }
-    if(hub.phones.some(phone=>phone.seat===seat&&phone.paired)) {
-      ++run.current;const feed=feedRect();
-      onBegin(seat,{x:p.x,y:p.y,anchor:around(p),feed});setSay("Reading card.");
-      onPoint(seat,p.x,p.y,{anchor:around(p),feed,live:true});return;
-    }
-    const token = ++run.current; const feed = feedRect(); setMiss(null);
-    const id = onBegin(seat, { x: p.x, y: p.y, anchor: around(p), feed }); setSay("Reading card.");
-    const frames = await sharpest(p); if (token !== run.current) { if (id) onAbort?.(seat, id); return; }
-    const bitmap = frames[0] ? await createImageBitmap(frames[0]).catch(() => null) : null;
-    const found = bitmap ? await detectCards(bitmap) : null;
-    if (token !== run.current) { if (id) onAbort?.(seat, id); return; }
-    if (id !== undefined && readLive && !readLive(id)) return;
-    // The detector could not run: this says nothing about the click, so read at that point. The reader looks for the card itself.
-    if (found?.status !== "ready") { onPoint(seat, p.x, p.y, { anchor: around(p), feed, frames, live: true }); return; }
-    // Only a quad that is shaped, sized and confident like a card can be read. Hands, mice and shadows get "No card here".
-    const frame = frames[0] ? { w: frames[0].width, h: frames[0].height } : { w: box.width, h: box.height };
-    const cards = readableCards(toFeedCards(found.cards), frame);
-    const hit = hitTest(cards, p, { w: box.width, h: box.height });
-    if (!hit) { onMiss(seat, p); showMiss(p); return; }
-    flashQuad(hit.quad);
-    onSelect(seat, { x: hit.cx, y: hit.cy, quad: hit.quad, kind: hit.kind, confidence: hit.confidence, refined: hit.refined, covered: hit.covered, index: cards.indexOf(hit), count: cards.length,copyWitnesses:async(matches,tapRefAt)=>({cards:await copyWitnesses(hit,cards,hub.trackedCards(seat),frames[0],matches,tapRefAt)}),capturedAt:performance.now(),anchor: anchorOf(hit.quad), feed, frames, live: true });
+    const start = { ...p, anchor, feed, tap, pressedAt, changedRef: match?.changedRef };
+    if ((tapOwn || clickAnchor) && onZoneCard?.(seat, { ...start, anchor: clickAnchor ?? anchor })) return;
+    if (onBegin(seat, start) === 0) return;
+    setSay("Reading card.");
+    const local = tap || you && !hub.phones.some(phone => phone.seat === seat && phone.paired);
+    const element = video.current;
+    const crop = local && element ? captureTapCrop(element, p) : undefined;
+    const frameTime = element?.currentTime;
+    const nextCrop = !tap && crop && element ? () => {
+      if (video.current !== element || element.currentTime === frameTime ||
+        element.videoWidth !== crop.sourceSize.w || element.videoHeight !== crop.sourceSize.h) return;
+      return captureTapCrop(element, p)?.frame;
+    } : undefined;
+    onPoint(seat, p.x, p.y, { anchor, feed, live: true, tap, local, crop, nextCrop, changedRef: start.changedRef, copyWitnesses: tapWitnesses(p) });
   }
   function click(event: React.MouseEvent<HTMLDivElement>) {
     const pressedAt = performance.now();
@@ -487,18 +415,21 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
     const p = point(event.clientX, event.clientY); if (!p || !box) return;
     wrap.current?.focus({ preventScroll: true }); noteFrame();
     const f = frozenRef.current;
+    if (!f) flashAt(p);
     if (!f && onPick && onPick(seat, p.x, p.y)) return;
-    const cached=!f&&!tapOwn&&!tapSeat&&!opponentTap?hub.trackedAt(seat,p.x,p.y):undefined;
+    const tracked = !f ? hub.trackedAt(seat, p.x, p.y) : undefined;
+    if (!f && openTappedPile(p, tracked)) return;
+    const cached=!tapOwn&&!tapSeat&&!opponentTap?tracked:undefined;
     if(cached){
       ++run.current; setMiss(null);
-      onSelect(seat,{x:p.x,y:p.y,quad:cached.quad,kind:'face-up',confidence:1,refined:true,covered:false,index:0,count:1,anchor:anchorOf(cached.quad),feed:feedRect(),cached});
+      onSelect(seat,{x:p.x,y:p.y,quad:cached.quad,kind:'face-up',confidence:1,refined:true,covered:false,index:0,count:1,anchor:anchorOf(cached.quad),feed:feedRect(),cached,pressedAt});
       return;
     }
-    if (!f && openTappedPile(p)) return;
-    // A Tap seat's old virtual cells can still say Set after the paper card flips up.
-    if (!f && tapOwn && selectPreread(p, pressedAt)) return;
-    if (!f && onZoneCard && onZoneCard(seat, { x: p.x, y: p.y, anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect() })) { ++run.current; setMiss(null); return; }
-    if (!f) { void liveClick(p, pressedAt); return; }
+    if (!f) {
+      const { clientX, clientY } = event;
+      liveClick(p, pressedAt, { left: clientX - 14, right: clientX + 14, top: clientY - 14, bottom: clientY + 14 });
+      return;
+    }
     setFrozenState(old => old && { ...old, pinned: true });
     if (f.status === "detecting") { setFrozenState(old => old && { ...old, pending: p }); return; }
     const hit = hitTest(f.cards, p, { w: box.width, h: box.height });
@@ -657,8 +588,10 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
         phonePointerHandled.current = true;
         if (dwell.current) { clearTimeout(dwell.current); dwell.current = null; }
         wrap.current?.focus({ preventScroll: true });
-        if (onPick?.(seat, p.x, p.y) || openTappedPile(p) || selectPreread(p)) return;
-        void liveClick(p);
+        flashAt(p);
+        if (onPick?.(seat, p.x, p.y) || openTappedPile(p, hub.trackedAt(seat, p.x, p.y))) return;
+        const { clientX, clientY } = event;
+        liveClick(p, performance.now(), { left: clientX - 14, right: clientX + 14, top: clientY - 14, bottom: clientY + 14 });
       }}
       onPointerCancel={()=>{phonePointerHandled.current=false;}}
       onContextMenu={event => {
@@ -678,8 +611,6 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
       {source && !frozen && you ? <FirstRunHint camRef={cam} /> : null}
       {!frozen ? <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} /> : null}
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} /> : null}
-      {flash && !frozen ? <svg key={flash.key} className={s.qflash} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="click-flash">
-        <polygon points={flash.quad.map(p => `${p.x},${p.y}`).join(" ")} /></svg> : null}
       {frozen && frozen.status === "ready" ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="quads">
         <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1" height="1"><rect width="1" height="1" fill="#fff" />
           {spot ? <polygon points={spot.quad.map(p => `${p.x},${p.y}`).join(" ")} fill="#000" /> : null}</mask></defs>
@@ -721,6 +652,8 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, readLi
         <button type="button" onClick={() => { const at = miss; setMiss(null); onSearch(seat, { x: at.x, y: at.y, anchor: around(at), feed: feedRect() }); }} data-testid="no-card-search">Search card</button>
       </div> : null}
       {source ? reticles.map(r => <div key={r.id} className={`${s.ret} ${r.state === "done" ? s.done : r.state === "fail" ? s.fail : ""}`} style={rect(r.x, r.y, r.quad)} data-testid="reticle"><i /><b className={s.sr}>{r.text}</b></div>) : null}
+      {source && !frozen && box && flash ? <span key={flash.key} className={s.qflash} aria-hidden="true" data-testid="click-flash"
+        style={{ left: box.left + flash.point.x * box.width, top: box.top + flash.point.y * box.height }} onAnimationEnd={() => setFlash(null)} /> : null}
     </div>
     <div className={s.feedTagRow}><span className={s.ctag}><i /><span className={s.ctagText}>{you ? "YOUR FIELD CAM" : "FIELD CAM"}</span></span>{!you && source && (tapSeat || peerVision?.detect === "tap") ? <TapModeChip name={name} syncing={tapSeat && peerVision?.detect === "auto"} /> : null}{!you && source ? <PeerVisionChip stats={peerVision} name={name} /> : null}<span className={s.watcherStatusSlot} data-field-watcher-status-slot /></div>
     {source ? <div className={`${s.fctl} ${isFrozen ? s.fctlOn : ""}`} data-feed-toolbar>

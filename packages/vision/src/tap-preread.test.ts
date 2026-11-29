@@ -38,6 +38,7 @@ test('Tap prereads only settled public fronts and drops a cached name when the c
   assert.equal(tracker.hit(point, clean)?.identity?.cardId, 42);
   assert.equal(tracker.hit(point, covered), undefined);
   assert.equal(tracker.hit(point, coveredPixels), undefined);
+  assert.equal(tracker.hit(point, clean), undefined, 'a settled change invalidates the old cached name');
 
   tracker.sample(clean, 600, [{...card,kind:'face-down'}, deck]);
   assert.equal(tracker.hit(point, clean), undefined);

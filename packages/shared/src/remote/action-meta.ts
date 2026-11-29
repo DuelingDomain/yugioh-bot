@@ -29,6 +29,8 @@ export const remoteCameraStampSchema = z.strictObject({
   observedAt: z.number().int().nonnegative().optional(),
   sentAt: z.number().int().nonnegative(), v: z.string().max(64).optional(),
   by: z.enum(["camera", "player"]).optional(), ui: z.string().regex(/^[a-z][a-z0-9-]{0,23}$/).optional(),
+  /** The watcher saw removal proof before starting the departure countdown. */
+  departureProven: z.literal(true).optional(),
   reader: z.strictObject({
     selected:z.literal('hybrid'), stage:z.enum(['first','second','fallback']),model:z.string().max(64),reason:z.string().max(160).optional(),
     first:readerStageSchema.optional(),second:readerStageSchema.optional(),

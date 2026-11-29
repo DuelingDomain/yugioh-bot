@@ -794,7 +794,7 @@ it('redacts the identity lock with a hidden twin', () => {
   expect(projectRemoteSpectator(owner).state.seats[0].twin[0]).not.toHaveProperty('identityConfirmed');
 });
 
-it('lets only a confident in-deck camera read replace an off-deck lock and leaves voice names unlocked', () => {
+it('keeps a player-named card through confident camera reads, including an off-deck confirmation', () => {
   const s = deckSession('normal');
   s.select(s.save().id); s.start();
   s.act({ type: 'twin.place', seat: 0, zone: 'monster', card: { ref: 'paper', slot: 1 } });
@@ -802,16 +802,15 @@ it('lets only a confident in-deck camera read replace an off-deck lock and leave
     s.act({ type: 'card.identified', seat: 0, cardRef: 'paper', cardId, source, bestMatch });
   const twin = () => s.room.state.seats[0].twin[0];
   identify(41, 'voice');
-  expect(twin().identityConfirmed).toBeUndefined();
+  expect(twin().identityConfirmed).toBeDefined();
   identify(42, 'auto');
-  expect(twin().cardId).toBe(42);
+  expect(twin().cardId).toBe(41);
   identify(41, 'typed');
   identify(42, 'auto');
   identify(1, 'auto', true);
   expect(twin().cardId).toBe(41);
   identify(1, 'auto', false);
-  expect(twin().cardId).toBe(1);
-  expect(twin().identityConfirmed).toBeUndefined();
+  expect(twin()).toMatchObject({ref:'paper',cardId:41,identityConfirmed:{seat:0,zone:'monster',slot:1}});
   expect(s.service.replay(s.room.slug, 'g', s.users[0])).toEqual(s.room.state);
 });
 
