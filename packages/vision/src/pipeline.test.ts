@@ -501,6 +501,14 @@ test('deck prior lowers the in-list floor without ever renaming a better off-lis
   assert.equal(off.candidates[0].cardId,'off-list');assert.equal(off.quality.searchSource,'catalog');assert.equal(off.quality.notInDecklist,true);
   const noList=await run([.72,.79],[]);
   assert.equal(noList.tier,'not sure');
+  // A closed read never proposes the better-looking card that is outside the decklist.
+  const closed=await new RecognitionPipeline(profile,searchIndex(['off-list','deck'],[.82,.81].flatMap(s=>[s,Math.sqrt(1-s*s)])),model,model,DeckTensor as unknown as TensorCtor).recognize([frame],{card:selected,priors:{decklist:['deck'],closed:true},preclean:false});
+  assert.ok(closed.candidates.length&&closed.candidates.every(c=>c.cardId==='deck'||c.cardId===profile.cardBack.cardId));assert.equal(closed.quality.notInDecklist,false);
+  // A clearly better unlisted card caps a closed read at not sure without naming it, and feedback keeps the published index version.
+  const vetoIndex=searchIndex(['off-list','deck'],[.95,.6].flatMap(s=>[s,Math.sqrt(1-s*s)]));
+  const veto=await new RecognitionPipeline(profile,vetoIndex,model,model,DeckTensor as unknown as TensorCtor).recognize([frame],{card:selected,priors:{decklist:['deck'],closed:true},preclean:false,includeFeedback:true});
+  assert.equal(veto.quality.decklistVeto,true);assert.notEqual(veto.tier,'sure');assert.ok(veto.candidates.every(c=>c.cardId!=='off-list'));
+  assert.equal(veto.feedback?.indexVersion,indexVersion(vetoIndex.meta));
   const on=await run([.72,.79],['deck']);
   assert.equal(on.candidates[0].cardId,'deck');assert.equal(on.quality.searchSource,'deck');assert.equal(on.tier,'sure');
   const absent=await run([.9,.65],['missing']);

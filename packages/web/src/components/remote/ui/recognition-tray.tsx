@@ -15,6 +15,8 @@ export type TrayState = {
   guesses: Guess[]; note: string; reader: string; at: PopAt;
   /** How sure the local reader was, and the kept crop for an optional AI second opinion (own camera reads only). */
   tier?: Tier; aiToken?: number; covered?: boolean; faceDown?: boolean;
+  /** The decklist check found no listed card: show the chip. There is no card to add, so no Add button. */
+  notInDecklist?: boolean;
   /** The top guess is shown alone as "Best match". "Wrong card?" opens the choices and search. */
   best?: boolean;
   /** An explicit correction always exposes the candidate list and search. */
@@ -150,7 +152,7 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
             {inDeck(current.cardId) === false ? <span className={`${s.cb} ${s.w}`}><Icon name="warn" />NOT IN DECKLIST</span> : null}
           </div>
         </CardText>
-      </> : <div className={`${s.bsk} ${waiting ? s.askFill : ""}`}><b className={s.skbig}>{tray.faceDown ? "Face-down card" : askName ? "Which card is this?" : list.length ? "Choose a card" : "No match"}</b>{note ? <p className={s.bdetails}>{note}</p> : null}</div>}
+      </> : <div className={`${s.bsk} ${waiting ? s.askFill : ""}`}><b className={s.skbig}>{tray.faceDown ? "Face-down card" : askName ? "Which card is this?" : list.length ? "Choose a card" : "No match"}</b>{tray.notInDecklist && !list.length ? <div className={s.bchips}><span className={`${s.cb} ${s.w}`} data-testid="not-in-decklist"><Icon name="warn" />NOT IN DECKLIST</span></div> : null}{note ? <p className={s.bdetails}>{note}</p> : null}</div>}
       {strip && deckFirst && !found && list.length > 0 ? <div className={s.stripCap}>{guessedInDeck > 0 ? <span>Reader guesses</span> : null}<span>Your deck ({deckIds.length})</span></div> : null}
       {strip ? <ul ref={stripRef} className={`${s.bstrip} ${deckFirst ? s.deckStrip : ""}`} data-l={edges.l || undefined} data-r={edges.r || undefined} tabIndex={coarse && !startsSelected ? -1 : undefined} data-autofocus={coarse && !startsSelected ? "" : undefined} role="listbox" aria-label={found ? "Search results" : deckFirst ? "Card choices" : "Top 5 guesses"}>
         {list.length === 0 ? <li className={s.noGuess} role="presentation">No guesses. Type the name below.</li> : list.map((g, i) => <Fragment key={g.cardId}>

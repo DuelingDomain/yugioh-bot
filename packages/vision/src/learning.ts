@@ -9,6 +9,7 @@ export interface LearningSnapshot {
 export const emptyLearning = ():LearningSnapshot=>({version:'empty',references:[],confusions:[]});
 /** Binds feedback to the exact published index generation as well as its weights. */
 export function indexVersion(meta:IndexMeta):string {
+  if(meta.parentVersion)return meta.parentVersion;
   return `${meta.modelSha256}:${meta.builtAt??meta.generatedAt??meta.catalog??'unversioned'}:${meta.count}`;
 }
 export function learnedTopK(query:Float32Array,index:LoadedIndex,learning:LearningSnapshot,space:EmbeddingSpace,k=5,priors?:RecognitionPriors,frameClass?:string,catalog?:Map<string,IndexEntry>,cleanCandidates?:Candidate[]):Candidate[] {

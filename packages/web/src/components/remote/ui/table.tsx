@@ -46,7 +46,7 @@ import { RecognitionTray, type Pick, type TrayState } from "./recognition-tray";
 import { readableCards, toFeedCards } from "./quads";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
 import { markTapStart, TAP_READ_LIMIT_MS, type TapTiming } from "./tap-timing";
-import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, type FeedbackSource, type Guess } from "./recognizer";
+import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, type FeedbackSource, type Guess, type PeekAnswer } from "./recognizer";
 import { SeatPanel } from "./seat-panel";
 import type { RescanResult } from "@/lib/remote/video-protocol";
 import { RemoteFx } from "./remote-fx";
@@ -1169,7 +1169,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     reticle(seat, { id: rid, x, y, state: result.guesses.length ? "done" : "fail", text: best ? "Best match" : result.guesses.length ? "Which card?" : "No match", quad: hit?.quad }, rid);
     setTimeout(() => reticle(seat, null, rid), 1800);
     const guesses = result.guesses;
-    ask({ status: guesses.length ? "guesses" : "empty", guesses, note: result.note, reader: result.reader, tier: result.tier, correction: explicit, ...(setClick ? {} : { aiToken: result.aiToken }), ...(best ? { best: true } : {}), ...(hit?.covered || result.covered ? { covered: true } : {}), ...(result.faceDown ? { faceDown: true } : {}) });
+    ask({ status: guesses.length ? "guesses" : "empty", guesses, note: result.note, reader: result.reader, tier: result.tier, correction: explicit, ...(result.notInDecklist ? { notInDecklist: true } : {}), ...(setClick ? {} : { aiToken: result.aiToken }), ...(best ? { best: true } : {}), ...(hit?.covered || result.covered ? { covered: true } : {}), ...(result.faceDown ? { faceDown: true } : {}) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hub, identify, layers, name, openReadPile, toast]);
   const closeTray = () => { cancelRead(); if(ctx.current) { delete ctx.current.cardRef; delete ctx.current.from; } readCounter.current++; setTray(null); layers.close("tray"); };
@@ -2185,24 +2185,29 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const inPile = calibration?.orientation ? publicPileOutlines(detection.cards, calibration, gridFormat)[zone === "graveyard" ? "GY" : "BANISHED"] : [];
     const cards = fan && !inPile.length ? detection.cards.filter(card => !card.partial).slice(0, 24) : inPile;
     const blockers = detection.cards.filter(card => !cards.includes(card));
-    return { frame, cards, async read(index: number, signal: AbortSignal) {
-      const card = cards[index];
-      const covered = card.covered && (isCovered(card, blockers) || !isCovered(card, cards));
-      const read = await hub.peek(seat, frame, { ...card, covered }, blockers, signal);
-      signal.throwIfAborted();
+    const pileCard = (index: number) => { const card = cards[index]; return { ...card, covered: card.covered && (isCovered(card, blockers) || !isCovered(card, cards)) }; };
+    const describe = (read: PeekAnswer) => {
       if (read.status !== "ready") throw new Error(read.note);
       const { cardId, name, faceDown, tier } = read.peek;
       const known = cardId && R.current.room.state.seats[seat]?.twin.some(c => c.zone === zone && cardCode(c) === cardId);
       const pending = !!(!known && prereadScope && cardId && tier === 'sure' && noteFieldPileArrival(prereadScope, seat, zone, cardId, !faceDown));
       return { cardId, name: name ?? undefined, faceUp: !faceDown, uncertain: !faceDown && tier !== "sure", ...(pending ? {pending} : {}) };
+    };
+    return { frame, cards, async read(index: number, signal: AbortSignal) {
+      const read = await hub.peek(seat, frame, pileCard(index), blockers, signal);
+      signal.throwIfAborted();
+      return describe(read);
+    }, /** Every card of the pile in one go: one decklist check for the whole pile, not one per card. */
+    async readAll(signal: AbortSignal) {
+      const reads = await hub.peekMany(seat, frame, cards.map((_, index) => ({ card: pileCard(index), cards: blockers })), signal);
+      signal.throwIfAborted();
+      return reads.map(describe);
     } };
   }
   const scanPile = (seat: number): PileScan => async (zone, signal) => {
     const capture = await capturePile(seat, zone, signal);
     if (!capture) return null;
-    const seen = [];
-    for (const index of capture.cards.keys()) seen.push(await capture.read(index, signal));
-    return seen;
+    return capture.readAll(signal);
   };
   const captureFan = (seat: number): PileFanScan => async (zone, signal) => {
     const capture = await capturePile(seat, zone, signal, true);

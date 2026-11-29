@@ -70,6 +70,8 @@ export interface RecognitionPriors {
   forbidden?: string[];
   /** Explicit caller restriction; inferred border colour remains a soft filter. */
   frameClasses?: string[];
+  /** With a decklist: read only its cards, plus `seen` cards, session gallery cards, tokens and the card back. Off-list cards are never proposed. */
+  closed?: boolean;
 }
 export interface DetectedQuad { quad: Point[]; kind: 'face-up' | 'face-down'; confidence: number; partial: boolean; covered?: boolean; /** Kept only to hold an existing card (low-score hysteresis or the shadow-lifted pass); never starts a new card. */ kept?: boolean; /** Kept only because it sits in a calibrated Deck/Extra cell (pile floor); may score below the pile floor (debug probe). */ pile?: boolean; /** A face-down outline below minConfidence kept because it sits in a calibrated field zone cell (light sleeves score low); the watcher also needs a sleeve colour unlike the mat. */ cell?: boolean; /** Outline synthesized by the watcher from a flat plain sleeve the detector cannot see; only the Set evidence path may use it. */ blind?: boolean }
 /** Detector call options for the field watcher. `keep`: outlines of cards already on the field (their low-score outlines stay). `piles`: calibrated Deck/Extra cells (a stack there keeps a lower-score outline). `cells`: calibrated field zone cells (a face-down card there keeps a lower-score outline). */
@@ -121,7 +123,7 @@ export interface RecognitionResult {
   /** Opt-in clean visual reference for local tracking; never uploaded or broadcast automatically. */
   identityEmbedding?: IdentityEmbedding;
   tier: RecognitionTier;
-  quality: { searchSource?: 'deck' | 'dynamic' | 'likely' | 'gallery' | 'catalog'; sharpness: number; detected: boolean; cornersFound: boolean; framesUsed: number; selectedFrameIndices: number[]; frameClass?: string; fallback: boolean; fullArt?: boolean; fullArtReferences?: number; partial?: boolean; covered?: boolean; confusionChecked?:boolean; faceDown?:boolean; framesAgree?:boolean; notInDecklist?:boolean; hypothesis?: 'art-box' | 'whole-card' };
+  quality: { searchSource?: 'deck' | 'dynamic' | 'likely' | 'gallery' | 'catalog'; sharpness: number; detected: boolean; cornersFound: boolean; framesUsed: number; selectedFrameIndices: number[]; frameClass?: string; fallback: boolean; fullArt?: boolean; fullArtReferences?: number; partial?: boolean; covered?: boolean; confusionChecked?:boolean; faceDown?:boolean; framesAgree?:boolean; notInDecklist?:boolean; /** Closed read only: a card outside the list matched clearly better than every listed card. The tier is capped at not sure and that card is never named. */ decklistVeto?:boolean; hypothesis?: 'art-box' | 'whole-card' };
   timingsMs: { sharpness: number; detect: number; warp: number; embed: number; search: number; total: number; queue?:number; pixels?:number; encode?:number; worker?:number; roundTrip?:number; /** Embedder split (profile): tensor preprocess, session run incl. output readback, and how many crops ran. */ embedPreprocess?:number; embedRun?:number; embedCount?:number; /** Main thread: frame clone before transfer, and postMessage→reply wait outside the worker. */ clone?:number; transfer?:number; /** Light/glare pre-clean (Debug line): crop cost, glare %, 1 when the clean crop won, applied RGB gains. */ precleanMs?:number; precleanGlare?:number; precleanGlareBlobs?:number; precleanShadow?:number; precleanUsed?:number; precleanGainR?:number; precleanGainG?:number; precleanGainB?:number };
   backend: 'webgpu' | 'wasm';
   /** Light/glare pre-clean report for the Debug line: glare share, applied RGB gains and which crop won. */
@@ -136,7 +138,7 @@ export interface ReaderDiagnostics {
   first?:ReaderStageDiagnostics; second?:ReaderStageDiagnostics; ms:number;
 }
 export interface IndexEntry { cardId: string; passcode: number; name: string; imageId?: number; frameClass?: string; imageUrl?: string; thumbnailUrl?: string }
-export interface IndexMeta { version: 1; gameId?: string; layoutKey?: string; modelId: string; modelSha256: string; indexSha256?: string; dim: number; count: number; dtype: 'float32' | 'int8'; quant?: 'float32' | 'int8'; builtAt?: string; entries: IndexEntry[]; generatedAt?: string; catalog?: string }
+export interface IndexMeta { version: 1; /** A restricted copy reports the version of the index it was cut from, so feedback still matches the published index. */ parentVersion?: string; gameId?: string; layoutKey?: string; modelId: string; modelSha256: string; indexSha256?: string; dim: number; count: number; dtype: 'float32' | 'int8'; quant?: 'float32' | 'int8'; builtAt?: string; entries: IndexEntry[]; generatedAt?: string; catalog?: string }
 export interface LoadedIndex { meta: IndexMeta; vectors: Float32Array | Int8Array }
 
 /** Scores before thresholds, with all non-threshold safety decisions frozen. */

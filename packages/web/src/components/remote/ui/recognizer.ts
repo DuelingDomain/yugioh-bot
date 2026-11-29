@@ -13,6 +13,8 @@ export type ReadResult = {
   guesses: Guess[]; reader: ReaderStatus; frames: number; note: string; tier?: "sure" | "not sure" | "low match";
   /** The reader saw a card back (no guesses) or a card that is partly hidden. Both travel with a remote read. */
   faceDown?: boolean; covered?: boolean;
+  /** The decklist check found no listed card for this read, so nothing is named. The tray shows the "Not in decklist" chip. */
+  notInDecklist?: boolean;
   outline?: ReadCard; noCard?: boolean;
   /** Set when this browser read the card itself. Names the kept crop: the tray can ask AI about it, and a confirmed choice can be saved as a training sample. */
   aiToken?: number;
@@ -192,6 +194,8 @@ const priorsFor = (found: Meta, priors: Priors, voice = true): RecognitionPriors
   }
   return {
   decklist: idsFor(found, priors.decklist), seen: idsFor(found, priors.seen),
+  // A registered decklist closes the read: nothing outside it (and the cards already seen at the table) is proposed.
+  closed: priors.decklist.length > 0,
   voiceMentioned: idsFor(found, hint.cards), voiceExpiresAt: hint.expiresAt,
   related: cache.get(key),
   forbidden: idsFor(found, priors.forbidden ?? []),
@@ -473,7 +477,7 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
       const entry = byId.get(candidate.cardId);
       return entry ? [{ cardId: entry.passcode, name: entry.name, score: candidate.score }] : [];
     }).slice(0, 5);
-    const read: ReadResult = { guesses, reader: "vision", frames: frames.length, note: kept?.length ? `Sharpest of ${frames.length} buffered ${frames.length === 1 ? "frame" : "frames"}` : `Sharpest of ${frames.length} frames`, sharpness: result.quality?.sharpness, tier: wire.tier, faceDown: wire.faceDown, covered: wire.covered, aiToken: result.cropJpeg ? keep(result) : undefined, visionTimingsMs: result.timingsMs, readerDiagnostics:result.reader, backend: result.backend };
+    const read: ReadResult = { guesses, reader: "vision", frames: frames.length, note: (kept?.length ? `Sharpest of ${frames.length} buffered ${frames.length === 1 ? "frame" : "frames"}` : `Sharpest of ${frames.length} frames`) + (result.quality?.decklistVeto ? ". Card may not be in the decklist" : ""), sharpness: result.quality?.sharpness, tier: wire.tier, faceDown: wire.faceDown, covered: wire.covered, aiToken: result.cropJpeg ? keep(result) : undefined, visionTimingsMs: result.timingsMs, readerDiagnostics:result.reader, backend: result.backend };
     if (tap) {
       read.outline = result.detectedCard;
       read.noCard = !result.quality.detected && !read.guesses.length && !read.faceDown;
@@ -546,13 +550,20 @@ export async function detectCards(frame: ImageBitmap, opts?:import("@yugidraft/v
   } finally { frame.close(); }
 }
 
+/** A closed read ranks cards the owner has not shown yet. A remote requester gets the best match, plus cards already public at the table. */
+export function remoteCandidates<T extends { cardId: number }>(ranked: T[], priors: Pick<Priors, "decklist" | "seen">): T[] {
+  return ranked.filter((g, i) => i === 0 || !priors.decklist.length || priors.seen.includes(g.cardId)).slice(0, 5);
+}
+
 /** Adapter for RemoteVideo: the feed owner supplies its own scoped knowledge; only image matches leave it. */
 export function makeRecognizeRawFeed(resolveNames: (ids: number[]) => Promise<Map<number, string>>, getPriors: () => Priors = () => ({decklist:[],seen:[]})): RecognizeRawFeed {
   return async ({ track, request, signal, spectator }) => {
-    const result = await readCard(track, { x: request.x, y: request.y }, getPriors(), signal, undefined, undefined, true, !!spectator);
+    const priors = getPriors();
+    const result = await readCard(track, { x: request.x, y: request.y }, priors, signal, undefined, undefined, true, !!spectator);
     if (result.reader !== "vision") return {candidates:[],tier:"low match",faceDown:!!result.faceDown,covered:!!result.covered};
     const names = await resolveNames(result.guesses.filter(g => !g.name).map(g => g.cardId));
-    const candidates = result.guesses.map(g => ({ cardId: g.cardId, name: g.name || names.get(g.cardId) || `Card ${g.cardId}`, score: g.score ?? 0 })).slice(0, 5);
+    const all = result.guesses.map(g => ({ cardId: g.cardId, name: g.name || names.get(g.cardId) || `Card ${g.cardId}`, score: g.score ?? 0 }));
+    const candidates = remoteCandidates(all, priors);
     return { candidates, tier: result.tier ?? "low match", faceDown: !!result.faceDown, covered: !!result.covered };
   };
 }

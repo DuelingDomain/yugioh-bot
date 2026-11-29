@@ -8,7 +8,7 @@ import { remoteUndoLabel, remoteUndoLinkedIds } from "../remote/undo.js";
 import { projectRemoteSnapshot, projectRemoteSpectator, projectRemoteState, projectRemoteTable } from "../remote/privacy.js";
 import { randomInt, randomUUID } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
-import { applyRemoteFormat, REMOTE_REDUCTION_VERSIONS, initialDeckChecks, isInRemoteDeck, normalizeRemoteFormat, proposeRemoteDeckAddition, REMOTE_OPEN_FORMATS, type RemoteDeckRegistration, type RemoteFormat, type RemoteReductionContext } from "../remote/deck-checks.js";
+import { applyRemoteFormat, REMOTE_REDUCTION_VERSIONS, initialDeckChecks, isInRemoteDeck, remotePublicCard, normalizeRemoteFormat, proposeRemoteDeckAddition, REMOTE_OPEN_FORMATS, type RemoteDeckRegistration, type RemoteFormat, type RemoteReductionContext } from "../remote/deck-checks.js";
 import { createSavedDeckService } from "./saved-decks.js";
 import { createRemoteDeckRules } from "./remote-deck-rules.js";
 import { openRemoteChainLink, remoteAliveSeats, REMOTE_CHAIN_EVENT_WINDOW } from "../remote/chain.js";
@@ -558,6 +558,37 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(privateSeats(row, userId).has(seat), 'Only the seat owner can query its deck', 403);
         remoteAssert(Number.isSafeInteger(recentCardId) && recentCardId > 0 && recentCardId <= 0xffffffff, 'Invalid source card');
         return deckRules.search(readState(row), seat, recentCardId);
+      })();
+    },
+    /**
+     * A reader that cannot see a seat's private decklist asks which of its candidate cards (best first) belongs at that seat.
+     * Each read gets at most ONE id back: the best candidate that is in the seat's decklist, already public at the table or a token,
+     * else the best one in another seated player's decklist (a card that changed control). Nothing else about any list leaves here.
+     * `open` is true when the seat has no decklist, so the reader keeps its own answer.
+     */
+    checkDecklistReads(slug: string, guildId: string, userId: number, seat: number, reads: { cardId: number; score: number }[][]): { open: boolean; results: { cardId?: number }[] } {
+      return db.transaction(() => {
+        const row = load(slug, guildId); member(row, userId);
+        const all = seats(row), target = all.find(s => s.seat === seat);
+        remoteAssert(target, "Invalid seat");
+        const decks = (list: RemoteSeat[]) => list.flatMap(s => s.deck?.deck ? [s.deck.deck] : []);
+        const own = target.deck?.deck;
+        if (!own) return { open: true, results: reads.map(() => ({})) };
+        const others = decks(all.filter(s => s.seat !== seat));
+        const codesOf = (deck: typeof own) => [...deck.main, ...deck.extra, ...deck.side, ...(deck.deckMaster ? [deck.deckMaster] : [])];
+        const state = readState(row);
+        const candidates = [...new Set(reads.flatMap(read => read.map(c => c.cardId)))];
+        const facts = deckRules.facts(format(row), [...new Set([...candidates, ...codesOf(own), ...others.flatMap(codesOf)])]);
+        const isIn = (deck: typeof own, code: number) => facts[code] ? isInRemoteDeck(deck, facts[code], facts) : codesOf(deck).includes(code);
+        const seen = new Set(state.seats.flatMap(s => s.twin.filter(c => c.zone !== "hand" && remotePublicCard(c)).flatMap(c => (c.cardId ?? c.passcode) ? [(c.cardId ?? c.passcode)!] : [])));
+        const TOKEN_TYPE = 0x4000, tokens = deckRules.tokenIds(candidates);
+        const results = reads.map(read => {
+          const ranked = [...read].sort((a, b) => b.score - a.score);
+          const hit = ranked.find(c => seen.has(c.cardId) || tokens.has(c.cardId) || ((facts[c.cardId]?.type ?? 0) & TOKEN_TYPE) !== 0 || isIn(own, c.cardId))
+            ?? ranked.find(c => others.some(deck => isIn(deck, c.cardId)));
+          return hit ? { cardId: hit.cardId } : {};
+        });
+        return { open: false, results };
       })();
     },
     /**
