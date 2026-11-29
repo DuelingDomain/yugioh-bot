@@ -40,7 +40,7 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<{ query: string; guesses: Guess[] } | null>(null);
   const [, tick] = useState(0);
-  const [cursor, setCursor] = useState<number | null>(null); const [wrong, setWrong] = useState(false);
+  const [cursor, setCursor] = useState<number | null>(null); const [wrong, setWrong] = useState(false); const [peek, setPeek] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const stripRef = useRef<HTMLUListElement>(null);
   /** A touch screen has no hardware keys, so the search field must not take focus (it would open the keyboard over the choices). */
@@ -154,11 +154,11 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
         </CardText>
       </> : <div className={`${s.bsk} ${waiting ? s.askFill : ""}`}><b className={s.skbig}>{tray.faceDown ? "Face-down card" : askName ? "Which card is this?" : list.length ? "Choose a card" : "No match"}</b>{note ? <p className={s.bdetails}>{note}</p> : null}</div>}
       {strip && deckFirst && !found && list.length > 0 ? <div className={s.stripCap}>{guessedInDeck > 0 ? <span>Reader guesses</span> : null}<span>Your deck ({deckIds.length})</span></div> : null}
-      {strip ? <ul ref={stripRef} className={`${s.bstrip} ${deckFirst ? s.deckStrip : ""}`} data-l={edges.l || undefined} data-r={edges.r || undefined} tabIndex={coarse && !startsSelected ? -1 : undefined} data-autofocus={coarse && !startsSelected ? "" : undefined} role="listbox" aria-label={found ? "Search results" : deckFirst ? "Card choices" : "Top 5 guesses"}>
+      {strip ? <ul ref={stripRef} className={`${s.bstrip} ${deckFirst ? s.deckStrip : ""}`} data-l={edges.l || undefined} data-r={edges.r || undefined} tabIndex={coarse && !startsSelected ? -1 : undefined} data-autofocus={coarse && !startsSelected ? "" : undefined} onMouseLeave={() => setPeek(false)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPeek(false); }} role="listbox" aria-label={found ? "Search results" : deckFirst ? "Card choices" : "Top 5 guesses"}>
         {list.length === 0 ? <li className={s.noGuess} role="presentation">No guesses. Type the name below.</li> : list.map((g, i) => <Fragment key={g.cardId}>
           {deckFirst && !found && i === guessedInDeck && guessedInDeck > 0 ? <li className={s.deckDiv} role="presentation" aria-hidden="true" /> : null}
           <li data-i={i} role="option" aria-selected={i === selected} tabIndex={0} data-testid="guess" data-on={i === selected} aria-label={`${i + 1}. ${nameOf(g)}${g.score === null ? "" : `, ${Math.round(g.score * 100)} percent`}`}
-            onMouseEnter={() => setCursor(i)} onFocus={() => setCursor(i)} onClick={() => choose(g, found ? "typed" : "click")}
+            onMouseEnter={() => { setCursor(i); setPeek(true); }} onFocus={() => { setCursor(i); setPeek(true); }} onClick={() => choose(g, found ? "typed" : "click")}
             onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); choose(g, found ? "typed" : "click"); } }}>
             <img src={cardArt(g.cardId, "small")} alt="" loading="lazy" onError={event => { event.currentTarget.style.visibility = "hidden"; }} />
             {i < 5 ? <kbd>{i + 1}</kbd> : null}
@@ -180,5 +180,6 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
       {tray.placedRef && onRemovePlaced ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={() => onRemovePlaced(tray.placedRef!)} data-testid="remove-placed">Remove card</button> : null}
       {onSay ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-pressed={saying} onClick={onSay}><Icon name="mic" />{saying ? "Listening…" : "Say the name"}</button> : null}
     </div>
+      {dock && current ? <div className={s.peek} data-on={peek || undefined} aria-hidden="true" data-testid="pick-peek"><img key={current.cardId} src={cardArt(current.cardId, "full")} alt="" /></div> : null}
   </PopupFrame>;
 }

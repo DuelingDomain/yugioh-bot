@@ -802,12 +802,11 @@
 .bigTray.docked .btext,.cardPop .btext[data-long],.zmCard .btext[data-long]{scrollbar-width:thin;scrollbar-color:var(--pen) transparent}
 @supports (animation-timeline:scroll()){.bigTray.docked .btext,.cardPop .btext[data-long],.zmCard .btext[data-long]{-webkit-mask-image:linear-gradient(#000 calc(100% - var(--tfade)),transparent);mask-image:linear-gradient(#000 calc(100% - var(--tfade)),transparent);animation:tfadeEnd linear both;animation-timeline:scroll(self)}}
 /* In the stack the card picture is small beside the name, so the card text uses the full width of the tray. */
-.pop.big.show.bigTray.docked.artIn{--aw:84px}
+.pop.big.show.bigTray.docked.artIn{--aw:124px}
 .bigTray.docked .bhead{gap:10px}
 .bigTray.docked .bheadText{gap:4px;padding-right:28px}
 .bigTray.docked .bstrip li{flex:0 0 48px;width:48px;min-width:0}
 .bigTray.docked .bbar{gap:6px;padding-top:8px}
-@container seat (max-height:720px){.pop.big.show.bigTray.docked.artIn{--aw:56px;padding:8px;gap:6px}.bigTray.docked .bstrip li{flex:0 0 42px;width:42px}.bigTray.docked .bbar{padding-top:6px}.bigTray.docked .bmain{gap:4px}}
 @container seat (max-height:420px){.bigTray.docked .bhint{display:none}.pop.big.show.bigTray.docked{--aw:72px;grid-template-columns:72px minmax(0,1fr);padding:8px;gap:6px 8px}.pop.big.show.bigTray.docked.artIn{--aw:64px;grid-template-columns:minmax(0,1fr)}.bigTray.docked .bstrip li{flex:0 0 36px;width:36px}.bigTray.docked .bbar{padding-top:6px}}
 @container seat (max-height:720px){.bigTray.docked .bhint{display:none}.bigTray.docked .bbar:not(:has(.btn)){display:none}}
 /* Little room above the LP buttons: the stack is cut at its edge, so the card choice shrinks its text block (see the docked rules above). */
@@ -818,6 +817,26 @@
 .pop.big.show.bigTray.docked{flex:0 1 auto;min-height:0;grid-template-rows:minmax(0,1fr) auto}
 .bigTray.docked .bmain{align-self:stretch;min-height:0;overflow:hidden}
 @container seat (max-height:300px){.bigTray.docked .bmain:has(.bstrip) :is(.btext,.bfacts){display:none}.bigTray.docked .bstrip li{flex:0 0 30px;width:30px}}
+/* A short seat (a laptop screen): there is no room for a separate card picture and a row of picks. The five picks sit in the name row and the selected one is the picture, so the card text gets the height. Pointing at a pick shows a big picture of it to the left of the tray. */
+@media(min-width:901px){@container seat (max-height:720px){
+  .seat .seatDock:has(.bigTray.docked){width:min(620px,76%,calc(100% - 16px))}
+  .pop.big.show.bigTray.docked.artIn{padding:8px 10px;gap:6px}
+  .bigTray.docked .bhead .bigart{display:none}
+  .bigTray.docked .bmain{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(48px,1fr) auto auto;column-gap:10px;row-gap:6px;align-content:start}
+  .bigTray.docked .bmain>*{grid-column:1/-1}
+  .bigTray.docked .bmain>.bstrip{grid-column:1;grid-row:1;align-self:start;max-width:min(260px,50cqw)}
+  .bigTray.docked .bmain>:is(.bhead,.bsk){grid-column:2;grid-row:1;min-width:0}
+  .bigTray.docked .bmain>.btext{grid-row:2}
+  .bigTray.docked .bmain>.srow{grid-row:3}
+  .bigTray.docked .bmain>.bnote{grid-row:4}
+  .bigTray.docked .bmain>.stripCap{display:none}
+  .bigTray.docked .bstrip li{flex:0 0 46px;width:46px}
+  .bigTray.docked .bbar{padding-top:6px}
+  .seatDock .ndSlot:has(.peek[data-on]){overflow:visible}
+  .bigTray.docked .peek[data-on]{display:block}
+}}
+.peek{display:none;position:absolute;right:calc(100% + 8px);bottom:0;width:min(200px,calc(24cqw - 24px));aspect-ratio:59/86;border-radius:8px;overflow:hidden;background:#05030b;border:1px solid var(--gold);box-shadow:0 14px 34px rgb(0 0 0/.65),0 0 22px rgb(167 139 255/.25);pointer-events:none;z-index:3}
+.peek img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 
 /* ============ overlay: banner + arrow ============ */
 .banner{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:8;overflow:hidden}
@@ -1026,8 +1045,11 @@
   .seatDock .ndLp b{font:600 16px/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:0;color:var(--ink)}
   .pop.big.show.docked{grid-template-columns:72px minmax(0,1fr);--aw:72px}
   /* On a phone the panel scrolls as a whole, so the text is never clamped or shrunk. */
-  .pop.big.show.bigTray.docked{flex:none;grid-template-rows:none}
+  .pop.big.show.bigTray.docked{flex:none;grid-template-rows:none;overflow:visible}
+  .pop.big.show.bigTray.docked.artIn{--aw:84px}
   .bigTray.docked .bmain{overflow:visible}
+  /* The search row and the main action stay at the bottom of the panel while the card text scrolls. */
+  .bigTray.docked .srow{position:sticky;bottom:-10px;z-index:3;margin:0 -4px;padding:8px 4px 12px;background:#110a20;border-top:1px solid var(--line2)}
   .bigTray.docked .btext,.bigTray.docked .btext[data-long]{flex:none;max-height:none;overflow:visible;mask-image:none;animation:none}
   .app{overflow-x:hidden;overflow-y:auto}
   .app,.app:has(.bar){--hdr:50px;--dock:0px;--gap:10px;--bar:64px}
