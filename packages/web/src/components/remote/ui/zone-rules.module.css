@@ -53,19 +53,24 @@
 .equipPick select{background:#120c22;color:#ece6ff;border:1px solid #4b3f78;border-radius:6px;padding:3px 6px;font:inherit;max-width:220px}
 
 /* The owner mark of a given card (proxy) on the field it sits on. It hugs the top-left corner, clear of the ATK/DEF plate at the bottom. */
-.owner{position:absolute;left:2px;top:2px;z-index:4;max-width:64%;display:inline-flex;align-items:center;gap:3px;padding:0 4px 0 3px;border-radius:9px;background:rgb(5 8 16/.92);box-shadow:0 0 0 1px var(--oc,#e8b94f);color:#f1ecff;font:700 9px/13px var(--font-duel-ui),system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.owner{position:absolute;left:2px;top:2px;z-index:4;max-width:64%;display:inline-flex;align-items:center;gap:3px;padding:0 4px 0 3px;border-radius:9px;background:rgb(5 8 16/.92);box-shadow:0 0 0 1px rgb(var(--oc,232 185 79));color:#f1ecff;font:700 9px/13px var(--font-duel-ui),system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 /* Below the Equip pill and the not-in-decklist mark, which keep the top edge. */
 .ownerLow{top:20px}
 /* A turned field flips the corner so the mark sits at the same screen spot as on mine, clear of the plate. */
 [data-rotated] .owner{left:auto;top:auto;right:2px;bottom:2px}
 [data-rotated] .ownerLow{top:auto;bottom:20px}
-.owner i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--oc,#e8b94f)}
+/* With marks in the row under the counter, the owner goes one row lower. */
+.ownerLower{top:37px}
+[data-rotated] .ownerLower{top:auto;bottom:37px}
+.owner i{flex:none;width:6px;height:6px;border-radius:50%;background:rgb(var(--oc,232 185 79))}
 @media (max-width:700px){.owner{font-size:8px;line-height:11px;gap:2px;padding:0 3px 0 2px;max-width:70%}}
-/* A cell too narrow for the name: a colour dot beside the plate (the name stays in the tooltip). */
+@media (max-width:700px){.ownerLower{top:35px}[data-rotated] .ownerLower{top:auto;bottom:35px}}
+/* A cell too narrow for the name: the owner's colour dot with their initial, beside the plate (the full name stays in the tooltip). */
 @container (max-width:36px){
-  .owner,.ownerLow{left:0;top:auto;right:auto;bottom:2px;width:5px;height:5px;max-width:none;padding:0;gap:0;font-size:0;line-height:0}
-  [data-rotated] .owner,[data-rotated] .ownerLow{left:auto;top:1px;right:0;bottom:auto}
-  .owner i{width:5px;height:5px}
+  .owner,.ownerLow,.ownerLower{left:-2px;top:auto;right:auto;bottom:0;width:8px;height:8px;max-width:none;padding:0;gap:0;font-size:0;line-height:0;background:rgb(var(--oc,232 185 79));box-shadow:0 0 0 1px rgb(5 8 16/.9)}
+  [data-rotated] .owner,[data-rotated] .ownerLow,[data-rotated] .ownerLower{left:auto;top:0;right:-2px;bottom:auto}
+  .owner i{width:8px;height:8px;background:none;display:grid;place-items:center;font:800 7px/8px var(--font-duel-ui),system-ui,sans-serif;font-style:normal;color:#0a0814}
+  .owner i::after{content:attr(data-initial)}
 }
 
 .counters{position:absolute;left:2px;top:2px;animation:cpop .22s cubic-bezier(.2,.9,.3,1.3) both;z-index:5;min-width:16px;padding:0 4px;border-radius:9px;background:#e8b94f;color:#1a1405;box-shadow:0 0 6px rgb(232 185 79/.75);font:800 10px/16px var(--font-duel-display),Oxanium,sans-serif;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
