@@ -68,7 +68,14 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
     const dy = Math.min(Math.max(my, bounds.top + 4 - box.top), bounds.bottom - 4 - box.bottom) + base.dy;
     return { dx, dy };
   };
-  const headBottom = (area: HTMLElement) => area.querySelector("header")?.getBoundingClientRect().bottom ?? area.getBoundingClientRect().top;
+  // The Rescan and Camera buttons of the feed sit at its top right. A stack that shares their columns starts below them (never over them).
+  const toolsFloor = (area: HTMLElement) => {
+    const node = root.current; const bar = area.querySelector<HTMLElement>(`.${s.toolsBar}`)?.getBoundingClientRect();
+    if (!node || !bar?.width || getComputedStyle(node).position === "fixed") return 0;
+    const box = node.getBoundingClientRect(); const left = box.left - shown.current.dx, right = box.right - shown.current.dx;
+    return left < bar.right && right > bar.left ? bar.bottom + 8 : 0;
+  };
+  const headBottom = (area: HTMLElement) => Math.max(area.querySelector("header")?.getBoundingClientRect().bottom ?? area.getBoundingClientRect().top, toolsFloor(area));
   // The tallest the stack can be with the seat header and the LP buttons clear. It depends only on the seat and the stack width, so a resize cannot make it flip.
   const fitRoom = (node: HTMLElement, area: HTMLElement) => {
     const lp = lpBlock(area, seat);
@@ -95,7 +102,10 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
     const now = anchorOf(node); if (anchor.current !== now) { anchor.current = now; wanted.current = readOffset(seat, now); }
     if (getComputedStyle(node).display === "none") { setOffset(old => old.dx === wanted.current.dx && old.dy === wanted.current.dy ? old : wanted.current); return; }
     if (node.parentElement) fitRoom(node, node.parentElement);
-    const next = clearLp(clamp(wanted.current, shown.current), shown.current);
+    let next = clamp(wanted.current, shown.current);
+    const floor = toolsFloor(node.parentElement!);
+    if (floor) { const top = node.getBoundingClientRect().top + next.dy - shown.current.dy; if (top < floor) next = { dx: next.dx, dy: next.dy + floor - top }; }
+    next = clearLp(next, shown.current);
     setOffset(old => Math.abs(old.dx - next.dx) < .5 && Math.abs(old.dy - next.dy) < .5 ? old : next);
   };
   useLayoutEffect(() => { place.current(); }, [count, open, view, seat]);
@@ -125,6 +135,7 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
     const observer = new ResizeObserver(() => place.current()); observer.observe(node); observer.observe(area);
     // The tray grows when the first revealed card arrives; the stack steps clear of it.
     const tray = area.querySelector(`[data-tray="${seat}"]`); if (tray) observer.observe(tray);
+    const tools = area.querySelector(`.${s.toolsBar}`); if (tools) observer.observe(tools);
     return () => observer.disconnect();
   }, [seat]);
   const down = (event: PointerEvent<HTMLButtonElement>) => {
