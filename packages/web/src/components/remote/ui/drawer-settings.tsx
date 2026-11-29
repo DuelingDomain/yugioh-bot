@@ -1,30 +1,38 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { ThemedSelect } from "@/components/ui/themed-select";
-import { useCardDetection, useFieldWatcherError } from "@/lib/remote/zone-grid";
+import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
+import { saveFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
+import { setFieldDebugEnabled, useCardDetection, useFieldDebugEnabled, useFieldDeveloper, useFieldWatcherError, useGridPreference, useHoverFreeze, useZoneGrid, writeHoverFreeze } from "@/lib/remote/zone-grid";
 import type { useCameraLock } from "@/lib/remote/use-camera-lock";
 import { SET_GUARD_SETTINGS, useSetGuards } from "@/lib/remote/set-card-settings";
+import { stateMode } from "@/lib/remote/tournament-detection";
+import { FieldOrientationSettings } from "../field-orientation";
 import { PhonePairing } from "../phone/pairing";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
 import { remoteFormatName } from "./create";
 import { CARD_READERS, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode } from "./recognition-backend";
-import { RecognitionBadge, useRecognitionGpuStatus } from "./recognition-setting";
+import { RecognitionBadge, RecordingBadge, useRecognitionGpuStatus } from "./recognition-setting";
+import type { CameraMenuSetup } from "./camera-tools-menu";
 import { useVideoHub } from "./video-hub";
 import { Icon } from "./icons";
 import d from "./table-drawer.module.css";
 
-/** A row with a label (and a small note) on the left and the control on the right. */
-function Row({ label, note, children, stack = false, testId }: { label: ReactNode; note?: ReactNode; children?: ReactNode; stack?: boolean; testId?: string }) {
-  return <div className={`${d.row} ${stack ? d.stack : ""}`} data-testid={testId}><span>{label}{note ? <small>{note}</small> : null}</span>{children ? <div className={d.ctl}>{children}</div> : null}</div>;
+/** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
+function Row({ label, note, children, stack = false, testId, keys, keys2 }: { label: ReactNode; note?: ReactNode; children?: ReactNode; stack?: boolean; testId?: string; keys?: string; keys2?: string }) {
+  return <div className={`${d.row} ${stack ? d.stack : ""}`} data-row="" data-testid={testId}><span>{label}{keys ? <kbd className={d.key} aria-hidden="true">{keys}</kbd> : null}{keys2 ? <kbd className={d.key} aria-hidden="true">{keys2}</kbd> : null}{note ? <small>{note}</small> : null}</span>{children ? <div className={d.ctl}>{children}</div> : null}</div>;
 }
 
 function Switch({ on, onChange, label, disabled, testId }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean; testId?: string }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} className={d.tog} disabled={disabled} data-testid={testId} onClick={() => onChange(!on)} />;
 }
 
-const Group = ({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) => <section className={d.sec} data-testid={testId}><h3>{title}</h3>{children}</section>;
+/** A section. `id` is the jump target of the chips and the camera menu's Settings button; `title` and the rows are what the search reads. */
+const Group = ({ id, title, children, testId }: { id: string; title: string; children: ReactNode; testId?: string }) =>
+  <section className={d.sec} data-sec={id} data-title={title} data-testid={testId ?? `drawer-${id}`}><h3>{title}</h3>{children}</section>;
+const Hint = ({ children, ...rest }: { children: ReactNode; role?: string }) => <p className={d.hint} data-row="" {...rest}>{children}</p>;
 
 const SET_CHECK_NOTES: Record<string, string> = {
   positiveBack: "A face-down card needs a clear look at its back.", prompt: "Ask you when a Set card is not sure.",
@@ -35,36 +43,137 @@ const SET_CHECK_NOTES: Record<string, string> = {
 function SetChecks() {
   const { guards, set } = useSetGuards();
   const on = SET_GUARD_SETTINGS.filter(({ key }) => guards[key]).length;
-  return <section className={d.sec} data-testid="drawer-set-checks">
-    <details className={`${d.det} ${d.first}`}>
+  return <div data-testid="drawer-set-checks">
+    <details className={d.det}>
       <summary><Icon name="chev" />Set card checks<em>{on} on</em></summary>
       {SET_GUARD_SETTINGS.map(({ key, label }) => <Row key={key} label={label} note={SET_CHECK_NOTES[key]}><Switch on={guards[key]} onChange={on => set(key, on)} label={label} testId={`set-check-${key}`} /></Row>)}
     </details>
-  </section>;
+  </div>;
 }
 
-/** Card detection, recognition and the reader as rows: the label on the left, the control on the right. */
-function DetectionRows({ phone }: { phone: boolean }) {
-  const detection = useCardDetection();
+/** Card recognition and the reader as rows: the label on the left, the control on the right. */
+function RecognitionRows({ phone }: { phone: boolean }) {
   const { recognition, reason, canRetry } = useRecognitionGpuStatus();
   const { mode, reader, hybridEnabled } = recognition;
   const readers = hybridEnabled ? CARD_READERS : CARD_READERS.filter(item => item.value === "current");
   const hint = RECOGNITION_MODES.find(item => item.value === mode)?.hint;
   return <>
-    {detection ? <Row label="Card detection" note={detection.autoDetect ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it."}>
-      <ThemedSelect variant="menu" label="Card detection" hideLabel testId="card-detection" value={detection.autoDetect ? "auto" : "tap"}
-        choices={[{ value: "auto", label: "Auto-detect" }, { value: "tap", label: "Tap to identify" }]} onChange={value => detection.set(value === "auto")} />
-    </Row> : null}
     <Row label="Card recognition" note={hint}>
       <ThemedSelect variant="menu" label="Card recognition" hideLabel testId="recognition-mode" value={mode}
         choices={RECOGNITION_MODES.map(item => ({ value: item.value, label: item.label, description: item.hint }))} onChange={setRecognitionMode} />
     </Row>
     <Row label="Reading model"><ThemedSelect variant="menu" label="Reading model" hideLabel testId="card-reader" value={reader} choices={readers} onChange={setCardReader} /></Row>
-    <Row label="Reading on" note={reason ? <span role="status" data-testid="recognition-reason">{reason}</span> : "Where cards are read, and the last read time."}>
+    <Row label="Reading on" note={reason ? <span role="status" data-testid="recognition-reason">{reason}</span> : "Where cards are read."}>
       <RecognitionBadge phoneCamera={phone} bare />
       {canRetry ? <button type="button" className={d.mini} onClick={retryRecognitionGpu}>Try GPU again</button> : null}
     </Row>
   </>;
+}
+
+/** True while any other seat is in Auto-detect (so it can show a zone grid): the same signals as the camera menu had. */
+function useOpponentAuto(room: RemoteRoom): boolean {
+  const { peerVision, subscribePeerVision, tapMode, subscribeFieldBacks } = useVideoHub();
+  const subscribe = useCallback((notify: () => void) => { const a = subscribePeerVision(notify), b = subscribeFieldBacks(notify); return () => { a(); b(); }; }, [subscribePeerVision, subscribeFieldBacks]);
+  return useSyncExternalStore(subscribe, () => room.seats.some(item => {
+    if (item.seat === room.mySeat) return false;
+    const announced = stateMode(room.state, item.seat), seen = peerVision(item.seat)?.detect;
+    return !tapMode(item.seat) && announced !== "tap" && seen !== "tap" && (announced === "auto" || seen === "auto");
+  }), () => false);
+}
+
+/** Closes the drawer on a phone-width screen (where it covers the table), so the calibration view shows. */
+const closeOnPhone = (onClose?: () => void) => { if (onClose && typeof window !== "undefined" && window.matchMedia("(max-width:900px)").matches) onClose(); };
+
+/**
+ * Detection. Tap to identify is the default and needs no setup. Advanced holds the switch to Auto-detect, the card reader,
+ * and, only while Auto-detect is on, the zone grid options and the Set card checks.
+ */
+function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: boolean; onClose?: () => void }) {
+  const detection = useCardDetection(), grid = useZoneGrid();
+  const watcherError = useFieldWatcherError();
+  const auto = !!detection?.autoDetect;
+  const [advanced, setAdvanced] = useState(auto);
+  useEffect(() => { if (auto) setAdvanced(true); }, [auto]);
+  const playerId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
+  const [zonesOn, setZonesOn] = useGridPreference(playerId, true);
+  const [opponentsOn, setOpponentsOn] = useGridPreference(playerId, false);
+  const hub = useVideoHub();
+  const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
+  const opponentAuto = useOpponentAuto(room);
+  const canZones = grid.ownSeat !== null && hasCamera && !!grid.calibrate;
+  const calibrate = () => { grid.calibrate?.(); closeOnPhone(onClose); };
+  return <Group id="detection" title="Detection">
+    <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />
+    {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
+      <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
+    <details className={d.det} open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)} data-testid="drawer-detection-advanced">
+      <summary><Icon name="chev" />Advanced</summary>
+      {detection ? <Row label="Card detection" note={auto ? "Auto-detect is on." : "Auto-detect watches the field by itself."}>
+        <ThemedSelect variant="menu" label="Card detection" hideLabel testId="card-detection" value={auto ? "auto" : "tap"}
+          choices={[{ value: "tap", label: "Tap to identify" }, { value: "auto", label: "Auto-detect" }]} onChange={value => detection.set(value === "auto")} />
+      </Row> : null}
+      {auto ? <>
+        <Row label="Show zone grid" keys="G" note={zonesOn ? "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
+          <Switch on={zonesOn} onChange={setZonesOn} label="Show zone grid" testId="zone-grid-toggle" /></Row>
+        <Row label="Fit to my mat" note={canZones ? "Fit the zone grid to your mat." : "Needs your camera video."}>
+          <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-fit" onClick={calibrate}>Fit</button></Row>
+        <Row label="Adjust zones" note="Move, resize or turn the grid.">
+          <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Adjust</button></Row>
+      </> : null}
+      <RecognitionRows phone={phone} />
+      {auto ? <SetChecks /> : null}
+    </details>
+    {watcherError ? <Hint role="status">{watcherError}</Hint> : null}
+  </Group>;
+}
+
+/** My camera: on or off, which camera, my side of the image. The quick on/off button is also in the webcam's Camera menu. */
+function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup }) {
+  const hub = useVideoHub(), grid = useZoneGrid();
+  const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
+  const phone = hub.phones.some(item => item.seat === room.mySeat);
+  const choose = hub.cameraOn && hub.devices.length > 1, side = !!grid.setCalibration && hasCamera;
+  return <>
+    <Row label="Camera" note={hub.starting ? "Starting the camera..." : hub.cameraOn ? (phone ? "Your phone sends the table video." : "On. Opponents see your table.") : "Off. Turn it on to show your table."}>
+      <Switch on={hub.cameraOn} disabled={hub.starting} label="Camera" testId="camera-switch"
+        onChange={on => { if (on) void (hub.manual(room.mySeat) ? hub.useWebcam() : hub.enableCamera()); else setup.onCameraOff(); }} />
+    </Row>
+    {choose ? <Row label="Which camera"><ThemedSelect variant="menu" label="Which camera" hideLabel testId="camera-choice" value={hub.cameraId}
+      choices={hub.devices.map(device => ({ value: device.deviceId, label: device.label || "Camera" }))} onChange={value => void hub.selectCamera(value)} /></Row> : null}
+    {side && grid.setCalibration ? <Row label="My side of the image" stack><FieldOrientationSettings calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+  </>;
+}
+
+/** Admin and developer tools, last. Each tool keeps the gate it had before: developer list, admin, recording users. */
+function AdminSection({ setup }: { setup: CameraMenuSetup }) {
+  const { room, isAdmin } = setup;
+  const you = room.mySeat >= 0 && !room.spectator;
+  // Debug and the clip need my own seat (`you`) as well as the developer flag.
+  const developer = useFieldDeveloper() && you, debugOn = useFieldDebugEnabled(), clipReady = useFieldClipReady();
+  const [clip, setClip] = useState<{ text: string; saved: boolean; detail: string } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const saveClip = () => {
+    const result = saveFieldClip(); if (timer.current) clearTimeout(timer.current);
+    setClip({
+      saved: !!result?.saved,
+      text: !result ? "No clip yet: the card reader is not running." : result.saved ? "Saved to your computer. Contains your camera view of the mat." : "Nothing recorded yet: the card reader has not read the camera since it last started.",
+      detail: result?.saved ? `${result.stats.frames} frames, ${(result.stats.bytes / 1e6).toFixed(1)} MB, ${result.stats.events} events` : "",
+    });
+    timer.current = setTimeout(() => setClip(null), 6000);
+  };
+  const recording = room.recordingEnabled && you;
+  if (!developer && !recording && !isAdmin) return null;
+  return <Group id="admin" title="Admin">
+    {developer ? <Row label="Debug overlay" note="Shows what the field watcher sees: boxes, scores, tracks and reasons."><Switch on={debugOn} onChange={setFieldDebugEnabled} label="Debug overlay" testId="field-debug-toggle" /></Row> : null}
+    {developer ? <Row label="Detector"><RecognitionBadge /></Row> : null}
+    {developer && clipReady ? <Row label="Save last 30 s" note="The last 30 s of your mat camera and watcher events, saved on this computer. Nothing is uploaded.">
+      <button type="button" className={d.mini} data-testid="field-clip-save" onClick={saveClip}>Save</button></Row> : null}
+    {clip ? <Hint role="status"><span data-testid="field-clip-note" title={clip.detail}>{clip.text}{clip.detail ? ` ${clip.detail}` : ""}</span></Hint> : null}
+    {recording ? <Row label="Test recording" note="Your table camera is saved for recognition tests (video only, no sound)."><RecordingBadge /></Row> : null}
+    {isAdmin ? <div className={d.pad} data-row=""><VisionFeedbackSetting onChange={setup.onFeedbackPref} /></div> : null}
+    {isAdmin ? <Row label="Field diagnostics"><b className={d.ro} data-testid="field-diagnostics">{setup.collecting ? "collecting" : "off"}</b></Row> : null}
+  </Group>;
 }
 
 /** Video to the table: 30 or 15 frames per second. It applies to the running camera at once. */
@@ -85,7 +194,7 @@ function CameraLockRow({ lock }: { lock: ReturnType<typeof useCameraLock> }) {
       {lock.supported ? <button type="button" className={d.mini} disabled={!lock.available || !lock.enabled || lock.busy} onClick={() => void lock.relock()}>Re-lock</button> : null}
       <Switch on={lock.enabled} disabled={!lock.available || lock.busy} onChange={on => void lock.setEnabled(on)} label="Camera lock" testId="camera-lock-switch" />
     </Row>
-    {status ? <p className={d.hint} role="status">{status}</p> : null}
+    {status ? <Hint role="status">{status}</Hint> : null}
   </div>;
 }
 
@@ -102,38 +211,102 @@ export type DrawerSettingsProps = {
   room: RemoteRoom;
   matchTimeControl?: ReactNode;
   /** Null when the table has no voice. */ voice: DrawerVoice | null;
+  /** My camera and the admin gate (the same object as the webcam menu gets). */ setup: CameraMenuSetup;
+  /** The one virtual board switch for my screen (1v1 only: absent on a 3-way or 4-way table). The W key and the top bar button do the same. */ board?: { on: boolean; onChange: (on: boolean) => void };
+  /** Scroll to this section when it changes (`n` makes a repeat of the same section count). */ jump?: { id: string; n: number } | null; /** Closes the drawer (Fit and Adjust use it on a phone, so the calibration view shows). */ onClose?: () => void; /** The scroll is done: the table forgets the jump, so a later open of the tab starts at the top. */ onJumped?: () => void;
 };
 
+/** The section names in the order of the page. A chip shows only for a section that is on this page. */
+const SECTION_LABELS: Record<string, string> = { camera: "Camera", board: "Board", detection: "Detection", cards: "Cards", timer: "Match timer", voice: "Voice", admin: "Admin" };
+
 /**
- * Settings tab: the global settings. Camera setup, Detection and Voice. The virtual board switch is in the top bar.
- * The per-camera tools (camera choice, zones, side, hover freeze, camera off) live in the webcam "..." menu.
+ * Settings tab: every setting in one place, in sections: Camera, Board, Detection, Cards, Match timer, Voice, Admin (admins only, last).
+ * The search box hides the rows that do not match; the chips jump to a section. Hotkeys show next to the rows that have one.
+ * The webcam "Camera" menu keeps only quick actions (camera on/off, scan, read, freeze, token).
  */
-export function SettingsTab({ room, voice, matchTimeControl }: DrawerSettingsProps) {
+export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump, onJumped, onClose }: DrawerSettingsProps) {
   const hub = useVideoHub();
-  const watcherError = useFieldWatcherError();
+  const hoverFreeze = useHoverFreeze();
   const phone = hub.phones.some(item => item.seat === room.mySeat);
+  const playing = room.mySeat >= 0;
+  const [query, setQuery] = useState("");
+  const [ids, setIds] = useState<string[]>([]);
+  const [none, setNone] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const find = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  // A section title that a chip scrolls to stops just below the sticky part: the whole bar on desktop, only the search box on a phone.
+  useEffect(() => {
+    const bar = find.current, first = top.current, node = body.current; if (!bar || !first || !node || typeof ResizeObserver === "undefined") return;
+    const size = () => node.style.setProperty("--find-h", `${(getComputedStyle(bar).display === "contents" ? first : bar).offsetHeight + 4}px`);
+    size(); const watch = new ResizeObserver(size); watch.observe(bar); watch.observe(first);
+    return () => watch.disconnect();
+  }, []);
+  // Search works on the page itself: a row or section that does not match gets `hidden`. A closed group with a match opens.
+  useEffect(() => {
+    const node = body.current; if (!node) return;
+    const apply = () => {
+      const q = query.trim().toLowerCase();
+      let shown = 0;
+      for (const sec of node.querySelectorAll<HTMLElement>("[data-sec]")) {
+        const rows = sec.querySelectorAll<HTMLElement>("[data-row]");
+        const titleHit = !q || (sec.dataset.title ?? "").toLowerCase().includes(q);
+        let any = false;
+        rows.forEach(row => { const hit = titleHit || (row.textContent ?? "").toLowerCase().includes(q); row.hidden = !hit; if (hit) any = true; });
+        sec.hidden = !(titleHit || any); if (!sec.hidden) shown++;
+        if (q && any && !titleHit) sec.querySelectorAll("details").forEach(group => { if (!group.open && group.querySelector("[data-row]:not([hidden])")) group.open = true; });
+      }
+      setNone(!!q && shown === 0);
+      const next = Array.from(node.querySelectorAll<HTMLElement>("[data-sec]")).map(sec => sec.dataset.sec ?? "");
+      setIds(cur => cur.join() === next.join() ? cur : next);
+    };
+    apply();
+    const watch = new MutationObserver(apply); watch.observe(node, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [query]);
+  const go = (id: string) => { setQuery(""); requestAnimationFrame(() => body.current?.querySelector<HTMLElement>(`[data-sec="${id}"]`)?.scrollIntoView({ block: "start" })); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (jump) { go(jump.id); onJumped?.(); } }, [jump]);
   return <>
-    <Group title="Camera setup" testId="drawer-camera">
-      <Row label="Camera source" stack testId="camera-source"><PhonePairing room={room} /></Row>
-      <VideoRateRow />
-      {hub.cameraLock ? <CameraLockRow lock={hub.cameraLock} /> : null}
-      <p className={d.hint}>Camera choice, zones and the camera switch are in the <b>Camera</b> menu on your webcam.</p>
-    </Group>
-    <Group title="Detection" testId="drawer-detection">
-      <DetectionRows phone={phone} />
-      {watcherError ? <p className={d.hint} role="status">{watcherError}</p> : null}
-    </Group>
-    <SetChecks />
-    {voice ? <Group title="Voice" testId="drawer-voice">
-      <Row label="Microphone" note={voice.mics.length ? undefined : "No microphone found yet. Allow the microphone to see your devices."}>
-        <ThemedSelect variant="menu" label="Microphone" hideLabel placeholder="System default" value={voice.micId} testId="mic-choice"
-          choices={[{ value: "", label: "System default" }, ...voice.mics.filter(mic => mic.deviceId && mic.deviceId !== "default").map((mic, index) => ({ value: mic.deviceId, label: mic.label || `Microphone ${index + 1}` }))]} onChange={voice.onMic} /></Row>
-      {voice.recognition ? <>
-        <Row label="Push to talk" note="Hold V to speak a command. Off by default."><Switch on={voice.ptt} onChange={voice.onPtt} label="Push to talk" testId="ptt-toggle" /></Row>
-        <Row label="Voice method" stack>{voice.method}</Row>
-        <p className={d.hint}>Say &quot;undo&quot;, &quot;pass turn&quot;, &quot;attack directly with Ash&quot;.</p></> : null}
-    </Group> : null}
-    {matchTimeControl ? <Group title="Match time" testId="drawer-match-time">{matchTimeControl}</Group> : null}
+    <div className={d.find} ref={find} data-testid="settings-find">
+      <div className={d.findTop} ref={top}>
+        <input type="search" className={d.search} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search settings" aria-label="Search settings" data-testid="settings-search" />
+      </div>
+      <nav className={d.chips} aria-label="Settings sections">
+        {ids.map(id => <button key={id} type="button" className={d.chip} data-testid={`settings-jump-${id}`} onClick={() => go(id)}>{SECTION_LABELS[id] ?? id}</button>)}
+      </nav>
+    </div>
+    <div ref={body}>
+      <Group id="camera" title="Camera">
+        {playing ? <CameraRows room={room} setup={setup} /> : null}
+        <Row label="Camera source" stack testId="camera-source"><PhonePairing room={room} /></Row>
+        <VideoRateRow />
+        {hub.cameraLock ? <CameraLockRow lock={hub.cameraLock} /> : null}
+      </Group>
+      {board ? <Group id="board" title="Board">
+        <Row label={<>Virtual board <span className={d.beta}>BETA</span></>} keys="W" note="Shows or hides the virtual board under both webcams. The board keeps running. Remembered for you." testId="board-row">
+          <Switch on={board.on} onChange={board.onChange} label="Virtual board" testId="board-switch" /></Row>
+      </Group> : null}
+      <DetectionSection room={room} phone={phone} onClose={onClose} />
+      <Group id="cards" title="Cards">
+        <Row label="Freeze while hovering a card" note="Freezes the frame when the pointer rests on a camera."><Switch on={hoverFreeze} onChange={writeHoverFreeze} label="Freeze while hovering a card" testId="hover-freeze" /></Row>
+        <Row label="Rescan field" keys="S" keys2="Shift+R" note="The Rescan button on your webcam. Clears what was read and reads the mat again." />
+        <Row label="Read board" keys="R" note="From the Camera menu on your webcam. Freezes the picture, then reads every card." />
+        <Row label="Freeze picture" keys="F" note="From the Camera menu on any webcam." />
+      </Group>
+      {matchTimeControl ? <Group id="timer" title="Match timer" testId="drawer-match-time">{matchTimeControl}</Group> : null}
+      {voice ? <Group id="voice" title="Voice">
+        <Row label="Microphone" note={voice.mics.length ? undefined : "No microphone found yet. Allow the microphone to see your devices."}>
+          <ThemedSelect variant="menu" label="Microphone" hideLabel placeholder="System default" value={voice.micId} testId="mic-choice"
+            choices={[{ value: "", label: "System default" }, ...voice.mics.filter(mic => mic.deviceId && mic.deviceId !== "default").map((mic, index) => ({ value: mic.deviceId, label: mic.label || `Microphone ${index + 1}` }))]} onChange={voice.onMic} /></Row>
+        {voice.recognition ? <>
+          <Row label="Push to talk" keys="V" note="Hold V to speak a command. Off by default."><Switch on={voice.ptt} onChange={voice.onPtt} label="Push to talk" testId="ptt-toggle" /></Row>
+          <Row label="Voice method" stack>{voice.method}</Row>
+          <Hint>Say &quot;undo&quot;, &quot;pass turn&quot;, &quot;attack directly with Ash&quot;.</Hint></> : null}
+      </Group> : null}
+      <AdminSection setup={setup} />
+    </div>
+    {none ? <p className={d.hint} role="status" data-testid="settings-none">No setting matches &quot;{query.trim()}&quot;.</p> : null}
   </>;
 }
 
@@ -142,7 +315,7 @@ export function AdminTab({ room, isAdmin }: { room: RemoteRoom; isAdmin: boolean
   const tables = useAdminWatchTables();
   const others = (tables ?? []).filter(table => table.slug !== room.slug && table.status !== "ended");
   if (!isAdmin) return null;
-  return <Group title="Tables" testId="drawer-tables">
+  return <Group id="tables" title="Tables" testId="drawer-tables">
     {others.length ? <div className={d.links}>{others.map(table => <a key={table.slug} href={adminWatchHref(table.slug)} data-testid={`admin-watch-${table.slug}`}>Watch · {remoteFormatName(table.format?.id)} · {table.seats.length}/{table.seatCount} seats{table.visibility === "private" ? " · private" : ""}</a>)}</div>
       : tables ? <p className={d.hint} role="status" data-testid="admin-tables-empty">No other live tables right now. A table that opens shows up here, and you can watch it.</p>
         : <div className={d.skel} role="status" aria-label="Loading tables" data-testid="admin-tables-loading"><i /><i /><i /></div>}

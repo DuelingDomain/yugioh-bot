@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { TwinCard } from "@yugidraft/shared/remote";
 import { createFieldAnalyzer, createTapPreread, fieldCenter, hitTestQuad, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
@@ -29,6 +30,33 @@ const captures = new Map<string, Capture>();
 const scopeKey = (scope: string, seat: number) => `${scope}:${seat}`;
 /** Capture at the tap. The saved ref can arrive later, after the paper card moved. */
 export const captureTapFieldCard = (scope: string, seat: number, quad: Pt[]) => captures.get(scopeKey(scope, seat))?.(quad);
+
+/** Rescan in Tap mode: forget this camera's local read cache and run one pre-scan pass. Local only; it never writes the board. */
+let rescanState: "idle" | "scanning" | "ready" = "idle";
+const rescanListeners = new Set<() => void>();
+const rescanners = new Map<number, () => void>();
+let rescanTimer: ReturnType<typeof setTimeout> | undefined;
+const notifyRescan = () => { for (const listener of rescanListeners) listener(); };
+const subscribeRescan = (listener: () => void) => { rescanListeners.add(listener); return () => { rescanListeners.delete(listener); }; };
+const setRescan = (state: typeof rescanState) => { if (rescanState === state) return; rescanState = state; notifyRescan(); };
+/** The Tap rescan state: idle, scanning ("Rescanning…") or ready (shown for a moment after the pass ends). */
+export const useTapRescanState = () => useSyncExternalStore(subscribeRescan, () => rescanState, () => "idle" as const);
+/** True while the seat has a running pre-read feed (duel live, camera on and not muted): the only time a Tap rescan can run. */
+export const useTapRescanAvailable = (seat: number) => useSyncExternalStore(subscribeRescan, () => rescanners.has(seat), () => false);
+/** The first pre-scan pass ended (or 3 s passed): show Ready for a moment. */
+function endRescan() {
+  if (rescanState !== "scanning") return;
+  clearTimeout(rescanTimer); setRescan("ready");
+  rescanTimer = setTimeout(() => setRescan("idle"), 1500);
+}
+/** Starts a Tap-mode rescan for my seat's pre-read feed. False when no such feed is running or one is already scanning. */
+export function rescanTapField(seat: number): boolean {
+  const rescan = rescanners.get(seat);
+  if (!rescan || rescanState === "scanning") return false;
+  clearTimeout(rescanTimer); setRescan("scanning"); rescan();
+  rescanTimer = setTimeout(endRescan, 3000);
+  return true;
+}
 
 type FieldPresence = {
   origin: CardOrigin;
@@ -85,6 +113,7 @@ export function watchTapFeed(options: {
   let tracker: ReturnType<typeof createTapPreread> | undefined;
   let scope = "", lastVideoTime = -1, lastSample = -Infinity, retryAt = -Infinity;
   let lastFrame: ReturnType<typeof sample>;
+  let rescanWaiting = false;
   const feed: Feed = { nextAt: 0, tick };
 
   function deferRetry(timedOut?: boolean) {
@@ -211,7 +240,7 @@ export function watchTapFeed(options: {
     if ((!next && !scan) || jobRunning || readerBusy() || at < Math.max(nextJobAt, retryAt, retryAfterTimeout)) return;
     jobRunning = true;
     nextJobAt = at + JOB_GAP_MS * pace;
-    const signal = stop.signal;
+    const signal = stop.signal, scanPass = !next && rescanWaiting;
     void runUntilAbort(signal, async () => {
       if (next) {
         const frame = options.capture();
@@ -246,9 +275,19 @@ export function watchTapFeed(options: {
         pixels.scene?.mark();
         current.sample(pixels, at, found.cards);
       }
-    }).catch(() => { retryAt = performance.now() + RETRY_MS; }).finally(() => { jobRunning = false; });
+    }).catch(() => { retryAt = performance.now() + RETRY_MS; }).finally(() => { jobRunning = false; if (scanPass) { rescanWaiting = false; endRescan(); } });
   }
 
+  /** Tap Rescan: a fresh tracker, no cached frame, and no wait before the next detection job. */
+  function rescan() {
+    rescanWaiting = true;
+    syncFrameSize();
+    tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
+    analyze.reset();
+    lastVideoTime = -1; lastSample = -Infinity; lastFrame = undefined;
+    retryAt = -Infinity; retryAfterTimeout = -Infinity; nextJobAt = -Infinity;
+    feed.nextAt = 0; schedule();
+  }
   const visibility = () => {
     if (!document.hidden) return;
     tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
@@ -259,6 +298,7 @@ export function watchTapFeed(options: {
   };
   document.addEventListener("visibilitychange", visibility);
   if (key) captures.set(key, capture);
+  if (field) { rescanners.set(field.seat, rescan); notifyRescan(); }
   feeds.add(feed);
   schedule();
 
@@ -286,6 +326,7 @@ export function watchTapFeed(options: {
     stop() {
       stop.abort();
       if (key && captures.get(key) === capture) captures.delete(key);
+      if (field && rescanners.get(field.seat) === rescan) { rescanners.delete(field.seat); notifyRescan(); }
       feeds.delete(feed);
       if (!feeds.size) nextJobAt = -Infinity;
       schedule();

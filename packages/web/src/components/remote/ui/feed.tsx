@@ -470,7 +470,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     const f = frozenRef.current;
     if (event.key === "f" || event.key === "F") { event.preventDefault(); if (f) unfreeze("Live feed."); else void freeze(true); return; }
     if (!f) return;
-    if ((event.key === "r" || event.key === "R") && onReadBoard) { event.preventDefault(); void readAll(); return; }
+    if (!event.shiftKey && (event.key === "r" || event.key === "R") && onReadBoard) { event.preventDefault(); void readAll(); return; }
     if (event.key === "Escape") {
       if (selected || holdSelection) { event.preventDefault(); setSelected(null); setSay("Card closed."); } else { event.preventDefault(); unfreeze("Live feed."); }
       return;
