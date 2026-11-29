@@ -57,6 +57,10 @@ test('a glare blob is masked for embedding and counted in read diagnostics',asyn
   const result=await fixture(false).recognize([image],{card:selected});
   assert.equal(result.timingsMs.precleanGlareBlobs,1);
   assert.ok(result.timingsMs.precleanGlare!>2);
+  // A read over its time budget keeps the first answer and skips the second, pre-cleaned look.
+  assert.ok(result.preclean?.ms!==undefined,'the pre-cleaned look runs within the budget');
+  const cut=await fixture(false).recognize([image],{card:selected,budgetMs:.001});
+  assert.equal(cut.preclean?.ms,undefined);assert.equal(cut.preclean?.used,'raw');
   // Some cameras clip to a lower white level. A broad patch counts, a bright spec does not.
   for(let y=5;y<15;y++)for(let x=5;x<15;x++)image.data.set([236,234,232,255],(y*20+x)*4);
   assert.equal(glareMask(image).share,100/600);

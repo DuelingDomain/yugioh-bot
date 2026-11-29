@@ -36,6 +36,8 @@ function fallbackQuad(img: RGBAImage, profile: GameProfile, click?: Point): Quad
   return [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
 }
 
+/** A read answers within this long (ms) where it can: owner rule, every auto action under 1 s. */
+const READ_BUDGET_MS = 800;
 type TurnedLook = { width: number; height: number; cx: number; cy: number; card?: DetectedCard };
 export class RecognitionPipeline {
   constructor(private profile: GameProfile, private index: LoadedIndex, private detector: ModelSession, private embedder: ModelSession, private Tensor: TensorCtor, private fullArtIndex?: LoadedIndex) {
@@ -91,7 +93,7 @@ export class RecognitionPipeline {
    * more confident result. The clean pass never replaces a sure raw read with a weaker one.
    */
   async recognize(frames: RGBAImage[], opts: RecognizeOptions = {}): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop}> {
-    const probe:{glare?:number;blobs?:number;shadow?:number}={};
+    const began=performance.now(),probe:{glare?:number;blobs?:number;shadow?:number}={};
     // The sideways look at a weak or missing outline, shared by the frames and passes of this read (one run, not one a frame).
     const turned:TurnedLook[]=[];
     const {catalogTier:rawCatalogTier,...raw}=await this.recognizePass(frames,opts,undefined,probe,turned);
@@ -103,6 +105,10 @@ export class RecognitionPipeline {
     // pre-cleaned crop, which now also lifts shadowed parts (shadow % is for the debug line).
     if(rawTier==='sure' && glare<GLARE_ALWAYS_TRY || raw.quality.faceDown && rawTier==='sure' || !raw.quality.cornersFound)
       return {...raw,preclean:{on:true,glare,shadow,used:'raw'}};
+    // A slow machine must not spend a second look it cannot afford: the clean pass costs about the warp and embeds of the raw one
+    // (one frame), or the whole raw pass again (several frames). The raw answer stays (the clean look may only raise a tier, so nothing a sure read had is lost).
+    const budget=opts.budgetMs??READ_BUDGET_MS,spent=performance.now()-began;
+    if(budget>0&&spent+(frames.length===1&&raw.detectedCard?raw.timingsMs.warp+raw.timingsMs.embed:spent)>budget)return {...raw,preclean:{on:true,glare,shadow,used:'raw'}};
     const stats:{value?:PrecleanStats}={};
     // Reuse the raw pass outline so the clean pass costs only warp + embed + search.
     // One frame: reuse its outline (warp + embed + search only). Temporal reads redo every frame so
