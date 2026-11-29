@@ -1785,7 +1785,8 @@ for (const showCardsSetFromDeck of [true]) test(`two browsers honor Deck publici
     // The one-tap add-to-hand chip shows on the owner side only.
     await page.keyboard.press("Escape"); // the chip waits while the Set picker is open
     await expect(page.getByTestId("hand-chip")).toBeVisible(); await expect(observer.getByTestId("hand-chip")).toHaveCount(0);
-    await page.getByRole("button",{name:"Choose searched card · from Terraforming"}).click();
+    await expect(page.getByTestId("notify-dock-0").getByText("Terraforming added a card to your hand. Which one?")).toBeVisible();
+    await page.getByTestId("notify-dock-0").getByRole("button",{name:"Choose",exact:true}).click();
     await page.getByRole("button",{name:/Necrovalley ×1/}).click();
     if(!showCardsSetFromDeck) await expect(observer.getByText("Necrovalley added to hand by Terraforming",{exact:true})).toHaveCount(0);
     const handView=await (await bob.request.get(`${url}${path}`)).json();
