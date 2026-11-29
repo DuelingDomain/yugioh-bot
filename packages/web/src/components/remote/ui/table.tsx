@@ -1122,7 +1122,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const keptTwin = kept?.twin;
     if (kept) {
       const other = !!top && result.reader === "vision" && !result.covered && !hit?.covered && !sameObservedCard(kept.card, top) &&
-        !(kept.entry.declined !== undefined && sameObservedCard({ cardId: kept.entry.declined }, top));
+        !kept.entry.declined?.some(id => sameObservedCard({ cardId: id }, top!));
       // A different card in the same spot: a sure read, or a best match that does not list the named card at all.
       const sureOther = other && (result.tier === "sure" || clear || isBestMatch(result) && !result.guesses.some(guess => sameObservedCard(kept.card, guess)));
       if (!sureOther) { showKept(kept); return; }

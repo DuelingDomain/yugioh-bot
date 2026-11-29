@@ -1,5 +1,5 @@
 import { isLikelyFaceDown } from "@yugidraft/vision";
-import { sameObservedCard } from "@/components/remote/ui/model";
+import { sameObservedCard } from "./same-card";
 import { tapToIdentifyNow } from "./zone-grid";
 
 /**
@@ -8,13 +8,14 @@ import { tapToIdentifyNow } from "./zone-grid";
  */
 /** `x` and `y` are 0..1 in the frame. `r` is in frame heights, so it means the same across and down. */
 export type TapSpot = { x: number; y: number; r: number };
-/** `confirmed`: the player named this card (This is it, search, voice). A read never takes the name away. `declined`: a different card the player chose to Keep against, so it does not ask again. */
-export type TapEntry = TapSpot & { cardId: number; name: string; ref?:string; confirmed?: boolean; declined?: number; at: number };
+/** `confirmed`: the player named this card (This is it, search, voice). A read never takes the name away. `declined`: the few different cards the player chose to Keep against, so it does not ask again. */
+export type TapEntry = TapSpot & { cardId: number; name: string; ref?:string; confirmed?: boolean; declined?: number[]; at: number };
 type SeatMemory = { camera?: string; entries: TapEntry[] };
 type TableMemory = Record<string, SeatMemory>;
 type Point = { x: number; y: number };
 
 const MAX_ENTRIES = 40;
+const MAX_DECLINED = 5;
 /** About half of a card's width, in frame heights, for a read with no outline. */
 const DEFAULT_RADIUS = .1;
 const storageKey = (slug: string) => `dd-remote-tap-memory:v2:${slug}`;
@@ -24,7 +25,7 @@ const pageMemory = new Map<string, TableMemory>();
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isEntry = (value: unknown): value is TapEntry => {
   const entry = value as Partial<TapEntry> | null;
-  return !!entry && typeof entry === "object" && finite(entry.x) && finite(entry.y) && finite(entry.r) && finite(entry.cardId) && finite(entry.at) && typeof entry.name === "string" && (entry.ref === undefined || typeof entry.ref === "string") && (entry.confirmed === undefined || typeof entry.confirmed === "boolean") && (entry.declined === undefined || finite(entry.declined));
+  return !!entry && typeof entry === "object" && finite(entry.x) && finite(entry.y) && finite(entry.r) && finite(entry.cardId) && finite(entry.at) && typeof entry.name === "string" && (entry.ref === undefined || typeof entry.ref === "string") && (entry.confirmed === undefined || typeof entry.confirmed === "boolean") && (entry.declined === undefined || Array.isArray(entry.declined) && entry.declined.every(finite));
 };
 /** Stored text can be anything: only well formed seats and entries are kept. */
 function parseMemory(raw: string | null): TableMemory {
@@ -93,13 +94,13 @@ export function tapMemoryFor(slug: string, seat: number, hub: { tapMode(seat: nu
       const prior = nearest(spot), same = !!prior && sameObservedCard(prior, card);
       const confirmed = card.confirmed || prior?.confirmed && same;
       const declined = same ? prior?.declined : undefined;
-      memory.entries = [...memory.entries.filter(entry => !sameSpot(entry, spot)), { ...spot, cardId: card.cardId, name: card.name ?? `Card ${card.cardId}`, ...(card.ref?{ref:card.ref}:{}), ...(confirmed?{confirmed:true}:{}), ...(declined?{declined}:{}), at: Date.now() }].slice(-MAX_ENTRIES);
+      memory.entries = [...memory.entries.filter(entry => !sameSpot(entry, spot)), { ...spot, cardId: card.cardId, name: card.name ?? `Card ${card.cardId}`, ...(card.ref?{ref:card.ref}:{}), ...(confirmed?{confirmed:true}:{}), ...(declined?.length?{declined}:{}), at: Date.now() }].slice(-MAX_ENTRIES);
       write();
     },
     /** The player kept the remembered card against this other card: a later read of it here does not ask again. */
     decline(spot: TapSpot, cardId: number) {
       const prior = nearest(spot); if (!prior) return;
-      prior.declined = cardId; write();
+      prior.declined = [...(prior.declined ?? []).filter(id => id !== cardId), cardId].slice(-MAX_DECLINED); write();
     },
     /** The click found no card here, so the card that was here left. */
     forget(spot: TapSpot) {
