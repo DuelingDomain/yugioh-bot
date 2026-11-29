@@ -46,7 +46,21 @@
 .note kbd{padding:1px 5px;border:1px solid var(--line2);border-radius:4px;color:var(--ink2);font:700 calc(11*var(--u))/1.2 inherit}
 
 /* Short desktop screens (1366x768): a smaller picture keeps the whole popup on screen. */
-@media(min-width:901px) and (max-height:860px){.split{--cpArt:132px;--cpArtH:192px;gap:12px}.grid{gap:6px}.tile{min-height:56px;padding:6px}.slot{min-height:56px}.tile svg{width:20px;height:20px}}
+/* Full HD: the popup stops above the bottom bar, so a slightly smaller picture keeps it whole. */
+@media(min-width:901px) and (min-height:861px) and (max-height:1100px){.split{--cpArt:168px;--cpArtH:244px}}
+@media(min-width:901px) and (max-height:860px){
+  .head{gap:6px}
+  .split{--cpArt:108px;--cpArtH:157px;gap:12px}
+  .block{gap:6px}
+  .grid{gap:6px}
+  .tile{min-height:44px;padding:4px;gap:2px}
+  .slot{min-height:44px}
+  .tile svg{width:18px;height:18px}
+  .cnt{padding:4px 4px 4px 12px}
+  .pick{flex-direction:row;align-items:center;justify-content:space-between;gap:8px}
+  .pick select{flex:1;max-width:320px}
+  .tip{display:none}
+}
 /* Touch: no key hints, and a bigger target. */
 @media(pointer:coarse){.kbd{display:none}.tool{width:44px;height:44px}}
 /* Phone bottom sheet: the same grid of four, a smaller picture, two-line labels. */

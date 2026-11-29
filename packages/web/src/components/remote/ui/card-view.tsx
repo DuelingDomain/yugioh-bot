@@ -197,11 +197,12 @@ function Actions({ a, subject }: { a: CardActions; subject: Subject }) {
 const MOVES: { zone: string; label: string; mr5?: boolean }[] = [{ zone: "monster", label: "Monster" }, { zone: "extra-monster", label: "Extra Monster", mr5: true }, { zone: "spell-trap", label: "Spell/Trap" },
   { zone: "pendulum", label: "Pendulum", mr5: true }, { zone: "field", label: "Field" }, { zone: "hand", label: "Hand" }, { zone: "deck", label: "Deck" }, { zone: "extra", label: "Extra Deck" }, { zone: "graveyard", label: "Graveyard" }, { zone: "banished", label: "Banish" }];
 /** Corrections to the virtual field: the camera is the truth, this only fixes what the table believes. */
-function MoveGroup({ edit, quick, compact }: { edit: CardEdit; quick?: QuickMove[]; /** In the tile popup the piles and Remove are tiles above, so only the zones and cells are left. */ compact?: boolean }) {
+function MoveGroup({ edit, quick, compact, tiles }: { edit: CardEdit; quick?: QuickMove[]; /** In the tile popup Remove is a tile above, so only the zones and cells are left. */ compact?: boolean;
+  /** The four pile moves (Hand, Deck, Graveyard, Banish) are Send tiles above. A card with no Send tiles (a token) keeps them here. */ tiles?: boolean }) {
   // The zone menu's "Send to" row and Remove label: when the card has them, they replace the four pile buttons of the grid.
   const sends = compact ? [] : (quick ?? []).filter(move => SEND_LABELS[move.id]);
   const removeLabel = quick?.find(move => move.id === "remove")?.label ?? "Remove";
-  const sent = sends.length || compact ? new Set(["hand", "deck", "graveyard", "banished"]) : null;
+  const sent = sends.length || tiles ? new Set(["hand", "deck", "graveyard", "banished"]) : null;
   return <>{sends.length ? <Group label="Send to" testid="card-send-to">
     {sends.map(move => <button type="button" key={move.id} className={BTN} onClick={move.run} data-testid={`card-send-${move.id}`}>{SEND_LABELS[move.id]}</button>)}
   </Group> : null}
@@ -220,7 +221,7 @@ function MoveGroup({ edit, quick, compact }: { edit: CardEdit; quick?: QuickMove
 /** The labels, icons and keys of the "Send to" tiles: the four paper zones. Keys avoid G (zone grid), H (hand row) and R (read the board). */
 const SEND_TILES: { id: QuickMove["id"]; label: string; icon: IconName; key: string }[] = [
   { id: "grave", label: "Graveyard", icon: "grave", key: "Y" }, { id: "banish", label: "Banish", icon: "ban", key: "B" },
-  { id: "hand", label: "Hand", icon: "hand", key: "N" }, { id: "deck", label: "Deck", icon: "cardback", key: "D" },
+  { id: "hand", label: "Hand", icon: "palm", key: "N" }, { id: "deck", label: "Deck", icon: "cardback", key: "D" },
 ];
 
 /**
@@ -252,12 +253,17 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
   useTileKeys({ e: activate, y: sends.find(t => t.id === "grave")?.run, b: sends.find(t => t.id === "banish")?.run, n: sends.find(t => t.id === "hand")?.run, d: sends.find(t => t.id === "deck")?.run,
     c: give?.run, z: readAgain, Delete: remove?.run });
   const where = actions.where ? `Webcam card · ${actions.where}` : board ? "Board card" : "Webcam card";
-  const chips = subject.revealed || subject.bestMatch || subject.notInDecklist === true || warning || subject.remembered;
+  // A board card always shows its decklist state, how sure the reader was and a covered mark; a webcam card shows only what needs a look.
+  const chips = board || subject.revealed || subject.bestMatch || subject.notInDecklist === true || warning || subject.remembered;
   const ident = chips ? <div className={s.cbadges} data-testid="card-menu-notes">
+    {board ? <TierChip tier={subject.tier} /> : null}
+    {board && subject.covered ? <span className={`${s.tier} ${s.tierLow}`}>Covered</span> : null}
     {subject.bestMatch ? <span className={`${s.cb} ${s.w}`} data-testid="card-best-match">Best match</span> : null}
     {subject.remembered ? <span className={s.cb} data-testid="card-last-read">Last read here, may have changed {"·"} {readAge(subject.rememberedAt)}</span> : null}
     {subject.revealed ? <span className={s.cb}>Revealed</span> : null}
     {subject.notInDecklist === true ? <span className={`${s.cb} ${s.w}`}><Icon name="warn" />Not in decklist{actions.canAdd ? <button type="button" className={`${BTN} ${s.cbadd}`} disabled={actions.adding} onClick={actions.onAdd}>Add to decklist</button> : null}</span> : null}
+    {board && subject.notInDecklist === false ? <span className={`${s.cb} ${s.ok}`}><Icon name="check" />IN DECKLIST</span> : null}
+    {board && subject.notInDecklist === null ? <span className={s.cb}>NO DECKLIST</span> : null}
     {warning ? <span className={`${s.cb} ${s.w}`}><Icon name="warn" />{warning}</span> : null}
   </div> : null;
   const wherePara = <p className={pop.where}>{where}</p>;
@@ -267,18 +273,17 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
     known && actions.onPeek ? <Tile key="peek" icon="eye" label="Look at this card" onClick={actions.onPeek} testid="card-peek" /> : null,
     board && actions.onReveal ? <Tile key="reveal" icon="eye" label="Reveal card" onClick={actions.onReveal} testid="card-reveal" /> : null,
     board && edit ? <Tile key="flip" icon="flip" label={edit.faceUp ? "Turn face down" : "Turn face up"} onClick={edit.onFlip} testid="card-flip" /> : null,
-    board && edit?.position ? <Tile key="pos" icon="refresh" label={edit.position.defense ? "Change to Attack" : "Change to Defense"} onClick={edit.position.onTurn} testid="card-position" /> : null,
+    board && edit?.position ? <Tile key="pos" icon="turn" label={edit.position.defense ? "Change to Attack" : "Change to Defense"} onClick={edit.position.onTurn} testid="card-position" /> : null,
     board ? <Tile key="atk" icon="sword" label="Attack from here" onClick={actions.onAttack} disabled={!actions.canAttack} title={actions.attackHint} testid="card-attack" /> : null,
     board && actions.undo ? <Tile key="undo" icon="undo" label="Undo last change" onClick={actions.undo.onUndo} testid="card-undo" title={actions.undo.label} aria-disabled={actions.undo.reason ? "true" : undefined} aria-describedby={actions.undo.reason ? "card-undo-reason" : undefined} /> : null,
     actions.onChooseSet ? <Tile key="set" icon="cardback" label="Choose Set card" onClick={actions.onChooseSet} testid="card-choose-set" /> : null,
     board && edit ? <Tile key="move" icon="grid" label="Move to a zone" onClick={() => setMoveOpen(open => !open)} testid="card-move" aria-expanded={moveOpen ? "true" : "false"} /> : null,
     board && actions.onMore ? <Tile key="more" icon="dots" label="More actions" onClick={actions.onMore} testid="card-more" /> : null,
     board && edit?.onNotACard ? <Tile key="nac" icon="x" label="Not a card" onClick={edit.onNotACard} testid="card-not-a-card" /> : null,
-    board && actions.onAddToHand ? <Tile key="add" icon="plus" label="Add card to hand" onClick={actions.onAddToHand} testid="add-to-hand" /> : null,
-    board && actions.onActivateFromHand ? <Tile key="afh" icon="bolt" label="Activate from hand" onClick={actions.onActivateFromHand} testid="activate-from-hand" /> : null,
     actions.onFlag ? <Tile key="flag" icon="warn" label="Deck warning" onClick={event => actions.onFlag?.(event.currentTarget)} testid="review-flag" data-layer-opener="" /> : null,
   ].filter(Boolean);
-  const fixSlots = give || readAgain || wrong || remove;
+  const handTiles = board && !readOnly && !!(actions.onAddToHand || actions.onActivateFromHand);
+  const fixSlots = give || readAgain || wrong || remove || handTiles;
   return <PopupFrame at={at} layer="card" label={`${name}, card menu`} testid="card-popover" className={s.cardPop}>
     <div className={pop.tools}>
       {actions.onPin ? <button type="button" className={pop.tool} onClick={actions.onPin} aria-label="Pin to inspector" title="Pin to inspector" data-testid="pin-inspector"><Icon name="pin" /></button> : null}
@@ -289,21 +294,24 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
         <div className={pop.head}><h2 className={s.bname} data-testid="popover-name">{name}</h2>{wherePara}{ident}</div>
         <p className={s.bdetails}>Not identified yet.</p>
       </div>}
+    {board && subject.addErrors.length && subject.notInDecklist ? <p className={pop.note}>{subject.addErrors[0]}</p> : null}
     {actions.materials?.length ? <MaterialList items={actions.materials} /> : null}
     {actions.zoneCheck ? <ZoneCheck reason={actions.zoneCheck} /> : null}
     {primary ? <TileBlock testid="card-quick-moves">
       {activate ? <Tile icon="bolt" tone="primary" wide hotkey="E" label={activateQ?.label ?? "Activate effect"} onClick={activate} testid="quick-activate" autoFocus /> :
-        !known && actions.onPeek ? <Tile icon="eye" tone="primary" wide label="Read this card" title="Then search by name if the read is wrong" onClick={actions.onPeek} testid="card-peek" autoFocus /> : <><Slot /><Slot /></>}
+        !known && actions.onPeek ? <Tile icon="eye" tone="primary" wide label="Read this card" title="Then search by name if the read is wrong" onClick={actions.onPeek} testid="card-peek" autoFocus /> : null}
       {actions.counters ? <CounterTile count={actions.counters.count} onChange={actions.counters.onChange} /> : null}
     </TileBlock> : null}
     {sends.length ? <TileBlock label="Send to" testid="card-send-to">
       {SEND_TILES.map(tile => { const send = sends.find(t => t.id === tile.id); return send ? <Tile key={tile.id} icon={tile.icon} label={tile.label} hotkey={tile.key} onClick={send.run} testid={`quick-${tile.id}`} /> : <Slot key={tile.id} />; })}
     </TileBlock> : null}
     {fixSlots ? <TileBlock label="Fix the table" testid="card-fix">
-      {give ? <Tile icon="swap" label={give.label} hotkey="C" onClick={give.run} testid={give.id} /> : <Slot />}
-      {readAgain ? <Tile icon="refresh" label="Read again" hotkey="Z" onClick={readAgain} testid="card-read-again" /> : <Slot />}
-      {wrong ? <Tile icon="eye" label="Wrong card?" onClick={wrong} testid="card-menu-wrong" /> : <Slot />}
-      {remove ? <Tile icon="trash" tone="danger" label={remove.label} hotkey="Del" onClick={remove.run} testid={remove.id} /> : <Slot />}
+      {give ? <Tile icon="swap" label={give.label} hotkey="C" onClick={give.run} testid={give.id} /> : null}
+      {readAgain ? <Tile icon="refresh" label="Read again" hotkey="Z" onClick={readAgain} testid="card-read-again" /> : null}
+      {wrong ? <Tile icon="eye" label="Wrong card?" onClick={wrong} testid="card-menu-wrong" /> : null}
+      {board && !readOnly && actions.onAddToHand ? <Tile icon="plus" label={"Add a card to my hand\u2026"} onClick={actions.onAddToHand} testid="add-to-hand" /> : null}
+      {board && !readOnly && actions.onActivateFromHand ? <Tile icon="bolt" label={"Activate from hand\u2026"} onClick={actions.onActivateFromHand} testid="activate-from-hand" /> : null}
+      {remove ? <Tile icon="trash" tone="danger" label={remove.label} hotkey="Del" onClick={remove.run} testid={remove.id} /> : null}
     </TileBlock> : null}
     {own.length ? <TileBlock label="This card" testid="card-own">{own}</TileBlock> : null}
     {board && actions.undo?.reason ? <p className={pop.note} id="card-undo-reason" data-testid="card-undo-reason">{actions.undo.reason}</p> : null}
@@ -314,8 +322,8 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
       </select></label> : null}
     {actions.attach?.options.length && !readOnly ? <label className={pop.pick}>{actions.attach.label}
       <select aria-label={actions.attach.label} value="" onChange={event => { if (event.target.value) actions.attach?.onPick(event.target.value); }}><option value="">Choose a card…</option>{actions.attach.options.map(o => <option key={o.ref} value={o.ref}>{o.label}</option>)}</select></label> : null}
-    {board && edit && moveOpen ? <MoveGroup edit={edit} quick={actions.quick} compact /> : null}
-    {activate ? <p className={pop.note} data-testid="card-menu-tip">Faster: hover + <kbd>E</kbd>{known && actions.voice ? <>, or say {"“"}effect {name}{"”"}</> : null}.</p> : null}
+    {board && edit && moveOpen ? <MoveGroup edit={edit} quick={actions.quick} compact tiles={sends.length > 0} /> : null}
+    {activate ? <p className={`${pop.note} ${pop.tip}`} data-testid="card-menu-tip">Faster: hover + <kbd>E</kbd>{known && actions.voice ? <>, or say {"“"}effect {name}{"”"}</> : null}.</p> : null}
   </PopupFrame>;
 }
 
