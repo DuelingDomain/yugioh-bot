@@ -5,7 +5,7 @@ import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FeedbackPreference } from "@/components/settings/vision-feedback-setting";
 import { useTapToIdentify, useZoneGrid, type FieldScanState } from "@/lib/remote/zone-grid";
 import { rescanField } from "./rescan-field";
-import { useTapRescanState } from "./tap-preread";
+import { useTapRescanState, useTapRescanAvailable } from "./tap-preread";
 import type { ScanAdvice } from "@/lib/remote/scan-advice";
 import { feedTool } from "./feed";
 import { Icon } from "./icons";
@@ -70,8 +70,8 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   const need = scan && scan.ready && !scan.scanning ? advice.reason : null;
   const tapOwn = useTapToIdentify(seat) && you;
   const tapState = useTapRescanState();
-  const tapBusy = tapOwn && tapState === "scanning";
-  const canScan = tapOwn ? hub.cameraOn && !tapBusy : !!scan && scan.ready && !scan.scanning && !!scan.scan;
+  const tapBusy = tapOwn && tapState === "scanning", tapFeed = useTapRescanAvailable(seat);
+  const canScan = tapOwn ? tapFeed && !tapBusy : !!scan && scan.ready && !scan.scanning && !!scan.scan;
   const rescanBusy = tapBusy || !!scan?.scanning;
   const rescanLabel = rescanBusy ? "Rescanning…" : tapOwn && tapState === "ready" ? "Ready" : "Rescan";
   const who = you ? "my" : `${name}'s`;
@@ -79,7 +79,7 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   return <>
     <div className={s.toolsBar}>
       {you ? <button type="button" className={`${s.toolsBtn} ${s.rescanBtn}`} data-testid={`rescan-${seat}`} aria-keyshortcuts="S Shift+R" aria-label="Rescan field" aria-busy={rescanBusy || undefined} disabled={!canScan}
-        title={canScan ? `Rescan field: ${tapOwn ? "read the cards on the mat again" : "read every card on the mat again"} (S or Shift+R)` : rescanBusy ? "Rescanning the field…" : "Rescan needs the camera on (S or Shift+R)"}
+        title={canScan ? `Rescan field: ${tapOwn ? "read the cards on the mat again" : "read every card on the mat again"} (S or Shift+R)` : rescanBusy ? "Rescanning the field…" : "Rescan needs the camera on and the duel live (S or Shift+R)"}
         onClick={() => { if (canScan) rescanField(seat); }}><Icon name="scan" /><span className={s.toolsLbl} data-testid={`rescan-label-${seat}`}>{rescanLabel}</span></button> : null}
       <button type="button" ref={trigger} className={s.toolsBtn} popoverTarget={id} aria-haspopup="menu" aria-expanded={open} aria-label={`Camera tools for ${name}`} data-testid={`camera-tools-${seat}`} data-warn={warn || need ? "" : undefined}>
         <Icon name="cam" /><span className={s.toolsLbl}>Camera</span></button>
@@ -90,7 +90,7 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
         {scan ? <Row icon="scan" hint={scan.ready ? "S" : undefined} aria-disabled={scan.scanning || !scan.ready} aria-keyshortcuts="S Shift+R" data-testid="field-scan" data-need={need ? "" : undefined} data-scan-ms={advice.last?.totalMs} data-scan-sweep-ms={advice.last?.sweepMs}
           sub={scan.scanning ? "Scanning…" : scan.ready ? (need ?? "Use when a card is not read.") : "Turn the camera on to scan the field."}
           onClick={() => { if (scan.ready && !scan.scanning) { scan.scan?.(); close(); } }}>{scan.scanning ? "Scanning field…" : "Scan field now"}</Row> : null}
-        {!scan && tapOwn ? <Row icon="scan" hint="S" aria-disabled={!canScan} aria-keyshortcuts="S Shift+R" data-testid="field-scan" sub={tapBusy ? "Rescanning…" : hub.cameraOn ? "Forgets what was read and reads the mat again." : "Turn the camera on to rescan."}
+        {!scan && tapOwn ? <Row icon="scan" hint="S" aria-disabled={!canScan} aria-keyshortcuts="S Shift+R" data-testid="field-scan" sub={tapBusy ? "Rescanning…" : tapFeed ? "Forgets what was read and reads the mat again." : "Needs the camera on and the duel live."}
           onClick={() => { if (canScan) { rescanField(seat); close(); } }}>{tapBusy ? "Rescanning…" : "Rescan field"}</Row> : null}
         {you ? <Row icon="card" hint="R" aria-keyshortcuts="R" disabled={!seatLive} data-testid={`camera-read-${seat}`} sub={seatLive ? "Freezes the picture, then reads every card" : "Turn the camera on to read the board."} onClick={() => { close(); feedTool(seat, "read"); }}>Read board</Row> : null}
         <Row icon="snow" hint="F" aria-keyshortcuts="F" disabled={!seatLive} data-testid={`camera-freeze-${seat}`} sub={seatLive ? undefined : "Turn the camera on to freeze the picture."} onClick={() => { close(); feedTool(seat, "freeze"); }}>Freeze picture</Row>

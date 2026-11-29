@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { ThemedSelect } from "@/components/ui/themed-select";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
@@ -8,6 +8,7 @@ import { saveFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
 import { setFieldDebugEnabled, useCardDetection, useFieldDebugEnabled, useFieldDeveloper, useFieldWatcherError, useGridPreference, useHoverFreeze, useZoneGrid, writeHoverFreeze } from "@/lib/remote/zone-grid";
 import type { useCameraLock } from "@/lib/remote/use-camera-lock";
 import { SET_GUARD_SETTINGS, useSetGuards } from "@/lib/remote/set-card-settings";
+import { stateMode } from "@/lib/remote/tournament-detection";
 import { FieldOrientationSettings } from "../field-orientation";
 import { PhonePairing } from "../phone/pairing";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
@@ -69,10 +70,15 @@ function RecognitionRows({ phone }: { phone: boolean }) {
   </>;
 }
 
-/** True while any other seat's webcam reports Auto-detect (so it can show a zone grid). */
+/** True while any other seat is in Auto-detect (so it can show a zone grid): the same signals as the camera menu had. */
 function useOpponentAuto(room: RemoteRoom): boolean {
-  const { peerVision, subscribePeerVision } = useVideoHub();
-  return useSyncExternalStore(subscribePeerVision, () => room.seats.some(item => item.seat !== room.mySeat && peerVision(item.seat)?.detect === "auto"), () => false);
+  const { peerVision, subscribePeerVision, tapMode, subscribeFieldBacks } = useVideoHub();
+  const subscribe = useCallback((notify: () => void) => { const a = subscribePeerVision(notify), b = subscribeFieldBacks(notify); return () => { a(); b(); }; }, [subscribePeerVision, subscribeFieldBacks]);
+  return useSyncExternalStore(subscribe, () => room.seats.some(item => {
+    if (item.seat === room.mySeat) return false;
+    const announced = stateMode(room.state, item.seat), seen = peerVision(item.seat)?.detect;
+    return !tapMode(item.seat) && announced !== "tap" && seen !== "tap" && (announced === "auto" || seen === "auto");
+  }), () => false);
 }
 
 /** Closes the drawer on a phone-width screen (where it covers the table), so the calibration view shows. */
@@ -228,11 +234,12 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
   const [none, setNone] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const find = useRef<HTMLDivElement>(null);
-  // A section title that a chip scrolls to stops just below the sticky bar, whatever height the wrapped chips make it.
+  const top = useRef<HTMLDivElement>(null);
+  // A section title that a chip scrolls to stops just below the sticky part: the whole bar on desktop, only the search box on a phone.
   useEffect(() => {
-    const bar = find.current, node = body.current; if (!bar || !node || typeof ResizeObserver === "undefined") return;
-    const size = () => node.style.setProperty("--find-h", `${bar.offsetHeight + 4}px`);
-    size(); const watch = new ResizeObserver(size); watch.observe(bar);
+    const bar = find.current, first = top.current, node = body.current; if (!bar || !first || !node || typeof ResizeObserver === "undefined") return;
+    const size = () => node.style.setProperty("--find-h", `${(getComputedStyle(bar).display === "contents" ? first : bar).offsetHeight + 4}px`);
+    size(); const watch = new ResizeObserver(size); watch.observe(bar); watch.observe(first);
     return () => watch.disconnect();
   }, []);
   // Search works on the page itself: a row or section that does not match gets `hidden`. A closed group with a match opens.
@@ -262,7 +269,9 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
   useEffect(() => { if (jump) { go(jump.id); onJumped?.(); } }, [jump]);
   return <>
     <div className={d.find} ref={find} data-testid="settings-find">
-      <input type="search" className={d.search} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search settings" aria-label="Search settings" data-testid="settings-search" />
+      <div className={d.findTop} ref={top}>
+        <input type="search" className={d.search} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search settings" aria-label="Search settings" data-testid="settings-search" />
+      </div>
       <nav className={d.chips} aria-label="Settings sections">
         {ids.map(id => <button key={id} type="button" className={d.chip} data-testid={`settings-jump-${id}`} onClick={() => go(id)}>{SECTION_LABELS[id] ?? id}</button>)}
       </nav>

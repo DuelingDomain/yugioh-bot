@@ -1024,6 +1024,9 @@ test.describe("remote lobby camera step", () => {
     await expect.poll(() => page.evaluate(() => (window as any).__camlock.controls.exposureMode)).toBe('continuous');
     // With talk off, only voice commands use a microphone here.
     await expect(page.getByTestId("lobby-cam-mic")).toHaveCount((process.env.REMOTE_VOICE_USERS ?? "").split(",").some(id => id.trim() === "101") ? 1 : 0);
+    // Zone setup is optional and starts folded away: open it to reach the calibrate button.
+    const zones = page.getByTestId("lobby-cam-advanced");
+    if (await zones.count() && !(await zones.evaluate(node => (node as HTMLDetailsElement).open))) await zones.locator("summary").click();
     await expect(page.getByTestId("lobby-cam-calibrate")).toBeEnabled();
     // The card check leaves its starting state: found, none, or skipped when the reader is not installed.
     await expect(page.getByTestId("lobby-cam-check")).not.toHaveAttribute("data-state", "starting", { timeout: 60_000 });
