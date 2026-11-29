@@ -299,6 +299,11 @@ describe("a Remote tournament", () => {
     expect(within(document.querySelector("header")!).getByTestId("remote-badge")).toBeInTheDocument();
     expect(screen.getByTestId("remote-join-notice")).toHaveTextContent(REMOTE_JOIN_NOTICE);
     lobbyView.unmount();
+    // The server records table cameras: the notice says so and no longer says video is not recorded.
+    const recordedView = sheet({ ...pending, duelType: "remote", canJoin: true, remoteRecorded: true });
+    expect(screen.getByTestId("remote-join-notice")).toHaveTextContent("This duel is recorded for card-reader tests (video only, no audio)");
+    expect(screen.getByTestId("remote-join-notice")).not.toHaveTextContent("Video is not recorded");
+    recordedView.unmount();
 
     // A paired player starts the table through the Remote route, not the online duel route.
     const calls = mockFetch({

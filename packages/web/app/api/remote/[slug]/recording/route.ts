@@ -13,7 +13,7 @@ async function guard(context: RemoteRouteContext) {
   const access = actor.remote.connectionAccess(slug, actor.guildId, actor.userId);
   if (!access.recorded) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
   remoteAssert(access.seat !== null, "Only a seated player can record", 403, "REMOTE_RECORD_SEAT");
-  return { ok: true as const, userId: actor.userId, slug: access.slug, seat: access.seat, eventSeq: access.lastSeq };
+  return { ok: true as const, userId: actor.userId, slug: access.slug, seat: access.seat, eventSeq: access.lastSeq, active: access.status === "active" };
 }
 
 /**
@@ -27,7 +27,8 @@ export async function POST(request: Request, context: RemoteRouteContext) {
     if (action === "clock") { remoteAssert(id, "Missing recording id"); const body=request.body?await readSmallJsonObject(request,12288):null;return remoteJson(await clockRecording({ id, userId: who.userId, seat: who.seat, slug: who.slug,setCandidates:body?.setCandidates })); }
     if (action === "start" || action === "end" || action === "calibration") {
       const body = await readSmallJsonObject(request, 12288); remoteAssert(body, "Invalid JSON object");
-      if (action === "start") return remoteJson(await startRecording({ userId: who.userId, slug: who.slug, seat: who.seat, eventSeq: who.eventSeq, userAgent: request.headers.get("user-agent"), body }));
+      // A match that is not running (lobby or ended) opens no new recording; chunks, calibration and end of an open one still work.
+      if (action === "start") { remoteAssert(who.active, "The match is not running", 409, "REMOTE_RECORD_NOT_ACTIVE"); return remoteJson(await startRecording({ userId: who.userId, slug: who.slug, seat: who.seat, eventSeq: who.eventSeq, userAgent: request.headers.get("user-agent"), body })); }
       remoteAssert(id, "Missing recording id");
       if (action === "calibration") return remoteJson(await noteCalibration({ id, userId: who.userId, seat: who.seat, slug: who.slug, body }));
       return remoteJson(await endRecording({ id, userId: who.userId, seat: who.seat, slug: who.slug, eventSeq: who.eventSeq, body }));

@@ -8,7 +8,7 @@ import { log } from "@yugidraft/shared/observability";
 import {z} from "zod";
 import { remoteSetEvidenceSchema, RemoteDuelError } from "@yugidraft/shared/remote";
 import { FIELD_ZONE_IDS } from "@yugidraft/vision";
-import { resolveDbPath } from "../db";
+import { getDb, resolveDbPath } from "../db";
 
 const GiB = 1024 ** 3;
 /** One chunk (10 s of video at 2 Mbps is about 2.5 MB). */
@@ -16,7 +16,8 @@ export const RECORDING_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 /** One recording; at 2 Mbps this is about 2.3 hours. The client then starts a new file. */
 export const RECORDING_FILE_MAX_BYTES = 2 * GiB;
 const minFreeBytes = () => { const v = process.env.REMOTE_RECORDINGS_MIN_FREE_BYTES?.trim(); return v && /^\d+$/.test(v) ? Number(v) : 3 * GiB; };
-const IDLE_MS = 15 * 60_000;
+/** The client sends a chunk every 10 s and a clock request before it. An entry that has seen nothing for 3 intervals is a closed tab: it frees its slot. */
+const STALE_MS = 30_000;
 /** Open recordings at once: a 4-seat table holds 4, so this fits several tables. */
 const MAX_ACTIVE = 16;
 const SWEEP_EVERY = 12;
@@ -39,9 +40,15 @@ function logOnce(kind: string, message: string, extra: Record<string, number> = 
 
 type Sidecar = Record<string, unknown>;
 type Active = { id: string; userId: number; slug: string; seat: number; base: string; dir: string; video: string; sidecar: Sidecar; sidecarPath: string;
-  next: number; chunks: number; dropped: number; bytes: number; lastAt: number; queue: Promise<unknown>; capped?: boolean };
-const store = globalThis as unknown as { __remoteRecordings?: Map<string, Active> };
+  next: number; chunks: number; dropped: number; bytes: number; lastAt: number; seenAt: number; queue: Promise<unknown>; capped?: boolean };
+const store = globalThis as unknown as { __remoteRecordings?: Map<string, Active>; __remoteRecordingsStarting?: Set<{ slug: string }> };
 const active = (store.__remoteRecordings ??= new Map<string, Active>());
+/** Recordings that are opening: each holds a slot and its table folder from the check until the file is open, so two starts cannot both pass MAX_ACTIVE and no sweep removes the folder in between. */
+const starting = (store.__remoteRecordingsStarting ??= new Set<{ slug: string }>());
+/** Tables whose match is running (database status "active"): their files stay even when no recording is open here, for example after a restart. */
+function activeTableSlugs(): string[] {
+  try { return (getDb().prepare("select slug from remote_tables where status='active'").all() as { slug: string }[]).map(row => row.slug); } catch { return []; }
+}
 
 const fail = (status: number, code: string, message: string): never => { throw new RemoteDuelError(message, status, code); };
 const text = (value: unknown, max: number) => typeof value === "string" && value.length <= max ? value : undefined;
@@ -122,6 +129,8 @@ const FILE_PATTERN = /^\d+-\d+-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z\.(webm|mp4|
  */
 export async function enforceRecordingsCap(root = recordingsDir(), max = recordingsMaxBytes(), keepTable?: string) {
   const keep = new Set([...active.values()].map(a => a.video)), liveTables = new Set([...active.values()].map(a => a.slug));
+  for (const opening of starting) liveTables.add(opening.slug);
+  for (const slug of activeTableSlugs()) liveTables.add(slug);
   if (keepTable) liveTables.add(keepTable);
   const groups = new Map<string, { files: string[]; size: number; time: number; busy: boolean }>();
   let total = 0;
@@ -139,7 +148,8 @@ export async function enforceRecordingsCap(root = recordingsDir(), max = recordi
     if (total <= max) break;
     await Promise.all(group.files.map(path => rm(path, { force: true }))); total -= group.size;
   }
-  for (const table of (await readdir(root).catch(() => [] as string[])).filter(name => SLUG_PATTERN.test(name))) await rmdir(join(root, table)).catch(() => undefined); // only an empty folder is removed
+  // Only an empty folder of a table that is not live is removed: a live table's folder may be between mkdir and open.
+  for (const table of (await readdir(root).catch(() => [] as string[])).filter(name => SLUG_PATTERN.test(name) && !liveTables.has(name))) await rmdir(join(root, table)).catch(() => undefined);
   return total;
 }
 
@@ -153,8 +163,16 @@ async function startInner(input: { userId: number; slug: string; seat: number; e
   const width = number(body.width, 1, 16384), height = number(body.height, 1, 16384);
   if (!width || !height) fail(400, "BAD_SIZE", "Invalid video size");
   const now = Date.now();
-  for (const old of [...active.values()]) if (now - old.lastAt > IDLE_MS || (old.userId === userId && old.slug === slug)) await finish(old, old.userId === userId && old.slug === slug ? "replaced" : "idle");
-  if (active.size >= MAX_ACTIVE) fail(503, "BUSY", "Too many recordings");
+  for (const old of [...active.values()]) if (now - old.seenAt > STALE_MS || (old.userId === userId && old.slug === slug)) await finish(old, old.userId === userId && old.slug === slug ? "replaced" : "idle");
+  // No await between this check and the reservation: the slot is taken before the first await that follows.
+  if (active.size + starting.size >= MAX_ACTIVE) fail(503, "BUSY", "Too many recordings");
+  const reservation = { slug }; starting.add(reservation);
+  try { return await openRecording(input, reservation, ext, width!, height!, now); } finally { starting.delete(reservation); }
+}
+
+/** The part of a start that waits on the disk. The caller holds a slot (`reservation`), so the count and the folder are protected while it runs. */
+async function openRecording(input: { userId: number; slug: string; seat: number; eventSeq?: number; userAgent: string | null; body: Record<string, unknown> }, reservation: { slug: string }, ext: string, width: number, height: number, now: number) {
+  const { userId, slug, seat, body } = input;
   const root = recordingsDir(), dir = join(root, slug);
   if (resolve(root) === resolve(dirname(resolveDbPath()))) fail(503, "RECORDING_UNAVAILABLE", "Recording folder is not valid");
   await mkdir(root, { recursive: true });
@@ -183,8 +201,8 @@ async function startInner(input: { userId: number; slug: string; seat: number; e
     events: { store: "remote_events", tableSlug: slug, firstSeq: input.eventSeq ?? null, lastSeq: input.eventSeq ?? null },
     server: { appVersion: process.env.SENTRY_RELEASE?.trim() || null },
   };
-  const a: Active = { id: randomBytes(12).toString("hex"), userId, slug, seat, base, dir, video, sidecar, sidecarPath: join(dir, `${base}.json`), next: 0, chunks: 0, dropped: 0, bytes: 0, lastAt: now, queue: Promise.resolve() };
-  active.set(a.id, a);
+  const a: Active = { id: randomBytes(12).toString("hex"), userId, slug, seat, base, dir, video, sidecar, sidecarPath: join(dir, `${base}.json`), next: 0, chunks: 0, dropped: 0, bytes: 0, lastAt: now, seenAt: now, queue: Promise.resolve() };
+  active.set(a.id, a); starting.delete(reservation); // the entry now holds the slot itself
   const first = sanitizeCalibration(body.calibration, now); if (first) addCalibration(a, first); // a bad snapshot never stops the recording
   await writeSidecar(a);
   return { id: a.id, serverTime: now, chunkMaxBytes: RECORDING_CHUNK_MAX_BYTES };
@@ -216,6 +234,7 @@ function owned(id: string, userId: number, seat: number, slug: string) {
   const a = /^[0-9a-f]{24}$/.test(id) ? active.get(id) : undefined;
   if (!a) return fail(404, "UNKNOWN_RECORDING", "Unknown recording");
   if (a.userId !== userId || a.seat !== seat || a.slug !== slug) return fail(403, "NOT_YOURS", "Not your recording");
+  a.seenAt = Date.now(); // any request of the owner (clock, chunk, calibration) shows the tab is open
   return a;
 }
 
@@ -252,9 +271,9 @@ export const appendChunk = (input: { id: string; userId: number; seat: number; s
     if (offsetMs !== undefined && rttMs !== undefined && samples.length < MAX_CLOCK_SAMPLES) samples.push({ n: seq, serverMs: now, offsetMs, rttMs });
     await writeSidecar(a); // a few KB: a closed tab then still leaves the right counts
     if (a.chunks % SWEEP_EVERY === 0) {
-      // Old finished recordings go first. If the open recordings alone are over the cap, every open recording stops at its next chunk (507 RECORDING_CAP).
+      // Old finished recordings go first. If the live files alone are over the cap, this recording stops at its next chunk (507 RECORDING_CAP); the others stop at their own sweep.
       const total = await enforceRecordingsCap(dirname(a.dir)).catch(() => 0);
-      if (total > recordingsMaxBytes()) { for (const open of active.values()) open.capped = true; logOnce("cap", "Recording stopped: recordings folder is at its cap", { total, max: recordingsMaxBytes() }); }
+      if (total > recordingsMaxBytes()) { a.capped = true; logOnce("cap", "Recording stopped: recordings folder is at its cap", { total, max: recordingsMaxBytes() }); }
     }
     return { ok: true };
   });

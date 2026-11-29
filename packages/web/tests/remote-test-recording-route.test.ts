@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,7 +13,7 @@ vi.mock("@/lib/session-identity", async () => {
   const { sessionFixture } = await import("./fixtures/session"); return sessionFixture(state.auth);
 });
 vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unused/bot.sqlite" }));
-let dir: string, slug: string;
+let dir: string, slug: string, remote: ReturnType<typeof createRemoteDuelService>;
 beforeEach(async () => {
   vi.resetModules(); state.auth.mockReset();
   dir = await mkdtemp(join(tmpdir(), "remote-rec-"));
@@ -21,7 +21,7 @@ beforeEach(async () => {
   for (const userId of [101, 102, 103]) seedIdentity(state.db, { guildId: "rec-test", userId, playerId: userId - 100, name: `Player ${userId}` });
   vi.stubEnv("DISCORD_GUILD_ID", "rec-test"); vi.stubEnv("REMOTE_DUELS", "1"); vi.stubEnv("REMOTE_DUELS_USERS", "*");
   vi.stubEnv("REMOTE_RECORDINGS_DIR", dir); vi.stubEnv("REMOTE_RECORDINGS_MIN_FREE_BYTES", "0");
-  const remote = createRemoteDuelService(state.db);
+  remote = createRemoteDuelService(state.db);
   slug = remote.create({ guildId: "rec-test", userId: 101, displayName: "Player 101", gameId: "ygo", seatCount: 2, bestOf: 1, visibility: "private" }).slug;
   remote.join(slug, "rec-test", 102, "Player 102");
 });
@@ -48,6 +48,9 @@ it("records every seated player when a seated player is listed (or REMOTE_RECORD
   // REMOTE_RECORD_ALL=1 records the seated players with no list, and a stranger (not seated, not a spectator) still gets nothing.
   vi.stubEnv("REMOTE_RECORD_USERS", ""); vi.stubEnv("REMOTE_RECORD_ALL", "1");
   expect((await start(103)).status).toBe(404);
+  // A table that is still in the lobby opens no recording; the match must be running.
+  expect(await (await start(102)).json()).toMatchObject({ code: "REMOTE_RECORD_NOT_ACTIVE" });
+  remote.ready(slug, "rec-test", 101, true); remote.ready(slug, "rec-test", 102, true); remote.start(slug, "rec-test", 101);
   const everyone = await start(102); expect(everyone.status).toBe(200);
   expect((await post(102, `action=end&id=${(await everyone.json()).id}`, JSON.stringify({ reason: "test" }))).status).toBe(200);
   expect((await readdir(join(dir, slug))).filter(name => name.endsWith(".webm"))).toHaveLength(1);
@@ -99,15 +102,32 @@ it("records every seated player when a seated player is listed (or REMOTE_RECORD
   const opponentId = (await opponent.json()).id as string;
   expect((await post(102, `id=${opponentId}&n=0`, new Uint8Array([8, 9]))).status).toBe(200);
   expect((await readdir(join(dir, slug))).filter(name => name.endsWith(".webm")).map(name => name.split("-").slice(0, 2).join("-")).sort()).toEqual(["101-0", "102-1"]);
-  // A full disk or recordings folder stops a new recording cleanly (507 with a code, no duel effect): the open recording is never deleted by the cap.
+  // A full recordings folder stops a new recording cleanly (507 with a code, no duel effect): the open recording is never deleted by the cap.
   vi.stubEnv("REMOTE_RECORDINGS_MAX_BYTES", "1");
   expect(await (await start(101)).json()).toMatchObject({ code: "RECORDING_CAP" });
   expect(await (await post(102, `id=${opponentId}&n=1`, new Uint8Array([1]))).status).toBe(200); // the cap is checked every 12 chunks for an open file
+  // The cap stops only the recording that hit it: the opponent stops at its 12th chunk, the first seat's open recording goes on.
+  vi.stubEnv("REMOTE_RECORDINGS_MAX_BYTES", ""); const second = (await (await start(101)).json()).id as string; vi.stubEnv("REMOTE_RECORDINGS_MAX_BYTES", "1");
+  for (let n = 2; n <= 11; n++) expect((await post(102, `id=${opponentId}&n=${n}`, new Uint8Array([1]))).status).toBe(200);
+  const capped = await post(102, `id=${opponentId}&n=12`, new Uint8Array([1])); expect(capped.status).toBe(507); expect(await capped.json()).toMatchObject({ code: "RECORDING_CAP" });
+  expect((await post(101, `id=${second}&n=0`, new Uint8Array([1]))).status).toBe(200);
+  // A running match keeps its files when no recording of it is open (for example after a restart); a folder of an unknown table is cut to the cap.
+  const { enforceRecordingsCap } = await import("@/lib/remote/recordings-server");
+  await mkdir(join(dir, "gone"), { recursive: true }); await writeFile(join(dir, "gone", "5-0-2026-01-01T00-00-00-000Z.webm"), "x");
+  await enforceRecordingsCap(dir, 1); expect(await readdir(dir)).toEqual([slug]);
   vi.stubEnv("REMOTE_RECORDINGS_MAX_BYTES", ""); vi.stubEnv("REMOTE_RECORDINGS_MIN_FREE_BYTES", String(2 ** 60));
+  const low = await post(101, `id=${second}&n=1`, new Uint8Array([1])); expect(low.status).toBe(507); expect(await low.json()).toMatchObject({ code: "DISK_LOW" });
   expect(await (await start(101)).json()).toMatchObject({ code: "DISK_LOW" });
-  const low = await post(102, `id=${opponentId}&n=2`, new Uint8Array([1])); expect(low.status).toBe(507); expect(await low.json()).toMatchObject({ code: "DISK_LOW" });
   vi.stubEnv("REMOTE_RECORDINGS_MIN_FREE_BYTES", "0");
   expect((await post(102, `action=end&id=${opponentId}`, JSON.stringify({ reason: "storage-full" }))).status).toBe(200);
+  // A recording that sent nothing for 30 seconds (a closed tab) is closed by the next start, so it does not hold a slot.
+  const stale = (await (await start(102)).json()).id as string;
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 31_000);
+  let last: Response; try { last = await start(101); expect(last.status).toBe(200); } finally { vi.useRealTimers(); }
+  expect((await post(101, `action=end&id=${(await last.json()).id}`, JSON.stringify({ reason: "test" }))).status).toBe(200);
+  expect(await (await post(102, `action=end&id=${stale}`, JSON.stringify({ reason: "x" }))).json()).toMatchObject({ code: "UNKNOWN_RECORDING" });
+  const idle = await Promise.all((await readdir(join(dir, slug))).filter(name => name.startsWith("102-1-") && name.endsWith(".json")).map(async name => JSON.parse(await readFile(join(dir, slug, name), "utf8"))));
+  expect(idle.map(entry => entry.endReason)).toContain("idle");
 });
 
 it("accepts the camera timing stamp, and stamps a table action once per idempotency key with only the by it knows", async () => {
