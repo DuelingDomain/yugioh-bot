@@ -3338,12 +3338,20 @@ test.describe("remote duels screen, rematch", () => {
       expect(conceded.status(), await conceded.text()).toBe(200);
       const [a, b] = await Promise.all([alice.newPage(), bob.newPage()]);
       await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`)]);
-      for (const page of [a, b]) { await expect(page.getByTestId("match-result")).toBeVisible({ timeout: 30_000 }); await expect(page.getByTestId("match-leave")).toBeVisible(); }
+      for (const page of [a, b]) { await expect(page.getByTestId("match-result")).toHaveAttribute("data-phase", "settled", { timeout: 30_000 }); await expect(page.getByTestId("match-leave")).toBeVisible(); }
       // Bob asks. Alice sees who asked and answers.
-      await b.getByTestId("rematch-button").click();
-      await expect(b.getByTestId("rematch-status")).toContainText("1 of 2");
+      // The dev server can stall on its first compiles and drop the first request; ask again until it is through.
+      await expect(async () => {
+        if (await b.getByTestId("rematch-button").isVisible()) await b.getByTestId("rematch-button").click();
+        await expect(b.getByTestId("rematch-status")).toContainText("Waiting for E2E Alice", { timeout: 12_000 });
+      }).toPass({ timeout: 90_000 });
+      await expect(b.getByTestId("rematch-cancel")).toBeVisible();
       await expect(a.getByTestId("rematch-status")).toContainText("wants a rematch", { timeout: 15_000 });
-      await a.getByTestId("rematch-accept").click();
+      // Viewing the finished board keeps Rematch available beside Show result.
+      await a.getByTestId("match-view-board").click();
+      await expect(a.getByTestId("match-dock").getByTestId("rematch-accept")).toBeVisible();
+      await expect(a.getByTestId("match-show-result")).toBeVisible();
+      await a.getByTestId("match-dock").getByTestId("rematch-accept").click();
       await Promise.all([a, b].map(page => expect(page).toHaveURL(new RegExp(`/duels/remote/(?!${slug}$)[^/]+$`), { timeout: 30_000 })));
       const next = new URL(a.url()).pathname.split("/").pop()!;
       expect(next).not.toBe(slug);
@@ -3355,6 +3363,7 @@ test.describe("remote duels screen, rematch", () => {
       expect(after.seats.map((seat: { seat: number; userId: number }) => [seat.seat, seat.userId])).toEqual(before.seats.map((seat: { seat: number; userId: number }) => [seat.seat, seat.userId]));
       expect(after.format).toEqual(before.format);
       expect(after.state.match.bestOf).toBe(before.state.match.bestOf);
+      expect(after.state.match.games).toEqual([]);
       expect(after.state.deckChecks.registrations[0].savedDeckId).toBe(before.state.deckChecks.registrations[0].savedDeckId);
       // Each player sees only their own deck, so Bob's is read with Bob's session.
       const bobBefore = await (await bob.request.get(`/api/remote/${slug}`)).json(), bobAfter = await (await bob.request.get(`/api/remote/${next}`)).json();
