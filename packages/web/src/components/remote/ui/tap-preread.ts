@@ -1,6 +1,7 @@
 import type { TwinCard } from "@yugidraft/shared/remote";
 import { createFieldAnalyzer, createTapPreread, fieldCenter, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
+import { loadCards, warmCardArt } from "./catalog";
 import { detectCards, readerBusy, runUntilAbort, type PeekAnswer, type ReadCard } from "./recognizer";
 import type { Pt } from "./quads";
 
@@ -222,6 +223,10 @@ export function watchTapFeed(options: {
         const identity = peek.tier === "sure" && !peek.faceDown && !peek.covered && peek.cardId
           ? { cardId: peek.cardId, name: peek.name ?? `Card ${peek.cardId}` } : undefined;
         current.finish(next, identity);
+        if (identity) {
+          void loadCards([identity.cardId], { preload: true });
+          warmCardArt([identity.cardId], ["full"]);
+        }
         // A saved tap can be reconnected after a feed restart only when the
         // same named paper card is visible in the remembered spot again.
         const recovered = identity && field?.recover(fieldCenter(next.card), identity);
@@ -269,6 +274,7 @@ export function watchTapFeed(options: {
       stop.abort();
       if (key && captures.get(key) === capture) captures.delete(key);
       feeds.delete(feed);
+      if (!feeds.size) nextJobAt = -Infinity;
       schedule();
       document.removeEventListener("visibilitychange", visibility);
     },

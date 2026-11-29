@@ -127,16 +127,16 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const info = current ? cardInfo(current.cardId) : undefined;
   const askName = offDeckTop && cursor === null && !found ? `The reader thinks this is ${nameOf(base[0]!)}, but that card is not in your deck list. Pick the right card below or search.` : "";
   useTapTiming(tray.tapStarted, !found && !!(current?.name || info?.name || askName), !found && !!info);
-  if (tray.status === "reading") return <PopupFrame at={tray.at} dock={dock} layer="tray" label="Reading card" testid="recognition-tray" busy className={`${s.bigTray} ${s.noArt}`}>
+  if (tray.status === "reading") return <PopupFrame at={tray.at} dock={dock} layer="tray" timing={tray.tapStarted} label="Reading card" testid="recognition-tray" busy className={`${s.bigTray} ${s.noArt}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Cancel read" onClick={onClose}><Icon name="x" /></button>
     <div className={s.bmain}><p role="status" className={s.bname}>Reading card…</p></div>
   </PopupFrame>;
   const searchHint = `Search for the card below${onSay ? " or say its name" : ""}.`;
   // The reader's own debug text ("Sharpest of 5 frames") is for the plain popup only; the correction tray never shows it.
   const note = tray.faceDown ? `The reader sees a card back. ${searchHint}` : deckFirst ? askName || (!list.length ? searchHint : "") : tray.note || (!list.length ? searchHint : "");
-  return <PopupFrame dock={dock} at={tray.at} layer="tray" label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt ? "" : s.noArt}`}>
+  return <PopupFrame dock={dock} at={tray.at} layer="tray" timing={tray.tapStarted} label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt ? "" : s.noArt}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Close without choosing" onClick={onClose}><Icon name="x" /></button>
-    {current ? <BigArt id={current.cardId} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
+    {current ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
     <div className={s.bmain}>
       {current ? <>
         <CardText id={current.cardId} info={info} name={nameOf(current)} fallbackName={`Card ${current.cardId}`}>

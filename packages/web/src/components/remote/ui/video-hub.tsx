@@ -87,7 +87,7 @@ type Hub = {
   /** This seat's player uses Tap to identify. */
   tapMode(seat:number):boolean;
   /** Reads the card at a normalized point of a seat's feed. */
-  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean,tap?:{crop?:TapCrop;signal:AbortSignal}): Promise<ReadResult>;
+  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult>;
   /** Optional AI second opinion on a read. Owner only; answers "off" where the server has it disabled. */
   askAi(token: number): Promise<AiAnswer>;
   /** Saves a confirmed card as a training sample (only when this person opted in). Never throws. */
@@ -177,7 +177,10 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const subscribeFieldBacks=useCallback((listener:()=>void)=>solo?localTracks.current.subscribe(listener):controller?.subscribeFieldTracks(listener)??(()=>undefined),[controller,solo]);
   useEffect(()=>()=>{localTracks.current.clear();},[room.slug,mySeat]);
 
-  useEffect(() => { if(room.status==="ended")disposeRecognizer();else void prewarmRecognizer(); }, [room.slug, room.status === "ended", localOnly, phoneWanted]);
+  useEffect(() => {
+    if (room.status === "ended") disposeRecognizer();
+    else void prewarmRecognizer();
+  }, [room.slug, room.status, localOnly, phoneWanted]);
 
   useEffect(() => {
     if (localOnly || room.status === "ended") return;
@@ -323,14 +326,14 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [snap.result]);
 
   const snapRef = useRef(snap); snapRef.current = snap;
-  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,tap?:{crop?:TapCrop;signal:AbortSignal}): Promise<ReadResult> => {
+  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult> => {
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
-    if (tap?.crop) {
-      const local = await readTapCard(tap.crop.frame, tap.crop.point, priors, tap.signal, seat === mySeat);
+    if (click?.crop) {
+      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
       if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
     }
-    const signal = tap?.signal ?? new AbortController().signal;
+    const signal = click?.signal ?? new AbortController().signal;
     signal.throwIfAborted();
     // Own webcam reads retain the worker's queue-aware timeout and native frame ring.
     if (seat === mySeat && !controller?.phone.forSeat(mySeat)) {

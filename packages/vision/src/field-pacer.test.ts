@@ -62,6 +62,7 @@ test('GPU and single-worker layouts preserve read thread counts',async()=>{
   assert.deepEqual(await chooseWorkerLayout('split','auto'),{split:true,threads:2});
   Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hardwareConcurrency:4,userAgent:'Safari'}});
   assert.deepEqual(await chooseWorkerLayout('auto','wasm'),{split:false,threads:2});
+  assert.deepEqual(await chooseWorkerLayout('interactive','wasm'),{split:true,threads:1,readThreads:2});
  }finally {if(original)Object.defineProperty(globalThis,'navigator',original);else delete (globalThis as any).navigator;}
 });
 

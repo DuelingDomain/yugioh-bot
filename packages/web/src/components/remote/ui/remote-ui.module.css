@@ -655,6 +655,7 @@
 /* ============ popovers: tray, health, history, peek, toasts ============ */
 .pop{position:fixed;z-index:45;display:none;border:1px solid var(--line2);border-radius:12px;background:linear-gradient(180deg,#1a1030,#0d0819);box-shadow:0 24px 70px rgb(0 0 0/.7)}
 .pop.show{display:block;animation:pop .28s var(--ease)}
+.pop.show[data-camera-click]{animation:none}
 .modalBackdrop{position:fixed;inset:0;z-index:44;background:rgb(5 3 12/.6)}
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}}
 .why{display:inline-block;margin-left:5px;font:700 9px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.08em;color:var(--pen-ink);border:1px solid var(--line2);border-radius:3px;padding:2px 4px;text-transform:uppercase;vertical-align:1px}
@@ -1149,9 +1150,6 @@
 }
 
 /* Gold flash on the live video where a click landed */
-.qflash{position:absolute;z-index:4;overflow:visible;pointer-events:none}
-.qflash polygon{fill:rgb(232 185 79/.12);stroke:var(--gold);stroke-width:2.5;vector-effect:non-scaling-stroke;stroke-linejoin:round;filter:drop-shadow(0 0 6px rgb(232 185 79/.8));animation:qflash 1.15s ease-out both}
-@keyframes qflash{0%{opacity:0;transform:scale(1.04);transform-origin:center}12%{opacity:1;transform:scale(1)}70%{opacity:1}100%{opacity:0}}
 
 /* ============ concede + idle warning ============ */
 .concede{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}

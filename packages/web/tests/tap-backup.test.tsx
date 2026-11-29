@@ -699,10 +699,12 @@ describe('remote table Tap reads', () => {
       } };
   }
 
-  it("opens the loading popup and shows full cached details before the board write finishes", async () => {
+  it.each([true, false])("shows the loading popup and cached details before the board write finishes (Tap: %s)", async tap => {
     const write = Promise.withResolvers<void>();
-    const { area, drawImage, post } = await setup(true, { write: write.promise });
+    const { area, drawImage, post } = await setup(tap, { write: write.promise });
+    performance.clearMeasures("remote-tap-to-frame");
     performance.clearMeasures("remote-tap-to-name");
+    performance.clearMeasures("remote-tap-to-image");
     performance.clearMeasures("remote-tap-to-card-data");
     try {
       fireEvent.click(area, { clientX: 640, clientY: 360 });
@@ -712,11 +714,15 @@ describe('remote table Tap reads', () => {
       expect(within(screen.getByTestId("card-popover")).getByText(card.effectText)).toBeInTheDocument();
       expect(screen.getByTestId("big-art")).toHaveAttribute("src", expect.stringContaining(String(card.id)));
       expect(detect).not.toHaveBeenCalled();
+      expect(performance.getEntriesByName("remote-tap-to-frame")).toHaveLength(1);
       expect(performance.getEntriesByName("remote-tap-to-name")).toHaveLength(1);
       expect(performance.getEntriesByName("remote-tap-to-card-data")).toHaveLength(1);
       expect(post).toHaveBeenCalledTimes(1);
-      expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.place", cam: { by: "player", ui: "tap-read" } });
-      expect(post.mock.calls[0][0]).not.toHaveProperty("confirmIdentity");
+      expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.place", cam: { by: "player", ui: tap ? "tap-read" : "identify" } });
+      if (tap) expect(post.mock.calls[0][0]).not.toHaveProperty("confirmIdentity");
+      else expect(post.mock.calls[0][0]).toHaveProperty("confirmIdentity", true);
+      fireEvent.load(screen.getByTestId("big-art"));
+      expect(performance.getEntriesByName("remote-tap-to-image").at(-1)?.duration).toBeLessThan(1000);
       expect(within(screen.getByTestId("card-popover")).queryByRole("button", { name: "Wrong card?" })).toBeNull();
     } finally {
       await act(async () => { write.resolve(); await post.mock.results[0]?.value; });
@@ -895,7 +901,7 @@ describe('remote table Tap reads', () => {
       await act(async () => { await post.mock.results[0].value; });
     } else {
       expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
-      expect(detect).toHaveBeenCalled();
+      expect(detect).not.toHaveBeenCalled();
       expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: "twin.place", card: expect.objectContaining({
         cardId: card.id, bestMatch: true,
       }) }), undefined);
@@ -949,12 +955,15 @@ describe('remote table Tap reads', () => {
     }
   });
 
-  it.runIf(Boolean(process.env.REMOTE_TAP_BENCHMARK))("compares the full-frame and cropped tap paths in jsdom", async () => {
+  it.runIf(Boolean(process.env.REMOTE_TAP_BENCHMARK))("measures live webcam clicks in jsdom", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
-    const results: Record<string, number[]> = { before: [], after: [], cached: [], details: [] };
+    const paths = ["auto", "tap", "cached"] as const;
+    const results = Object.fromEntries(paths.map(path => [path, { frame: [] as number[], name: [] as number[], details: [] as number[] }])) as
+      Record<typeof paths[number], { frame: number[]; name: number[]; details: number[] }>;
     for (let i = 0; i < 8; i++) {
-      for (const path of ["before", "after", "cached"]) {
-        const { area, post, unmount } = await setup(path !== "before", { detector: 150, reader: 120, write: 180, preread: path === "cached" });
+      for (const path of paths) {
+        const { area, post, unmount } = await setup(path !== "auto", { detector: 150, reader: 120, write: 180, preread: path === "cached" });
+        performance.clearMeasures("remote-tap-to-frame");
         performance.clearMeasures("remote-tap-to-name");
         performance.clearMeasures("remote-tap-to-card-data");
         const started = performance.now();
@@ -966,9 +975,10 @@ describe('remote table Tap reads', () => {
         });
         fireEvent.click(area, { clientX: 640, clientY: 360 });
         const ended = await name;
-        results[path].push(ended - started);
+        results[path].name.push(ended - started);
         expect(within(screen.getByTestId("card-popover")).getByText(card.effectText)).toBeInTheDocument();
-        if (path === "after") results.details.push(performance.getEntriesByName("remote-tap-to-card-data")[0]!.duration);
+        results[path].frame.push(performance.getEntriesByName("remote-tap-to-frame")[0]!.duration);
+        results[path].details.push(performance.getEntriesByName("remote-tap-to-card-data")[0]!.duration);
         await waitFor(() => expect(post).toHaveBeenCalled());
         await act(async () => { await post.mock.results[0]!.value; });
         unmount();
@@ -979,8 +989,7 @@ describe('remote table Tap reads', () => {
       const median = (sorted[3]! + sorted[4]!) / 2;
       return { medianMs: Math.round(median), minMs: Math.round(sorted[0]!), maxMs: Math.round(sorted[7]!) };
     };
-    writeFileSync(process.env.REMOTE_TAP_BENCHMARK!, JSON.stringify({
-      before: stats(results.before), after: stats(results.after), cached: stats(results.cached), afterCardDetails: stats(results.details),
-    }, null, 2));
+    const summary = paths.map(path => [path, { frame: stats(results[path].frame), name: stats(results[path].name), details: stats(results[path].details) }]);
+    writeFileSync(process.env.REMOTE_TAP_BENCHMARK!, JSON.stringify(Object.fromEntries(summary), null, 2));
   }, 30_000);
 });
