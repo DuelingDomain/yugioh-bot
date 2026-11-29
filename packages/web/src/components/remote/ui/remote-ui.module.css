@@ -924,7 +924,7 @@
   .seat[data-wc] .fside>.ptrack{order:0;display:flex;gap:6px}
   .seat[data-wc] .fside>.lp{order:1}
   .seat[data-wc] .fboard:not(:has(.scanbtn)){display:none}
-  .seat[data-wc] .htray{height:auto;flex:none;flex-direction:row;align-items:center;gap:10px;min-height:0;padding-top:10px}
+  .seat[data-wc] .htray{height:auto;flex:none;flex-direction:row;align-items:center;gap:10px;min-height:0;padding-top:14px}
   .seat[data-wc] .htop{flex-direction:row;height:auto;min-height:22px;gap:8px;flex:none}
   .seat[data-wc] .htop .hcount{padding-right:0}
   .seat[data-wc] .htlist{flex:1 1 0;flex-direction:row;height:28px;min-height:0;overflow-x:auto;overflow-y:hidden;align-items:center}
@@ -1644,7 +1644,7 @@
   .htop .hcount button{width:20px;height:20px}
 }
 /* Phone: the seat's life points lead, so the tray leads right above them. */
-@media (max-width:900px){.htray{order:-2}}
+@media (max-width:900px){.htray{order:-2;height:auto}}
 .hover{position:absolute;left:6px;right:6px;bottom:6px;z-index:5;padding:6px;border-radius:10px;background:rgb(10 6 20/.78);backdrop-filter:blur(4px);pointer-events:none}
 .hover :is(button,a),.hover .hcards{pointer-events:auto}
 .toast button{margin-left:6px;border:1px solid var(--line2);background:var(--p1);color:var(--gold-ink);border-radius:6px;padding:2px 8px;cursor:pointer}
