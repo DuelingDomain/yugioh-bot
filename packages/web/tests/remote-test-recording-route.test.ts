@@ -120,14 +120,21 @@ it("records every seated player when a seated player is listed (or REMOTE_RECORD
   expect(await (await start(101)).json()).toMatchObject({ code: "DISK_LOW" });
   vi.stubEnv("REMOTE_RECORDINGS_MIN_FREE_BYTES", "0");
   expect((await post(102, `action=end&id=${opponentId}`, JSON.stringify({ reason: "storage-full" }))).status).toBe(200);
-  // A recording that sent nothing for 30 seconds (a closed tab) is closed by the next start, so it does not hold a slot.
-  const stale = (await (await start(102)).json()).id as string;
-  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 31_000);
-  let last: Response; try { last = await start(101); expect(last.status).toBe(200); } finally { vi.useRealTimers(); }
-  expect((await post(101, `action=end&id=${(await last.json()).id}`, JSON.stringify({ reason: "test" }))).status).toBe(200);
-  expect(await (await post(102, `action=end&id=${stale}`, JSON.stringify({ reason: "x" }))).json()).toMatchObject({ code: "UNKNOWN_RECORDING" });
+  // A recording that sent nothing for 2 minutes (a closed tab) is closed by the next start only when its slot is needed.
+  const quiet = (await (await start(102)).json()).id as string;
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 121_000);
+  let last: Response, other: Response;
+  try {
+    vi.stubEnv("REMOTE_RECORDINGS_MAX_ACTIVE", "2");
+    last = await start(101); expect(last.status).toBe(200); // a slot is free: the quiet recording is left alone
+    expect((await post(102, `id=${quiet}&n=0`, new Uint8Array([1]))).status).toBe(200);
+    expect((await post(101, `action=end&id=${(await last.json()).id}`, JSON.stringify({ reason: "test" }))).status).toBe(200);
+    vi.stubEnv("REMOTE_RECORDINGS_MAX_ACTIVE", "1"); vi.setSystemTime(Date.now() + 121_000);
+    other = await start(101); expect(other.status).toBe(200); // the only slot is held by a quiet recording: it gives way, as idle
+  } finally { vi.useRealTimers(); }
   const idle = await Promise.all((await readdir(join(dir, slug))).filter(name => name.startsWith("102-1-") && name.endsWith(".json")).map(async name => JSON.parse(await readFile(join(dir, slug, name), "utf8"))));
   expect(idle.map(entry => entry.endReason)).toContain("idle");
+  expect((await post(101, `action=end&id=${(await other.json()).id}`, JSON.stringify({ reason: "test" }))).status).toBe(200);
 });
 
 it("accepts the camera timing stamp, and stamps a table action once per idempotency key with only the by it knows", async () => {

@@ -16,10 +16,10 @@ export const RECORDING_CHUNK_MAX_BYTES = 8 * 1024 * 1024;
 /** One recording; at 2 Mbps this is about 2.3 hours. The client then starts a new file. */
 export const RECORDING_FILE_MAX_BYTES = 2 * GiB;
 const minFreeBytes = () => { const v = process.env.REMOTE_RECORDINGS_MIN_FREE_BYTES?.trim(); return v && /^\d+$/.test(v) ? Number(v) : 3 * GiB; };
-/** The client sends a chunk every 10 s and a clock request before it. An entry that has seen nothing for 3 intervals is a closed tab: it frees its slot. */
-const STALE_MS = 30_000;
+/** An entry that has seen no request of its owner for this long is a closed tab (the client tries 3 times with a 30 s upload timeout). It is closed only when its slot is needed. */
+const STALE_MS = 120_000;
 /** Open recordings at once: a 4-seat table holds 4, so this fits several tables. */
-const MAX_ACTIVE = 16;
+const maxActive = () => { const v = process.env.REMOTE_RECORDINGS_MAX_ACTIVE?.trim(); return v && /^\d+$/.test(v) && Number(v) > 0 ? Number(v) : 16; };
 const SWEEP_EVERY = 12;
 const EXTENSIONS: Record<string, string> = { "video/webm": "webm", "video/mp4": "mp4" };
 
@@ -163,9 +163,11 @@ async function startInner(input: { userId: number; slug: string; seat: number; e
   const width = number(body.width, 1, 16384), height = number(body.height, 1, 16384);
   if (!width || !height) fail(400, "BAD_SIZE", "Invalid video size");
   const now = Date.now();
-  for (const old of [...active.values()]) if (now - old.seenAt > STALE_MS || (old.userId === userId && old.slug === slug)) await finish(old, old.userId === userId && old.slug === slug ? "replaced" : "idle");
+  for (const old of [...active.values()]) if (old.userId === userId && old.slug === slug) await finish(old, "replaced");
+  // Stale entries are closed only when the slots are full: the slot is the only reason to close them.
+  if (active.size + starting.size >= maxActive()) for (const old of [...active.values()]) if (now - old.seenAt > STALE_MS) await finish(old, "idle");
   // No await between this check and the reservation: the slot is taken before the first await that follows.
-  if (active.size + starting.size >= MAX_ACTIVE) fail(503, "BUSY", "Too many recordings");
+  if (active.size + starting.size >= maxActive()) fail(503, "BUSY", "Too many recordings");
   const reservation = { slug }; starting.add(reservation);
   try { return await openRecording(input, reservation, ext, width!, height!, now); } finally { starting.delete(reservation); }
 }
