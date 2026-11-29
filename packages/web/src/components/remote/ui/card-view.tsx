@@ -164,14 +164,14 @@ const FROM_LABEL: Record<CardSource, string> = { camera: "Webcam card", board: "
  * What needs a look under the name. A webcam card shows only that; a card from the board, a pile or the hand always shows its decklist state,
  * how sure the reader was and a covered mark.
  */
-function IdentChips({ subject, actions, warning }: { subject: Subject; actions: CardActions; warning?: string }) {
+function IdentChips({ subject, actions, warning, drawer }: { subject: Subject; actions: CardActions; warning?: string; /** The drawer stays mounted next to the popup, so its chips carry no test ids. */ drawer?: boolean }) {
   const full = subject.from !== "camera";
   if (!(full || subject.revealed || subject.bestMatch || subject.notInDecklist === true || warning || subject.remembered)) return null;
-  return <div className={s.cbadges} data-testid="card-menu-notes">
+  return <div className={s.cbadges} data-testid={drawer ? undefined : "card-menu-notes"}>
     {full ? <TierChip tier={subject.tier} /> : null}
     {full && subject.covered ? <span className={`${s.tier} ${s.tierLow}`}>Covered</span> : null}
-    {subject.bestMatch ? <span className={`${s.cb} ${s.w}`} data-testid="card-best-match">Best match</span> : null}
-    {subject.remembered ? <span className={s.cb} data-testid="card-last-read">Last read here, may have changed {"·"} {readAge(subject.rememberedAt)}</span> : null}
+    {subject.bestMatch ? <span className={`${s.cb} ${s.w}`} data-testid={drawer ? undefined : "card-best-match"}>Best match</span> : null}
+    {subject.remembered ? <span className={s.cb} data-testid={drawer ? undefined : "card-last-read"}>Last read here, may have changed {"·"} {readAge(subject.rememberedAt)}</span> : null}
     {subject.revealed ? <span className={s.cb}>Revealed</span> : null}
     {subject.notInDecklist === true ? <span className={`${s.cb} ${s.w}`}><Icon name="warn" />Not in decklist{actions.canAdd ? <button type="button" className={`${BTN} ${s.cbadd}`} disabled={actions.adding} onClick={actions.onAdd}>Add to decklist</button> : null}</span> : null}
     {full && subject.notInDecklist === false ? <span className={`${s.cb} ${s.ok}`}><Icon name="check" />IN DECKLIST</span> : null}
@@ -199,7 +199,7 @@ function CardTiles({ subject, info, actions, onClose, enabled = true, focusFirst
   const giveQ = find("give") ?? find("return");
   const give = readOnly ? undefined : actions.control ? { run: actions.control.onClick, label: actions.control.label, id: "card-control" }
     : giveQ ? { run: () => go(giveQ), label: giveQ.label, id: board ? "card-give" : `quick-${giveQ.id}` }
-    : actions.give ? { run: actions.give.onClick, label: "Give control", id: "card-give" } : undefined;
+    : actions.give ? { run: actions.give.onClick, label: actions.give.label, id: "card-give" } : undefined;
   const quickSends = readOnly ? [] : SEND_TILES.flatMap(tile => { const m = find(tile.id); return m ? [{ ...tile, run: () => go(m) }] : []; });
   // A pile card or a revealed hand card has no zone menu: the same four sends are plain moves to the pile, except the one it is in.
   const moveSends = readOnly || quickSends.length || !edit || !(from === "pile" || from === "hand") ? [] : SEND_TILES.filter(tile => tile.zone !== edit.zone).map(tile => ({ ...tile, run: () => { onClose(); edit.onMove(tile.zone); } }));
@@ -318,7 +318,7 @@ export function InspectorBody({ subject, info, warning, actions, sourceLine, ope
   if (!subject.cardId) return <div data-testid="inspector-body">
     <h3 className={s.dname} style={{ margin: 0 }}>{subject.name ?? "Face-down card"}</h3>
     <p className={s.dmeta}>Not identified.</p>
-    <IdentChips subject={subject} actions={shown} warning={warning} />
+    <IdentChips subject={subject} actions={shown} warning={warning} drawer />
     {tiles}
   </div>;
   const name = info?.name ?? subject.name ?? `Card ${subject.cardId}`;
@@ -333,7 +333,7 @@ export function InspectorBody({ subject, info, warning, actions, sourceLine, ope
     </div>
     {info?.effectText ? <p className={s.dtxt}>{info.effectText}</p> : null}
     <div className={s.dsrc}>{sourceLine}</div>
-    <div className={pop.dident}><IdentChips subject={subject} actions={shown} warning={warning} /></div>
+    <div className={pop.dident}><IdentChips subject={subject} actions={shown} warning={warning} drawer /></div>
     {tiles}
   </div>;
 }

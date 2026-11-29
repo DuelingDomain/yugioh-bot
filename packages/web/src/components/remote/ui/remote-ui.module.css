@@ -1271,7 +1271,6 @@
   .fromPile .btext{font-size:calc(13.5*var(--u));line-height:1.45}
 }
 /* Short windows: the action groups sit side by side so the text keeps the height. */
-@media (min-width:901px) and (max-height:780px){.fromPile .dgrp{flex-basis:auto}}
 /* Very short windows: the text keeps its full length and the whole popup scrolls, so every button stays reachable. */
 @media (min-width:901px) and (max-height:559px){.pop.big.show.fromPile{grid-template-rows:auto auto;overflow:auto}}
 /* Tablet size (not a phone turned sideways): the art stays beside the text, as on desktop. */
