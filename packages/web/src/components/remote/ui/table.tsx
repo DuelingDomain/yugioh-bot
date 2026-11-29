@@ -1057,10 +1057,12 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     try {
       if (point?.local && !point.crop) throw new Error("No camera frame available");
       if (abort) {
-        const remaining = tapReadLimitMs() - (performance.now() - (tapStarted?.at ?? performance.now()));
+        // The tap gives up at the press time plus the tap limit. The abort timer and the decklist check read the same deadline.
+        const deadline = (tapStarted?.at ?? performance.now()) + tapReadLimitMs();
+        const remaining = deadline - performance.now();
         const signal = point?.local ? AbortSignal.any([abort.signal, AbortSignal.timeout(Math.max(0, Math.floor(remaining)))]) : abort.signal;
         readSignal = signal;
-        result = await runUntilAbort(signal, () => hub.read(seat, x, y, hit ? readCardOf(hit) : undefined, extra?.frames, found?.force, { crop: point?.crop, nextCrop: point?.nextCrop, signal }));
+        result = await runUntilAbort(signal, () => hub.read(seat, x, y, hit ? readCardOf(hit) : undefined, extra?.frames, found?.force, { crop: point?.crop, nextCrop: point?.nextCrop, signal, ...(point?.local ? { deadline } : {}) }));
       } else {
         result = await hub.read(seat, x, y, hit ? readCardOf(hit) : undefined, (found?.hit?.cached&&!cached?undefined:extra?.frames),found?.force);
       }
