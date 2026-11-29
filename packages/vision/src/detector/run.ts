@@ -47,9 +47,9 @@ export function refinedCorners(card: DetectedCard, image: RGBAImage, frameArea =
 
 /** A card the detector scores below this may be lying sideways (Defense Position): the model is trained on upright cards. */
 export const SIDEWAYS_CHECK_BELOW = 0.85;
-/** The turned view must score at least this, and beat the weak outline by `SIDEWAYS_GAIN`, to replace it. */
-const SIDEWAYS_MIN = 0.7;
-const SIDEWAYS_GAIN = 0.08;
+/** The turned view must score at least this, and beat the weak outline by `SIDEWAYS_GAIN`, to replace it (an upright card in shadow scores .5-.65, so a poor turned box must not replace it). */
+const SIDEWAYS_MIN = 0.78;
+const SIDEWAYS_GAIN = 0.12;
 
 /**
  * A card that lies sideways, found by turning the area around `near` a quarter turn. The detector scores a
@@ -72,7 +72,9 @@ export async function findSidewaysCard(session: SessionLike, Tensor: TensorCtor,
   const back = (x: number, y: number): [number, number] => [x0 + y * sx, y0 + (roi.height - x) * sy];
   const away = (c: DetectedCard) => { const [x, y] = back(c.cx, c.cy); return Math.hypot(x - near.cx, y - near.cy); };
   const detector = createCardDetector({ session, Tensor });
-  const found = (await detector.findCards(turned, { longSide: CARD_DETECTOR.cropLongSide, minScore: CARD_DETECTOR.minScore, enlarge: true }))
+  const cards = await detector.findCards(turned, { longSide: CARD_DETECTOR.cropLongSide, minScore: CARD_DETECTOR.minScore, enlarge: true });
+  lastDetectTimings = detector.last;
+  const found = cards
     .filter(c => c.kind === 'face-up' && c.conf >= Math.max(SIDEWAYS_MIN, (weak ?? 0) + SIDEWAYS_GAIN) && away(c) <= long * (weak === undefined ? .5 : .35) && (weak === undefined || (c.h * sx >= long * .7 && c.h * sx <= long * 1.4)))
     .sort((a, b) => b.conf - a.conf)[0];
   if (!found) return;
