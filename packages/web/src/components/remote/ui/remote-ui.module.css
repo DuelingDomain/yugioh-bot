@@ -1203,13 +1203,11 @@
 .pop.big{--aw:300px;z-index:50;width:calc(var(--aw) + 340px);max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:12px;border-color:var(--gold);box-shadow:0 24px 70px rgb(0 0 0/.7),0 0 40px rgb(232 185 79/.18)}
 .pop.big.show{display:grid;grid-template-columns:var(--aw) minmax(0,1fr);gap:10px 16px;align-items:start}
 @media (max-height:850px),(max-width:1500px){.pop.big{--aw:250px;width:calc(var(--aw) + 330px)}}
-.bigTray,.bigCard{border-color:var(--gold)}
+.bigTray{border-color:var(--gold)}
 .pop.big::before{content:"";position:absolute;top:calc(var(--arrow,40px) - 6px);width:12px;height:12px;background:#1a1030;transform:rotate(45deg);display:none}
 .pop.big[data-side=left]::before{display:block;left:-7px;border-left:1px solid var(--gold);border-bottom:1px solid var(--gold)}
 .pop.big[data-side=right]::before{display:block;right:-7px;border-right:1px solid var(--gold);border-top:1px solid var(--gold)}
 .bclose{position:absolute;right:8px;top:8px;z-index:2}
-.bpin{position:absolute;right:44px;top:8px;z-index:2}
-.bigCard .bname{padding-right:76px}
 .pop.big.show.fromBoard.noArt{grid-template-columns:minmax(0,1fr)}
 .pop.big.fromBoard.noArt:not(.docked){width:min(420px,calc(100vw - 16px))}
 /* Short desktop screens (1366x768): small art beside the text, so the popup stays below the header. */
@@ -1334,15 +1332,7 @@
 .effectPicker select{max-width:100%;background:var(--p0);color:var(--ink);border:1px solid var(--line2);border-radius:6px;padding:4px 6px;font-size:calc(13*var(--u))}
 .fact select{max-width:220px;background:var(--p0);color:var(--ink);border:1px solid var(--line2);border-radius:6px;padding:4px 6px;font-size:calc(13*var(--u))}
 @media (max-width:700px){.fpop{right:8px;left:8px;transform:none;width:auto;bottom:140px}}
-.dgrp{flex-basis:100%;min-width:0}
-.dglab{display:block;margin-bottom:4px;font:700 calc(10*var(--u))/12px var(--font-duel-ui),system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)}
-.dgrow{display:flex;flex-wrap:wrap;gap:4px}
-.dgbreak{flex-basis:100%;height:0}
-.dgrow .btn:disabled{opacity:.5;cursor:default;border-color:var(--line2)}
-@media (pointer:coarse){.dgrow .btn.sm,.bbar .btn.sm{height:32px}}
-.dreds{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.btn.dremove{color:var(--bad,#ff8a8f);border-color:color-mix(in srgb,var(--bad,#e5484d) 45%,transparent)}
-.btn.dremove:hover{border-color:var(--bad,#e5484d)}
+@media (pointer:coarse){.bbar .btn.sm{height:32px}}
 /* Short laptop screens: the art sits beside the name, so the controls fit with no scroll. */
 @media (max-height:850px) and (min-width:701px),(max-width:700px){
   .dhead{display:grid;grid-template-columns:104px minmax(0,1fr);gap:12px;align-items:start}
@@ -1418,20 +1408,21 @@
 .mat span{flex:1;min-width:0;font-size:calc(12*var(--u));line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pileName2{display:flex;flex-direction:column;align-items:stretch;gap:5px;margin-top:8px}
 .pileOrd{position:absolute;right:2px;top:2px;display:flex;gap:2px;z-index:2}
-.pileOrd button{width:20px;height:20px;padding:0;border-radius:4px;border:1px solid var(--line2);background:rgb(7 4 14/.9);color:var(--gold-ink);font:700 calc(11*var(--u))/1 system-ui,sans-serif;cursor:pointer}
-.pileOrd button:hover:not(:disabled){border-color:var(--gold)}
+.pileOrd button{width:20px;height:20px;padding:0;border-radius:4px;border:1px solid var(--line2);background:rgb(7 4 14/.9);color:var(--ink);font:700 calc(11*var(--u))/1 system-ui,sans-serif;cursor:pointer}
+.pileOrd button:hover:not(:disabled){border-color:var(--pen)}
 .pileOrd button:disabled{opacity:.35;cursor:default}
 .pileNameBar{flex:none;max-height:40%;overflow:auto;padding:8px 12px;border-top:1px solid var(--line)}
 .pileNameBar>p{margin:0}
 .pileNameBar .pileName2{margin-top:4px}
-@media (max-width:700px){.pileOrd button{width:32px;height:32px;font-size:calc(14*var(--u))}.pileOrd{right:0;top:0;gap:0;flex-direction:column}}
+/* Preview hidden (narrow): the order buttons stay on the tile, 40 px targets. */
+@media (max-width:1100px){.pileOrd button{width:40px;height:40px;font-size:calc(16*var(--u))}.pileOrd{right:0;top:0;gap:8px;flex-direction:column}}
 /* Remove-from-pile on a tile: bottom-right of the art (art height is 86/59 of the tile width), clear of the arrows at top-right. */
 .pileItem{container-type:inline-size}
-.pileRm{position:absolute;right:2px;top:calc(145.7cqw - 22px);z-index:2;width:20px;height:20px;padding:0;border-radius:4px;border:1px solid var(--line2);background:rgb(7 4 14/.9);color:var(--gold-ink);font:700 calc(14*var(--u))/1 system-ui,sans-serif;cursor:pointer}
-.pileRm:hover:not(:disabled),.pileRm:focus-visible{border-color:var(--gold)}
+.pileRm{position:absolute;right:2px;top:calc(145.7cqw - 22px);z-index:2;width:20px;height:20px;padding:0;border-radius:4px;border:1px solid var(--line2);background:rgb(7 4 14/.9);color:var(--ink);font:700 calc(14*var(--u))/1 system-ui,sans-serif;cursor:pointer}
+.pileRm:hover:not(:disabled),.pileRm:focus-visible{border-color:var(--pen)}
 .pileRm:disabled{opacity:.35;cursor:default}
 @media (hover:hover) and (pointer:fine){.pileRm{opacity:0}.pileItem:hover .pileRm,.pileItem:focus-within .pileRm{opacity:1}}
-@media (max-width:700px){.pileRm{width:32px;height:32px;right:0;top:calc(145.7cqw - 32px);font-size:calc(18*var(--u))}}
+@media (max-width:1100px){.pileRm{opacity:1;width:40px;height:40px;right:0;top:calc(145.7cqw - 40px);font-size:calc(18*var(--u))}}
 .zglabels>.zgdbg{transform:translate(0,-100%);pointer-events:auto;cursor:pointer;padding:0 3px;background:rgb(20 0 30/.8);color:#b8ffc8;font:600 calc(9*var(--u))/12px ui-monospace,monospace;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:none}
 .zglabels>.zgdbg[data-hidden="true"]{color:#e2c6ff}
 .zglabels>.zgdbg[data-wide="true"]{max-width:240px;white-space:normal}

@@ -9,6 +9,8 @@ import { Icon } from "./icons";
 import { cardCode, cardName, type TwinCard, type ZoneKey } from "./model";
 import type { Verdict } from "./placement";
 import { BigArt, CardText, type Rect } from "./popup";
+import { Tile, TileRow } from "./card-pop";
+import pop from "./card-pop.module.css";
 import s from "./remote-ui.module.css";
 
 /** Graveyard and Banished are public. Deck and Extra Deck are private: only the owner opens them (the cards the table holds there). */
@@ -74,6 +76,7 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
   const shown = (card: TwinCard) => card.faceUp || mine;
   /** An unnamed face-up card the owner can name or remove. */
   const nameable = !!onName && ordered && !!previewCard && previewCard.faceUp && !cardCode(previewCard) && !previewCard.name;
+  const previewIndex = previewCard ? cards.indexOf(previewCard) : 0;
   const previewCode = previewCard && shown(previewCard) ? cardCode(previewCard) : undefined;
   const previewArt = previewCard ? <BigArt id={previewCode ?? null} label={shown(previewCard) ? cardName(previewCard, info(previewCode)) : "Face-down card"} /> : null;
 
@@ -148,16 +151,16 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
         <div className={s.seg} role="group" aria-label="Pile">
           {((mine ? ["graveyard", "banished", "deck", "extra"] : ["graveyard", "banished"]) as PileZone[]).map(id => <button type="button" key={id} aria-pressed={zone === id} data-testid={`pile-tab-${id}`} onClick={() => { setActive(0); setHot(null); setEditing(null); onZone(id); }}>{PILE_LABEL[id]} <b>{counts[id]}</b></button>)}
         </div>
-        <button type="button" className={s.ibtn} aria-label="Close pile" onClick={onClose} data-testid="pile-close"><Icon name="x" /></button>
+        <button type="button" className={pop.tool} aria-label="Close pile" title="Close" onClick={onClose} data-testid="pile-close"><Icon name="x" /></button>
       </div>
-      {mine && ordered && !editingHere ? <div className={s.pileActions}>
-        {onAdd ? <button type="button" className={PILE_BUTTON} disabled={saving} onClick={() => setEditing({zone, mode:"add"})}>Add card</button> : null}
-        {onApply ? <button type="button" className={PILE_BUTTON} disabled={saving} title="Fan or spread the pile in its camera zone" onClick={() => setEditing({zone, mode:"review"})}>Re-check pile</button> : null}
+      {mine && ordered && !editingHere ? <div className={s.pileActions}><TileRow testid="pile-actions">
+        {onAdd ? <Tile inline icon="plus" label="Add card" disabled={saving} onClick={() => setEditing({zone, mode:"add"})} testid="pile-add" /> : null}
+        {onApply ? <Tile inline icon="scan" label="Re-check pile" disabled={saving} title="Fan or spread the pile in its camera zone" onClick={() => setEditing({zone, mode:"review"})} testid="pile-recheck" /> : null}
         {onLift && cards.length ? <>
-          <button type="button" className={PILE_BUTTON} disabled={saving} onClick={() => void lift("hand")}>Take all to hand</button>
-          <button type="button" className={PILE_BUTTON} disabled={saving} onClick={() => void lift("deck")}>Shuffle all into Deck</button>
+          <Tile inline icon="palm" label="Take all to hand" disabled={saving} onClick={() => void lift("hand")} testid="pile-take-hand" />
+          <Tile inline icon="cardback" label="Shuffle all into Deck" disabled={saving} onClick={() => void lift("deck")} testid="pile-shuffle-deck" />
         </> : null}
-      </div> : null}
+      </TileRow></div> : null}
       {mine && ordered && editingHere === "review" && onApply ? <PileEditor key={zone} zone={zone} cards={cards} deck={deck} onScan={onScan} onFan={onFan} onReview={onReview} onApply={onApply} onCancel={() => setEditing(null)} /> : null}
       {mine && ordered && editingHere === "add" && onAdd ? <div className={s.pileEdit}>
         <PileCardSearch deck={deck} disabled={saving} onPick={async card => {
@@ -185,11 +188,11 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
                 <span className={s.pileNo}>{ordered && index === 0 ? "TOP" : index + 1}</span>
                 <span className={s.pileName}>{title}</span>
               </button>
-              {canOrder && cards.length > 1 ? <span className={s.pileOrd}>
+              {narrow && canOrder && cards.length > 1 ? <span className={s.pileOrd}>
                 <button type="button" disabled={saving || index === 0} aria-label={`Move ${title} newer`} title="Move newer (toward the top)" data-testid="pile-newer" onClick={() => shift(index, -1)}>{"\u2190"}</button>
                 <button type="button" disabled={saving || index === cards.length - 1} aria-label={`Move ${title} older`} title="Move older (toward the bottom)" data-testid="pile-older" onClick={() => shift(index, 1)}>{"\u2192"}</button>
               </span> : null}
-              {mine && ordered && onRemove ? <button type="button" className={s.pileRm} disabled={saving} aria-label={`Remove ${title}`} title="Remove from pile" data-testid="pile-tile-remove" onClick={() => onRemove(card)}>{"\u00d7"}</button> : null}
+              {narrow && mine && ordered && onRemove ? <button type="button" className={s.pileRm} disabled={saving} aria-label={`Remove ${title}`} title="Remove from pile" data-testid="pile-tile-remove" onClick={() => onRemove(card)}>{"\u00d7"}</button> : null}
             </li>;
           })}
         </ul> : <p className={s.pileEmpty} data-testid="pile-empty">No cards in the {PILE_LABEL[zone]} yet.</p>}
@@ -197,6 +200,13 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
           {previewCard ? <>
             {previewCode ? <CardText id={previewCode} info={info(previewCode)} name={previewCard.name} fallbackName={`Card ${previewCode}`} art={previewArt} />
               : <div className={s.bhead}>{previewArt}<div className={s.bheadText}><h2 className={s.bname}>{shown(previewCard) ? cardName(previewCard, undefined) : "Face-down card"}</h2></div></div>}
+            {!narrow && (canOrder && cards.length > 1 || mine && ordered && onRemove) ? <TileRow label="This card in the pile" testid="pile-card-actions">
+              {canOrder && cards.length > 1 ? <>
+                <Tile inline icon="back" label="Newer" title="Move newer (toward the top)" disabled={saving || previewIndex === 0} onClick={() => shift(previewIndex, -1)} testid="pile-newer" />
+                <Tile inline icon="next" label="Older" title="Move older (toward the bottom)" disabled={saving || previewIndex === cards.length - 1} onClick={() => shift(previewIndex, 1)} testid="pile-older" />
+              </> : null}
+              {mine && ordered && onRemove ? <Tile inline tone="danger" icon="trash" label="Remove from pile" disabled={saving} onClick={() => onRemove(previewCard)} testid="pile-tile-remove" /> : null}
+            </TileRow> : null}
             {!narrow && nameable ? <NameIt key={previewCard.ref} onName={(id, nm) => onName!(previewCard, id, nm)} onRemove={onRemove ? () => onRemove(previewCard) : undefined} /> : null}
           </> : null}
         </aside>
@@ -205,14 +215,15 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
         <p className={s.dmeta}>Selected: card {at + 1} of {cards.length}</p>
         <NameIt key={previewCard!.ref} onName={(id, nm) => onName!(previewCard!, id, nm)} onRemove={onRemove ? () => onRemove(previewCard!) : undefined} />
       </div> : null}
-      {editingHere !== "review" ? <p className={s.pileHint}>{cards.length ? <>{ordered ? "Newest first. " : ""}<kbd>Arrows</kbd> move, <kbd>Enter</kbd> opens a card{canOrder ? ", the arrow buttons on a card change the order" : ""}{dnd ? `, drag a card to ${fieldHidden ? "the hand" : "the field or hand"} to bring it back` : ""}. <kbd>Esc</kbd> closes.</> : <><kbd>Esc</kbd> closes.</>}</p> : null}
+      {editingHere !== "review" ? <p className={s.pileHint}>{cards.length ? <>{ordered ? "Newest first. " : ""}<kbd>Arrows</kbd> move, <kbd>Enter</kbd> opens a card{canOrder ? (narrow ? ", the arrow buttons on a card change the order" : ", Newer and Older change the order") : ""}{dnd ? `, drag a card to ${fieldHidden ? "the hand" : "the field or hand"} to bring it back` : ""}. <kbd>Esc</kbd> closes.</> : <><kbd>Esc</kbd> closes.</>}</p> : null}
     </div>
     {dnd ? <div className={s.pileHand} data-hand-drop data-testid="pile-hand-drop" aria-hidden="true"><Icon name="hand" />Drop here: to hand</div> : null}
     {dragging && typeof document !== "undefined" ? createPortal(<DragGhost card={twin.find(card => card.ref === dragging.ref)} info={info} x={dragging.x} y={dragging.y} verdict={dragging.verdict} />, document.body) : null}
   </div>;
 }
 
-const PILE_BUTTON = `${s.btn} ${s.sm} ${s.q}`;
+/** The buttons of the pile editor and the search are the same tiles as the card popup, sideways and without an icon. */
+const PILE_BUTTON = `${pop.tile} ${pop.inline}`;
 
 /** Use the same catalog search as Identify, with registered cards before other results. */
 export function PileCardSearch({ deck, disabled, onPick }: {deck: readonly number[]; disabled?: boolean; onPick: (card: CardInfo) => void}) {
@@ -397,7 +408,7 @@ function PileEditor({ zone, cards, deck, onScan, onFan, onReview, onApply, onCan
     </> : null}
     {error ? <p role="alert">{error}</p> : null}
     <div className={s.pileEditControls}>
-      <button type="button" className={`${s.btn} ${s.sm}`} disabled={saving || reading} onClick={() => void apply()}>Apply</button>
+      <button type="button" className={`${PILE_BUTTON} ${pop.primary}`} disabled={saving || reading} onClick={() => void apply()}>Apply</button>
       <button type="button" className={PILE_BUTTON} disabled={saving} onClick={onCancel}>Cancel</button>
     </div>
   </div>;
@@ -423,7 +434,7 @@ function NameIt({ onName, onRemove }: { onName: (cardId: number, name: string) =
     <p className={s.dmeta}>Unknown card. Name it:</p>
     <div className={s.srch}><Icon name="search" /><input type="text" placeholder="Search any card" aria-label="Name this card" autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}
       onKeyDown={event => { if (event.key === "Enter" && found[0]) { event.preventDefault(); onName(found[0].id, found[0].name); } else if (event.key !== "Escape") event.stopPropagation(); }} /></div>
-    {found.map(card => <button key={card.id} type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={() => onName(card.id, card.name)} data-testid="pile-name-pick">{card.name}</button>)}
-    {onRemove ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={onRemove} data-testid="pile-remove">Remove from pile</button> : null}
+    {found.map(card => <button key={card.id} type="button" className={PILE_BUTTON} onClick={() => onName(card.id, card.name)} data-testid="pile-name-pick">{card.name}</button>)}
+    {onRemove ? <button type="button" className={PILE_BUTTON} onClick={onRemove} data-testid="pile-remove">Remove from pile</button> : null}
   </div>;
 }

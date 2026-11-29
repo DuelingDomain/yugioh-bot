@@ -75,3 +75,17 @@
   .kbd{display:none}
 }
 @media (prefers-reduced-motion:no-preference){.tile{transition:border-color .12s,background .12s}}
+
+/* The inspector drawer and the Xyz material list use the same tiles. */
+.stack{display:flex;flex-direction:column;gap:16px;margin-top:16px}
+.stack>*{flex:none}
+.dident{margin-top:8px}
+.detach{min-height:40px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;background:var(--p2);color:var(--ink);font:600 calc(13*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:pointer}
+.detach:hover{border-color:var(--pen);background:var(--p3)}
+.detach:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+/* A tile in a row of actions (the pile viewer): the same tile, laid out sideways. */
+.inline{flex-direction:row;min-height:40px;padding:8px 16px;gap:8px}
+.inline svg{width:18px;height:18px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+/* The drawer is narrow (352 px): the main action and the counters each take a full row so the stepper keeps its 40 px buttons. */
+.stack .primary.wide,.stack .cnt{grid-column:1/-1}

@@ -6,16 +6,19 @@ import { Icon, type IconName } from "./icons";
 import s from "./card-pop.module.css";
 
 /** One equal tile of the card popup. The tile keeps its slot even when its neighbour is missing, so the grid never reflows. */
-export function Tile({ icon, label, hotkey, tone, wide, onClick, testid, autoFocus, ...rest }: {
-  icon: IconName; label: string; hotkey?: string; tone?: "primary" | "danger"; wide?: boolean; onClick: (event: MouseEvent<HTMLButtonElement>) => void; testid: string; autoFocus?: boolean;
+export function Tile({ icon, label, hotkey, tone, wide, inline, onClick, testid, autoFocus, ...rest }: {
+  icon: IconName; label: string; hotkey?: string; tone?: "primary" | "danger"; wide?: boolean; /** Laid out sideways, for a row of actions (the pile viewer). */ inline?: boolean; onClick: (event: MouseEvent<HTMLButtonElement>) => void; testid: string; autoFocus?: boolean;
 } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "onClick" | "children" | "type" | "autoFocus">) {
-  return <button type="button" className={`${s.tile} ${tone === "primary" ? s.primary : tone === "danger" ? s.danger : ""} ${wide ? s.wide : ""}`} onClick={onClick}
+  return <button type="button" className={`${s.tile} ${tone === "primary" ? s.primary : tone === "danger" ? s.danger : ""} ${wide ? s.wide : ""} ${inline ? s.inline : ""}`} onClick={onClick}
     data-testid={testid} aria-keyshortcuts={hotkey === "Del" ? "Delete" : hotkey} data-autofocus={autoFocus ? "" : undefined} {...rest}>
     <Icon name={icon} />
     <span className={s.lab}>{label}</span>
     {hotkey ? <kbd className={s.kbd} aria-hidden="true">{hotkey}</kbd> : null}
   </button>;
 }
+
+/** A wrapping row of inline tiles. */
+export const TileRow = ({ children, testid, label }: { children: ReactNode; testid?: string; label?: string }) => <div className={s.row} role="group" aria-label={label} data-testid={testid}>{children}</div>;
 
 /** An empty fixed slot. It keeps the other tiles of the row where the player's hand learned them. */
 export const Slot = () => <i className={s.slot} aria-hidden="true" />;
@@ -42,11 +45,12 @@ export function CounterTile({ count, onChange }: { count: number; onChange(delta
 
 /**
  * Hotkeys of the open card popup. The table keys are off while a popup is open (the popup layer blocks them), so the
- * popup owns its own keys. Only a letter with no modifier fires, never inside a field, and never above a modal dialog.
+ * popup owns its own keys. Only a letter with no modifier fires, never inside a field, and never above a modal dialog. A drawer that stays mounted passes `enabled` so its keys work only while it is open.
  */
-export function useTileKeys(keys: Record<string, (() => void) | undefined>) {
+export function useTileKeys(keys: Record<string, (() => void) | undefined>, enabled = true) {
   const latest = useRef(keys); latest.current = keys;
   useEffect(() => {
+    if (!enabled) return;
     const down = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || isTypingTarget(event.target)) return;
       if (document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) return;
@@ -56,5 +60,5 @@ export function useTileKeys(keys: Record<string, (() => void) | undefined>) {
     };
     document.addEventListener("keydown", down);
     return () => document.removeEventListener("keydown", down);
-  }, []);
+  }, [enabled]);
 }

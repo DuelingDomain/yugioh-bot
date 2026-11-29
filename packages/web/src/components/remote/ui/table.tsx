@@ -2399,7 +2399,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       onWrong={card => { const code = cardCode(card); if (code) wrongCard({ from: "board", cardId: code, seat: zonePicker.seat, ref: card.ref, name: card.name, notInDecklist: null, addErrors: [], via: "field" }, { anchor: zoneRect(zonePicker.seat, zonePicker.key), feed: null }); }}
       onClose={() => layers.close('zone')} /> : null}
     <InspectorDrawer open={layers.layer === "insp"} onClose={() => layers.close("insp")}>
-      <InspectorBody subject={subject} info={subjectInfo} warning={subject ? deckFlag(room, subject.seat)?.message : undefined} actions={shownActions}
+      <InspectorBody open={layers.layer === "insp"} subject={subject} info={subjectInfo} warning={subject ? deckFlag(room, subject.seat)?.message : undefined} actions={shownActions}
         sourceLine={subject ? `${subject.via === "typed" ? "Named by hand" : `Identified by ${subject.via}`} on ${name(subject.seat)}'s side` : ""} />
     </InspectorDrawer>
     <DeckFlagPopover open={layers.layer === "flag"} flag={deckFlag(room, flagSeat)} instances={room.state.deckChecks?.instances ?? []} canMerge={live && (solo || flagSeat === mySeat)} busy={!live}
