@@ -15,6 +15,8 @@ import s from "./remote-ui.module.css";
 import z from "./zone-rules.module.css";
 import { equipSourceOnField, fieldZoneCheck } from "@/lib/remote/field-legality";
 import { StatPlate, statsOf, statsText } from "./card-stats";
+import { cardMarks, MarkList } from "./card-marks";
+import m from "./card-marks.module.css";
 import { Icon } from "./icons";
 
 const SHAPE = "polygon(50% 0,100% 38%,82% 100%,18% 100%,0 38%)";
@@ -299,7 +301,8 @@ export function HoloField({ readOnly, seat, name, twin, info, extraZones, facing
         return <div key={key} className={classes} style={offMat?{opacity:.35}:undefined} data-off-mat={offMat?'on':undefined} role="button" tabIndex={rv === key ? 0 : -1} data-z={key} data-zone={key} data-seat={seat} data-ref={card && !pile ? card.ref : undefined} data-up={card?.faceUp ? "1" : "0"} data-def={defense ? "1" : "0"} data-ghost={ghost ? "on" : undefined} data-token-slot={tokenSlot ? "on" : undefined} data-row={emzCell || key === "ban" ? undefined : ZK.indexOf(key as (typeof ZK)[number]) < 7 ? 1 : 2}
           title={desc} aria-label={`${name}, ${ZN[key]}${extraZones && isPendulumCell(key) ? " (Pendulum zone)" : ""}: ${desc}`} onFocus={() => onRv(key)} onKeyDown={event => move(event, key)} onClick={event => { if (ghost) { if (!tokenSlots) onActivate(key,undefined); return; } if (carried) dropCarried(key); else activate(key, card, event.currentTarget); }} onPointerDown={card ? event => begin(event, card) : undefined}>
           {inner}
-          {card && !pile && card.counters ? <span className={z.counters} data-testid="card-counters" title={`${card.counters} counter${card.counters === 1 ? "" : "s"}`}>{card.counters}</span> : null}
+          {card && !pile && card.counters ? <span key={card.counters} className={z.counters} data-testid="card-counters" data-count={card.counters} title={`${card.counters} counter${card.counters === 1 ? "" : "s"}`}>{card.counters}</span> : null}
+          {card && !pile && !ghost ? <MarkList marks={cardMarks(card, cardInfo).filter(mark => mark.id !== "equip")} className={`${m.cell} ${card.equippedTo || equipped.length ? m.cellLow : ""}`} /> : null}
           {card?.faceUp&&card.nameCandidates?<span className={s.originLabel} data-testid="unsure-name" title={readOnly ? "The reader is unsure of this card's name." : "Unsure card name. Tap this card to choose."}>Unsure</span>:null}
           {proxyOwner ? <span className={`${z.owner} ${card?.equippedTo || equipped.length || warnRefs.has(card!.ref) ? z.ownerLow : ""}`} style={{ "--oc": proxyOwner.color } as React.CSSProperties} data-testid="owner-badge" title={`Owned by ${proxyOwner.name}. It goes back to them when it leaves the field.`}><i />{proxyOwner.name}</span> : null}
           {zoneCheck ? <span className={`${z.check} ${down ? z.checkHigh : ""}`} data-testid="zone-check" title={`${zoneCheck} Click the card for details.`}><span aria-hidden="true" className={z.checkIcon}>?</span><span className={z.checkText}>Check zone?</span></span> : null}

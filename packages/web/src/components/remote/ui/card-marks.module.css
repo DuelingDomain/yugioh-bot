@@ -1,0 +1,19 @@
+/* Status marks on a card (board and webcam). Small, calm pills with a short pop-in. Never over the ATK / DEF plate at the bottom. */
+.marks{display:inline-flex;align-items:center;gap:2px;pointer-events:none}
+.mark{display:inline-flex;align-items:center;justify-content:center;gap:2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;max-width:84px;white-space:nowrap;
+  background:rgb(5 8 16/.88);box-shadow:0 0 0 1px rgb(167 139 255/.6);color:#d9cffd;font:800 10px/16px var(--font-duel-display),Oxanium,sans-serif;letter-spacing:.04em;
+  animation:markin .22s cubic-bezier(.2,.9,.3,1.3) both}
+.mark svg{width:10px;height:10px;flex:none;stroke-width:2.4}
+.mark b{font-weight:800;overflow:hidden;text-overflow:ellipsis}
+.mark[data-mark=inf]{font-size:13px;padding:0 5px}
+.mark[data-mark=active]{box-shadow:0 0 0 1px rgb(240 178 79/.75);color:#f0d98a}
+.mark[data-mark=def]{box-shadow:0 0 0 1px rgb(121 217 168/.6);color:#a8ecca}
+.mark[data-mark=set]{box-shadow:0 0 0 1px rgb(255 255 255/.28);color:#e8e2f6}
+.mark.link{max-width:96px}
+@keyframes markin{from{opacity:0;transform:scale(.4)}to{opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.mark{animation:none}}
+/* On a virtual cell: the right edge, below the Equip pill when there is one. The cell flips with a rotated card, the marks do not. */
+.cell{position:absolute;right:3px;top:3px;z-index:4;flex-direction:column;align-items:flex-end}
+.cellLow{top:20px}
+[data-rotated] .cell{transform:rotate(180deg)}
+@media (max-width:700px){.mark{height:14px;min-width:14px;font-size:9px;line-height:14px;padding:0 3px}.mark[data-mark=inf]{font-size:12px}}
