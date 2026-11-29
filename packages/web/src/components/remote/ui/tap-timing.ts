@@ -2,7 +2,8 @@
 
 import { useLayoutEffect } from "react";
 
-export const TAP_READ_LIMIT_MS = 950;
+/** A tap read, from the press, including its automatic retries. */
+export const TAP_READ_LIMIT_MS = 1500;
 type Stage = "frame" | "name" | "image" | "card-data";
 export type TapTiming = { at: number; stages: Set<Stage> };
 

@@ -611,7 +611,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const resetFeed = useCallback((seat: number) => {
     setMarks(all => (all[seat]?.length ? { ...all, [seat]: [] } : all)); setReticles(all => (all[seat]?.length ? { ...all, [seat]: [] } : all));
   }, []); const [reticles, setReticles] = useState<Record<number, FeedReticle[]>>({});
-  const [tray, setTray] = useState<TrayState | null>(null); const ctx = useRef<ReadCtx | null>(null); const readCounter = useRef(0);
+  const [tray, setTray] = useState<TrayState | null>(null); const [tapMiss, setTapMiss] = useState<{ seat: number; x: number; y: number } | null>(null); const ctx = useRef<ReadCtx | null>(null); const readCounter = useRef(0);
   const [differentTap, setDifferentTap] = useState<{ pick: Pick; ref: string; context: ReadCtx } | null>(null);
   const [popAt, setPopAt] = useState<PopAt>({ anchor: null, feed: null }); const beginId = useRef(0); const [adding, setAdding] = useState(false); const [fresh, setFresh] = useState<string | undefined>();
   const [rv, setRv] = useState<Record<number, ZoneKey>>({}); const [selected, setSelected] = useState<{ seat: number; ref: string } | null>(null);
@@ -979,7 +979,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     }
     // A live click that was closed (Esc, outside press) while the card was being found is dropped.
     if (extra?.live && readCounter.current !== beginId.current) return;
-    const id = ++readCounter.current; const owner = name(seat);
+    const id = ++readCounter.current; const owner = name(seat); setTapMiss(null);
     const at: PopAt = { anchor: extra?.anchor ?? ctx.current?.at.anchor ?? null, feed: extra?.feed ?? ctx.current?.at.feed ?? null };
     const spot = tapMemory(seat)?.spot(x, y, hit?.quad);
     if (hit?.preread && !found?.force) {
@@ -1026,6 +1026,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       const timing = next.status === "guesses" ? tapStarted : undefined;
       if (!timing && ctx.current?.id === id) delete ctx.current.tapStarted;
       setTray({ seat, ownerName: owner, at, tapStarted: timing, ...next }); layers.open("tray");
+      // A Tap miss: the Feed keeps watching the background scan at this spot and replaces the notice with its read.
+      if (point?.local && point.tap && next.status === "empty" && !next.faceDown) setTapMiss({ seat, x, y });
     };
     let result: Awaited<ReturnType<typeof hub.read>>;
     try {
@@ -2342,7 +2344,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             speaking={seat === mySeat && voice.speaking} frozen={hub.health(seat).label === "Frozen"} eliminated={!!state.seats[seat]?.eliminated} lp={lpOf(seat)} startingLp={startingLp}
             health={hub.health(seat)} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
             marks={liveMarks(seat)} reticles={reticles[seat] ?? []} onBegin={beginRead} onMiss={noCard} onSearch={searchHere} onPoint={(sd, x, y, point) => void startRead(sd, x, y, { point })} onSelect={(sd, hit) => void startRead(sd, hit.x, hit.y, { hit })}
-            holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
+            tapMiss={tray?.status === "empty" && tapMiss?.seat === seat ? tapMiss : null} holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
             twin={twin} deckRegistered={!!(registration?.deckRegistered??registration?.deck)} deckListSizes={deck?{deck:deck.main.length,extra:deck.extra.length}:undefined} info={info} extraZones={extraZones} facing={facing(seat)} boardSeats={state.seats} owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
             selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined} targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
             warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} boardOff={boardOff(seat) ? {} : undefined}

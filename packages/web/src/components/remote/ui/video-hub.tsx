@@ -331,7 +331,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
-      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop);
+      const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh);
       if (local.reader === "vision" || (seat === mySeat && !controller?.phone.forSeat(seat))) return local;
     }
     const signal = click?.signal ?? new AbortController().signal;

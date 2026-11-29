@@ -73,7 +73,8 @@ it("runs a click ahead of queued zone reads while a preread scene scan is still 
     const click = readTapCard({} as HTMLCanvasElement, { x: .5, y: .5 }, priors, new AbortController().signal, true);
     firstRead.resolve(replies);
     expect(await click).toMatchObject({ reader: "vision" });
-    expect(worker.recognize.mock.calls.map(([, opts]) => opts.k)).toEqual([1, 5, 2]);
+    // The click's empty answer is read once more in the same slot, before the queued read runs.
+    expect(worker.recognize.mock.calls.map(([, opts]) => opts.k)).toEqual([1, 5, 5, 2]);
     await Promise.all([running, queued]);
     scene.resolve([]);
     expect(await scan).toMatchObject({ status: "ready" });

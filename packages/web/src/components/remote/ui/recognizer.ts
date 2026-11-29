@@ -3,6 +3,7 @@ import { zoneInstantOption } from "@/lib/remote/zone-instant-gate";
 import type { RecognizeRawFeed } from "@/lib/remote/video";
 import { pickZoneTier, relatedPriors, toRemoteRecognitionResult, type RelatedCards, type RecognitionPriors, type RecognitionResult } from '@yugidraft/vision';
 import { voiceHintFor, type Priors } from '@/lib/remote/recognition-priors';
+import { TAP_READ_LIMIT_MS } from "./tap-timing";
 import { cardReader, reportReaderNote, reportReaderRead, engineBackend, finishGpuRestart, holdGpuRetry, onRecognitionReset, reportBackend, reportGpuDeviceLost, reportGpuFailure, reportReadTime, recognitionBackendNow, stopGpuRecovery, type EngineBackend } from "./recognition-backend";
 
 /** One guess shown in the tray. `score` is null for guesses that are not image matches. */
@@ -387,13 +388,34 @@ export function readCard(track: MediaStreamTrack | null, point: { x: number; y: 
   }, spectator, spectator ? 0 : 2);
 }
 
-/** One foreground read of the visible video crop, in this browser. */
-export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined) {
+/** A miss: no card found, an empty answer, or a reader error. Slow or aborted reads are not retried; the worker cannot stop a read it has begun. */
+const tapMissed = (read: ReadResult) => read.noCard || (read.reader === "vision" ? !read.guesses.length && !read.faceDown : /reader failed/.test(read.note));
+/** Another try must be able to end this long before the tap budget does. */
+const RETRY_MARGIN_MS = 100;
+/**
+ * One foreground read of the visible video crop, in this browser.
+ * A miss is read again inside the same queue slot (so the "Reading…" state stays and no scan can slip between): first the same frame
+ * with every turn tried (sideways cards, Current reader only), then the newest frame. A retry starts only if it can end inside the tap budget.
+ */
+export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, own: boolean, nextCrop?: () => HTMLCanvasElement | undefined, fresh?: () => HTMLCanvasElement | undefined) {
   const queuedAt = performance.now();
   return enqueue(async () => {
     const started = performance.now();
-    try { return await readCardNow(null, point, priors, signal, undefined, [frame], own, true, true, nextCrop); }
-    finally { console.debug("[tap] local read", { queueMs: Math.round(started - queuedAt), readMs: Math.round(performance.now() - started), backend: recognitionBackendNow().backend }); }
+    let attempts = 1;
+    try {
+      let read = await readCardNow(null, point, priors, signal, undefined, [frame], own, true, true, nextCrop);
+      // Hybrid already tries every turn on its first look, so only the Current reader gains from the first retry.
+      for (const retry of cardReader() === "hybrid" ? ["newest frame"] as const : ["every turn", "newest frame"] as const) {
+        const tried = performance.now() - started;
+        if (!tapMissed(read) || signal.aborted || performance.now() + tried > queuedAt + TAP_READ_LIMIT_MS - RETRY_MARGIN_MS) break;
+        const next = retry === "every turn" ? frame : fresh?.();
+        if (!next) break;
+        attempts++;
+        read = await readCardNow(null, point, priors, signal, undefined, [next], own, true, true, nextCrop, retry === "every turn");
+      }
+      return read;
+    }
+    finally { console.debug("[tap] local read", { queueMs: Math.round(started - queuedAt), readMs: Math.round(performance.now() - started), attempts, backend: recognitionBackendNow().backend, reader: cardReader() }); }
   }, false, 2);
 }
 
@@ -431,7 +453,7 @@ function fallbackRead(priors: Priors, note: string): ReadResult {
   const ids = [...new Set([...priors.seen, ...priors.decklist])].slice(0, 5);
   return { guesses: ids.map(cardId => ({ cardId, name: "", score: null })), reader: ids.length ? "priors" : "none", frames: 0, note };
 }
-async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true, tap = false, nextCrop?: () => HTMLCanvasElement | undefined): Promise<ReadResult> {
+async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y: number }, priors: Priors, signal: AbortSignal, card?: ReadCard, kept?: HTMLCanvasElement[], own = false, retry = true, tap = false, nextCrop?: () => HTMLCanvasElement | undefined, everyTurn = false): Promise<ReadResult> {
   const fallback = (note: string) => fallbackRead(priors, note);
   if (!track && !kept?.length && !(own && ownBuffer)) return fallback("No camera frame available. Showing cards from the decklist.");
   const epoch = recognizerEpoch;
@@ -461,7 +483,7 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
     const result = await vision.recognize(frames, {
       clickPoint: point, k: 5, regionFallback: false, maxFrames: 1,
       ...(card ? { card: toQuad(card) } : {}),
-      ...(tap ? { region: { x: 0, y: 0, w: 1, h: 1 }, preferUpright: !nextCrop } : {}),
+      ...(tap ? { region: { x: 0, y: 0, w: 1, h: 1 }, preferUpright: !nextCrop && !everyTurn } : {}),
       ...(keepCrop ? { includeCrop: true, deferAICrop: true, includeFeedback: feedbackCapture } : {}),
       priors: recognitionPriors,
     });
@@ -486,7 +508,7 @@ async function readCardNow(track: MediaStreamTrack | null, point: { x: number; y
     return read;
   } catch (error) {
     if (signal.aborted) throw error;
-    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false, tap, nextCrop);
+    if (retry && epoch !== recognizerEpoch) return readCardNow(track, point, priors, signal, card, kept, own, false, tap, nextCrop, everyTurn);
     console.warn("[remote read] failed", error);
     return fallback("The card reader failed. Showing cards from the decklist.");
   } finally {
