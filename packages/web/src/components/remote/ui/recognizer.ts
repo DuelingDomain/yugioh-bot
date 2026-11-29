@@ -13,6 +13,8 @@ export type ReadResult = {
   guesses: Guess[]; reader: ReaderStatus; frames: number; note: string; tier?: "sure" | "not sure" | "low match";
   /** The reader saw a card back (no guesses) or a card that is partly hidden. Both travel with a remote read. */
   faceDown?: boolean; covered?: boolean;
+  /** The decklist check found no listed card for this read, so nothing is named. The tray shows the "Not in decklist" chip. */
+  notInDecklist?: boolean;
   outline?: ReadCard; noCard?: boolean;
   /** Set when this browser read the card itself. Names the kept crop: the tray can ask AI about it, and a confirmed choice can be saved as a training sample. */
   aiToken?: number;

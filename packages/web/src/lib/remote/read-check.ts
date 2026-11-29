@@ -38,7 +38,7 @@ export function scopeReadResult(result: ReadResult, check: ReadCheck | null): Re
   if (check.open) return result;
   const pick = check.results[0]?.cardId;
   const found = pick === undefined ? undefined : result.guesses.find(g => g.cardId === pick);
-  if (!found) return { ...result, guesses: [], tier: "low match", note: NOT_IN_DECKLIST_NOTE };
+  if (!found) return { ...result, guesses: [], tier: "low match", note: NOT_IN_DECKLIST_NOTE, notInDecklist: true };
   if (found === result.guesses[0]) return { ...result, guesses: [found] };
   const gap = (result.guesses[0].score ?? 0) - (found.score ?? 0);
   return { ...result, guesses: [found], tier: capTier(result.tier), ...(gap >= VETO_MARGIN ? { note: NOT_IN_DECKLIST_NOTE } : {}) };

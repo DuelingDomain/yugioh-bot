@@ -43,7 +43,7 @@ it('a real registered table sends only my Main, Extra, Side and Deck Master thro
     expect(service.checkDecklistReads(room.slug,'prior',101,1,[[{cardId:44052075,score:.9},{cardId:999,score:.8}]]).results).toEqual([{cardId:44052075}]);
     const guesses=read.map(c=>({...c,name:`Card ${c.cardId}`}));
     expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'sure'},{open:false,results:[{cardId:901}]})).toMatchObject({guesses:[{cardId:901}],tier:'not sure',note:'Card may not be in the decklist'});
-    expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'sure'},{open:false,results:[{}]})).toMatchObject({guesses:[],tier:'low match'});
+    expect(scopeReadResult({guesses,reader:'vision',frames:1,note:'',tier:'sure'},{open:false,results:[{}]})).toMatchObject({guesses:[],tier:'low match',notInDecklist:true});
     const other=service.get(room.slug,'prior',102);
     expect(other.seats[0].deck).toBeUndefined();
     expect(recognitionPriorsFor(other,0).decklist).toEqual([]);
