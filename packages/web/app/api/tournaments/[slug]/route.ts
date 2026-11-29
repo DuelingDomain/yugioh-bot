@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { requireWebAccess } from "@/lib/web-access";
 import { env } from "@/lib/env";
+import { isRemoteRecordAll } from "@yugidraft/shared/access/remote-record-users";
 import {
   createDuelSeriesService,
   createSavedDeckService,
@@ -193,6 +194,7 @@ export async function GET(
     return NextResponse.json({
       id: tournament.id,
       discordEnabled: env.discordBotEnabled,
+      ...(tournament.duel_type === "remote" && isRemoteRecordAll() ? { remoteRecorded: true } : {}),
       guildId: tournament.guild_id,
       name: tournament.name,
       format: tournament.format,
