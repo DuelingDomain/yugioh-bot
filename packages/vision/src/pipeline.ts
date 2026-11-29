@@ -16,7 +16,8 @@ import { embedImages, type TensorCtor } from './embed';
 import type { ModelSession } from './runtime';
 import { cropRGBA, rotate180, type RGBAImage } from './pixels';
 import { glareMask, darkShare, precleanCrop, GLARE_ALWAYS_TRY, type PrecleanStats } from './preclean';
-import { clipToConvex, polygonArea, type Quad } from './geometry';
+import { boundsOf, clipToConvex, polygonArea, type Quad } from './geometry';
+import type { DetectedCard } from './detector/detector';
 import { warpQuadMasked, fillUnseen } from './truncation';
 import { buildHypotheses } from './hypotheses';
 import { detect, chooseCard, refinedCorners, findSidewaysCard, frameArea, SIDEWAYS_CHECK_BELOW } from './detector/run';
@@ -35,6 +36,7 @@ function fallbackQuad(img: RGBAImage, profile: GameProfile, click?: Point): Quad
   return [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
 }
 
+type TurnedLook = { width: number; height: number; cx: number; cy: number; card?: DetectedCard };
 export class RecognitionPipeline {
   constructor(private profile: GameProfile, private index: LoadedIndex, private detector: ModelSession, private embedder: ModelSession, private Tensor: TensorCtor, private fullArtIndex?: LoadedIndex) {
     if(profile.id==='yugioh') { this.index=filterPhysicalIndex(index);this.fullArtIndex=fullArtIndex?filterPhysicalIndex(fullArtIndex):undefined; }
@@ -90,7 +92,9 @@ export class RecognitionPipeline {
    */
   async recognize(frames: RGBAImage[], opts: RecognizeOptions = {}): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop}> {
     const probe:{glare?:number;blobs?:number;shadow?:number}={};
-    const {catalogTier:rawCatalogTier,...raw}=await this.recognizePass(frames,opts,undefined,probe);
+    // The sideways look at a weak or missing outline, shared by the frames and passes of this read (one run, not one a frame).
+    const turned:TurnedLook[]=[];
+    const {catalogTier:rawCatalogTier,...raw}=await this.recognizePass(frames,opts,undefined,probe,turned);
     const rawTier=opts.priors?.decklist?.length?rawCatalogTier:raw.tier;
     const glare=probe.glare??0,blobs=probe.blobs??0,shadow=probe.shadow??0;
     raw.timingsMs.precleanGlare=glare*100;raw.timingsMs.precleanGlareBlobs=blobs;raw.timingsMs.precleanShadow=shadow*100;raw.timingsMs.precleanUsed=0;
@@ -105,7 +109,7 @@ export class RecognitionPipeline {
     // a single clean frame never hides that the frames disagree.
     const {catalogTier:cleanCatalogTier,...clean}=frames.length===1 && raw.detectedCard
       ? await this.recognizePass(frames,{...opts,card:raw.detectedCard,clickPoint:undefined,region:undefined},stats)
-      : await this.recognizePass(frames,opts,stats);
+      : await this.recognizePass(frames,opts,stats,undefined,turned);
     const cleanTier=opts.priors?.decklist?.length?cleanCatalogTier:clean.tier;
     const tierOf=(tier:RecognitionResult['tier'])=>tier==='sure'?2:tier==='not sure'?1:0;
     const rank=(r:RecognitionResult,tier:RecognitionResult['tier'])=>tierOf(tier)*10+(r.candidates[0]?.score??0);
@@ -122,7 +126,7 @@ export class RecognitionPipeline {
     chosen.timingsMs.embed=raw.timingsMs.embed+clean.timingsMs.embed;
     return {...chosen,preclean:info};
   }
-  private async recognizePass(frames: RGBAImage[], opts: RecognizeOptions, precleanStats?:{value?:PrecleanStats}, probe?:{glare?:number;blobs?:number;shadow?:number}): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop;catalogTier:RecognitionResult['tier']}> {
+  private async recognizePass(frames: RGBAImage[], opts: RecognizeOptions, precleanStats?:{value?:PrecleanStats}, probe?:{glare?:number;blobs?:number;shadow?:number}, turned:TurnedLook[]=[]): Promise<RecognitionResult & {deferredAICrop?:DeferredAICrop;catalogTier:RecognitionResult['tier']}> {
     validateOptions(opts);
     if (!frames.length || frames.length > 12 || frames.some(f => f.width < 3 || f.height < 3 || f.width * f.height > 16_000_000 || f.data.length !== f.width * f.height * 4)) throw new Error('Supply 1–12 valid frames, each at most 16 MP');
     const start = performance.now();
@@ -237,7 +241,10 @@ export class RecognitionPipeline {
         // Without an outline the click only tells where: a card is about a quarter of the frame's height.
         const long = Math.min(frame.height, frame.width) * .25;
         const near = card ?? { cx: clickPoint.x * frame.width, cy: clickPoint.y * frame.height, w: long * this.profile.card.width / this.profile.card.height, h: long };
-        const sideways = await findSidewaysCard(this.detector, this.Tensor, frameArea(frame), near, card?.conf);
+        // The same weak spot in another frame of this read (a resting card) keeps the first look.
+        const seen = turned.find(t => t.width === frame.width && t.height === frame.height && Math.hypot(t.cx - near.cx, t.cy - near.cy) <= long * .2);
+        const sideways = seen ? seen.card : await findSidewaysCard(this.detector, this.Tensor, frameArea(frame), near, card?.conf);
+        if (!seen) turned.push({ width: frame.width, height: frame.height, cx: near.cx, cy: near.cy, card: sideways });
         if (sideways) { card = sideways; scene = [sideways, ...scene.filter(c => c !== near)]; }
       }
       if(card) {
@@ -261,8 +268,8 @@ export class RecognitionPipeline {
       }
       if(precleanStats) { const cleaned=precleanCrop(warped);warped=cleaned.image;precleanStats.value??=cleaned.stats; }
       const partial = Boolean(selected?.partial) || Boolean(roi && card && card.pts.some(([x,y])=>x<=roiX+2 || y<=roiY+2 || x>=roiX+roi.width-2 || y>=roiY+roi.height-2)) || found && (mask.seenShare<.995 || corners.some(p=>p.x<0 || p.y<0 || p.x>frame.width || p.y>frame.height));
-      // A sideways card has its top on either side, so its view may come upside down, where a normal card reads as full art.
-      if (found && detectFullArtLayout(warped, this.profile)) { const flipped = rotate180(warped); if (!detectFullArtLayout(flipped, this.profile)) warped = flipped; }
+      // A sideways card (found turned, or a quad lying on its side) has its top on either side, so its view may come upside down, where a normal card reads as full art.
+      if (found && (card?.turned || boundsOf(corners).w > boundsOf(corners).h * 1.2) && detectFullArtLayout(warped, this.profile)) { const flipped = rotate180(warped); if (!detectFullArtLayout(flipped, this.profile)) warped = flipped; }
       const fullArt = detectFullArtLayout(warped, this.profile);
       const frameClass = !fullArt && found && (selected?.kind ?? card?.kind) === 'face-up' ? classifyBorder(warped, this.profile) : undefined;
       const hypotheses = [this.profile.artWindow, ...(this.profile.alternateArtWindows ?? [])].flatMap(artWindow =>
