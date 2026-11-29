@@ -82,6 +82,20 @@
 .links a{display:block;padding:7px 0;color:var(--gold-ink);font-size:13.5px;text-decoration:none;border-top:1px solid rgb(167 139 255/.09);overflow-wrap:anywhere}
 .links a:hover{text-decoration:underline}
 
+/* Settings tab: search and section chips stay at the top while the sections scroll. */
+.find{position:sticky;top:0;z-index:3;display:flex;flex-direction:column;gap:8px;padding:12px 18px 10px;background:#140c26;border-bottom:1px solid var(--line)}
+.search{width:100%;height:36px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;background:var(--p0);color:var(--ink);font:600 14px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
+.search::placeholder{color:var(--ink3);font-weight:500}
+.search:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.chips{display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.chips::-webkit-scrollbar{display:none}.chips .chip{flex:none}
+.chip{height:26px;padding:0 10px;border:1px solid var(--line2);border-radius:999px;background:var(--p2);color:var(--ink2);font:700 11.5px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:pointer}
+.chip:hover{border-color:var(--pen);color:var(--ink)}
+.chip:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.sec{scroll-margin-top:104px}
+.sec[hidden],.row[hidden],.hint[hidden],.pad[hidden]{display:none}
+.key{display:inline-block;margin-left:8px;padding:2px 6px;border:1px solid var(--line2);border-radius:4px;background:var(--p0);color:var(--ink2);font:700 10.5px/1.2 var(--font-duel-display),Oxanium,sans-serif;vertical-align:1px}
+.pad{padding:6px 0}
+
 @media (max-width:900px){
   .add{min-height:40px}
   .ctl{max-width:60%}

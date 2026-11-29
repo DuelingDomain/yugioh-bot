@@ -83,6 +83,7 @@ import s from "./remote-ui.module.css";
 import matchStyles from "./match-ui.module.css";
 
 const WEBCAM_ONLY_KEY = "dd-remote-webcam-only";
+/** The old per-seat board switches: no longer used, cleared when the player picks the one master switch. */
 const SEAT_BOARD_KEY = "dd-remote-board-hidden";
 import {publicTrackedTwin, trackedRereadTarget} from '@/lib/remote/field-track-cache';
 import { AutoFieldWatcher } from "../field-watcher";
@@ -334,6 +335,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   }, []);
   const openDrawer = useCallback((tab: DrawerTab, from?: HTMLElement | null) => { setDrawerTab(tab); layers.open("log", from); }, [layers]);
   // The Log and Settings buttons: a press on the tab that is open closes the drawer, a press on another tab switches to it.
+  // The webcam menu's Settings button: the Settings drawer, scrolled to a section.
+  const [settingsJump, setSettingsJump] = useState<{ id: string; n: number } | null>(null);
+  const openSettings = useCallback((section: string) => { setSettingsJump(cur => ({ id: section, n: (cur?.n ?? 0) + 1 })); openDrawer("settings"); }, [openDrawer]);
   const toggleDrawerTab = useCallback((tab: DrawerTab, from?: HTMLElement | null) => { if (layers.layer === "log" && drawerTab === tab) layers.close("log"); else openDrawer(tab, from); }, [layers, drawerTab, openDrawer]);
   const logTurns = useMemo(() => layers.layer !== "log" || drawerTab !== "log" ? [] : buildLog({
     events: room.events, turn: state.turn, turnSeat: state.turnSeat, name, cardName: nameOfCard, refName: refNameOf, chain: chain.links, lpNow: lpOf, room, fmtTime, firstSeq: firstSeq.current,
@@ -616,40 +620,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // A 3-way or 4-way table shows only the cameras: no virtual field, no toggle, no W. The board state is still built; it is only not drawn.
   const multi = seatCount > 2;
   const webcamOnly = multi || resolveWebcamOnly(choice);
-  // 1v1: each seat can also hide its own board (the opponent's, mine, or both). The seats listed here have no board; the board logic keeps running.
-  const [hiddenBoards, setHiddenBoards] = useState<number[]>([]);
-  // Remembered by role ("me" / "opp"), not by seat number: my own board must stay mine when the next table seats me in seat 1. A spectator has no role, so it keeps seat numbers ("s0").
-  const boardRole = useCallback((seat: number) => (mySeat < 0 ? `s${seat}` : seat === mySeat ? "me" : "opp"), [mySeat]);
-  useLayoutEffect(() => {
-    try {
-      const saved = (localStorage.getItem(SEAT_BOARD_KEY) ?? "").split(",").filter(Boolean);
-      setHiddenBoards(seatIds.filter(seat => saved.includes(boardRole(seat))));
-    } catch { /* storage blocked: all boards shown */ }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boardRole, seatIds.join(",")]);
-  const keepHiddenBoards = useCallback((next: number[]) => {
-    setHiddenBoards(next);
-    const roles = next.map(boardRole);
-    try { if (roles.length) localStorage.setItem(SEAT_BOARD_KEY, roles.join(",")); else localStorage.removeItem(SEAT_BOARD_KEY); } catch { /* storage blocked: not remembered */ }
-  }, [boardRole]);
-  // The W switch and the top bar are the master: Both brings every board back.
+  // One switch for the virtual board on my screen (the Virtual board button, W, and the Settings drawer): it hides or shows the board of both seats. The choice is remembered per player.
   const setWebcamOnly = useCallback((next: boolean) => {
-    setChoice(next); if (!next) keepHiddenBoards([]);
-    try { localStorage.setItem(boardKey, next ? "1" : "0"); } catch { /* storage blocked: not remembered */ }
-  }, [boardKey, keepHiddenBoards]);
-  /** The board of this seat is hidden by the table (Webcam only) or by its own switch (1v1). Webcam only leaves the board of a seat that needs it (no camera, a zone click).
-   *  The seat's own switch also hides a seat with no camera (a bot, manual play): its panel then shows the no-camera message and the cards list. Only a zone click (token, give control) brings the board back. */
-  const seatWebcam = (seat: number) => (webcamOnly && !needsBoard(seat)) || (!multi && hiddenBoards.includes(seat) && !(tokens.placing || control.giving));
-  const setSeatBoard = (seat: number, on: boolean) => {
-    if (multi) return;
-    const seats = seatIds;
-    // Webcam only hid every seat that did not need its board; turning one board on keeps the others hidden.
-    // Webcam only already hid the other seats too: hiding one board must not bring the other one back.
-    const hidden = seats.filter(item => on ? item !== seat && (hiddenBoards.includes(item) || (webcamOnly && !needsBoard(item))) : item === seat || hiddenBoards.includes(item) || (webcamOnly && !needsBoard(item)));
-    keepHiddenBoards(hidden);
-    const all = hidden.length >= seats.length;
-    if (all !== webcamOnly) { setChoice(all); try { localStorage.setItem(boardKey, all ? "1" : "0"); } catch { /* storage blocked */ } }
-  };
+    setChoice(next);
+    try { localStorage.setItem(boardKey, next ? "1" : "0"); localStorage.removeItem(SEAT_BOARD_KEY); } catch { /* storage blocked: not remembered */ }
+  }, [boardKey]);
+  /** The board of this seat is hidden by the table (Webcam only). Webcam only leaves the board of a seat that needs it (no camera, a zone click). */
+  const seatWebcam = (seat: number) => webcamOnly && !needsBoard(seat);
   // Other players in Tap mode show their camera and card list. The owner can open their board to move cards manually.
   const subscribeTap = useCallback((listener: () => void) => { const a = hub.subscribeFieldBacks(listener), b = hub.subscribePeerVision(listener); return () => { a(); b(); }; }, [hub.subscribeFieldBacks, hub.subscribePeerVision]);
   const tapSeats = useSyncExternalStore(subscribeTap, () => room.seats.filter(item => item.seat !== room.mySeat && seatBoardOff({ stateMode: stateMode(room.state, item.seat), tracksTap: hub.tapMode(item.seat), visionTap: hub.peerVision(item.seat)?.detect === "tap" })).map(item => item.seat).join(","), () => "");
@@ -1270,7 +1247,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     };
     draw(); window.addEventListener("resize", draw); return () => window.removeEventListener("resize", draw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attack, state.seats, tapSeats, webcamOnly, hiddenBoards]);
+  }, [attack, state.seats, tapSeats, webcamOnly]);
 
   // ---- moving cards by hand: drag, keyboard, voice ----
   /** One twin.move, one Undo. The auto-detect watcher is told first so the camera keeps the new place. */
@@ -1616,6 +1593,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         const control = (event.target as HTMLElement | null)?.closest?.('button,a,input,textarea,select,summary,[role="button"],[role="tab"],[contenteditable="true"]');
         if (event.key === " " && L.ok && !control) { event.preventDefault(); L.ok(); return; }
       }
+      // Shift+R is the Rescan button's second key (S stays). It never reaches the plain R (Read board) and it is not a browser reload key.
+      if (event.shiftKey && (event.key === "R" || event.key === "r") && !event.repeat && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (runFieldScan()) event.preventDefault(); return; }
       // S scans the field like the button beside the board. A confirm prompt or a modal dialog keeps the key (open popups set the layer above).
       if ((event.key === "s" || event.key === "S") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (runFieldScan()) event.preventDefault(); return; }
       // G shows or hides the zone grid on my own webcam (the same switch as "Show zone grid" in the camera "..." menu). Without my camera it does nothing.
@@ -2252,7 +2231,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
             twin={twin} deckRegistered={!!(registration?.deckRegistered??registration?.deck)} deckListSizes={deck?{deck:deck.main.length,extra:deck.extra.length}:undefined} info={info} extraZones={extraZones} facing={facing(seat)} boardSeats={state.seats} owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
             selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined} targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
-            warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onBoard={!multi ? on => setSeatBoard(seat, on) : undefined} onDock={onSeatDock} boardOff={boardOff(seat) ? {} : undefined}
+            warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} boardOff={boardOff(seat) ? {} : undefined}
             onZoneCard={onZoneCard} onTapPile={(seat, zone) => { cancelRead(); openPile(seat, zone, null); }} onCamPick={onCamPick} hoverTip={hoverTip} onHoverEnd={clearCamHover} onCardMenu={onCardMenu}
             tokenSlots={tokens.placing && !state.seats[seat]?.eliminated ? tokens.openSlots(seat) : control.giveSlots(seat)} onActivate={(key, card) => { if (tokens.placeAt(seat, key, card) || control.giveAt(seat, key, card)) return; if (picking && card && seat !== picking.seat && (card.zone === "monster" || card.zone === "extra-monster")) void declare(seat, card.ref); else if (!picking && (solo || seat === mySeat) && !isPile(key) && card && !card.token && live && !state.seats[seat]?.eliminated) openSubject(card, "board", undefined, true); else if (!picking && (solo || seat === mySeat) && !isPile(key)) openZonePicker(seat,key); else if (!picking && !card && (/^m[1-5]$/.test(key) || control.canGive && /^s[1-5]$/.test(key))) openZonePicker(seat,key,undefined,true,false,true); else if (card) openSubject(card); }}
             onAttack={(_key, card) => startAttack(seat, card)} onInspect={card => openSubject(card)} onPile={(zone, opener) => openPile(seat, zone, opener)} onDeck={(solo || seat === mySeat) && surrenderable(seat) ? el => { setDeckAt({ seat, rect: el.getBoundingClientRect() }); layers.toggle("deck", el); } : undefined} live={live} drag={fieldDrag(seat)} onPlate={() => { if (plate) void declare(seat); }}
@@ -2292,7 +2271,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         feeds: healthRows.map(row => ({ ...row, color: row.color, mode: isTournamentTable(room) && row.seat !== mySeat ? stateMode(room.state, row.seat) ?? "unknown" : undefined })), extras,
         declare: declareResult,
         extra: !solo && !adminAccess ? <VisionFeedbackSetting promptOnly onChange={onFeedbackPref} /> : undefined }}
-      settings={<SettingsTab room={room} matchTimeControl={matchTimeControl}
+      settings={<SettingsTab room={room} matchTimeControl={matchTimeControl} setup={cameraSetup} jump={settingsJump} onJumped={() => setSettingsJump(null)} board={!multi ? { on: !webcamOnly, onChange: on => setWebcamOnly(!on) } : undefined}
         voice={voiceRecognition ? { mics: mic.devices, micId: mic.micId, onMic: mic.pickMic, ptt, onPtt: on => { setPtt(on); setHeld(false); }, recognition: voiceRecognition,
           method: <VoiceControls method={voice.method} onMethod={method => { setProposal(null); voice.pickMethod(method); }} logging={room.voiceDiagnosticsEnabled === true && !muted && live} last={diagnostics.last} recentIds={diagnostics.recentIds} onMark={diagnostics.mark} /> } : null} />}
       adminPanel={<AdminTab room={room} isAdmin={adminAccess === true} />} />
