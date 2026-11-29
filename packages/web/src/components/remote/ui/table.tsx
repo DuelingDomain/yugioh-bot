@@ -45,8 +45,8 @@ import { NotifyDock } from "./notify-dock";
 import { RecognitionTray, type Pick, type TrayState } from "./recognition-tray";
 import { readableCards, toFeedCards } from "./quads";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
-import { markTapStart, TAP_READ_LIMIT_MS, type TapTiming } from "./tap-timing";
-import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, type FeedbackSource, type Guess, type PeekAnswer } from "./recognizer";
+import { markTapStart, type TapTiming } from "./tap-timing";
+import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, readerLoading, tapReadLimitMs, tapWasRetried, type FeedbackSource, type Guess, type PeekAnswer } from "./recognizer";
 import { SeatPanel } from "./seat-panel";
 import type { RescanResult } from "@/lib/remote/video-protocol";
 import { RemoteFx } from "./remote-fx";
@@ -65,7 +65,7 @@ import type { VoiceFinal } from "./voice/live-client";
 import { utteranceRecord, voiceCommands, type VoiceContext, type VoiceDecision, type VoiceMethod } from "@/lib/remote/voice-diagnostics";
 import { faceDownInFrame, tapMemoryFor, type TapSpot } from '@/lib/remote/tap-memory';
 import { VideoHubProvider, useVideoHub } from "./video-hub";
-import { gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, useRecognitionBackend } from "./recognition-backend";
+import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, useRecognitionBackend } from "./recognition-backend";
 import { cameraPermissionGranted, cameraWanted, rememberCameraWanted, takeCameraReady } from "./camera-choice";
 import { RemoteLobbyRoom } from "./lobby";
 import { REMOTE_RETENTION_NOTICE } from "./retention-notice";
@@ -149,6 +149,8 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
     setHybridReaderEnabled(hybridEnabled);
     return () => setHybridReaderEnabled(false);
   }, [hybridEnabled]);
+  // Fetch and verify the Hybrid models while the players set up, so the first tap does not wait for them.
+  useEffect(() => { if (hybridEnabled && cardReader() === "hybrid") void import("@yugidraft/vision").then(vision => vision.warmHybridCache()).catch(() => {}); }, [hybridEnabled]);
   const ctl = useRemoteRoom(slug, { watchAsAdmin });
   const room = ctl.room;
   const router = useRouter();
@@ -906,7 +908,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     ctx.current = { seat, x: start.x, y: start.y, at, id, tapStarted, tap: start.tap };
     setTray({ seat, ownerName: name(seat), status: "reading", guesses: [], reader: "none", note: "", at, tapStarted });
     layers.open("tray");
-    reticle(seat, { id: BEGIN_RETICLE, x: start.x, y: start.y, state: "reading", text: "Reading…" }, BEGIN_RETICLE);
+    reticle(seat, { id: BEGIN_RETICLE, x: start.x, y: start.y, state: "reading", text: readerLoading() ? "Reader loading…" : "Reading…" }, BEGIN_RETICLE);
     return id;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers, toast, name]);
@@ -1017,7 +1019,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     }
     if (extra?.live) beginId.current = id;
     if (hit?.covered) toast("This card is partly covered by another card. The read may be wrong. Check the guess.", 4200);
-    const rid = `r${id}`; reticle(seat, { id: rid, x, y, state: "reading", text: "Reading…", quad: hit?.quad }, rid);
+    const rid = `r${id}`; reticle(seat, { id: rid, x, y, state: "reading", text: readerLoading() ? "Reader loading…" : "Reading…", quad: hit?.quad }, rid);
     const abort = extra?.live ? new AbortController() : undefined;
     inFlight.current = { seat, rid, abort, force: !!found?.force, ...(at.anchor && at.feed ? { start: { x, y, anchor: at.anchor, feed: at.feed, pressedAt: tapStarted?.at } } : {}) };
     if (!point?.local) setTimeout(() => { if (readCounter.current === id) stopLateRead(); }, READ_LIMIT_MS);
@@ -1027,7 +1029,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       inFlight.current = null;
       const timing = next.status === "guesses" ? tapStarted : undefined;
       if (!timing && ctx.current?.id === id) delete ctx.current.tapStarted;
-      setTray({ seat, ownerName: owner, at, tapStarted: timing, ...next }); layers.open("tray");
+      // A Tap miss: the Feed keeps watching the background scan at this spot while this tray is open. Any other tray replaces this field.
+      const miss = point?.local && point.tap && next.status === "empty" && !next.faceDown ? { tapMiss: { x, y } } : {};
+      setTray({ seat, ownerName: owner, at, tapStarted: timing, ...next, ...miss }); layers.open("tray");
     };
     // The card the player named at this spot, if any. A memory entry whose card left the field is dropped.
     const keptHere = () => {
@@ -1049,12 +1053,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         setSelected({ seat, ref: kept.twin.ref }); setPopAt(at); layers.open("card");
       } else showRemembered(seat, kept.entry, at);
     };
-    let result: Awaited<ReturnType<typeof hub.read>>;
+    let result: Awaited<ReturnType<typeof hub.read>>; let readSignal: AbortSignal | undefined;
     try {
       if (point?.local && !point.crop) throw new Error("No camera frame available");
       if (abort) {
-        const remaining = TAP_READ_LIMIT_MS - (performance.now() - (tapStarted?.at ?? performance.now()));
+        const remaining = tapReadLimitMs() - (performance.now() - (tapStarted?.at ?? performance.now()));
         const signal = point?.local ? AbortSignal.any([abort.signal, AbortSignal.timeout(Math.max(0, Math.floor(remaining)))]) : abort.signal;
+        readSignal = signal;
         result = await runUntilAbort(signal, () => hub.read(seat, x, y, hit ? readCardOf(hit) : undefined, extra?.frames, found?.force, { crop: point?.crop, nextCrop: point?.nextCrop, signal }));
       } else {
         result = await hub.read(seat, x, y, hit ? readCardOf(hit) : undefined, (found?.hit?.cached&&!cached?undefined:extra?.frames),found?.force);
@@ -1068,7 +1073,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       reticle(seat, { id: rid, x, y, state: "fail", text: "No match", quad: hit?.quad }, rid);
       setTimeout(() => reticle(seat, null, rid), 1800);
       if(found?.compare){inFlight.current=null;toast("Could not read the card. Confirmed name kept.");return;}
-      ask({ status: "empty", guesses: [], note: `The read did not finish. Search for the card${sayItsName}.`, reader: "none" });
+      // A tap that was tried again and still ran out of time found no card to name: it reads as No card here.
+      ask({ status: "empty", guesses: [], note: readSignal && tapWasRetried(readSignal) ? `No card here. Search for the card${sayItsName}.` : `The read did not finish. Search for the card${sayItsName}.`, reader: "none" });
       return;
     }
     if (readCounter.current !== id) return;
@@ -2392,7 +2398,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             speaking={seat === mySeat && voice.speaking} frozen={hub.health(seat).label === "Frozen"} eliminated={!!state.seats[seat]?.eliminated} lp={lpOf(seat)} startingLp={startingLp}
             health={hub.health(seat)} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
             marks={liveMarks(seat)} reticles={reticles[seat] ?? []} onBegin={beginRead} onMiss={noCard} onSearch={searchHere} onPoint={(sd, x, y, point) => void startRead(sd, x, y, { point })} onSelect={(sd, hit) => void startRead(sd, hit.x, hit.y, { hit })}
-            holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
+            tapMiss={tray?.status === "empty" && tray.seat === seat && layers.layer === "tray" ? tray.tapMiss : undefined} holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
             twin={twin} deckRegistered={!!(registration?.deckRegistered??registration?.deck)} deckListSizes={deck?{deck:deck.main.length,extra:deck.extra.length}:undefined} info={info} extraZones={extraZones} facing={facing(seat)} boardSeats={state.seats} owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
             selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined} targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
             warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} boardOff={boardOff(seat) ? {} : undefined}
