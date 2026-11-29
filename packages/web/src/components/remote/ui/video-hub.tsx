@@ -13,7 +13,7 @@ import type { CameraTraffic } from "@/lib/remote/video-stats";
 import { cardInfo, loadCards } from "./catalog";
 import { FIELD_CAMERA_CONSTRAINTS, readSavedCamera, savedCameraIfPresent } from "./camera-choice";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
-import { checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
+import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
 import { currentZoneGrid, useCardDetection } from '@/lib/remote/zone-grid';
@@ -88,7 +88,7 @@ type Hub = {
   /** This seat's player uses Tap to identify. */
   tapMode(seat:number):boolean;
   /** Reads the card at a normalized point of a seat's feed. */
-  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult>;
+  read(seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force?:boolean,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal;/** When the caller gives up, in `performance.now()` ms (the tap limit counted from the press). The decklist check and the owner fallback stop before it. */deadline?:number}): Promise<ReadResult>;
   /** Optional AI second opinion on a read. Owner only; answers "off" where the server has it disabled. */
   askAi(token: number): Promise<AiAnswer>;
   /** Saves a confirmed card as a training sample (only when this person opted in). Never throws. */
@@ -104,6 +104,8 @@ const emptyBacks:FieldBack[]=[];
 const noop = async () => undefined;
 /** One budget for the decklist check and the feed owner's closed read together, counted from the end of the local read. */
 const OWNER_BUDGET_MS = 1500;
+/** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
+const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
 const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
@@ -344,20 +346,22 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
       .catch(() => finish(none("No answer from the feed owner")));
     signal.addEventListener("abort", () => finish(none("No answer from the feed owner")), { once: true });
   }), [controller]);
-  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal}): Promise<ReadResult> => {
+  const read = useCallback(async (seat: number, x: number, y: number, card?: ReadCard, frames?: HTMLCanvasElement[],force=false,click?:{crop?:TapCrop;nextCrop?:()=>HTMLCanvasElement|undefined;signal:AbortSignal;/** When the caller gives up, in `performance.now()` ms (the tap limit counted from the press). The decklist check and the owner fallback stop before it. */deadline?:number}): Promise<ReadResult> => {
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
       const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh);
-      const localDone = performance.now();
+      // Time left for the decklist check and the owner fallback together: the caller's deadline minus a margin, else the shared budget after the local read.
+      const until = click.deadline !== undefined ? click.deadline - DEADLINE_MARGIN_MS : performance.now() + OWNER_BUDGET_MS;
       if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
-        const check = await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal);
+        const checkMs = Math.min(READ_CHECK_TIMEOUT_MS, until - performance.now());
+        const check = checkMs > 0 ? await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal, checkMs) : null;
         const scoped = scopeReadResult(local, check);
         const feed = snapRef.current.feeds.find(f => f.seat === seat)?.video;
         if (scoped.guesses.length || !check || check.open || !controller || !feed) return scoped;
-        // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: it only gets what is left of the shared budget.
-        const left = OWNER_BUDGET_MS - (performance.now() - localDone);
-        if (left <= 0) return scoped;
+        // The server found no listed card among this reader's guesses. The feed owner's device knows the list and reads closed: it only gets what is left.
+        const left = until - performance.now();
+        if (left < MIN_OWNER_MS) return scoped;
         const owner = await askOwner(seat, x, y, force, AbortSignal.any([click.signal, AbortSignal.timeout(left)]));
         return owner.guesses.length ? owner : scoped;
       }

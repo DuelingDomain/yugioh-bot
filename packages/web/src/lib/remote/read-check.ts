@@ -13,9 +13,9 @@ export const READ_CHECK_TIMEOUT_MS = 800;
  * Asks the server which candidate of each read belongs to another seat's private decklist.
  * Returns null when the check cannot be made; the caller then caps its read at "not sure".
  */
-export async function checkDecklistReads(slug: string, seat: number, reads: ReadCandidate[][], signal?: AbortSignal): Promise<ReadCheck | null> {
+export async function checkDecklistReads(slug: string, seat: number, reads: ReadCandidate[][], signal?: AbortSignal, timeoutMs = READ_CHECK_TIMEOUT_MS): Promise<ReadCheck | null> {
   // A slow server must not hold the tap: past the budget the read is capped at "not sure".
-  const limit = AbortSignal.timeout(READ_CHECK_TIMEOUT_MS);
+  const limit = AbortSignal.timeout(Math.max(1, timeoutMs));
   try {
     const response = await fetch(`/api/remote/${encodeURIComponent(slug)}/read-check`, {
       method: "POST", headers: { "content-type": "application/json" }, signal: signal ? AbortSignal.any([signal, limit]) : limit,
