@@ -123,7 +123,15 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
       const box = node.getBoundingClientRect(); const head = headBottom(node.parentElement!) + 2;
       let top = box.top + next.dy - shown.current.dy; const bottom = box.bottom + next.dy - shown.current.dy;
       if (bottom > ceiling && anchorOf(node) === "bottom") { const up = Math.min(bottom - ceiling, Math.max(0, top - head)); next = { dx: next.dx, dy: next.dy - up }; top -= up; }
-      node.style.setProperty("--dock-cap", `${Math.max(96, Math.floor(ceiling - top))}px`); node.setAttribute("data-capped", "");
+      let cap = Math.max(96, Math.floor(ceiling - top));
+      node.style.setProperty("--dock-cap", `${cap}px`); node.setAttribute("data-capped", "");
+      // When the list scrolls inside the cap, end it on the edge of a whole notice so no button is cut off at the bottom.
+      const slot = node.querySelector<HTMLElement>("[data-notify-slot]");
+      if (slot && !slot.scrollTop && slot.scrollHeight > slot.clientHeight + 1) {
+        const slotTop = slot.getBoundingClientRect().top; let edge = 0;
+        for (const item of Array.from(slot.children)) { const end = item.getBoundingClientRect().bottom - slotTop; if (end <= slot.clientHeight + .5) edge = Math.max(edge, end); }
+        if (edge > 0 && cap - (slot.clientHeight - edge) >= 96) { cap = Math.floor(cap - (slot.clientHeight - edge)); node.style.setProperty("--dock-cap", `${cap}px`); }
+      }
     } else { node.style.removeProperty("--dock-cap"); node.removeAttribute("data-capped"); }
     setOffset(old => Math.abs(old.dx - next.dx) < .5 && Math.abs(old.dy - next.dy) < .5 ? old : next);
   };
