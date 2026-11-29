@@ -67,19 +67,32 @@ export async function detectScene(frame:RGBAImage,profile:GameProfile,detector:M
     // (white) sleeves on a dark mat score .3-.45, below minConfidence (the model trained on digital backs).
     const result=quads.flatMap(c=>c.confidence>=CARD_DETECTOR.minConfidence?[c]:c.confidence>=KEEP_MIN_CONFIDENCE&&known(c)?[Object.assign(c,{kept:true})]:inPile(c)?[Object.assign(c,{kept:true,pile:true})]:inCell(c)?[Object.assign(c,{cell:true})]:[]),scene=[...quads];
     // A card in Defense Position lies sideways, and the model scores it low with a wrong box: a weak face-up outline is checked
-    // in a view turned a quarter, and replaced by the card found there. At most `SIDEWAYS_PER_SCENE` checks a scene (one run each).
-    let turnedChecks=0;
-    for(let i=0;i<result.length&&turnedChecks<SIDEWAYS_PER_SCENE&&!opts.region;i++){
-      const c=result[i];
-      if(c.kind!=='face-up'||c.confidence>=SIDEWAYS_CHECK_BELOW||(c as {pile?:boolean}).pile)continue;
-      const b=boundsOf(c.quad.map(p=>({x:p.x*width,y:p.y*height})));
-      turnedChecks++;
-      const area=pixels?{width,height,sample:(x:number,y:number,w:number,h:number)=>pixels.sample({x:x/width,y:y/height,w:w/width,h:h/height},448)}:frameArea(frame);
-      const found=await findSidewaysCard(detector,Tensor,area,{cx:b.x+b.w/2,cy:b.y+b.h/2,w:Math.min(b.w,b.h),h:Math.max(b.w,b.h)},c.confidence);
-      if(!found)continue;
-      const quad=found.pts.map(([x,y])=>({x:x/width,y:y/height}));
-      const turned={...c,quad,confidence:found.conf,partial:quad.some(p=>p.x<0||p.y<0||p.x>1||p.y>1)};
-      result[i]=turned;scene[scene.indexOf(c)]=turned;
+    // in a view turned a quarter, and replaced by the card found there. The refiner remembers each look (same box: no new run
+    // until SIDEWAYS_RECHECK_MS), and a scene runs at most `SIDEWAYS_PER_SCENE` looks, new outlines before old ones.
+    if(!opts.region){
+      const memory=refiner?.turned;
+      const apply=(i:number,found?:{quad:Point[];confidence:number})=>{
+        if(!found)return;
+        const c=result[i],turned={...c,quad:found.quad,confidence:found.confidence,partial:found.quad.some(p=>p.x<0||p.y<0||p.x>1||p.y>1)};
+        const at=scene.indexOf(c);if(at>=0)scene[at]=turned;result[i]=turned;
+      };
+      const due:{i:number;weak:DetectedQuad;at:number}[]=[];
+      result.forEach((c,i)=>{
+        if(c.kind!=='face-up'||c.confidence>=SIDEWAYS_CHECK_BELOW||(c as {pile?:boolean}).pile)return;
+        const seen=memory?.find(c.quad);
+        if(seen)apply(i,seen.found);
+        if(!seen||!memory!.fresh(seen))due.push({i,weak:c,at:seen?.at??-1});
+      });
+      for(const {i,weak} of due.sort((a,b)=>a.at-b.at).slice(0,SIDEWAYS_PER_SCENE)){
+        const b=boundsOf(weak.quad.map(p=>({x:p.x*width,y:p.y*height})));
+        const area=pixels?{width,height,sample:(x:number,y:number,w:number,h:number)=>pixels.sample({x:x/width,y:y/height,w:w/width,h:h/height},448)}:frameArea(frame);
+        const card=await findSidewaysCard(detector,Tensor,area,{cx:b.x+b.w/2,cy:b.y+b.h/2,w:Math.min(b.w,b.h),h:Math.max(b.w,b.h)},weak.confidence);
+        const found=card?{quad:card.pts.map(([x,y])=>({x:x/width,y:y/height})),confidence:card.conf}:undefined;
+        memory?.set(weak.quad,found);
+        // A stale look that finds nothing now drops its earlier replacement.
+        if(!found&&result[i]!==weak){const at=scene.indexOf(result[i]);if(at>=0)scene[at]=weak;result[i]=weak;}
+        apply(i,found);
+      }
     }
     // A big dark region (a player's shadow, or a shadow from above): one more pass on the
     // shadow-lifted frame, only for known cards that the normal pass lost.

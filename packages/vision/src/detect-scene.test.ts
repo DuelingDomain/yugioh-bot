@@ -90,3 +90,13 @@ test('4K shadow rescue keeps the half-native floor above the 960-pixel full-pass
  });
  assert.deepEqual(samples,[1920],'a full-board 4K rescue samples at half native resolution');
 });
+test('a weak outline is checked for a sideways card once, not on every pass',async()=>{
+ const {session,sizes}=detector();
+ const refiner=new SceneRefiner(c=>c.pts.map(([x,y])=>({x,y})));
+ const keep=[[{x:.43,y:.2},{x:.57,y:.2},{x:.57,y:.8},{x:.43,y:.8}]];
+ const runs=async(r?:SceneRefiner)=>{const before=sizes.length;await detectScene(image,profile,session,Tensor as unknown as TensorCtor,{keep,shadowPass:false},r);return sizes.length-before;};
+ const first=await runs(refiner),second=await runs(refiner),third=await runs(refiner);
+ assert.ok(first>1,'the first pass looks at the weak outline');
+ assert.equal(second,1,'later passes only run the full detector');assert.equal(third,1);
+ assert.ok(await runs()>1,'without memory every pass looks again');
+});

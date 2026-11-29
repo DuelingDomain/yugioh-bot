@@ -9,6 +9,24 @@ const samePixels=(a?:RGBAImage,b?:RGBAImage)=>{
   let error=0;for(let i=0;i<a.data.length;i++)if(i%4!==3)error+=(a.data[i]-b.data[i])**2;
   return error/(a.data.length/4*3)<=25; // Five RGB levels RMS admits camera noise, not changed edges.
 };
+/** A weak outline is looked at again for a sideways card after this long (ms); one that moved is looked at at once. */
+export const SIDEWAYS_RECHECK_MS=5000;
+type Turned={quad:Point[];at:number;found?:{quad:Point[];confidence:number}};
+const share=(a:Point[],b:Point[])=>{const p=boundsOf(a),q=boundsOf(b);return Math.max(0,Math.min(p.x+p.w,q.x+q.w)-Math.max(p.x,q.x))*Math.max(0,Math.min(p.y+p.h,q.y+q.h)-Math.max(p.y,q.y))/Math.max(1e-9,Math.max(p.w*p.h,q.w*q.h));};
+/** What the sideways check (detect-scene.ts) found for each weak outline, so a card at rest costs one run, not one a pass. */
+export class SidewaysMemory {
+  private entries:Turned[]=[];
+  constructor(private now=()=>performance.now()) {}
+  clear() {this.entries=[];}
+  /** The look at an outline in the same place (nearly the same box), if any. */
+  find(quad:Point[]):Turned|undefined {return this.entries.find(e=>share(e.quad,quad)>=.8);}
+  fresh(entry:Turned) {return this.now()-entry.at<SIDEWAYS_RECHECK_MS;}
+  set(quad:Point[],found?:Turned['found']) {
+    const at=this.now(),old=this.find(quad);
+    this.entries=this.entries.filter(e=>e!==old&&at-e.at<3*SIDEWAYS_RECHECK_MS);
+    this.entries.push({quad,at,found});
+  }
+}
 /** One worker's last pass only. Refit stationary edges every 1.5 s; keep the accepted quad through native-pixel jitter. */
 export class SceneRefiner {
   private previous:Entry[]=[];
@@ -16,9 +34,11 @@ export class SceneRefiner {
   private size='';
   private width=0;
   private height=0;
-  constructor(private fit=refinedCorners,private now=()=>performance.now()) {}
+  readonly turned:SidewaysMemory;
+  constructor(private fit=refinedCorners,private now=()=>performance.now()) {this.turned=new SidewaysMemory(now);}
   begin(width:number,height:number) {
     const size=`${width}x${height}`;
+    if(size!==this.size)this.turned.clear();
     this.previous=size===this.size?this.current:[];
     this.current=[];this.size=size;this.width=width;this.height=height;
   }
