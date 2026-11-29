@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatDuelTime } from "@/components/remote/ui/chrome";
-import { matchClockDisplay, sidingHasSeatDeadlines, sidingTotalMs, type Match } from "@/components/remote/ui/match-model";
+import { MATCH_TIME_RULE, MATCH_TIME_RULE_TOURNAMENT, matchClockDisplay, sidingHasSeatDeadlines, sidingTotalMs, type Match } from "@/components/remote/ui/match-model";
 
 describe("duel clock", () => {
   it("shows mm:ss, then h:mm:ss from one hour", () => {
@@ -17,6 +17,10 @@ it("displays the recorded match clock, warning thresholds and extra turns", () =
   const match: Match = { bestOf: 3, phase: "duel", games: [], clock: { minutes: 60, tie: "draw", startedAt: 5_000 } };
   const deadline = 3_605_000;
   expect(matchClockDisplay(match, 1, 5_000)?.text).toBe("60:00");
+  // A casual best of three times each game; a tournament table and a one-game table show the one match timer.
+  expect(matchClockDisplay(match, 1, 5_000)).toMatchObject({ label: "Game time left 60:00", rule: MATCH_TIME_RULE });
+  expect(matchClockDisplay(match, 1, 5_000, true)).toMatchObject({ label: "Match time left 60:00", rule: MATCH_TIME_RULE_TOURNAMENT });
+  expect(matchClockDisplay({ ...match, bestOf: 1 }, 1, 5_000)?.label).toBe("Match time left 60:00");
   expect(matchClockDisplay(match, 1, deadline - 300_000)?.tone).toBeUndefined();
   expect(matchClockDisplay(match, 1, deadline - 299_999)?.tone).toBe("amber");
   expect(matchClockDisplay(match, 1, deadline - 59_999)?.tone).toBe("red");

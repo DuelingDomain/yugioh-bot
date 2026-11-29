@@ -85,7 +85,7 @@ function Player({ replay }: { replay: RemoteReplay }) {
   const winnerSeat = state.match.phase === "done" ? state.match.winnerSeat : state.winnerSeat;
   const winner = winnerSeat == null ? null : name(winnerSeat);
   const turnNow = step?.turn ?? 0;
-  const matchTime = step ? matchClockDisplay(state.match, turnNow, step.at) : undefined;
+  const matchTime = step ? matchClockDisplay(state.match, turnNow, step.at, state.tournament) : undefined;
   return <div onKeyDown={onKey}>
     <div className={s.head}>
       <div>

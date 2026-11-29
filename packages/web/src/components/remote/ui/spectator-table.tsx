@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { REMOTE_FORMATS, normalizeRemoteFormat, previousYgoPhase, remoteOwnFirstPending, type RemoteRoom } from "@yugidraft/shared/remote";
+import { REMOTE_FORMATS, normalizeRemoteFormat, previousYgoPhase, remoteGameTimed, remoteOwnFirstPending, type RemoteRoom } from "@yugidraft/shared/remote";
 import { fieldZoneAt, onMat, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { useGridPreference } from "@/lib/remote/zone-grid";
 import { isTypingTarget } from "@/lib/typing-target";
@@ -292,14 +292,14 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
     <OkBanner hold={okHold} name={name} />
     <RollOverlay hold={rollHold} name={name} />
-    <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} />
+    <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} game={remoteGameTimed(state)} />
     <div className={s.shell} inert={covered ? true : undefined}>
       <header className={s.top}>
         <a className={s.logo} href="/duels" aria-label="Stop watching and return to the Duels page" onClick={() => void stopWatching(room.slug)}><span className={s.gem} /><b>Dueling Domain</b></a>
         <span className={`${s.crumb} ${v.hideNarrow}`}><b>Remote Duel</b> · Table {room.slug.slice(0, 8)}</span>
         <span className={v.badge} data-testid="spectator-badge">Spectator</span>
         <span className={`${s.cchip} ${v.hideNarrow}`}>{formatLabel} · {seatCount} players</span>
-        {match.clock ? <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info /> : null}
+        {match.clock ? <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info /> : null}
         <span className={v.watching} data-testid="spectator-count">{room.spectatorCount ?? 0} watching</span>
         <span className={s.sp} />
         <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={layers.layer === "log"} data-layer-opener data-testid="log-button" onClick={event => layers.toggle("log", event.currentTarget)}><Icon name="log" /><span className={s.lbl}>Log</span></button>

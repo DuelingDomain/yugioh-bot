@@ -2,7 +2,7 @@
 
 import { useCallback, type CSSProperties, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MAX_REMOTE_TIMER_MINUTES, REMOTE_EXTRA_TURNS, remoteMatchDeadline, remoteTimeTurn, type RemoteEvent, type RemoteMatch } from "@yugidraft/shared/remote";
+import { MAX_REMOTE_TIMER_MINUTES, REMOTE_EXTRA_TURNS, remoteGameTimed, remoteMatchDeadline, remoteTimeTurn, type RemoteEvent, type RemoteMatch } from "@yugidraft/shared/remote";
 import { serverNow } from "./api";
 import { useTableRoot } from "./coin-die";
 import { Icon } from "./icons";
@@ -47,15 +47,15 @@ export function useTimeCallHold(events: readonly RemoteEvent[]): TimeCallHold | 
 }
 
 /** The one-time banner when time is called, centred on the table like the coin and die. It never takes clicks. */
-export function TimeCallOverlay({ hold, name }: { hold: TimeCallHold | null; name: (seat: number) => string }) {
+export function TimeCallOverlay({ hold, name, game }: { hold: TimeCallHold | null; name: (seat: number) => string; /** Each game has its own timer. */ game?: boolean }) {
   const [root, marker] = useTableRoot("#stage");
   return <>
     <span ref={marker} hidden />
-    {hold && root ? createPortal(<TimeCallView key={hold.eventId} hold={hold} name={name} floating={root === document.body} />, root) : null}
+    {hold && root ? createPortal(<TimeCallView key={hold.eventId} hold={hold} name={name} game={game} floating={root === document.body} />, root) : null}
   </>;
 }
 
-function TimeCallView({ hold, name, floating }: { hold: TimeCallHold; name: (seat: number) => string; floating: boolean }) {
+function TimeCallView({ hold, name, game, floating }: { hold: TimeCallHold; name: (seat: number) => string; game?: boolean; floating: boolean }) {
   // Read once: a changed delay would restart a running animation. A late or reloaded screen joins the same timeline.
   const [spent] = useState(() => Math.max(0, serverNow() - hold.at));
   const between = hold.turn === null;
@@ -64,7 +64,7 @@ function TimeCallView({ hold, name, floating }: { hold: TimeCallHold; name: (sea
   return <div className={m.overlay} role="status" aria-label={`Time! ${line} ${next ?? ""}`.trim()} style={{ "--spent": `${-spent}ms` } as CSSProperties}
     data-testid="time-call-overlay" data-floating={floating || undefined} data-between={between || undefined}>
     <div className={m.banner}>
-      <small>Match time</small>
+      <small>{game ? "Game time" : "Match time"}</small>
       <b>Time!</b>
       <p>{line}</p>
       {next ? <p className={m.next}>{next}</p> : null}
@@ -136,8 +136,8 @@ const NO_MATCH_TIMER: MatchClockDisplay = { text: "No timer", label: "Match time
  * The match clock in the top bar: server time, amber under 5 min, red under 1 min. After time is called it reads "Time · Turn 0", then "Extra 1/3".
  * With `info` the chip opens the Konami rule and any controls available to this viewer.
  */
-export function MatchTimer({ match, turn, endedAt, info, onTurnOff, onSetTime }: {
-  match: RemoteMatch; turn: number; endedAt?: number | null; info?: boolean; onTurnOff?: () => void; onSetTime?: (minutes: number) => Promise<boolean>;
+export function MatchTimer({ match, turn, tournament, endedAt, info, onTurnOff, onSetTime }: {
+  match: RemoteMatch; turn: number; /** A tournament table: one timer for the whole match. */ tournament?: boolean; endedAt?: number | null; info?: boolean; onTurnOff?: () => void; onSetTime?: (minutes: number) => Promise<boolean>;
 }) {
   const clock = match.clock;
   const deadline = remoteMatchDeadline(clock);
@@ -174,7 +174,7 @@ export function MatchTimer({ match, turn, endedAt, info, onTurnOff, onSetTime }:
   useEffect(() => {
     if (open && positioned) pop.current?.focus();
   }, [open, positioned, root]);
-  const display = matchClockDisplay(match, turn, endedAt ?? now) ?? (onSetTime ? NO_MATCH_TIMER : undefined);
+  const display = matchClockDisplay(match, turn, endedAt ?? now, tournament) ?? (onSetTime ? NO_MATCH_TIMER : undefined);
   const visible = !!display;
   useEffect(() => { if (!visible) setOpen(false); }, [visible]);
   if (!display) return null;
@@ -189,7 +189,7 @@ export function MatchTimer({ match, turn, endedAt, info, onTurnOff, onSetTime }:
     {open && root ? createPortal(
       <div ref={pop} className={m.pop} role="dialog" aria-label="Match time" tabIndex={-1} data-testid="match-timer-info" data-floating={root === document.body || undefined}
         style={{ left: at?.left ?? EDGE, top: at?.top ?? EDGE, width: Math.min(POP_WIDTH, window.innerWidth - 2 * EDGE), visibility: at ? "visible" : "hidden" }}>
-        <h3>Match time</h3>
+        <h3>{remoteGameTimed({ match, tournament }) ? "Game time" : "Match time"}</h3>
         <p className={m.state} data-tone={tone} data-testid="match-timer-state">{label}</p>
         {rule ? <p className={m.rule}>{rule}</p> : null}
         {onSetTime && remoteTimeTurn({ match, turn }) !== undefined && !clock?.result ? <p className={m.rule}>Setting a time ends the extra turns.</p> : null}

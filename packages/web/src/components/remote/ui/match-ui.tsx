@@ -153,7 +153,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
       </ul>
 
       {tournamentResult}
-      {!final && match.clock ? <div><MatchTimer match={match} turn={room.state.turn} /> {matchTimeControl}</div> : null}
+      {!final && match.clock ? <div><MatchTimer match={match} turn={room.state.turn} tournament={room.state.tournament} /> {matchTimeControl}</div> : null}
       {error ? <p className={s.resultError} role="alert" data-testid="match-error">{error}</p> : null}
       {final && rematch && mySeat >= 0 ? <RematchPanel room={room} mySeat={mySeat} name={name} busy={rematch.busy} onAnswer={rematch.onAnswer} /> : null}
       <div className={resultStyles.actions} data-count={final || undo ? 2 : 1}>
@@ -412,7 +412,7 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
     <span className={s.timerBar} aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, (left / total) * 100))}%` }} /></span>
   </div>;
   const matchTimer = match.clock || matchTimeControl
-    ? <div><MatchTimer match={match} turn={room.state.turn} /> {matchTimeControl}</div> : null;
+    ? <div><MatchTimer match={match} turn={room.state.turn} tournament={room.state.tournament} /> {matchTimeControl}</div> : null;
 
   if (!deck) {
     return <div ref={rootRef} className={cx(sheetRoot, s.sidingRoot, s.plainRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="false" data-readonly={readOnly ? "true" : undefined}>
