@@ -2182,6 +2182,24 @@ describe("remote foundation", () => {
     expect(room.status).toBe("ended");
     expect(room.state.match).toMatchObject({ phase: "done", winnerSeat: 0 });
     expect(service.replay(room.slug, "g", users[0])).toEqual(room.state);
+    // Rematch after a concession: every player must agree; a decline can be asked again; a stranger cannot take part.
+    const rematchService = createRemoteDuelService(db, { dataDirectory: deckData, openingRoll: true });
+    expect(() => rematchService.rematch(room.slug, "g", users[2], "request", 488020)).toThrow();
+    expect(() => rematchService.rematch(room.slug, "g", users[1], "accept", 488020)).toThrow(/no rematch/i);
+    expect(rematchService.rematch(room.slug, "g", users[0], "request", 488020).rematch).toEqual({ requestedBy: 0, accepted: [0] });
+    expect(rematchService.rematch(room.slug, "g", users[1], "decline", 488021).rematch).toEqual({ requestedBy: 0, accepted: [0], declinedBy: 1 });
+    expect(rematchService.rematch(room.slug, "g", users[1], "request", 488022).rematch).toEqual({ requestedBy: 1, accepted: [1] });
+    const agreed = rematchService.rematch(room.slug, "g", users[0], "accept", 488023);
+    const next = rematchService.get(agreed.rematch!.slug!, "g", users[0]);
+    // A new started table at the same seats and settings: 0-0, first-turn roll again, decklist as registered before the Side swap. The old table is untouched.
+    expect(next).toMatchObject({ status: "active", seatCount: 2, bestOf: 3, state: { match: { phase: "duel", games: [], opening: expect.anything() } } });
+    expect(next.seats.map(seat => seat.userId)).toEqual([users[0], users[1]]);
+    expect(next.slug).not.toBe(room.slug);
+    expect(next.state.deckChecks.registrations[0]!.deck).toEqual(before);
+    expect(next.state.deckChecks.registrations[0]!.savedDeckId).toBe(saved.id);
+    expect(rematchService.replay(next.slug, "g", users[0])).toEqual(next.state);
+    expect(rematchService.rematch(room.slug, "g", users[1], "request", 488024).rematch?.slug).toBe(next.slug);
+    expect(service.get(room.slug, "g", users[0])).toMatchObject({ status: "ended", lastSeq: room.lastSeq });
     const endedSeq = room.lastSeq;
     room = service.act(room.slug, "g", users[0], { baseSeq: 0, action: { type: "side.timeout", actorSeat: 0, idempotencyKey: "ended-timeout" } }, 488019);
     expect(room.lastSeq).toBe(endedSeq);
@@ -4555,6 +4573,8 @@ it("proposes a Remote table winner, confirms both players once and advances sing
     expect(()=>s.act(0,{type:"undo",targetActionId:s.room.state.undo!.actionId}))
       .toThrow(expect.objectContaining({status:409}));
     expect(s.refresh().lastSeq).toBe(finalizedSeq);
+    // The tournament sets the next match, so a finished tournament table has no rematch.
+    expect(()=>s.remote.rematch(s.room.slug,"g",s.one.userId,"request")).toThrow(/tournament/i);
     expect(s.results.get(s.input)?.status).toBe("final");
     expect(s.tournaments.matches(s.tournament.id).find(m=>m.id===s.slot.id)?.status).toBe("completed");
     expect(s.db.prepare("select * from matches where tournament_id=?").all(s.tournament.id)).toHaveLength(1);

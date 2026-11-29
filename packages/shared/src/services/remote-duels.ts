@@ -387,7 +387,23 @@ export function createRemoteDuelService(db: Database.Database, options: {
     return changed;
   }
   function name(value: string) { remoteAssert(typeof value === "string" && value.trim().length > 0 && value.length <= 100, "Invalid display name"); return value.trim(); }
-  /** The table of a rematch: same players and seats, format, settings and deck choices. Returns its slug. */
+  /** The seats that can take part in a rematch: a person still in the match. A seat that quit or left (account deleted) does not come back. */
+  function rematchSeats(row: Row, state: RemoteState): RemoteSeat[] {
+    return seats(row).filter(s => !s.bot && s.userId !== null && !state.seats[s.seat]?.accountDeleted);
+  }
+  /** The decklists as registered before the match began. Side swaps and decklist additions made during play are not carried to the rematch. */
+  function registeredDecks(row: Row, current: RemoteState): RemoteState["deckChecks"]["registrations"] {
+    const started = db.prepare("select seq from remote_events where table_id=? and json_extract(action_json,'$.type')='table.started' order by seq limit 1").get(row.id) as { seq: number } | undefined;
+    if (!started) return current.deckChecks.registrations;
+    let state = getRemoteGame(row.game_id).initialState({ seatCount: row.seat_count, bestOf: 1, tournament: false });
+    for (const e of db.prepare("select * from remote_events where table_id=? and seq<=? order by seq").all(row.id, started.seq) as EventRow[]) {
+      state = replayEvent(row, state, JSON.parse(e.action_json), e.created_at, readRemoteEffects(db, e.effects_json, e.facts_hash));
+    }
+    const kept: RemoteState["deckChecks"]["registrations"] = {};
+    for (const seat of Object.keys(current.deckChecks.registrations).map(Number)) kept[seat] = state.deckChecks.registrations[seat] ?? current.deckChecks.registrations[seat] ?? null;
+    return kept;
+  }
+  /** The table of a rematch: the same players in the same seats, format, settings and registered deck choices, a new match at 0-0. Returns its slug. */
   function openRematchTable(old: Row, all: RemoteSeat[], now: number): string {
     const game = getRemoteGame(old.game_id);
     const before = readState(old);
@@ -406,11 +422,12 @@ export function createRemoteDuelService(db: Database.Database, options: {
     for (const s of all) db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,?,?,?)").run(created.id, s.seat, s.userId, s.displayName);
     append(created, { type: "table.created", gameId: old.game_id, seatCount: old.seat_count, tournament: false, bestOf: initial.match.bestOf, solo: false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes }, now, host.userId, host.seat);
     for (const s of all) append(load(slug, old.guild_id), { type: "seat.joined", seat: s.seat, userId: s.userId }, now, s.userId, s.seat);
-    // Deck choices carry over, checked again against the format. A seat with a deck that fails waits in the lobby.
+    // Deck choices carry over as registered (side swaps are undone), checked again against the format. A seat with a deck that fails waits in the lobby.
     const state = readState(load(slug, old.guild_id));
-    let allReady = true;
+    const registered = registeredDecks(old, before);
+    let allReady = all.length === old.seat_count;
     for (const s of all) {
-      const kept = before.deckChecks.registrations[s.seat];
+      const kept = registered[s.seat];
       if (kept) state.deckChecks.registrations[s.seat] = { ...structuredClone(kept), validation: deckRules.inspect(chosenFormat, kept.deck) };
     }
     const target = load(slug, old.guild_id);
@@ -423,7 +440,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       db.prepare("update remote_seats set ready=1 where table_id=? and seat=?").run(target.id, s.seat);
       append(load(slug, old.guild_id), { type: "seat.ready", seat: s.seat, ready: true }, now, s.userId, s.seat);
     }
-    // Everyone ready: skip the lobby. The same start as a normal table, so the opening roll and the start event are the usual ones.
+    // Every seat filled and ready: skip the lobby. The same start as a normal table, so the opening dice roll and the start event are the usual ones.
     if (allReady) api.start(slug, old.guild_id, host.userId!, now);
     return slug;
   }
@@ -760,25 +777,29 @@ export function createRemoteDuelService(db: Database.Database, options: {
       });
     },
     /**
-     * A rematch after a finished match: one player asks, the others accept or decline. When every player agreed, a new table opens with the same
-     * players in the same seats, the same format and settings, and the same deck choices. It starts at once when every deck passes, else it waits in its lobby
-     * with everyone seated. The vote is kept in remote_rematches, because an ended table takes no more game actions.
+     * A rematch after a finished match, however it ended (a win, a concession, time, or a player who quit): one player asks, the others accept or decline.
+     * When every player still in the match agreed, a new table opens with the same players in the same seats, the same format and settings, and the
+     * decklists as registered (side swaps undone). It is a new match at 0-0 with a fresh match timer. It starts at once, with the usual first-player
+     * dice roll, when every seat is filled and every deck passes. Otherwise it waits in its lobby. The old table stays as it was, for history and replay.
+     * The vote is kept in remote_rematches, because an ended table takes no more game actions.
      */
     rematch(slug: string, guildId: string, userId: number, answer: "request" | "accept" | "decline", now = Date.now()): RemoteRoom {
       return transaction(() => {
         remoteAssert(answer === "request" || answer === "accept" || answer === "decline", "Invalid rematch answer");
         const row = load(slug, guildId); const viewer = member(row, userId);
-        remoteAssert(row.status === "ended" && row.end_reason === "game", "A rematch can only be asked for after a finished match", 409, "REMATCH_UNAVAILABLE");
-        remoteAssert(!row.solo && !row.tournament_match_id, "This table has no rematch", 409, "REMATCH_UNAVAILABLE");
-        const all = seats(row);
-        remoteAssert(all.length === row.seat_count && all.every(s => !s.bot && s.userId !== null), "Every seat needs a player for a rematch", 409, "REMATCH_UNAVAILABLE");
+        remoteAssert(!row.tournament_match_id, "A tournament sets its own next match, so it has no rematch", 409, "REMATCH_UNAVAILABLE");
+        remoteAssert(!row.solo, "This table has no rematch", 409, "REMATCH_UNAVAILABLE");
+        remoteAssert(row.status === "ended" && (row.end_reason === "game" || row.end_reason === "forfeit"), "A rematch can only be asked for after a finished match", 409, "REMATCH_UNAVAILABLE");
+        const all = rematchSeats(row, readState(row));
+        remoteAssert(all.some(s => s.seat === viewer.seat), "You left this match", 409, "REMATCH_UNAVAILABLE");
+        remoteAssert(all.length >= 2, "The other players left the match", 409, "REMATCH_UNAVAILABLE");
         const held = db.prepare("select requested_by,accepted_json,declined_by,new_slug from remote_rematches where table_id=?").get(row.id) as { requested_by: number; accepted_json: string; declined_by: number | null; new_slug: string | null } | undefined;
         // The new table exists: every answer is settled, and a repeat only returns the room with its link.
         if (held?.new_slug) return room(row, userId);
         const pending = held && held.declined_by === null ? { requestedBy: held.requested_by, accepted: JSON.parse(held.accepted_json) as number[] } : undefined;
         let accepted: number[];
         if (answer === "decline") {
-          remoteAssert(pending && !pending.accepted.includes(viewer.seat), "There is no rematch to decline", 409, "REMATCH_UNAVAILABLE");
+          remoteAssert(pending, "There is no rematch to decline", 409, "REMATCH_UNAVAILABLE");
           db.prepare("update remote_rematches set declined_by=?,updated_at=? where table_id=?").run(viewer.seat, now, row.id);
           return room(load(slug, guildId), userId);
         }
