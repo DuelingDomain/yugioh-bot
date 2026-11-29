@@ -102,7 +102,7 @@ type Hub = {
 };
 const emptyBacks:FieldBack[]=[];
 const noop = async () => undefined;
-/** One budget for the decklist check and the feed owner's closed read together, counted from the end of the local read. */
+/** One budget for the decklist check and the feed owner's closed read together, counted from the start of the local read. A later caller deadline (a cold reader waits up to 20 s) only shortens it. */
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
 const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
@@ -350,9 +350,11 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const current = roomRef.current;
     const priors = recognitionPriorsFor(current, seat);
     if (click?.crop) {
+      const localStart = performance.now();
       const local = await readTapCard(click.crop.frame, click.crop.point, priors, click.signal, seat === mySeat, click.nextCrop, click.crop.fresh, click.deadline);
-      // Time left for the decklist check and the owner fallback together: the caller's deadline minus a margin, else the shared budget after the local read.
-      const until = click.deadline !== undefined ? click.deadline - DEADLINE_MARGIN_MS : performance.now() + OWNER_BUDGET_MS;
+      // Time left for the decklist check and the owner fallback together: the shared budget from the start of the local read, cut short by the caller's deadline minus a margin.
+      const budget = localStart + OWNER_BUDGET_MS;
+      const until = click.deadline !== undefined ? Math.min(click.deadline - DEADLINE_MARGIN_MS, budget) : budget;
       if (local.reader === "vision" && privateDeckSeat(seat) && local.guesses.length) {
         const checkMs = Math.min(READ_CHECK_TIMEOUT_MS, until - performance.now());
         const check = checkMs > 0 ? await checkDecklistReads(current.slug, seat, [local.guesses.map(g => ({ cardId: g.cardId, score: g.score ?? 0 }))], click.signal, checkMs) : null;
