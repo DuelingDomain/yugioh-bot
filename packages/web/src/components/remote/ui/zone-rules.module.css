@@ -59,14 +59,13 @@
 /* A turned field flips the corner so the mark sits at the same screen spot as on mine, clear of the plate. */
 [data-rotated] .owner{left:auto;top:auto;right:2px;bottom:2px}
 [data-rotated] .ownerLow{top:auto;bottom:20px}
-/* With marks in the row under the counter, the owner goes one row lower. */
-.ownerLower{top:37px}
-[data-rotated] .ownerLower{top:auto;bottom:37px}
+/* With a counter or an Equip pill on top, the owner sits just above the ATK/DEF plate, anchored from the plate edge so it follows the cell width. */
+.ownerLower{top:auto;bottom:calc(24cqw + 1px);line-height:12px}
+[data-rotated] .ownerLower{bottom:auto;top:calc(24cqw + 1px)}
 .owner i{flex:none;width:6px;height:6px;border-radius:50%;background:rgb(var(--oc,232 185 79))}
 @media (max-width:700px){.owner{font-size:8px;line-height:11px;gap:2px;padding:0 3px 0 2px;max-width:70%}}
-@media (max-width:700px){.ownerLower{top:35px}[data-rotated] .ownerLower{top:auto;bottom:35px}}
-/* A cell too narrow for the name: the owner's colour dot with their initial, beside the plate (the full name stays in the tooltip). */
-@container (max-width:36px){
+/* A cell too narrow for the name (up to 40 px, where the plate, counter and mark row leave no free line): the owner's colour dot with their initial, beside the plate (the full name stays in the tooltip). */
+@container (max-width:40px){
   .owner,.ownerLow,.ownerLower{left:-2px;top:auto;right:auto;bottom:0;width:8px;height:8px;max-width:none;padding:0;gap:0;font-size:0;line-height:0;background:rgb(var(--oc,232 185 79));box-shadow:0 0 0 1px rgb(5 8 16/.9)}
   [data-rotated] .owner,[data-rotated] .ownerLow,[data-rotated] .ownerLower{left:auto;top:0;right:-2px;bottom:auto}
   .owner i{width:8px;height:8px;background:none;display:grid;place-items:center;font:800 7px/8px var(--font-duel-ui),system-ui,sans-serif;font-style:normal;color:#0a0814}
