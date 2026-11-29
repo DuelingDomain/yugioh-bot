@@ -917,7 +917,7 @@ describe('remote table Tap reads', () => {
     vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
     departureClock += 20_000;
     vi.advanceTimersByTime(departureClock);
-    const { area, post, peek, takePaper, turnOffCamera } = await setup(true, { preread: true, departures: true });
+    const { area, post, peek, takePaper, returnPaper, turnOffCamera } = await setup(true, { preread: true, departures: true });
     let hidden = false;
     vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
     const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -929,7 +929,10 @@ describe('remote table Tap reads', () => {
     expect(post.mock.calls.some(([proposal]) => proposal.type === 'twin.place')).toBe(true);
     takePaper();
     await advance(800);
-    const chips = screen.getByTestId('field-departures');
+    // The quiet line is a calm block in the Card notices panel, not a layer over the table.
+    const quietLine = () => screen.queryByRole('group', {name:/left — choose where it went/});
+    const chips = quietLine()!;
+    expect(chips.closest('[data-testid="notify-dock-0"]')).not.toBeNull();
     expect(chips).toHaveTextContent('left — choose where it went');
     // One quiet line: the destinations stay closed until the player opens it.
     expect(within(chips).queryByRole('button', {name:'Hand'})).toBeNull();
@@ -953,47 +956,28 @@ describe('remote table Tap reads', () => {
     if (scenario === 'hidden tab') {
       fireEvent.click(within(chips).getByRole('button', {name:'Dismiss'}));
       await advance(20);
-      expect(screen.queryByTestId('field-departures')).toBeNull();
+      expect(quietLine()).toBeNull();
       expect(moves()).toHaveLength(0);
+      // The card comes back and leaves again: a dismissed line must not hide the new departure.
+      returnPaper();
+      await advance(1800);
+      takePaper();
+      await advance(1800);
+      expect(quietLine()).not.toBeNull();
     }
     if (scenario === 'clear mat') {
       fireEvent.click(within(chips).getByRole('button', {name:'Choose'}));
       fireEvent.click(within(chips).getByRole('button', {name:'Hand'}));
       await advance(20);
       expect(moves()).toEqual([[expect.objectContaining({zone:'hand', confirmed:true}), expect.any(String)]]);
-      expect(screen.queryByTestId('field-departures')).toBeNull();
+      expect(quietLine()).toBeNull();
     }
     if (scenario === 'camera off') {
-      const table = screen.getByTestId('remote-table');
-      let scrollTop = 0;
-      vi.spyOn(table, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 844));
-      vi.spyOn(chips.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 50, 370, 0));
-      vi.spyOn(screen.getByTestId('rail'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 724, 390, 120));
-      vi.spyOn(screen.getByTestId('lp-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 40 - scrollTop, 370, 52));
-      vi.spyOn(screen.getByTestId('lp-1'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 130 - scrollTop, 370, 52));
-      vi.spyOn(screen.getByTestId('phase-track-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 240 - scrollTop, 370, 34));
-      vi.spyOn(screen.getByTestId('fwrap-0'), 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 290 - scrollTop, 370, 215));
-      fireEvent.scroll(table);
-      expect(chips.style.getPropertyValue('--departure-top')).toBe('136px');
-      expect(chips.style.getPropertyValue('--departure-room')).toBe('50px');
-      scrollTop = 200;
-      fireEvent.scroll(table);
-      expect(chips.style.getPropertyValue('--departure-top')).toBe('259px');
-
-      const summary = within(chips).getByRole('button', {name:'Left the field (1)'});
-      expect(summary).toHaveAttribute('aria-expanded', 'false');
-      fireEvent.click(summary);
-      expect(summary).toHaveAttribute('aria-expanded', 'true');
-      expect(chips.style.getPropertyValue('--departure-top')).toBe('28px');
-      expect(chips.style.getPropertyValue('--departure-room')).toBe('642px');
-      fireEvent.click(summary);
-      expect(summary).toHaveAttribute('aria-expanded', 'false');
-      fireEvent.click(summary);
       fireEvent.click(within(chips).getByRole('button', {name:'Choose'}));
       fireEvent.click(within(chips).getByRole('button', {name:'Hand'}));
       await advance(20);
       expect(moves()).toEqual([[expect.objectContaining({zone:'hand', confirmed:true}), expect.any(String)]]);
-      expect(screen.queryByTestId('field-departures')).toBeNull();
+      expect(quietLine()).toBeNull();
     }
   });
 

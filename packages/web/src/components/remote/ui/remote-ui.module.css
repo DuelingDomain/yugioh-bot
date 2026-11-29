@@ -2082,14 +2082,11 @@
 .departureOptions{flex:0 0 100%;display:flex;flex-wrap:wrap;gap:4px}
 .departureChip [role="alert"]{flex-basis:100%;color:var(--loss);font-size:12px}
 /* Tap mode: one calm line. It never counts down; the player opens it, answers it or dismisses it. */
-.departureChip[data-quiet]{gap:0;padding:0 8px;border-color:var(--line);background:rgb(20 13 38/.9)}
-.departureChip[data-quiet] .departureHeading{flex-wrap:nowrap;gap:8px;min-height:48px}
-.departureChip[data-quiet] .departureHeading b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;color:var(--ink2);font-weight:500}
-.departureChip[data-quiet] .btn{min-height:40px;padding-inline:12px;flex:none}
-.departureChip[data-quiet] .departureOptions{gap:8px;padding:0 0 8px}
-@media(max-width:600px){
-  .departureChip[data-quiet] .departureHeading b{white-space:normal;overflow:visible;line-height:1.3}
-}
+.departureChip[data-quiet]{flex-direction:column;align-items:stretch;gap:8px;padding:12px;border-color:var(--line2);background:rgb(20 13 38/.9)}
+.departureChip[data-quiet] .departureHeading{flex-wrap:wrap;gap:8px}
+.departureChip[data-quiet] .departureHeading b{flex:1 1 100%;min-width:0;white-space:normal;overflow-wrap:anywhere;color:var(--ink);font-weight:500;line-height:1.3}
+.departureChip[data-quiet] .btn{height:40px;min-height:40px;padding-inline:16px;flex:none}
+.departureChip[data-quiet] .departureOptions{display:flex;flex-wrap:wrap;gap:8px}
 @media(pointer:coarse),(max-width:900px){
   .departureChip .btn{min-height:40px}
 }

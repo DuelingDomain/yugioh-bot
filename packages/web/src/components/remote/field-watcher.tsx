@@ -2823,7 +2823,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const undoOk=(id:string)=>{const history=room.state.undoHistory;return history?history.some(entry=>entry.actionId===id&&!entry.undone&&!entry.reason):room.state.undo?.actionId===id;};
   return <>
     <style>{readingStyles}</style>
-    <FieldDepartureList queue={fieldDepartures} compactOnPhone={compactDepartures} defaultChoice={item=>{
+    <FieldDepartureList queue={fieldDepartures} dock={dock} compactOnPhone={compactDepartures} defaultChoice={item=>{
       const card=st.seats[seat].twin.find(card=>card.ref===item.ref);
       if(!card||!live(item.tapDefault?'tap':'auto')||departureNeedsChoice(card))return;
       const seen=!item.tapDefault?departurePileEvidence(item,card):undefined;

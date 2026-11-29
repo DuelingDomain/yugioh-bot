@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { RemoteActionProposal, TwinCard } from '@yugidraft/shared/remote';
 import { fieldCameraStamp, playerStamp } from '@/lib/remote/field-timing';
 import type { ClearMatSince } from './tap-preread';
@@ -207,15 +208,19 @@ function FieldDepartureChip({ item, choose, dismiss, destination }: { item: Depa
   </div>;
 }
 
-export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartureDefault(item.arrival), compactOnPhone = false }: {
+export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartureDefault(item.arrival), compactOnPhone = false, dock }: {
   queue: DepartureQueue;
+  /** The seat's Card notices panel. Tap-mode quiet lines sit there, as calm blocks, not over the table. */
+  dock?: HTMLElement | null;
   defaultChoice?: (item: PendingFieldDeparture) => FieldDepartureChoice | undefined;
   compactOnPhone?: boolean;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const rowsId = useId();
   const [expanded, setExpanded] = useState(false);
-  const count = queue.rows.length;
+  const quiet = dock ? queue.rows.filter(row => row.quiet) : [];
+  const rows = quiet.length ? queue.rows.filter(row => !row.quiet) : queue.rows;
+  const count = rows.length;
   const hasRows = count > 0;
   const collapsed = compactOnPhone && !expanded;
   useEffect(() => {
@@ -269,13 +274,14 @@ export function FieldDepartureList({ queue, defaultChoice = item => fieldDepartu
       window.removeEventListener('resize', measure);
     };
   }, [hasRows, collapsed, compactOnPhone]);
-  if (!hasRows) return null;
-  return <div ref={list} className={s.departureChoices} role="region" aria-label="Choose departure destinations" data-testid="field-departures" data-collapsed={collapsed || undefined}>
+  const quietLines = dock && quiet.length ? createPortal(quiet.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} dismiss={queue.dismiss} />), dock, 'field-departures-quiet') : null;
+  if (!hasRows) return quietLines;
+  return <>{quietLines}<div ref={list} className={s.departureChoices} role="region" aria-label="Choose departure destinations" data-testid="field-departures" data-collapsed={collapsed || undefined}>
     {compactOnPhone ? <button type="button" className={`${s.btn} ${s.departureSummary}`} aria-controls={rowsId} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
       Left the field ({count})
     </button> : null}
     <div id={rowsId} className={s.departureRows}>
-      {queue.rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} dismiss={queue.dismiss} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
+      {rows.map(item => <FieldDepartureChip key={item.ref} item={item} choose={queue.choose} dismiss={queue.dismiss} destination={item.secondsLeft === undefined ? undefined : defaultChoice(item)} />)}
     </div>
-  </div>;
+  </div></>;
 }
