@@ -139,12 +139,12 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const note = tray.faceDown ? `The reader sees a card back. ${searchHint}` : deckFirst ? askName || (!list.length ? searchHint : "") : tray.note || (!list.length ? searchHint : "");
   // The main action sits beside the search, so the choice needs one row less.
   const confirmShown = !!current || (deckFirst && list.length > 0);
-  return <PopupFrame dock={dock} at={tray.at} layer="tray" timing={tray.tapStarted} label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt ? "" : s.noArt}`}>
+  return <PopupFrame dock={dock} at={tray.at} layer="tray" timing={tray.tapStarted} label="Which card is this?" testid="recognition-tray" className={`${s.bigTray} ${showArt && !dock ? "" : s.noArt} ${dock ? s.artIn : ""}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Close without choosing" onClick={onClose}><Icon name="x" /></button>
-    {current ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
+    {dock ? null : current ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : waiting ? <div className={`${s.bigart} ${s.bigartEmpty}`} aria-hidden="true" data-testid="art-slot"><b>?</b></div> : null}
     <div className={s.bmain}>
       {current ? <>
-        <CardText id={current.cardId} info={info} name={nameOf(current)} fallbackName={`Card ${current.cardId}`}>
+        <CardText id={current.cardId} info={info} name={nameOf(current)} fallbackName={`Card ${current.cardId}`} art={dock ? <BigArt id={current.cardId} timing={found ? undefined : tray.tapStarted} /> : undefined}>
           <div className={s.bchips}>
             {found ? <span className={s.tier}>Search result</span> : alone ? <span className={s.tier} data-testid="best-match">Best match</span> : current.cardId === tray.guesses[0]?.cardId ? <TierChip tier={tray.tier} /> : null}
             {tray.covered ? <span className={`${s.tier} ${s.tierLow}`}>Covered</span> : null}
