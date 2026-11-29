@@ -75,7 +75,10 @@ export function PopupFrame({ at, layer, label, busy, testid, className, dock, mo
       if (rail) avoid.push(rail);
       const keepAboveRail = layer === "zone" || layer === "card";
       const floor = keepAboveRail && rail && rail.top > window.innerHeight / 2 ? Math.round(rail.top) - 4 : window.innerHeight;
-      const next = placePopup({ ...at, avoid }, node.offsetWidth, node.offsetHeight, window.innerWidth, Math.min(window.innerHeight, floor));
+      const limit = Math.min(window.innerHeight, floor);
+      // A popup that is too tall for the room above the bottom bar scrolls inside itself (read by `.cardPop`) instead of covering the bar.
+      if (keepAboveRail) node.style.setProperty("--popmax", `${limit - 8}px`);
+      const next = placePopup({ ...at, avoid }, node.offsetWidth, node.offsetHeight, window.innerWidth, limit);
       return old && old.left === next.left && old.top === next.top && old.side === next.side && old.arrow === next.arrow ? old : next;
     });
     place();

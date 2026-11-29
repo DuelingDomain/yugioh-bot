@@ -1962,7 +1962,7 @@
 .consentCard :global(.set-intro p){margin:0 0 8px;color:var(--ink2)}
 
 /* Webcam card panel: the card first (art, name, facts, full text with its own scroll), the actions under it. */
-.pop.big.show.cardPop{display:flex;flex-direction:column;align-items:stretch;gap:16px;width:min(608px,calc(100vw - 16px));max-height:calc(100dvh - 16px);padding:24px;overflow-x:hidden;overflow-y:auto;scrollbar-color:var(--line2) transparent}
+.pop.big.show.cardPop{display:flex;flex-direction:column;align-items:stretch;gap:16px;width:min(608px,calc(100vw - 16px));max-height:min(calc(100dvh - 16px),var(--popmax,100dvh));padding:24px;overflow-x:hidden;overflow-y:auto;scrollbar-color:var(--line2) transparent}
 .cardPop>*{flex:none}
 .cardPop .bname{padding:0;font-size:calc(24*var(--u));line-height:1.15}
 .cardPop .bdetails{font-size:calc(13.5*var(--u))}
