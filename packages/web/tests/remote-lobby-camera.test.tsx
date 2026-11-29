@@ -19,6 +19,11 @@ it('shows the history and video disclosure to a casual invite guest',()=>{
  state.hub={rosterReady:false,manual:()=>false,phones:[]};
  render(<RemoteLobbyRoom room={room} ctl={ctl}/>);
  expect(screen.getByText('Remote match history and board-state replays are kept with no time limit by default. Video is not recorded.')).toBeVisible();
+ // A recorded table (the server sets recordingEnabled for seated players) says so in plain words instead.
+ cleanup();
+ render(<RemoteLobbyRoom room={{...room,recordingEnabled:true}} ctl={ctl}/>);
+ expect(screen.getByTestId('lobby-recording-notice')).toHaveTextContent('This duel is recorded for card-reader tests (video only, no audio).');
+ expect(screen.queryByText(/Video is not recorded/)).toBeNull();
 });
 
 it.each(['manual','phone'])('waits for the saved %s camera choice before mounting the preview',mode=>{

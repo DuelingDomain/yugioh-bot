@@ -8,7 +8,7 @@ import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVE
 import { useSeatFocus } from "./seat-focus";
 import { cardInfo, isLinkInfo, isMonsterInfo, loadCards, searchCards, useCardInfo, warmCardArt } from "./catalog";
 import { EffectControls, EffectPicker } from "./effect-controls";
-import { DuelTimer, MatchTimer, LpStrip, TopBar, AdminWatchStrip, type Player } from "./chrome";
+import { DuelTimer, MatchTimer, LpStrip, TopBar, AdminWatchStrip, RecordingNotice, type Player } from "./chrome";
 import { BottomBar } from "./bottom-bar";
 import { PhaseTrack, usePhaseAsk } from "./phase-track";
 import { CardPopover, InspectorBody, liveCardSubject, type CardActions, type CardEdit, type CardSource, type Subject } from "./card-view";
@@ -2304,6 +2304,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
         </span> : undefined} />
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
+      <RecordingNotice recorded={!!room.recordingEnabled && room.status !== "ended"} />
       <div className={s.departureSlot}>
         <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
           compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)}

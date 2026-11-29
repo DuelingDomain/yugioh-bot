@@ -49,6 +49,9 @@
 .crumbLink b{color:inherit}
 .adminBadge,.adminPill{font:700 calc(10*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;border:1px solid var(--gold);background:rgb(232 185 79/.14);border-radius:999px;padding:4px 8px;color:var(--gold-ink);min-width:0;max-width:40vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .adminStrip{display:none}
+.recStrip{display:flex;justify-content:center;padding:6px 10px 0}
+.recPill{display:inline-flex;align-items:center;gap:6px;font:700 calc(11*var(--u))/1.3 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;border:1px solid var(--line2);background:rgb(7 4 14/.9);border-radius:999px;padding:4px 10px;color:var(--ink);max-width:100%;text-align:center}
+.recPill::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--lossd,#e5484d)}
 /* The duel clock: big bold digits in a bright pill. The turn clock is small plain text in the bottom bar, so the two never look alike. */
 .dtimer{display:inline-flex;align-items:center;gap:8px;flex:none;height:34px;padding:0 14px;border-radius:999px;border:1.5px solid var(--ink2);background:#0b0716;color:#fff;box-shadow:0 0 0 3px rgb(255 255 255/.06)}
 .dtimer svg{width:17px;height:17px;color:var(--ink2)}
