@@ -1,4 +1,4 @@
-/** Replays a saved Remote Duels test recording (REMOTE_RECORD_USERS) through a card reader and prints how fast it saw and named each card.
+/** Replays a saved Remote Duels test recording (REMOTE_RECORD_ALL or REMOTE_RECORD_USERS) through a card reader and prints how fast it saw and named each card.
  *  npx tsx scripts/vision/replay-recording.ts <recording.webm|mp4> [--events room.json] [--fps 10] [--from 0] [--duration 600]
  *    [--recognizer current|<name>|<spec.json>] [--calibration cal.json] [--format normal] [--data data/vision] [--threads 2] [--read-scale 1] [--keep-frames dir] [--json out.json]
  *  <recording> sits next to its sidecar <same name>.json (written by the server). Needs ffmpeg on PATH and the models in --data

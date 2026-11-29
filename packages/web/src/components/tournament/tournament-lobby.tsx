@@ -13,7 +13,7 @@ import { RulesPanel } from "./sheet/rules-panel";
 import { CancelTournamentDialog } from "./cancel-tournament-dialog";
 import { useOptionalRouter } from "./use-optional-router";
 import { formatLabel, rulesSummary } from "./sheet-rules";
-import { REMOTE_JOIN_NOTICE, REMOTE_NO_DECK_NOTE, remoteErrorText } from "./remote-copy";
+import { REMOTE_JOIN_NOTICE, REMOTE_JOIN_NOTICE_RECORDED, REMOTE_NO_DECK_NOTE, remoteErrorText } from "./remote-copy";
 import rail from "./sheet/rail.module.css";
 import { UNRATED_ELO, type PlayerRatings } from "./sheet-contracts";
 import type { TournamentDetail } from "./types";
@@ -112,7 +112,7 @@ export function TournamentLobby({ tournament, tournamentSlug, isCreator, onChang
               {remote ? (
                 <>
                   <p className={styles.note}>{REMOTE_NO_DECK_NOTE} You can leave any time before the start.</p>
-                  <p className={styles.note} data-testid="remote-join-notice">{REMOTE_JOIN_NOTICE}</p>
+                  <p className={styles.note} data-testid="remote-join-notice">{tournament.remoteRecorded === true ? REMOTE_JOIN_NOTICE_RECORDED : REMOTE_JOIN_NOTICE}</p>
                 </>
               ) : (
                 <p className={styles.note}>You register a deck after joining. You can leave any time before the start.</p>

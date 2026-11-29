@@ -24,6 +24,7 @@ import {
   type DuelMode,
   type DuelSettings,
 } from "@yugidraft/shared/duels";
+import { remoteRetentionNotice } from "@/components/remote/ui/retention-notice";
 import { createRemoteRoom, remoteFormatId, remoteFormatName, remoteMatchTimeLabel, remoteTableHref, useSavedDecks } from "@/components/remote/ui/create";
 import { createDuel, DuelRequestError, type DuelPlayerOption } from "./api";
 import { OpponentPicker } from "./opponent-picker";
@@ -106,7 +107,7 @@ const BANLISTS = DUEL_BANLIST_OPTIONS.map(({ id, label }) => ({ value: id, label
  * `focusOpponent` focuses the opponent search for the challenge entry.
  * Server capabilities control the available table formats and Domain mode.
  */
-export function DuelCreator({ focusOpponent = false, multiplayerTables = false, multiCoreReady = false, multiDomainCoreReady = false, remoteDuels = false, remoteFormats = [], initialRemote = false }: {
+export function DuelCreator({ focusOpponent = false, multiplayerTables = false, multiCoreReady = false, multiDomainCoreReady = false, remoteDuels = false, remoteFormats = [], initialRemote = false, remoteRecorded = false }: {
   /** The bot can post to Discord. The creator shows the same share-link flow either way, so it does not read this. */
   discordEnabled?: boolean;
   focusOpponent?: boolean;
@@ -119,6 +120,8 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
   remoteFormats?: readonly string[];
   /** Open with Remote Duel chosen (the `?type=remote` link). */
   initialRemote?: boolean;
+  /** The server records Remote table cameras for this viewer (REMOTE_RECORD_ALL, or the viewer is on REMOTE_RECORD_USERS). Changes the retention line. */
+  remoteRecorded?: boolean;
 } = {}) {
   const router = useRouter();
   const [noticeVersion, setNoticeVersion] = useState(0);
@@ -383,7 +386,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
           <p className={ui.lede}>{remote
             ? "Pick the seats and your deck. The host can change the rules in the room until the duel starts."
             : "Set the rules once. They lock when the table opens and stay in match history."}</p>
-          {remote ? <p className={ui.hint}>Remote match history and board-state replays are kept with no time limit by default. Video is not recorded.</p> : null}
+          {remote ? <p className={ui.hint}>{remoteRetentionNotice(remoteRecorded)}</p> : null}
         </header>
 
         {remote ? null : <HostedTableNotice disabled={creating} refreshVersion={noticeVersion} onCancelled={onTableCancelled} />}

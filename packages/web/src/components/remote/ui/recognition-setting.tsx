@@ -8,6 +8,7 @@ import ui from "@/components/duel/sheet-ui.module.css";
 import { CARD_READERS, describeBackend, gpuLossReason, hasBrowserGpu, recognitionCpuReason, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode, useRecognitionBackend } from "./recognition-backend";
 import { useCardDetection } from "@/lib/remote/zone-grid";
 import { useVideoHub } from "./video-hub";
+import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import s from "./remote-ui.module.css";
 import { ThemedSelect } from "@/components/ui/themed-select";
 
@@ -129,9 +130,9 @@ export function VideoRateSetting() {
   </div>;
 }
 
-/** Shown to a player whose table camera is being saved for recognition tests (REMOTE_RECORD_USERS). */
+/** Shown to a player whose table camera is being saved for recognition tests. */
 export function RecordingBadge() {
-  return <span className={s.recBadge} data-testid="test-recording" role="status" aria-label="Test recording on: your table camera is saved, video only, no sound" title="Test recording: your table camera is saved for recognition tests (video only, no sound)">REC</span>;
+  return <span className={s.recBadge} data-testid="test-recording" role="status" aria-label={REMOTE_RECORDING_NOTICE} title={REMOTE_RECORDING_NOTICE}>REC</span>;
 }
 
 /** Individually switchable comparison layers for the current Remote Duels testers. */

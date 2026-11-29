@@ -8,7 +8,7 @@ const TIMESLICE_MS = 10_000;
 const MAX_QUEUE = 6;
 const BITS_PER_SECOND = 2_000_000;
 const MIMES = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
-/** A refusal that means "stop for good": the feature is off for this user, the user is not seated, the type is refused, or the disk is full. */
+/** A refusal that means "stop for good": the feature is off for this table, the user is not seated, the type is refused, or the disk or the recordings cap is full (the duel goes on). */
 const FATAL = new Set([403, 404, 415, 507]);
 /** Wait before the next start after a failed start or a file that took no chunk. After the last step the hook gives up until reload. */
 const BACKOFF_MS = [5_000, 30_000, 120_000, 120_000, 120_000];
@@ -23,7 +23,7 @@ type Session = { stop: (reason: string) => Promise<void>; trackId: string; calib
 export type RecordingCalibration = { calibration: unknown; format: string; placed: boolean; needed: boolean };
 
 /**
- * Test recording (REMOTE_RECORD_USERS only): saves this player's own table camera video, with no audio, on the server for offline
+ * Test recording (the table is recorded: REMOTE_RECORD_ALL, or a listed player is seated): saves this player's own table camera video, with no audio, on the server for offline
  * recognition tests. It records the very track the field watcher reads, restarts when that track changes, and drops chunks quietly when
  * the network cannot keep up. It never changes the camera and never throws into the table. Returns true while a file is open.
  */
@@ -94,7 +94,7 @@ export function useTestRecording({ enabled, slug, video, backend, calibrationRef
             if (code === "CHUNK_TOO_LARGE") return; // this one chunk is too big: drop it, keep the file
             // A 413 without the app's code comes from the proxy (body limit): every chunk would fail, so close the file with a visible reason.
             if (response.status === 413 && !code) { closeReason = "proxy-413"; closed = true; return; }
-            if (FATAL.has(response.status)) { dead = true; closed = true; return; }
+            if (FATAL.has(response.status)) { dead = true; closed = true; if (response.status === 507) closeReason = "storage-full"; return; }
             if (response.status === 409 || response.status === 400) return; // This chunk cannot be accepted: drop it.
           } catch { /* network: retry */ }
           await new Promise(resolve => setTimeout(resolve, 1000 * (attempt + 1)));

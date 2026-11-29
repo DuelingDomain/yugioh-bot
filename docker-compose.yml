@@ -119,7 +119,10 @@ services:
       - TOURNAMENT_BRIDGE_SECRET=${TOURNAMENT_BRIDGE_SECRET:-}
       - REMOTE_DUELS=${REMOTE_DUELS:-0}
       - REMOTE_DUELS_USERS=${REMOTE_DUELS_USERS:-}
-      # Test recording of the table camera for the listed users.id values (no `*`). Empty = off. Files go to <data>/remote-recordings.
+      # Test recording of the table camera. REMOTE_RECORD_ALL=1 records every seated player at every table (whole match, no audio); otherwise
+      # a table is recorded when a seated player is in REMOTE_RECORD_USERS (users.id list, no `*`; empty = off). Files go to <data>/remote-recordings.
+      # Every recorded player sees a notice. Cap the folder with REMOTE_RECORDINGS_MAX_BYTES (new recordings stop at the cap or MIN_FREE_BYTES).
+      - REMOTE_RECORD_ALL=${REMOTE_RECORD_ALL:-}
       - REMOTE_RECORD_USERS=${REMOTE_RECORD_USERS:-}
       - REMOTE_RECORDINGS_DIR=${REMOTE_RECORDINGS_DIR:-}
       - REMOTE_RECORDINGS_MAX_BYTES=${REMOTE_RECORDINGS_MAX_BYTES:-}

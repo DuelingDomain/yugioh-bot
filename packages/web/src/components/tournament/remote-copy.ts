@@ -7,6 +7,10 @@
 export const REMOTE_JOIN_NOTICE =
   "Remote Duel: your match is played on camera with your own cards. Match history and board-state replays are kept with no time limit by default. Video is not recorded. The separate tournament result-evidence copy is deleted within 14 days.";
 
+/** The join notice for a server that records table cameras for card-reader tests (the tournament API's `remoteRecorded`). */
+export const REMOTE_JOIN_NOTICE_RECORDED =
+  "Remote Duel: your match is played on camera with your own cards. This duel is recorded for card-reader tests (video only, no audio). Match history and board-state replays are kept with no time limit by default. The separate tournament result-evidence copy is deleted within 14 days.";
+
 /** Shown in place of the deck line: a Remote entrant registers no deck (decision D11). */
 export const REMOTE_NO_DECK_NOTE = "No deck to register. You play with your own cards on camera.";
 

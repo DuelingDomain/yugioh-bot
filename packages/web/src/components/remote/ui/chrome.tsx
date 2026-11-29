@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { serverNow } from "./api";
 import { Icon } from "./icons";
 import { PHASES, PHASE_LONG, PHASE_SHORT, phaseIndex } from "./model";
+import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import s from "./remote-ui.module.css";
 
 /** How long the duel has run: m:ss, and h:mm:ss from one hour. */
@@ -30,6 +31,14 @@ export type Player = { seat: number; name: string; color: string; eliminated: bo
 /** The phone copy of the "Admin watching" badge: the header has no room, so it takes its own row. Hidden on wide screens, where TopBar shows it. */
 export function AdminWatchStrip({ names }: { names: string[] }) {
   return names.length ? <div className={s.adminStrip}><span className={s.adminPill} role="status" data-testid="admin-watching-strip">Admin watching · {names.join(", ")}</span></div> : null;
+}
+
+/**
+ * The recording notice for a seated player, in plain words, on its own row under the header for the whole match (the camera status badge
+ * can be hidden in some views, so this strip is the notice that always shows). Nothing is rendered when the table is not recorded.
+ */
+export function RecordingNotice({ recorded }: { recorded: boolean }) {
+  return recorded ? <div className={s.recStrip}><span className={s.recPill} role="status" data-testid="recording-notice">{REMOTE_RECORDING_NOTICE}</span></div> : null;
 }
 
 export function TopBar({ crumb, tournament = null, chip, startedAt = null, endedAt = null, matchTimer, adminWatchers = [], health, healthOpen, cardOpen, logOpen, logDot, settingsOpen, onHealth, onCard, onLog, onSettings, webcamOnly, onView }: {
