@@ -8,7 +8,7 @@ import { SignInShell } from "./sign-in-shell";
 import { SignInFootLinks, SignInStep } from "./sign-in-step";
 import shell from "./sign-in-shell.module.css";
 
-import type { WaitlistView } from "@/lib/waitlist-views";
+import { WAITLIST_WATCH_EMAIL, type WaitlistView } from "@/lib/waitlist-views";
 
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 const isEmail = (value: string) => value.length <= 254 && EMAIL_SHAPE.test(value);
@@ -58,9 +58,9 @@ export function WaitlistCard({ marketingUrl, initial }: { marketingUrl: string |
   if (view === "joined") {
     step = (
       <SignInStep eyebrow="Closed alpha" title={<>You’re on the <em>waitlist</em></>} screen="waitlist-joined" foot={<SignInFootLinks waitlist={false} />}
-        lede={email ? <>We’ll email <span data-email="">{email}</span> when it’s your turn.</> : "We’ll email the address on your Discord account when it’s your turn."}>
+        lede={email ? <><span data-email="">{email}</span> isn’t admitted yet. It is on the waitlist now.</> : "Your Discord email isn’t admitted yet. It is on the waitlist now."}>
         <div ref={head} className={shell.form} data-clerk="waitlist-joined">
-          <DoneRow title="On the waitlist" subtitle="Nothing else to do for now." />
+          <DoneRow title="On the waitlist" subtitle={WAITLIST_WATCH_EMAIL} />
           {back}
         </div>
       </SignInStep>

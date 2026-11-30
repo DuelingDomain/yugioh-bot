@@ -148,7 +148,7 @@ describe("sign-in page", () => {
 
   it.each([
     ["signin", "signin"], ["password", "password"], ["code", "code"], ["newpw", "newpw"], ["signing", "signing"], ["recovering", "recovering"],
-    ["success", "success"], ["err-invite", "err-invite"], ["err-signup", "err-signup"], ["err-banned", "err-banned"],
+    ["success", "success"], ["err-invite", "waitlist-joining"], ["err-signup", "err-signup"], ["err-banned", "err-banned"],
   ] as const)("renders the %s step", async (step, screenName) => {
     const { container } = await renderSignIn(state(step, { codePurpose: "reset" }));
     expect(screenOf(container)).toBe(screenName);
@@ -207,27 +207,30 @@ describe("sign-in page", () => {
     expect(actions.submitIdentifier).toHaveBeenCalledWith("sam@example.com");
   });
 
-  it("offers the waitlist join on the not-invited card and goes back through the hook", async () => {
+  it("offers the waitlist join again on the not-invited card when the automatic join failed, and goes back through the hook", async () => {
     const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "server_error" }), { status: 500 })));
     const { actions } = await renderSignIn(state("err-invite"));
-    expect(screen.getByRole("button", { name: "Join the waitlist" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Join the waitlist" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Try a different email" }));
     expect(actions.back).toHaveBeenCalledOnce();
   });
 
   it("lets the not-invited email be edited, checks it again, and joins with the edited value", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: "joined" }), { status: 201 }));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "server_error" }), { status: 500 }))
+      .mockResolvedValue(new Response(JSON.stringify({ status: "joined" }), { status: 201 }));
     vi.stubGlobal("fetch", fetchMock);
     const { actions } = await renderSignIn(state("err-invite", { identifier: "old@example.com" }));
-    const field = screen.getByLabelText("Email");
+    const field = await screen.findByLabelText("Email");
     expect(field).toHaveValue("old@example.com");
     expect(field).toBeEnabled();
     await user.clear(field);
     await user.type(field, "cardshark");
     await user.click(screen.getByRole("button", { name: "Join the waitlist" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid email.");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByText("Enter a valid email.")).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     await user.clear(field);
     await user.type(field, "new@example.com");
     await user.click(screen.getByRole("button", { name: "Check this email" }));
@@ -236,21 +239,23 @@ describe("sign-in page", () => {
     // Enter after an edit checks the email; it does not join.
     await user.type(field, "{Enter}");
     expect(actions.recheckIdentifier).toHaveBeenCalledTimes(2);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Join the waitlist" }));
-    await screen.findByRole("heading", { level: 1, name: "You’re on the list" });
-    expect(JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ email: "new@example.com" });
+    await screen.findByRole("heading", { level: 1, name: "You’re on the waitlist" });
+    expect(JSON.parse(String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body))).toMatchObject({ email: "new@example.com" });
   });
 
-  it("drops the error tone once the not-invited email is on the waitlist, and goes back on retry", async () => {
+  it("puts a refused email on the waitlist by itself, says to watch the email, and goes back on retry", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ status: "joined" }), { status: 201 })));
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: "joined" }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
     const { container, actions } = await renderSignIn(state("err-invite"));
-    expect(root(container)).toHaveAttribute("data-tone", "bad");
-    await user.click(screen.getByRole("button", { name: "Join the waitlist" }));
-    const heading = await screen.findByRole("heading", { level: 1, name: "You’re on the list" });
+    const heading = await screen.findByRole("heading", { level: 1, name: "You’re on the waitlist" });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ email: "sam@example.com", source: "app-not-invited" });
+    expect(screen.getByText(/Keep an eye on your email — we will send you an email that lets you in/)).toBeVisible();
     expect(heading).toHaveFocus();
-    expect(root(container)).toHaveAttribute("data-tone", "neutral");
+    await waitFor(() => expect(root(container)).toHaveAttribute("data-tone", "neutral"));
     await user.click(screen.getByRole("button", { name: "Use a different email" }));
     expect(actions.back).toHaveBeenCalledOnce();
   });
