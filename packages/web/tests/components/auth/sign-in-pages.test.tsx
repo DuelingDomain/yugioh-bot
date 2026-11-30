@@ -171,8 +171,9 @@ describe("sign-in page", () => {
 
   it("opens the pack only on success and marks error steps as bad", async () => {
     for (const [step, pack, tone] of [
+      // err-invite joins the refused email on arrival, so it reads as neutral (the joining card), not as an error.
       ["signin", "sealed", "neutral"], ["password", "sealed", "neutral"], ["signing", "sealed", "neutral"], ["recovering", "sealed", "neutral"],
-      ["success", "open", "neutral"], ["err-invite", "sealed", "bad"], ["err-signup", "sealed", "bad"], ["err-banned", "sealed", "bad"],
+      ["success", "open", "neutral"], ["err-invite", "sealed", "neutral"], ["err-signup", "sealed", "bad"], ["err-banned", "sealed", "bad"],
     ] as const) {
       const { container, unmount } = await renderSignIn(state(step, { codePurpose: "reset" }));
       expect(root(container)).toHaveAttribute("data-pack-state", pack);
@@ -253,7 +254,8 @@ describe("sign-in page", () => {
     const heading = await screen.findByRole("heading", { level: 1, name: "You’re on the waitlist" });
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ email: "sam@example.com", source: "app-not-invited" });
-    expect(screen.getByText(/Keep an eye on your email — we will send you an email that lets you in/)).toBeVisible();
+    expect(screen.getByText(/Watch your inbox\. We will email you a link to get in/)).toBeVisible();
+    expect(screen.getByText("Played before? Sign in with Discord.")).toBeVisible();
     expect(heading).toHaveFocus();
     await waitFor(() => expect(root(container)).toHaveAttribute("data-tone", "neutral"));
     await user.click(screen.getByRole("button", { name: "Use a different email" }));
@@ -706,7 +708,7 @@ describe("creator join session notice", () => {
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Email address"), "new@example.com");
     await user.click(screen.getByRole("button", { name: "Join the waitlist" }));
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You’re on the list");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("You’re on the waitlist");
     expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
   });
 

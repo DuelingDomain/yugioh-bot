@@ -58,7 +58,7 @@ export function WaitlistCard({ marketingUrl, initial }: { marketingUrl: string |
   if (view === "joined") {
     step = (
       <SignInStep eyebrow="Closed alpha" title={<>You’re on the <em>waitlist</em></>} screen="waitlist-joined" foot={<SignInFootLinks waitlist={false} />}
-        lede={email ? <><span data-email="">{email}</span> isn’t admitted yet. It is on the waitlist now.</> : "Your Discord email isn’t admitted yet. It is on the waitlist now."}>
+        lede={email ? <>We have <span data-email="">{email}</span>. It isn’t admitted yet.</> : "We have your Discord email. It isn’t admitted yet."}>
         <div ref={head} className={shell.form} data-clerk="waitlist-joined">
           <DoneRow title="On the waitlist" subtitle={WAITLIST_WATCH_EMAIL} />
           {back}

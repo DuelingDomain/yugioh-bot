@@ -4,4 +4,4 @@ export type WaitlistView = "form" | "joined" | "invited" | "account" | "declined
 export const WAITLIST_VIEWS: readonly WaitlistView[] = ["form", "joined", "invited", "account", "declined", "retry"];
 
 /** What a person on the waitlist does next. One sentence for every "you are on the waitlist" card. */
-export const WAITLIST_WATCH_EMAIL = "Keep an eye on your email — we will send you an email that lets you in. Check spam too.";
+export const WAITLIST_WATCH_EMAIL = "Watch your inbox. We will email you a link to get in. Check spam too.";

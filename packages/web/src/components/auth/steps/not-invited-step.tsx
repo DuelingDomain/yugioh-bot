@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { DoneRow, HeardFromSelect, SigningRow, TextField, type HeardFromValue } from "../fields";
 import { SignInBanner } from "../sign-in-error";
@@ -20,15 +20,15 @@ export interface NotInvitedStepProps {
   onRetry(): void;
   /** Runs the sign-in check again with the edited email. The page moves on if it passes, or stays here if it does not. */
   onCheck?(email: string): void | Promise<void>;
-  /** Called once the email is on the list (new or already there), so the page can drop the error tone. */
-  onJoined?(): void;
+  /** True while the card is joining or has joined, false on the form: the page drops the error tone while it is true. */
+  onSettled?(settled: boolean): void;
   /** Put a refused email on the waitlist as soon as the card opens, with no button press. Off in the review page. */
   autoJoin?: boolean;
   /** Review page only: start on a state that is otherwise reached by a click and a response. */
   previewPhase?: WaitlistPhase;
 }
 
-export type WaitlistPhase = "idle" | "pending" | "joined" | "exists" | "limited" | "failed";
+export type WaitlistPhase = "idle" | "pending" | "joined" | "limited" | "failed";
 
 /** The same shape `POST /api/waitlist` checks. */
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
@@ -39,7 +39,7 @@ const ERROR_COPY: Record<"limited" | "failed", string> = {
   failed: "Couldn’t add you just now. Try again.",
 };
 
-export function NotInvitedStep({ identifier, error, banner, pending: checking = false, onRetry, onCheck, onJoined, autoJoin = false, previewPhase = "idle" }: NotInvitedStepProps) {
+export function NotInvitedStep({ identifier, error, banner, pending: checking = false, onRetry, onCheck, onSettled, autoJoin = false, previewPhase = "idle" }: NotInvitedStepProps) {
   const checked = identifier.trim();
   // The field is editable: `email` is what is typed now, `checked` is what the sign-in check last refused.
   const [email, setEmail] = useState(checked);
@@ -50,43 +50,46 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
   const inFlight = useRef(false);
   // The join has its own guard: the automatic join starts while a recheck still holds `inFlight`.
   const joining = useRef(false);
-  // The last email put on the list without a click, so a re-render or a Strict Mode remount never joins twice.
-  const autoTried = useRef<string | null>(null);
-  // A failed try may still have saved the email (Clerk failed after the local row); a later "exists" is then this person's own join.
-  const failedOnce = useRef(false);
   const confirmation = useRef<HTMLDivElement>(null);
   const heard = useRef<HeardFromValue>({});
   const formRef = useRef<HTMLFormElement>(null);
+  // The last email put on the list without a click. State, not a ref, so the first paint already shows the joining card.
+  const [autoTried, setAutoTried] = useState<string | null>(null);
+  const joined = phase === "joined";
+  const edited = email.trim() !== checked;
+  // The automatic join is about to start or under way: say so, instead of flashing the form first.
+  const adding = autoJoin && !joined && isEmail(checked) && !edited && !banner && (phase === "pending" || (phase === "idle" && autoTried !== checked));
+  const onForm = !joined && !adding;
 
-  // Arriving on this card from a refused check: read the new heading first, the way the joined card does.
-  useEffect(() => {
-    const heading = formRef.current?.closest("section")?.querySelector("h1");
-    if (heading) { heading.tabIndex = -1; heading.focus(); }
-  }, []);
+  // Joining or joined is not an error: tell the page so it drops the red tone. The form (a failed join, a username) keeps it.
+  const notify = useRef(onSettled);
+  notify.current = onSettled;
+  // A layout effect, so the first paint of the joining card is already neutral.
+  useLayoutEffect(() => { notify.current?.(joined || adding); }, [joined, adding]);
 
-  const joined = phase === "joined" || phase === "exists";
-  const notify = useRef(onJoined);
-  notify.current = onJoined;
+  // Read the new heading when the card changes under the person: the form after a refused check or a failed join, or the
+  // confirmation (the focused button is gone by then).
+  const lastFocus = useRef<"form" | "joined" | null>(null);
   useEffect(() => {
-    if (!joined) return;
-    notify.current?.();
-    // The focused button is gone; move focus to the new heading so screen readers read the confirmation.
-    const heading = confirmation.current?.closest("section")?.querySelector("h1");
+    const now = joined ? "joined" : onForm ? "form" : null;
+    if (lastFocus.current === now) return;
+    lastFocus.current = now;
+    const heading = (joined ? confirmation.current : formRef.current)?.closest("section")?.querySelector("h1");
     if (heading) { heading.tabIndex = -1; heading.focus(); }
-  }, [joined]);
+  }, [joined, onForm]);
 
   // Not admitted means on the waitlist: join the refused email when the card opens, and again for an edited email the
   // recheck refuses. A username cannot be joined, so that card keeps the form. A failed join stays on the form to retry.
   useEffect(() => {
-    if (!autoJoin || checking || !isEmail(checked) || autoTried.current === checked) return;
-    autoTried.current = checked;
+    // A preview phase freezes the card on that state: the review page never posts.
+    if (!autoJoin || previewPhase !== "idle" || checking || !isEmail(checked) || autoTried === checked) return;
+    setAutoTried(checked);
     setEmail(checked);
     void join(checked, true);
   // join only reads refs and the setters, so it is not a dependency.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoJoin, checking, checked]);
+  }, [autoJoin, previewPhase, checking, checked, autoTried]);
 
-  const edited = email.trim() !== checked;
   const typed = (value: string) => { setEmail(value.trim()); setLocalError(undefined); };
   const valid = () => {
     if (isEmail(email)) return true;
@@ -129,15 +132,17 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
+        // A hung request ends in the retry form instead of a spinner for ever.
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({ email: target, source: "app-not-invited", ...heard.current }),
       });
       if (response.status === 429) return setPhase("limited");
-      if (!response.ok) { failedOnce.current = true; return setPhase("failed"); }
+      if (!response.ok) return setPhase("failed");
       const body: unknown = await response.json().catch(() => null);
       const status = body && typeof body === "object" ? (body as { status?: unknown }).status : undefined;
-      setPhase(status === "joined" || (status === "exists" && failedOnce.current) ? "joined" : status === "exists" ? "exists" : "failed");
+      // The route answers "joined" for every email it accepts (it never says who is invited or has an account).
+      setPhase(status === "joined" ? "joined" : "failed");
     } catch {
-      failedOnce.current = true;
       setPhase("failed");
     } finally {
       joining.current = false;
@@ -145,25 +150,24 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
   }
 
   if (joined) {
-    const already = phase === "exists";
     return (
       <SignInStep
         eyebrow="Closed alpha"
-        title={already ? <>You’re already on the <em>waitlist</em></> : <>You’re on the <em>waitlist</em></>}
-        lede={<><span data-email="">{email}</span> isn’t admitted yet. It is on the waitlist now.</>}
+        title={<>You’re on the <em>waitlist</em></>}
+        lede={<>We have <span data-email="">{email}</span>. It isn’t admitted yet.</>}
         screen="waitlist-joined"
         foot={<SignInFootLinks waitlist={false} />}
       >
         <div ref={confirmation} className={shell.form} data-clerk="waitlist-joined" data-status={phase}>
-          <DoneRow title={already ? "Already on the waitlist" : "On the waitlist"} subtitle={WAITLIST_WATCH_EMAIL} />
+          <DoneRow title="On the waitlist" subtitle={WAITLIST_WATCH_EMAIL} />
+          <p className={shell.fine}>Played before? Sign in with Discord.</p>
           <button type="button" className={`${shell.btn} ${shell["btn-alt"]}`} onClick={onRetry}>Use a different email</button>
         </div>
       </SignInStep>
     );
   }
 
-  // The automatic join is about to start or under way: say so, instead of flashing the form first.
-  if (autoJoin && isEmail(checked) && !edited && !banner && (phase === "pending" || (phase === "idle" && autoTried.current !== checked))) {
+  if (adding) {
     return (
       <SignInStep eyebrow="Closed alpha" title={<>Adding you to the <em>waitlist</em></>} lede="This email isn’t admitted yet." screen="waitlist-joining" foot={<SignInFootLinks waitlist={false} />}>
         <div className={shell.form} data-clerk="waitlist-joining" aria-busy="true">
