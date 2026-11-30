@@ -6,6 +6,7 @@ import { DoneRow, HeardFromSelect, SigningRow, TextField, type HeardFromValue } 
 import { SignInBanner } from "../sign-in-error";
 import { SignInFootLinks, SignInStep } from "../sign-in-step";
 import shell from "../sign-in-shell.module.css";
+import { isCorrectEmail, suggestEmail } from "@/lib/email-typo";
 import { WAITLIST_WATCH_EMAIL } from "@/lib/waitlist-views";
 
 export interface NotInvitedStepProps {
@@ -30,9 +31,10 @@ export interface NotInvitedStepProps {
 
 export type WaitlistPhase = "idle" | "pending" | "joined" | "limited" | "failed";
 
-/** The same shape `POST /api/waitlist` checks. */
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
-const isEmail = (value: string) => value.length <= 254 && EMAIL_SHAPE.test(value);
+const isEmail = isCorrectEmail;
+// A long address is cut with an ellipsis inside the fixed-height button.
+const LONG_EMAIL = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
+const BAD_EMAIL = "This is not a correct email. Enter a correct email.";
 
 const ERROR_COPY: Record<"limited" | "failed", string> = {
   limited: "Too many tries. Try again in a few minutes.",
@@ -55,28 +57,34 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
   const formRef = useRef<HTMLFormElement>(null);
   // The last email put on the list without a click. State, not a ref, so the first paint already shows the joining card.
   const [autoTried, setAutoTried] = useState<string | null>(null);
+  // An email whose domain looks like a typo of a common provider waits here for the person to pick one.
+  const [suggest, setSuggest] = useState<{ typed: string; fixed: string } | null>(null);
+  // The email being added, and the one that was added: they can differ from the refused one after a pick.
+  const [sending, setSending] = useState<string | null>(null);
+  const [sent, setSent] = useState(checked);
   const joined = phase === "joined";
   const edited = email.trim() !== checked;
   // The automatic join is about to start or under way: say so, instead of flashing the form first.
   const adding = autoJoin && !joined && isEmail(checked) && !edited && !banner && (phase === "pending" || (phase === "idle" && autoTried !== checked));
-  const onForm = !joined && !adding;
+  const asking = !joined && !adding && suggest !== null && phase !== "pending";
+  const onForm = !joined && !adding && !asking;
 
   // Joining or joined is not an error: tell the page so it drops the red tone. The form (a failed join, a username) keeps it.
   const notify = useRef(onSettled);
   notify.current = onSettled;
   // A layout effect, so the first paint of the joining card is already neutral.
-  useLayoutEffect(() => { notify.current?.(joined || adding); }, [joined, adding]);
+  useLayoutEffect(() => { notify.current?.(joined || adding || asking); }, [joined, adding, asking]);
 
   // Read the new heading when the card changes under the person: the form after a refused check or a failed join, or the
   // confirmation (the focused button is gone by then).
-  const lastFocus = useRef<"form" | "joined" | null>(null);
+  const lastFocus = useRef<"form" | "joined" | "asking" | null>(null);
   useEffect(() => {
-    const now = joined ? "joined" : onForm ? "form" : null;
+    const now = joined ? "joined" : asking ? "asking" : onForm ? "form" : null;
     if (lastFocus.current === now) return;
     lastFocus.current = now;
-    const heading = (joined ? confirmation.current : formRef.current)?.closest("section")?.querySelector("h1");
+    const heading = (joined || asking ? confirmation.current : formRef.current)?.closest("section")?.querySelector("h1");
     if (heading) { heading.tabIndex = -1; heading.focus(); }
-  }, [joined, onForm]);
+  }, [joined, asking, onForm]);
 
   // Not admitted means on the waitlist: join the refused email when the card opens, and again for an edited email the
   // recheck refuses. A username cannot be joined, so that card keeps the form. A failed join stays on the form to retry.
@@ -84,6 +92,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
     // A preview phase freezes the card on that state: the review page never posts.
     if (!autoJoin || previewPhase !== "idle" || checking || !isEmail(checked) || autoTried === checked) return;
     setAutoTried(checked);
+    setSuggest(null);
     setEmail(checked);
     void join(checked, true);
   // join only reads refs and the setters, so it is not a dependency.
@@ -91,9 +100,11 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
   }, [autoJoin, previewPhase, checking, checked, autoTried]);
 
   const typed = (value: string) => { setEmail(value.trim()); setLocalError(undefined); };
+  // An address that is not an email is never put on the list: the field says so and the form stays.
+  const badShape = !edited && checked.includes("@") && !isEmail(checked);
   const valid = () => {
     if (isEmail(email)) return true;
-    setLocalError("Enter a valid email.");
+    setLocalError(BAD_EMAIL);
     return false;
   };
 
@@ -122,10 +133,17 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
   }
 
   // `automatic`: the card joins the refused email itself, once the sign-in check has finished.
-  async function join(target = email, automatic = false) {
+  // `confirmed`: the person already chose between the typed email and the suggested one.
+  async function join(target = email, automatic = false, confirmed = false) {
     if (joining.current || (!automatic && checking)) return;
     if (!automatic && !valid()) return;
+    if (!confirmed) {
+      const fixed = suggestEmail(target);
+      if (fixed) { setSuggest({ typed: target, fixed }); setPhase("idle"); return; }
+    }
     joining.current = true;
+    setSuggest(null);
+    setSending(target);
     setPhase("pending");
     try {
       const response = await fetch("/api/waitlist", {
@@ -141,6 +159,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
       const body: unknown = await response.json().catch(() => null);
       const status = body && typeof body === "object" ? (body as { status?: unknown }).status : undefined;
       // The route answers "joined" for every email it accepts (it never says who is invited or has an account).
+      if (status === "joined") setSent(target);
       setPhase(status === "joined" ? "joined" : "failed");
     } catch {
       setPhase("failed");
@@ -154,7 +173,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
       <SignInStep
         eyebrow="Closed alpha"
         title={<>You’re on the <em>waitlist</em></>}
-        lede={<>We have <span data-email="">{email}</span>. It isn’t admitted yet.</>}
+        lede={<>We have <span data-email="">{sent}</span>. It isn’t admitted yet.</>}
         screen="waitlist-joined"
         foot={<SignInFootLinks waitlist={false} />}
       >
@@ -171,7 +190,22 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
     return (
       <SignInStep eyebrow="Closed alpha" title={<>Adding you to the <em>waitlist</em></>} lede="This email isn’t admitted yet." screen="waitlist-joining" foot={<SignInFootLinks waitlist={false} />}>
         <div className={shell.form} data-clerk="waitlist-joining" aria-busy="true">
-          <SigningRow>Adding {checked}…</SigningRow>
+          <SigningRow>Adding {sending ?? checked}…</SigningRow>
+        </div>
+      </SignInStep>
+    );
+  }
+
+  if (asking && suggest) {
+    return (
+      <SignInStep eyebrow="Closed alpha" title={<>Check your <em>email</em></>} lede={<>Did you mean <span data-email="" style={{ overflowWrap: "anywhere" }}>{suggest.fixed}</span>?</>} screen="waitlist-typo" foot={<SignInFootLinks waitlist={false} />}>
+        <div ref={confirmation} className={shell.form} data-clerk="waitlist-typo">
+          <button type="button" className={`${shell.btn} ${shell["btn-primary"]}`} onClick={() => void join(suggest.fixed, true, true)}>
+            <span style={LONG_EMAIL}>Use {suggest.fixed}</span>
+          </button>
+          <button type="button" className={`${shell.btn} ${shell["btn-alt"]}`} onClick={() => void join(suggest.typed, true, true)}>
+            <span style={LONG_EMAIL}>Keep {suggest.typed}</span>
+          </button>
         </div>
       </SignInStep>
     );
@@ -199,7 +233,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
           inputMode="email"
           placeholder="you@email.com"
           defaultValue={identifier}
-          error={localError ?? (edited ? undefined : error)}
+          error={localError ?? (badShape ? BAD_EMAIL : edited ? undefined : error)}
           onChange={typed}
         />
         {!edited && !pending && stillClosed === checked && !banner && !error && <SignInBanner tone="info" code="still-closed">Still not in the alpha. You can join the waitlist with this email.</SignInBanner>}

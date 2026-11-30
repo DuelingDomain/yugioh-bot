@@ -80,6 +80,11 @@ export function PreviewScreen({ step, resendAvailableAt }: { step: PreviewStep; 
       return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} previewPhase="joined" />;
     case "err-invite-joining":
       return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} autoJoin previewPhase="pending" />;
+    case "err-invite-typo":
+      // The real card with a typo email and autoJoin: it asks instead of posting.
+      return <NotInvitedStep identifier="sam@gmial.com" onRetry={noop} onCheck={noop} autoJoin />;
+    case "err-invite-bad-email":
+      return <NotInvitedStep identifier="sam@gmail" onRetry={noop} onCheck={noop} autoJoin />;
     case "err-invite-limited":
       return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} previewPhase="limited" />;
     case "err-invite-failed":

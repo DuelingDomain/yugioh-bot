@@ -230,7 +230,7 @@ describe("sign-in page", () => {
     await user.clear(field);
     await user.type(field, "cardshark");
     await user.click(screen.getByRole("button", { name: "Join the waitlist" }));
-    expect(screen.getByText("Enter a valid email.")).toBeVisible();
+    expect(screen.getByText("This is not a correct email. Enter a correct email.")).toBeVisible();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await user.clear(field);
     await user.type(field, "new@example.com");
@@ -260,6 +260,24 @@ describe("sign-in page", () => {
     await waitFor(() => expect(root(container)).toHaveAttribute("data-tone", "neutral"));
     await user.click(screen.getByRole("button", { name: "Use a different email" }));
     expect(actions.back).toHaveBeenCalledOnce();
+  });
+
+  it("never joins an email that is not an email, and asks before joining a likely typo", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ status: "joined" }), { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const bad = await renderSignIn(state("err-invite", { identifier: "sam@gmail" }));
+    expect(await screen.findByText("This is not a correct email. Enter a correct email.")).toBeVisible();
+    expect(screen.getByLabelText("Email")).toBeEnabled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    bad.unmount();
+    await renderSignIn(state("err-invite", { identifier: "sam@gmial.com" }));
+    expect(await screen.findByText("sam@gmail.com")).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Keep sam@gmial.com" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Use sam@gmail.com" }));
+    await screen.findByRole("heading", { level: 1, name: "You’re on the waitlist" });
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ email: "sam@gmail.com" });
   });
 
   it("restarts the page from the closed and unavailable cards", async () => {
