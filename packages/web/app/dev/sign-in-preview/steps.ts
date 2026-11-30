@@ -10,7 +10,7 @@ export const PREVIEW_STEPS = [
   "err-invite",
   "err-invite-pending",
   "err-invite-joined",
-  "err-invite-exists",
+  "err-invite-joining",
   "err-invite-limited",
   "err-invite-failed",
   "err-invite-username",

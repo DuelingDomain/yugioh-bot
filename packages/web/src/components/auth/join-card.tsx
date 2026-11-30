@@ -8,6 +8,7 @@ import { SignInShell } from "./sign-in-shell";
 import { SignInFootLinks, SignInStep } from "./sign-in-step";
 import { ClerkInviteSessionNotice } from "./invite-session-notice";
 import shell from "./sign-in-shell.module.css";
+import { WAITLIST_WATCH_EMAIL } from "@/lib/waitlist-views";
 
 export interface JoinCardProps extends JoinPageProps {
   /** `creator:<code>` for a well-formed code, so waitlist leads from a closed link still count for the creator. */
@@ -169,7 +170,7 @@ const CLOSED_COPY: Record<Exclude<LinkState, "open">, { title: ReactNode; lede: 
   revoked: { title: <>This invite link is <em>closed</em></>, lede: "This link no longer works. Join the waitlist and we’ll email you when it’s your turn." },
 };
 
-type WaitlistPhase = "idle" | "pending" | "joined" | "exists";
+type WaitlistPhase = "idle" | "pending" | "joined";
 
 function ClosedForm({ state, creatorName, source, announce }: { state: Exclude<LinkState, "open">; creatorName: string; source: string; announce: boolean }) {
   const [phase, setPhase] = useState<WaitlistPhase>("idle");
@@ -177,7 +178,7 @@ function ClosedForm({ state, creatorName, source, announce }: { state: Exclude<L
   const [banner, setBanner] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const inFlight = useRef(false);
-  const joined = phase === "joined" || phase === "exists";
+  const joined = phase === "joined";
   // When an open link turned full on submit, this card replaced the form: focus its heading at once.
   const anchor = useFocusHeading(joined ? "joined" : `form-${state}`, announce);
 
@@ -200,7 +201,7 @@ function ClosedForm({ state, creatorName, source, announce }: { state: Exclude<L
         body: JSON.stringify({ email: value, source, company: String(data.get("company") ?? "") }),
       });
       const body = await response.json().catch(() => null) as { status?: unknown; error?: unknown } | null;
-      if (response.ok && (body?.status === "joined" || body?.status === "exists")) { setPhase(body.status); return; }
+      if (response.ok && body?.status === "joined") { setPhase("joined"); return; }
       setPhase("idle");
       if (response.status === 400 && body?.error === "invalid_email") { setFieldError(BAD_EMAIL); return; }
       setBanner(response.status === 429 ? "Too many tries. Try again in a few minutes." : "Couldn’t add you just now. Try again.");
@@ -213,17 +214,16 @@ function ClosedForm({ state, creatorName, source, announce }: { state: Exclude<L
   }
 
   if (joined) {
-    const already = phase === "exists";
     return (
       <SignInStep
         eyebrow="Closed alpha"
-        title={already ? <>You’re already on the <em>list</em></> : <>You’re on the <em>list</em></>}
-        lede={<>We’ll email <span data-email="">{email}</span> when it’s your turn.</>}
+        title={<>You’re on the <em>waitlist</em></>}
+        lede={<>We have <span data-email="">{email}</span>. It isn’t admitted yet.</>}
         screen="join-waitlisted"
         foot={<SignInFootLinks lead={<SignInLead />} />}
       >
         <div ref={anchor} className={shell.form} data-status={phase}>
-          <DoneRow title={already ? "Already on the waitlist" : "On the waitlist"} subtitle="Nothing else to do for now." />
+          <DoneRow title="On the waitlist" subtitle={WAITLIST_WATCH_EMAIL} />
           <button type="button" className={`${shell.btn} ${shell["btn-alt"]}`} onClick={() => setPhase("idle")}>Use a different email</button>
         </div>
       </SignInStep>

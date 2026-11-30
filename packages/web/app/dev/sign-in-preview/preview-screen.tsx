@@ -78,8 +78,8 @@ export function PreviewScreen({ step, resendAvailableAt }: { step: PreviewStep; 
       return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} previewPhase="pending" />;
     case "err-invite-joined":
       return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} previewPhase="joined" />;
-    case "err-invite-exists":
-      return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} previewPhase="exists" />;
+    case "err-invite-joining":
+      return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} autoJoin previewPhase="pending" />;
     case "err-invite-limited":
       return <NotInvitedStep identifier={EMAIL} onRetry={noop} onCheck={noop} previewPhase="limited" />;
     case "err-invite-failed":
