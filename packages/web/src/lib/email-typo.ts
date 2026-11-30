@@ -24,7 +24,7 @@ const TYPO_ENDINGS: Record<string, string[]> = {
   me: ["m"],
 };
 /** Real domains that sit close to a common one. */
-const REAL_NEAR_MISSES = new Set(["mail.com", "email.com", "ymail.com", "cloud.com", "photon.com", "protonmail.ch"]);
+const REAL_NEAR_MISSES = new Set(["mail.com", "email.com", "ymail.com", "cloud.com", "photon.me", "protonmail.ch"]);
 
 /** Edit distance where swapping two neighbouring letters counts as one change (gmial -> gmail). */
 function distance(a: string, b: string): number {

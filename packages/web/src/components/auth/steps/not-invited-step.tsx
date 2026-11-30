@@ -64,6 +64,8 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
   const [sent, setSent] = useState(checked);
   // What the email field shows. It changes only when a picked address has to come back after a failed join.
   const [shown, setShown] = useState(identifier);
+  // Bumped with every restore, so the field remounts even when the restored address equals the last one.
+  const [fieldKey, setFieldKey] = useState(0);
   const joined = phase === "joined";
   const edited = email.trim() !== checked;
   // The automatic join is about to start or under way: say so, instead of flashing the form first.
@@ -150,7 +152,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
     setPhase("pending");
     // A failed join goes back to the form: it must show the address that was tried (the picked one, not the typo).
     const fail = (to: WaitlistPhase) => {
-      if (target !== email) { setEmail(target); setShown(target); }
+      if (target !== email) { setEmail(target); setShown(target); setFieldKey((count) => count + 1); }
       setPhase(to);
     };
     try {
@@ -191,7 +193,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
       >
         <div ref={confirmation} className={shell.form} data-clerk="waitlist-joined" data-status={phase}>
           <DoneRow title="On the waitlist" subtitle={WAITLIST_WATCH_EMAIL} />
-          <p className={shell.fine}>Played before? <button type="button" className={shell.link} style={{ fontSize: "inherit" }} onClick={onRetry}>Sign in with Discord.</button></p>
+          <p className={shell.fine}>Played before? <button type="button" className={shell.link} style={{ fontSize: "inherit", minHeight: 40 }} onClick={onRetry}>Sign in with Discord.</button></p>
           <button type="button" className={`${shell.btn} ${shell["btn-alt"]}`} onClick={onRetry}>Use a different email</button>
         </div>
       </SignInStep>
@@ -247,7 +249,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
           autoComplete="email"
           inputMode="email"
           placeholder="you@email.com"
-          key={shown}
+          key={fieldKey}
           defaultValue={shown}
           error={localError ?? (badShape ? BAD_EMAIL : edited ? undefined : error)}
           onChange={typed}
