@@ -62,6 +62,8 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
   // The email being added, and the one that was added: they can differ from the refused one after a pick.
   const [sending, setSending] = useState<string | null>(null);
   const [sent, setSent] = useState(checked);
+  // What the email field shows. It changes only when a picked address has to come back after a failed join.
+  const [shown, setShown] = useState(identifier);
   const joined = phase === "joined";
   const edited = email.trim() !== checked;
   // The automatic join is about to start or under way: say so, instead of flashing the form first.
@@ -94,6 +96,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
     setAutoTried(checked);
     setSuggest(null);
     setEmail(checked);
+    setShown(checked);
     void join(checked, true);
   // join only reads refs and the setters, so it is not a dependency.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -145,6 +148,11 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
     setSuggest(null);
     setSending(target);
     setPhase("pending");
+    // A failed join goes back to the form: it must show the address that was tried (the picked one, not the typo).
+    const fail = (to: WaitlistPhase) => {
+      if (target !== email) { setEmail(target); setShown(target); }
+      setPhase(to);
+    };
     try {
       const response = await fetch("/api/waitlist", {
         method: "POST",
@@ -154,15 +162,19 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
         signal: AbortSignal.timeout(15000),
         body: JSON.stringify({ email: target, source: "app-not-invited", ...heard.current }),
       });
-      if (response.status === 429) return setPhase("limited");
-      if (!response.ok) return setPhase("failed");
+      if (response.status === 429) return fail("limited");
       const body: unknown = await response.json().catch(() => null);
-      const status = body && typeof body === "object" ? (body as { status?: unknown }).status : undefined;
+      const field = body && typeof body === "object" ? (body as { error?: unknown; status?: unknown }) : undefined;
+      // The server is the authority on the shape: a refused email gets the same field error as the client check.
+      if (response.status === 400 && field?.error === "invalid_email") { setLocalError(BAD_EMAIL); return fail("idle"); }
+      if (!response.ok) return fail("failed");
+      const status = field?.status;
       // The route answers "joined" for every email it accepts (it never says who is invited or has an account).
       if (status === "joined") setSent(target);
-      setPhase(status === "joined" ? "joined" : "failed");
+      if (status === "joined") setPhase("joined");
+      else fail("failed");
     } catch {
-      setPhase("failed");
+      fail("failed");
     } finally {
       joining.current = false;
     }
@@ -179,7 +191,7 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
       >
         <div ref={confirmation} className={shell.form} data-clerk="waitlist-joined" data-status={phase}>
           <DoneRow title="On the waitlist" subtitle={WAITLIST_WATCH_EMAIL} />
-          <p className={shell.fine}>Played before? Sign in with Discord.</p>
+          <p className={shell.fine}>Played before? <button type="button" className={shell.link} style={{ fontSize: "inherit" }} onClick={onRetry}>Sign in with Discord.</button></p>
           <button type="button" className={`${shell.btn} ${shell["btn-alt"]}`} onClick={onRetry}>Use a different email</button>
         </div>
       </SignInStep>
@@ -205,6 +217,9 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
           </button>
           <button type="button" className={`${shell.btn} ${shell["btn-alt"]}`} onClick={() => void join(suggest.typed, true, true)}>
             <span style={LONG_EMAIL}>Keep {suggest.typed}</span>
+          </button>
+          <button type="button" className={`${shell.btn} ${shell["btn-alt"]}`} onClick={() => setSuggest(null)}>
+            <span>Edit email</span>
           </button>
         </div>
       </SignInStep>
@@ -232,7 +247,8 @@ export function NotInvitedStep({ identifier, error, banner, pending: checking = 
           autoComplete="email"
           inputMode="email"
           placeholder="you@email.com"
-          defaultValue={identifier}
+          key={shown}
+          defaultValue={shown}
           error={localError ?? (badShape ? BAD_EMAIL : edited ? undefined : error)}
           onChange={typed}
         />

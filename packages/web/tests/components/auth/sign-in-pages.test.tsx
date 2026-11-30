@@ -255,9 +255,11 @@ describe("sign-in page", () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ email: "sam@example.com", source: "app-not-invited" });
     expect(screen.getByText(/Watch your inbox\. We will email you a link to get in/)).toBeVisible();
-    expect(screen.getByText("Played before? Sign in with Discord.")).toBeVisible();
     expect(heading).toHaveFocus();
     await waitFor(() => expect(root(container)).toHaveAttribute("data-tone", "neutral"));
+    await user.click(screen.getByRole("button", { name: "Sign in with Discord." }));
+    expect(actions.back).toHaveBeenCalledOnce();
+    actions.back.mockClear();
     await user.click(screen.getByRole("button", { name: "Use a different email" }));
     expect(actions.back).toHaveBeenCalledOnce();
   });
@@ -275,9 +277,17 @@ describe("sign-in page", () => {
     expect(await screen.findByText("sam@gmail.com")).toBeVisible();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Keep sam@gmial.com" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit email" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Use sam@gmail.com" }));
     await screen.findByRole("heading", { level: 1, name: "You’re on the waitlist" });
     expect(JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body))).toMatchObject({ email: "sam@gmail.com" });
+    cleanup();
+    // A 400 from the server reads as a bad email, and the form shows the address that was tried.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "invalid_email" }), { status: 400 })));
+    await renderSignIn(state("err-invite", { identifier: "sam@gmial.com" }));
+    await user.click(await screen.findByRole("button", { name: "Use sam@gmail.com" }));
+    expect(await screen.findByText("This is not a correct email. Enter a correct email.")).toBeVisible();
+    expect(screen.getByLabelText("Email")).toHaveValue("sam@gmail.com");
   });
 
   it("restarts the page from the closed and unavailable cards", async () => {
