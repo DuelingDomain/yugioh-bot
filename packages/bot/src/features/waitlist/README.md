@@ -31,7 +31,7 @@ The renderer adds the current Clerk pending count as `Still waiting`. `Place in 
 | `hero` | Website: join form at the top of the home page |
 | `footer` | Website: join form at the bottom of the home page |
 | `form` / unknown | Website: join form |
-| `app-not-invited` | App: tried to sign in without an invite, then joined the waitlist |
+| `app-not-invited` | App: tried to sign in, not admitted yet — now on the waitlist |
 | Resolved `creator:<code>` | Creator link (closed or full): name · link label |
 | Bare `creator` / unresolved code | Creator link (closed or full) |
 | Clerk entry without a stored form origin | Clerk: added directly to the waitlist in Clerk |

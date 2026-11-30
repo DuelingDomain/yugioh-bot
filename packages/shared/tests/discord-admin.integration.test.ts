@@ -75,7 +75,7 @@ describe("shared Discord administration with SQLite", () => {
     ["footer", "Website: join form at the bottom of the home page"],
     ["form", "Website: join form"],
     ["unknown player@example.test", "Website: join form"],
-    ["app-not-invited", "App: tried to sign in without an invite, then joined the waitlist"],
+    ["app-not-invited", "App: tried to sign in, not admitted yet — now on the waitlist"],
     ["creator", "Creator link (closed or full)"],
     ["creator:missing", "Creator link (closed or full)"],
     ["creator:123456789012", "Creator link (closed or full)"],

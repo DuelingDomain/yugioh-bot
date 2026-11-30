@@ -19,7 +19,7 @@ function requestWhere(db: Database.Database, source: WaitlistNoticeSource | "Cle
   switch (source) {
     case "hero": return "Website: join form at the top of the home page";
     case "footer": return "Website: join form at the bottom of the home page";
-    case "app-not-invited": return "App: tried to sign in without an invite, then joined the waitlist";
+    case "app-not-invited": return "App: tried to sign in, not admitted yet — now on the waitlist";
     case "Clerk waitlist": return "Clerk: added directly to the waitlist in Clerk";
     case "form": return "Website: join form";
     default: {
