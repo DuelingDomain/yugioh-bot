@@ -19,6 +19,7 @@ import { RecognitionBadge, RecordingBadge, useRecognitionGpuStatus } from "./rec
 import type { CameraMenuSetup } from "./camera-tools-menu";
 import { useVideoHub } from "./video-hub";
 import { Icon } from "./icons";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import d from "./table-drawer.module.css";
 
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
@@ -149,6 +150,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
 function AdminSection({ setup }: { setup: CameraMenuSetup }) {
   const { room, isAdmin } = setup;
   const you = room.mySeat >= 0 && !room.spectator;
+  const inActivity = !!useActivityTableSlot();
   // Debug and the clip need my own seat (`you`) as well as the developer flag.
   const developer = useFieldDeveloper() && you, debugOn = useFieldDebugEnabled(), clipReady = useFieldClipReady();
   const [clip, setClip] = useState<{ text: string; saved: boolean; detail: string } | null>(null);
@@ -163,7 +165,8 @@ function AdminSection({ setup }: { setup: CameraMenuSetup }) {
     });
     timer.current = setTimeout(() => setClip(null), 6000);
   };
-  const recording = room.recordingEnabled && you;
+  // DuelCam: no test recording in the Activity (Discord refuses it there).
+  const recording = room.recordingEnabled && you && !inActivity;
   if (!developer && !recording && !isAdmin) return null;
   return <Group id="admin" title="Admin">
     {developer ? <Row label="Debug overlay" note="Shows what the field watcher sees: boxes, scores, tracks and reasons."><Switch on={debugOn} onChange={setFieldDebugEnabled} label="Debug overlay" testId="field-debug-toggle" /></Row> : null}

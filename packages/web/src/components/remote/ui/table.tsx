@@ -3,6 +3,7 @@
 import {announceNotACard} from '@/lib/remote/set-card-diagnostics';
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
 import { remotePath } from "@/lib/activity/runtime";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVENT, type RemoteHandSuggestionEvent, isRemoteTimerEdit, matchCardsByName, pendingRemoteHandActivations, previousYgoPhase, normalizeRemoteFormat, remoteGameTimed, remoteHandActivationAction, remoteOwnFirstPending, remoteRecognitionRef, remoteRecognitionRefs, type RemoteActionProposal, type RemoteEvent, type RemoteRoom, type RemoteUndoEntry } from "@yugidraft/shared/remote";
@@ -186,6 +187,8 @@ function endedWhy(room: RemoteRoom, winner: string | null) {
 
 function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoom; tournament: RemoteTournamentLink | null }) {
   const voiceRecognition = room.voiceEnabled === true && room.mySeat >= 0;
+  // DuelCam: Discord refuses test recording for Activity sessions, so the Activity never shows the recording notice.
+  const inActivity = !!useActivityTableSlot();
   const sayItsName = "";
   const hub = useVideoHub();
   // A pick or a prompt (chip, attack target, E row) owns Escape even while the pushed drawer is open.
@@ -2364,7 +2367,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
           <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
         </span> : undefined} />
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
-      <RecordingNotice recorded={!!room.recordingEnabled && room.status !== "ended"} />
+      <RecordingNotice recorded={!!room.recordingEnabled && !inActivity && room.status !== "ended"} />
       <div className={s.departureSlot}>
         <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
           compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)}

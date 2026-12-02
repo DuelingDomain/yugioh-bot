@@ -118,7 +118,12 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   // Until the player is past the camera, the camera panel sits right under the checklist. It stays put once the camera is on, so nothing jumps.
   const [cameraFirst, setCameraFirst] = useState(true);
   useEffect(() => { if (reported?.kind === "manual" || me?.ready) setCameraFirst(false); }, [reported?.kind, me?.ready]);
-  return <div className={sheetPage} data-testid="remote-lobby-room">
+  // DuelCam: Discord refuses test recording for Activity sessions, so the Activity never says this camera is recorded.
+  const recorded = !!room.recordingEnabled && !activity;
+  // In the Activity the Get ready steps sit in the camera column, so camera, seats and Ready fit the Activity frame.
+  const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
+    onReady={next => void operation("ready", { ready: next })} /> : null;
+  return <div className={cx(sheetPage, activity && r.activityPage)} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
         <div className={room_.titleBlock}>
@@ -143,12 +148,11 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         </div>
       </header>
 
-      <p className={ui.hint} {...(room.recordingEnabled ? { role: "status", "data-testid": "lobby-recording-notice" } : {})}>{remoteRetentionNotice(!!room.recordingEnabled)}</p>
+      <p className={cx(ui.hint, r.retention)} {...(recorded ? { role: "status", "data-testid": "lobby-recording-notice" } : {})}>{remoteRetentionNotice(recorded)}</p>
 
       {alert ? <div className={cx(ui.banner, ui.bannerBad, r.alert)} role="alert"><AlertTriangle size={16} strokeWidth={1.7} aria-hidden /><div className={ui.bannerBody}>{alert}</div></div> : null}
 
-      {me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
-        onReady={next => void operation("ready", { ready: next })} /> : null}
+      {activity ? null : checklist}
 
       <div className={r.layout} data-camera-first={cameraFirst && !!me ? "" : undefined} data-activity={activity ? "" : undefined}>
         <section className={cx(room_.panel, r.seatsPanel)} aria-label="Seats and decks">
@@ -187,10 +191,13 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
           <p className={ui.hint}>{open > 0 ? `${open} open seat${open === 1 ? "" : "s"}. Share the invite link. ` : ""}The table keeps a copy of the deck you pick. Live additions are shared with the table. Your saved deck stays unchanged.</p>
         </section>
 
-        <section className={cx(room_.panel, r.cameraPanel)} aria-label="Camera setup">
-          <div className={r.camHead}><h2 className={ui.sectionTitle}>Field camera</h2></div>
-          <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setReported} />
-        </section>
+        <div className={r.mainCol}>
+          {activity ? checklist : null}
+          <section className={cx(room_.panel, r.cameraPanel)} aria-label="Camera setup">
+            <div className={r.camHead}><h2 className={ui.sectionTitle}>Field camera</h2></div>
+            <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setReported} />
+          </section>
+        </div>
 
 
         <div className={r.side}>
