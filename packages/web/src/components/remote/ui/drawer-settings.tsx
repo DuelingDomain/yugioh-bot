@@ -48,7 +48,7 @@ function RememberedPcsRow() {
     finally { setBusy(false); }
   };
   return <Row label="Remembered PCs" testId="remembered-pcs-row" note={devices.length === 1 ? `${devices[0].label} starts your DuelCam camera by itself.` : `${devices.length} PCs start your DuelCam camera by themselves.`}>
-    <button type="button" className={d.mini} disabled={busy} data-testid="remembered-pcs-forget" onClick={() => void forget()}>Forget this PC</button></Row>;
+    <button type="button" className={d.mini} disabled={busy} data-testid="remembered-pcs-forget" onClick={() => void forget()}>{devices.length > 1 ? "Forget all PCs" : "Forget this PC"}</button></Row>;
 }
 
 function Switch({ on, onChange, label, disabled, testId }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean; testId?: string }) {

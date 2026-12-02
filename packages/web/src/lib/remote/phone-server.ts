@@ -266,7 +266,11 @@ const wantsWebcam = (db: ReturnType<typeof database>, slug: string, userId: numb
   ((db.prepare("SELECT mode FROM remote_phone_modes WHERE slug=? AND user_id=?").get(slug, userId) as { mode: string } | undefined)?.mode ?? "webcam") === "webcam";
 async function participantPresent(slug: string, identity: string) {
   try { return (await service().listParticipants(`remote-${slug}`)).some(p => p.identity === identity); }
-  catch { return true; } // SFU unreachable: do not replace a camera that may be live.
+  catch (error) {
+    // No such room: the camera is gone. Any other error (SFU unreachable): do not replace a camera that may be live.
+    const e = error as { status?: number; code?: string };
+    return !(e?.status === 404 || e?.code === "not_found");
+  }
 }
 /**
  * The open remembered companion asks every few seconds. It gets a desktop camera link only for a live DuelCam
@@ -279,16 +283,23 @@ export async function claimCameraDevice(credential: unknown): Promise<CameraClai
   const seat = activitySeat(db, device.user_id, device.guild_id, now);
   if (!seat) return { state: "idle" };
   if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
-  const current = db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(seat.slug, device.user_id, now) as Pair | undefined;
+  const currentPair = () => db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(seat.slug, device.user_id, now) as Pair | undefined;
+  const current = currentPair();
   if (current && current.device_id !== device.id) return { state: "busy", slug: seat.slug };
   // Connected only while its camera is in the room; a stale pair (window closed) is replaced.
   // (30 s grace: a camera that just used its link is still joining the room.)
-  if (current?.used_at && (now - current.used_at < 30_000 || await participantPresent(seat.slug, phoneIdentity(current.id)))) return { state: "connected", slug: seat.slug };
+  if (current?.used_at) {
+    const present = now - current.used_at < 30_000 || await participantPresent(seat.slug, phoneIdentity(current.id));
+    // The player may have changed the camera while the SFU answered: the next poll decides on fresh rows.
+    if (currentPair()?.id !== current.id || !wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
+    if (present) return { state: "connected", slug: seat.slug };
+  }
   // Two windows with one credential get the same unused link while it is valid (the token is a pure signature of the row).
   if (current && !current.used_at && current.expires_at > now) return { state: "pair", slug: seat.slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
   let room: RemoteRoom;
   try { room = createRemoteDuelService(getDb()).get(seat.slug, device.guild_id, device.user_id); } catch { return { state: "idle" }; }
   if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0) return { state: "idle" };
+  if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
   const pair = await issuePhone(room, device.user_id, { kind: "desktop", deviceId: device.id });
   return { state: "pair", slug: seat.slug, token: pair.token, expiresAt: pair.expiresAt };
 }
@@ -305,6 +316,7 @@ function livePair(deviceToken: unknown): Pair {
  */
 export async function stopCameraPair(deviceToken: unknown) {
   const p = livePair(deviceToken); const db = database();
+  remoteAssert(p.kind === "desktop", "Only the webcam companion stops this way.", 400, "CAMERA_STOP_DESKTOP_ONLY");
   db.transaction(() => {
     db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=?").run(p.id);
     db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,'off') ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode='off'").run(p.slug, p.user_id, p.seat);

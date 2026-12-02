@@ -8,8 +8,8 @@ import { duelFontClasses } from "@/components/duel/fonts";
 import s from "./desktop-camera.module.css";
 
 /** What the page shows. The first five follow the camera; the rest are page modes. */
-export type DesktopStage = "connecting" | "connected" | "busy" | "denied" | "none" | "expired" | "waiting" | "stopped" | "elsewhere" | "confirm";
-type Mode = "camera" | "waiting" | "expired" | "stopped" | "elsewhere" | "confirm";
+export type DesktopStage = "connecting" | "connected" | "busy" | "denied" | "none" | "expired" | "waiting" | "stopped" | "elsewhere" | "confirm" | "linkerror";
+type Mode = "camera" | "waiting" | "expired" | "stopped" | "elsewhere" | "confirm" | "linkerror";
 const CHANNEL = "dd-desktop-camera";
 const noop = () => () => undefined;
 
@@ -22,6 +22,7 @@ const TEXT: Record<DesktopStage, { title: string; body: string }> = {
   expired: { title: "This camera link has expired", body: "Go back to DuelCam in Discord and press Use webcam again. Each link works one time, for 2 minutes." },
   waiting: { title: "Waiting for your next table", body: "This PC is remembered. When you take a seat in DuelCam, the camera starts here by itself." },
   stopped: { title: "Camera stopped", body: "DuelCam does not show your camera now. To show it again, press Use webcam in DuelCam." },
+  linkerror: { title: "Could not read the link", body: "Check your connection and try again. The link stays valid for 2 minutes." },
   confirm: { title: "Start your camera?", body: "Your webcam goes to this seat only. Check the name and the table code." },
   elsewhere: { title: "The camera opened in another window", body: "You can close this window." },
 };
@@ -57,6 +58,16 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     if (location.pathname !== `/duels/remote/${next}/cam`) history.replaceState(null, "", `/duels/remote/${next}/cam`);
     void cam.connect(pair);
   }, []);
+  // The camera link waiting for its Start click (kept for Try again when the preview could not be read).
+  const linkRef = useRef("");
+  const readLink = useCallback((pair: string) => {
+    void previewLink(firstSlug, pair).then(preview => {
+      if (preview.trusted) open(firstSlug, pair); else { setConfirm({ preview, token: pair }); setMode("confirm"); }
+    }, error => {
+      if ((error as { status?: number }).status === 401) setMode(readDevice() ? "waiting" : "expired");
+      else setMode("linkerror");
+    });
+  }, [firstSlug, open]);
   const close = useCallback(() => { cameraRef.current?.dispose(); cameraRef.current = null; setCamera(null); }, []);
 
   // Start once. The token is in the fragment, so it never reached a server log; it leaves the address bar at once.
@@ -74,14 +85,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
         stopped = sessionStorage.getItem(`dd-cam-stopped:${firstSlug}`) === "1";
         resume = !stopped && !!sessionStorage.getItem(`remote-phone:${firstSlug}`);
       } catch { /* none */ }
-      if (pair) {
-        void previewLink(firstSlug, pair).then(preview => {
-          if (preview.trusted) open(firstSlug, pair); else { setConfirm({ preview, token: pair }); setMode("confirm"); }
-        }, error => {
-          if ((error as { status?: number }).status === 401) setMode(stored ? "waiting" : "expired");
-          else { setConfirm({ preview: null, token: pair }); setMode("confirm"); }
-        });
-      }
+      if (pair) { linkRef.current = pair; readLink(pair); }
       else if (stopped) setMode("stopped");
       else if (resume) open(firstSlug);
       else setMode(stored ? "waiting" : "expired");
@@ -92,7 +96,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     const detach = () => { document.removeEventListener("visibilitychange", onShow); document.removeEventListener("prerenderingchange", onShow); };
     const timer = setTimeout(() => { if (shown()) start(); else { document.addEventListener("visibilitychange", onShow); document.addEventListener("prerenderingchange", onShow); } }, 0);
     return () => { clearTimeout(timer); detach(); cameraRef.current?.dispose(); cameraRef.current = null; };
-  }, [firstSlug, open]);
+  }, [firstSlug, open, readLink]);
 
   // One companion per browser: a newer window takes over, an idle older one steps back.
   const modeRef = useRef(mode); modeRef.current = mode;
@@ -161,8 +165,10 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   const stopCamera = useCallback(async () => {
     setWorking(true); setNote("");
     try {
-      let token = ""; try { token = sessionStorage.getItem(`remote-phone:${slug}`) ?? ""; sessionStorage.setItem(`dd-cam-stopped:${slug}`, "1"); sessionStorage.removeItem(`remote-phone:${slug}`); } catch { /* none */ }
-      if (token) await stopPair(token).catch(() => undefined);
+      let token = ""; try { token = sessionStorage.getItem(`remote-phone:${slug}`) ?? ""; } catch { /* none */ }
+      // The server must store the Stop first; otherwise the camera stays on and the error shows (press Stop again).
+      if (token) { try { await stopPair(token); } catch (error) { setNote(error instanceof Error ? `Could not stop the camera: ${error.message}` : "Could not stop the camera. Try again."); return; } }
+      try { sessionStorage.setItem(`dd-cam-stopped:${slug}`, "1"); sessionStorage.removeItem(`remote-phone:${slug}`); } catch { /* none */ }
       close(); setMode("stopped");
     } finally { setWorking(false); }
   }, [slug, close]);
@@ -192,7 +198,8 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   }
 
   // Hotkeys: S stops or starts the camera, R tries again.
-  const keys = useRef({ stage, stopCamera, startCamera, retry, failed, confirmStart }); keys.current = { stage, stopCamera, startCamera, retry, failed, confirmStart };
+  const retryLink = useCallback(() => { setMode("camera"); readLink(linkRef.current); }, [readLink]);
+  const keys = useRef({ stage, stopCamera, startCamera, retry, failed, confirmStart, retryLink }); keys.current = { stage, stopCamera, startCamera, retry, failed, confirmStart, retryLink };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || typing(event.target)) return;
@@ -200,6 +207,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       const key = event.key.toLowerCase();
       if (key === "s" && now === "connected") { event.preventDefault(); void stop(); }
       else if (key === "s" && now === "stopped") { event.preventDefault(); void start(); }
+      else if (key === "r" && now === "linkerror") { event.preventDefault(); keys.current.retryLink(); }
       else if (key === "enter" && now === "confirm") { event.preventDefault(); keys.current.confirmStart(); }
       else if (key === "r" && (now === "busy" || now === "denied" || now === "none" || keys.current.failed)) { event.preventDefault(); again(); }
     };
@@ -235,6 +243,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
         {problem || failed ? <button type="button" className={s.primary} onClick={retry} data-testid="desktop-camera-retry">Try again <kbd>R</kbd></button> : null}
         {stage === "connected" ? <button type="button" className={s.secondary} disabled={working} onClick={() => void stopCamera()} data-testid="desktop-camera-stop">Stop camera <kbd>S</kbd></button> : null}
         {stage === "stopped" && device ? <button type="button" className={s.primary} disabled={working} onClick={() => void startCamera()} data-testid="desktop-camera-start">Start camera <kbd>S</kbd></button> : null}
+        {stage === "linkerror" ? <button type="button" className={s.primary} onClick={retryLink} data-testid="desktop-camera-link-retry">Try again <kbd>R</kbd></button> : null}
         {stage === "confirm" && confirm ? <button type="button" className={s.primary} onClick={confirmStart} data-testid="desktop-camera-confirm">
           {confirm.preview ? `Start camera for ${confirm.preview.name}'s seat at table ${confirm.preview.table}` : "Start camera"} <kbd>Enter</kbd></button> : null}
       </div>

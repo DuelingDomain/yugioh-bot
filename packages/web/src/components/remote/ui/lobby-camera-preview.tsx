@@ -642,6 +642,8 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     saveTapChoice(on?"keep":"switch",playerId);
   };
   const [issued, setIssued] = useState<{ code: string; token: string; expiresAt: number } | null>(null);
+  // A code made by the Phone choice belongs to that visit only: a later Phone choice makes a new one.
+  useEffect(() => { if (mode !== "phone") setIssued(null); }, [mode]);
   const [webcamCheck, setWebcamCheck] = useState<WebcamCheck>({ camera: false, zones: false, cardCheck: false, cardSkipped: false });
   // In the DuelCam Activity Discord blocks the camera, so the webcam runs in the browser companion (unless Discord ever allows it).
   // Client-only component (the Activity runtime is set before it renders), so this is known on the first render: no webcam probe in Discord.
