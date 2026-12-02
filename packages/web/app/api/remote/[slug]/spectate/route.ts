@@ -14,8 +14,10 @@ export async function POST(request: Request, context: RemoteRouteContext) {
     const asked = body?.admin === true;
     const now = Date.now();
     // The first take of a slot by an admin changes the badge, and may add a log line: the players hear of it at once. Polls do not notify.
-    const tookSlot = isOwnerUser(actor.userId) && !actor.remote.isSpectating(slug, actor.guildId, actor.userId, now);
-    const view = actor.remote.spectate(slug, actor.guildId, actor.userId, now, { admin: asked && isOwnerUser(actor.userId), tab: tabId(body?.tab) });
+    // Owner (admin) powers come only with a website session, never through the Discord Activity token.
+    const owner = actor.source !== "discord_activity" && isOwnerUser(actor.userId);
+    const tookSlot = owner && !actor.remote.isSpectating(slug, actor.guildId, actor.userId, now);
+    const view = actor.remote.spectate(slug, actor.guildId, actor.userId, now, { admin: asked && owner, tab: tabId(body?.tab) });
     if (tookSlot || view.events.some(event => event.at === now && event.action.type === "admin.watching")) await notifyRemoteChange(slug, actor.guildId);
     return remoteJson(remoteRoomForViewer(view, actor.userId));
   } catch (error) { return remoteError(error); }
