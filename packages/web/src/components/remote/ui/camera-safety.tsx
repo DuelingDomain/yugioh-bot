@@ -1,0 +1,129 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { isTypingTarget } from "@/lib/typing-target";
+import { CAMERA_REPORT_NOTE_MAX, CAMERA_REPORT_REASONS, CAMERA_REPORT_REASON_LABEL, readCameraSafety, writeCameraSafety, type CameraReportReason, type CameraSafetyState } from "@/lib/remote/camera-safety";
+import { remoteApi } from "./api";
+import { Icon } from "./icons";
+import s from "./remote-ui.module.css";
+import c from "./camera-safety.module.css";
+
+/**
+ * Safety controls for every remote camera (Discord App Verification asks for them on each video tile, web and Activity alike):
+ * Hide (local, per room for this tab session) and Report (stores a report for the admins and hides the feed at once).
+ * There is no Mute: camera tracks carry no sound, and table talk (REMOTE_TABLE_TALK) is off, so no other player's audio plays here.
+ */
+type Safety = {
+  hidden(seat: number): boolean;
+  setHidden(seat: number, hidden: boolean): void;
+  report(seat: number, name: string): void;
+};
+const CameraSafetyContext = createContext<Safety | null>(null);
+export const useCameraSafety = () => useContext(CameraSafetyContext);
+/** The tile attribute the X key looks for (the tile under the pointer, else the one with focus). */
+export const SAFETY_SEAT_ATTR = "data-camera-safety-seat";
+
+export function CameraSafetyProvider({ slug, mySeat, children }: { slug: string; /** -1 or undefined for a spectator: every seat is remote. */ mySeat?: number; children: ReactNode }) {
+  const [state, setState] = useState<CameraSafetyState>({ hidden: [], muted: [] });
+  const [dialog, setDialog] = useState<{ seat: number; name: string } | null>(null);
+  const [note, setNote] = useState("");
+  useEffect(() => { setState(readCameraSafety(slug)); }, [slug]);
+  useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(""), 4000); return () => clearTimeout(timer); }, [note]);
+  const setHidden = useCallback((seat: number, hidden: boolean) => setState(prev => {
+    const next = { ...prev, hidden: hidden ? [...new Set([...prev.hidden, seat])].sort() : prev.hidden.filter(value => value !== seat) };
+    writeCameraSafety(slug, next); return next;
+  }), [slug]);
+  const value = useMemo<Safety>(() => ({
+    hidden: seat => state.hidden.includes(seat), setHidden,
+    report: (seat, name) => { if (seat !== mySeat) setDialog({ seat, name }); },
+  }), [state.hidden, setHidden, mySeat]);
+  // X hides or shows the remote camera under the pointer, else the one that has focus. Never while typing, never with a modifier.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "x" || isTypingTarget(event.target) || dialog) return;
+      const tile = document.querySelector<HTMLElement>(`[${SAFETY_SEAT_ATTR}]:hover`) ?? (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(`[${SAFETY_SEAT_ATTR}]`);
+      const seat = Number(tile?.getAttribute(SAFETY_SEAT_ATTR));
+      if (!tile || !Number.isInteger(seat) || seat === mySeat) return;
+      event.preventDefault();
+      const hide = !state.hidden.includes(seat);
+      setHidden(seat, hide); setNote(hide ? "Camera hidden. Press X to show it again." : "Camera shown.");
+    };
+    window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
+  }, [state.hidden, setHidden, mySeat, dialog]);
+  return <CameraSafetyContext.Provider value={value}>
+    {children}
+    {dialog ? <ReportDialog slug={slug} seat={dialog.seat} name={dialog.name} onClose={() => setDialog(null)}
+      onSent={already => { setHidden(dialog.seat, true); setDialog(null); setNote(already ? "Already reported. Feed hidden." : "Reported. Feed hidden."); }} /> : null}
+    {note ? <div className={c.note} role="status" data-testid="camera-safety-note"><Icon name="check" />{note}</div> : null}
+  </CameraSafetyContext.Provider>;
+}
+
+function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; seat: number; name: string; onClose: () => void; onSent: (already: boolean) => void }) {
+  const id = useId();
+  const [reason, setReason] = useState<CameraReportReason | null>(null);
+  const [details, setDetails] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => { first.current?.focus(); }, []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", onKey, true); return () => window.removeEventListener("keydown", onKey, true);
+  }, [busy, onClose]);
+  const send = async () => {
+    if (!reason || busy) return;
+    setBusy(true); setError("");
+    try { await remoteApi(`/${encodeURIComponent(slug)}/report-camera`, { seat, reason, ...(details.trim() ? { details: details.trim() } : {}) }); onSent(false); }
+    catch (failure) {
+      const code = (failure as { code?: string }).code;
+      if (code === "CAMERA_REPORT_RECENT") { onSent(true); return; }
+      setError(failure instanceof Error ? failure.message : "The report was not sent. Try again."); setBusy(false);
+    }
+  };
+  return <div className={c.scrim} onPointerDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }} data-testid="camera-report-scrim">
+    <form className={c.dialog} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`} data-layer="camera-report" data-testid="camera-report"
+      onSubmit={event => { event.preventDefault(); void send(); }}>
+      <h2 id={`${id}-t`} className={c.title}>Report {name}&apos;s camera</h2>
+      <p id={`${id}-d`} className={c.body}>The camera is hidden for you when you send. An admin checks the report.</p>
+      <fieldset className={c.reasons}><legend className={s.sr}>Reason</legend>
+        {CAMERA_REPORT_REASONS.map((value, index) => <label key={value} className={c.reason} data-on={reason === value || undefined}>
+          <input ref={index === 0 ? first : undefined} type="radio" name={`${id}-r`} value={value} checked={reason === value} onChange={() => setReason(value)} data-testid={`camera-report-${value}`} />
+          {CAMERA_REPORT_REASON_LABEL[value]}
+        </label>)}
+      </fieldset>
+      <textarea className={c.details} value={details} maxLength={CAMERA_REPORT_NOTE_MAX} onChange={event => setDetails(event.target.value)}
+        placeholder="Add a note (optional)" aria-label="Note for the admins (optional)" data-testid="camera-report-note" />
+      {error ? <p className={c.error} role="alert">{error}</p> : null}
+      <div className={c.actions}>
+        <button type="button" className={s.btn} onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="submit" className={`${s.btn} ${c.send}`} disabled={!reason || busy} data-testid="camera-report-send">{busy ? "Sending…" : "Send report"}</button>
+      </div>
+    </form>
+  </div>;
+}
+
+/** What a hidden remote camera shows instead of the video. */
+export function HiddenFeed({ seat, name }: { seat: number; name: string }) {
+  const safety = useCameraSafety();
+  return <div className={c.hidden} data-testid={`camera-hidden-${seat}`}>
+    <Icon name="eyeoff" /><span>You hid {name}&apos;s camera.</span>
+    <button type="button" className={`${s.btn} ${s.sm}`} onClick={() => safety?.setHidden(seat, false)} data-testid={`camera-show-${seat}`} aria-keyshortcuts="X">Show again <kbd className={c.kbd}>X</kbd></button>
+  </div>;
+}
+
+/** Hide and Report for one remote camera. `compact` shows icons only (labels stay in aria-label and title). */
+export function CameraSafetyControls({ seat, name, compact = false }: { seat: number; name: string; compact?: boolean }) {
+  const safety = useCameraSafety();
+  if (!safety) return null;
+  const hidden = safety.hidden(seat);
+  return <span className={c.controls} role="group" aria-label={`${name}'s camera safety`} data-compact={compact || undefined} data-testid={`camera-safety-${seat}`}>
+    <button type="button" className={c.btn} aria-pressed={hidden} aria-keyshortcuts="X" title={`${hidden ? "Show" : "Hide"} ${name}'s camera (X)`} aria-label={`${hidden ? "Show" : "Hide"} ${name}'s camera`}
+      onClick={() => safety.setHidden(seat, !hidden)} data-testid={`camera-hide-${seat}`}>
+      <Icon name={hidden ? "eye" : "eyeoff"} /><span className={c.lbl}>{hidden ? "Show" : "Hide"}</span><kbd className={c.kbd}>X</kbd>
+    </button>
+    <button type="button" className={`${c.btn} ${c.rep}`} title={`Report ${name}'s camera`} aria-label={`Report ${name}'s camera`} aria-haspopup="dialog"
+      onClick={() => safety.report(seat, name)} data-testid={`camera-report-${seat}`}>
+      <Icon name="flag" /><span className={c.lbl}>Report</span>
+    </button>
+  </span>;
+}

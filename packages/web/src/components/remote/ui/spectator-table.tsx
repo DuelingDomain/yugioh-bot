@@ -23,6 +23,7 @@ import { describeEvent } from "./describe";
 import { SidingScreen, SpectatorEndScreen } from "./match-ui";
 import { InspectorDrawer, LogDrawer, type LogEntry } from "./drawers";
 import { Icon } from "./icons";
+import { CameraSafetyProvider, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { serverNow } from "./api";
 import { matchOf } from "./match-model";
 import { OpeningRollScreen } from "./opening-roll";
@@ -86,7 +87,8 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   /** A click on the camera at a point of the frame (0..1). */ onCard: (seat: number, x: number, y: number, anchor: Rect, feed: Rect) => void;
 }) {
   const snapshot = useSyncExternalStore(video.subscribe, video.getSnapshot, video.getSnapshot);
-  const track = snapshot.feeds.find(feed => feed.seat === seat)?.video;
+  const veiled = !!useCameraSafety()?.hidden(seat);
+  const track = veiled ? undefined : snapshot.feeds.find(feed => feed.seat === seat)?.video;
   const element = useRef<HTMLVideoElement>(null);
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
   useEffect(() => {
@@ -109,10 +111,10 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
     onCard(seat, x, y, { left: event.clientX - w / 2, right: event.clientX + w / 2, top: event.clientY - h / 2, bottom: event.clientY + h / 2 }, { left, top, right: left + width, bottom: top + height });
   };
   return <div className={s.feedcol} data-testid={`feed-col-${seat}`} style={{ "--vr": ratio } as CSSProperties}>
-    <div className={s.cams} role="group" aria-label={`${name}'s field camera. Click a public card to see it.`} data-testid={`feed-${seat}`} data-layer-asked={video.layerName}>
+    <div className={s.cams} role="group" aria-label={`${name}'s field camera. Click a public card to see it.`} data-testid={`feed-${seat}`} data-layer-asked={video.layerName} {...{ [SAFETY_SEAT_ATTR]: seat }}>
       {track ? <div className={s.feedTagRow}><SpectatorVisionChip video={video} seat={seat} name={name} /></div> : null}
       <div className={s.fcam} style={{ cursor: "default" }} onClick={click}>
-        {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : <div className={s.nofeed}>
+        {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
           <span>{online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…"}</span></div>}
         {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} /> : null}
         {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} /> : null}
@@ -288,7 +290,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   // The end and siding screens carry their own words; the note is for a game result and for video problems.
   const note = ended || siding ? null : readNote || (match.phase === "result" ? "This game is over. The next game starts soon." : snapshot.error || null);
 
-  return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
+  return <CameraSafetyProvider slug={room.slug}><FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
     <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
     <OkBanner hold={okHold} name={name} />
     <RollOverlay hold={rollHold} name={name} />
@@ -375,5 +377,5 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     <HandActivation events={room.events} name={name} />
     {ended ? <SpectatorEndScreen room={room} match={match} name={name} onLeave={leave} />
       : siding ? <SidingScreen room={room} match={match} mySeat={-1} name={name} now={serverNow} act={noAct} readOnly onLeave={leave} /> : null}
-  </div></FeedCardsProvider>;
+  </div></FeedCardsProvider></CameraSafetyProvider>;
 }
