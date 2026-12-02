@@ -1,7 +1,7 @@
 "use client";
 
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
-import { inActivity, openOutside, publicOrigin } from "@/lib/activity/runtime";
+import { inActivity, publicOrigin } from "@/lib/activity/runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, ExternalLink, Keyboard, LoaderCircle, Maximize2, Mic, MonitorUp, RefreshCw, ScanLine, Smartphone, TriangleAlert } from "lucide-react";
 import useSWR from "swr";
@@ -22,6 +22,7 @@ import { FIELD_CAMERA_CONSTRAINTS, markCameraReady, readSavedCamera, saveCamera 
 import { cardReaderInstalled, detectCards, prewarmRecognizer } from "./recognizer";
 import { readableCards, toFeedCards } from "./quads";
 import { useVideoHub } from "./video-hub";
+import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { RecognitionSetting } from "./recognition-setting";
 import { CameraLockControl } from './camera-lock-control';
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
@@ -381,11 +382,6 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
   </div>;
 }
 
-/** Discord's Activity frame has no camera permission today. A runtime check, so the in-frame webcam comes back by itself if Discord ever allows it. */
-function cameraAllowedInFrame(): boolean {
-  const doc = document as Document & { featurePolicy?: { allowsFeature(name: string): boolean }; permissionsPolicy?: { allowsFeature(name: string): boolean } };
-  try { return (doc.permissionsPolicy ?? doc.featurePolicy)?.allowsFeature("camera") ?? false; } catch { return false; }
-}
 type RememberedPc = { id: string; label: string; lastSeenAt: number };
 /** A remembered companion asks every 3 s; one seen this recently is open and starts the camera by itself. */
 const REMEMBERED_OPEN_MS = 12_000;
@@ -399,11 +395,12 @@ const typingIn = (target: EventTarget | null) => target instanceof HTMLElement &
 function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: RemoteRoom; autoDetect: boolean; onCheck?: (check: WebcamCheck) => void; onUsePhone: () => void }) {
   const hub = useVideoHub();
   const seat = room.mySeat;
-  const pair = hub.phones.find(item => item.seat === seat && item.kind === "desktop");
-  const source = pair?.paired ? hub.sourceFor(seat) : null;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [opened, setOpened] = useState<{ expiresAt: number } | null>(null);
+  const companion = useCompanionCamera(room);
+  const { pair, source, live, opened, setOpened } = companion;
+  const [ownBusy, setBusy] = useState(false);
+  const [ownError, setError] = useState("");
+  const busy = ownBusy || companion.busy, error = ownError || companion.error;
+  const openCompanion = companion.open, stop = companion.stop;
   const [now, setNow] = useState(() => Date.now());
   const [read, setRead] = useState(false);
   const [skipped, setSkipped] = useState(false);
@@ -414,37 +411,16 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
   const devices = remembered.data?.devices ?? [];
   const rememberedOpen = devices.some(device => now - device.lastSeenAt < REMEMBERED_OPEN_MS);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
-  useEffect(() => { if (pair?.paired) setOpened(null); }, [pair?.paired]);
+  useEffect(() => { if (pair?.paired) setOpened(null); }, [pair?.paired, setOpened]);
   useEffect(() => { setRead(false); }, [pair?.id]);
   useEffect(() => {
     if (!source) { setSkipped(false); return; }
     let off = false; void cardReaderInstalled().then(installed => { if (!off) setSkipped(!installed); });
     return () => { off = true; };
   }, [source]);
-  const live = !!source && pair?.mode !== "scan";
   const zones = live && autoDetect && !!pair && loadFieldCalibrationRecord(seatKeyOf(room), `phone:${pair.id}`).placed;
   useEffect(() => { onCheck?.({ camera: live, zones, cardCheck: live && read, cardSkipped: live && skipped }); }, [onCheck, live, zones, read, skipped]);
 
-  const api = `/api/remote/${room.slug}/phone`;
-  const openCompanion = useCallback(async () => {
-    setBusy(true); setError("");
-    try {
-      const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "desktop" }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      // A fragment, not a query: browsers never send it to a server, so the token stays out of server logs.
-      openOutside(`${publicOrigin()}/duels/remote/${room.slug}/cam#pair=${encodeURIComponent(data.token)}&mode=desktop`);
-      setOpened({ expiresAt: data.expiresAt }); await hub.refreshPhones();
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not open the camera page"); }
-    finally { setBusy(false); }
-  }, [api, room.slug, hub]);
-  async function stop() {
-    setBusy(true); setError("");
-    // "off", not only a dropped pair: a remembered PC must not start the camera again until the player asks.
-    try { const response = await fetch(api, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "off" }) }); if (!response.ok) throw new Error((await response.json()).error); setOpened(null); await hub.refreshPhones(); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not stop the camera"); }
-    finally { setBusy(false); }
-  }
   async function forget() {
     setBusy(true); setError("");
     try { const response = await fetch("/api/remote/camera-devices", { method: "DELETE" }); if (!response.ok) throw new Error((await response.json()).error); await remembered.mutate(); }
@@ -669,7 +645,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const [webcamCheck, setWebcamCheck] = useState<WebcamCheck>({ camera: false, zones: false, cardCheck: false, cardSkipped: false });
   // In the DuelCam Activity Discord blocks the camera, so the webcam runs in the browser companion (unless Discord ever allows it).
   // Client-only component (the Activity runtime is set before it renders), so this is known on the first render: no webcam probe in Discord.
-  const [companion] = useState(() => typeof document !== "undefined" && inActivity() && !cameraAllowedInFrame());
+  const [companion] = useState(companionCameraMode);
   const [phoneRead, setPhoneRead] = useState(false);
 
   // The room can change this from elsewhere (a paired phone, a revoked phone, a reload): follow it.

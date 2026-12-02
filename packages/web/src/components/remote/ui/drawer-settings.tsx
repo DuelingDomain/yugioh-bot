@@ -11,6 +11,7 @@ import { SET_GUARD_SETTINGS, useSetGuards } from "@/lib/remote/set-card-settings
 import { stateMode } from "@/lib/remote/tournament-detection";
 import { FieldOrientationSettings } from "../field-orientation";
 import { PhonePairing } from "../phone/pairing";
+import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
 import { remoteFormatName } from "./create";
 import { CARD_READERS, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode } from "./recognition-backend";
@@ -133,8 +134,17 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
 function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup }) {
   const hub = useVideoHub(), grid = useZoneGrid();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
-  const phone = hub.phones.some(item => item.seat === room.mySeat);
+  const phone = hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop");
   const choose = hub.cameraOn && hub.devices.length > 1, side = !!grid.setCalibration && hasCamera;
+  // DuelCam Activity: the switch opens or stops the browser companion; the in-frame camera is blocked by Discord.
+  const [companion] = useState(companionCameraMode);
+  const browser = useCompanionCamera(room);
+  if (companion) return <>
+    <Row label="Camera" note={browser.live ? "Your browser sends the table video. Keep its window open." : browser.pair ? (browser.pair.paired ? "Camera lost. Turn it on to open the camera page again." : "Waiting for your browser…") : "Off. Turn it on: the camera page opens in your browser."}>
+      <Switch on={!!browser.pair} disabled={browser.busy} label="Camera" testId="camera-switch" onChange={on => void (on ? browser.open() : browser.stop())} />
+    </Row>
+    {side && grid.setCalibration ? <Row label="My side of the image" stack><FieldOrientationSettings calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+  </>;
   return <>
     <Row label="Camera" note={hub.starting ? "Starting the camera..." : hub.cameraOn ? (phone ? "Your phone sends the table video." : "On. Opponents see your table.") : "Off. Turn it on to show your table."}>
       <Switch on={hub.cameraOn} disabled={hub.starting} label="Camera" testId="camera-switch"
