@@ -13,21 +13,31 @@ export function PhoneCameraPage({slug}:{slug:string}){
   const [opened,setOpened]=useState<"code"|"link"|"expired">("code");
   // A phone or tablet has a rear camera; a desktop browser has one camera, so the words say "camera".
   const [handheld,setHandheld]=useState(true);
+  // The camera link's token, kept for Try again after an error that is not an expired link (network, server busy).
+  const linkToken=useRef<string|undefined>(undefined);
   useEffect(()=>{setHandheld(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.maxTouchPoints>1&&/Macintosh/.test(navigator.userAgent)));
-    const token=new URL(location.href).searchParams.get("pair")??undefined;const cam=new PhoneCamera(slug);setCamera(cam);
-    if(token){setOpened("link");void cam.connect(token);}
-    else if(sessionStorage.getItem(`remote-phone:${slug}`))void cam.connect();
-    return()=>cam.dispose();},[slug]);
+    const token=new URL(location.href).searchParams.get("pair")??undefined;linkToken.current=token;const cam=new PhoneCamera(slug);setCamera(cam);
+    // Connect by itself only on a page the person sees: a prerendered or background page would use up the one-time link.
+    const start=()=>{if(token){setOpened("link");void cam.connect(token);}else if(sessionStorage.getItem(`remote-phone:${slug}`))void cam.connect();};
+    const shown=()=>document.visibilityState==="visible"&&!(document as Document&{prerendering?:boolean}).prerendering;
+    let waiting=false;const onShow=()=>{if(waiting&&shown()){waiting=false;document.removeEventListener("visibilitychange",onShow);document.removeEventListener("prerenderingchange",onShow);start();}};
+    if(shown())start();else{waiting=true;if(token)setOpened("link");document.addEventListener("visibilitychange",onShow);document.addEventListener("prerenderingchange",onShow);}
+    return()=>{document.removeEventListener("visibilitychange",onShow);document.removeEventListener("prerenderingchange",onShow);cam.dispose();};},[slug]);
   useEffect(()=>{const el=video.current;if(!el)return;el.srcObject=state.stream;if(state.stream)void el.play().catch(()=>undefined);return()=>{el.srcObject=null;};},[state.stream]);
   const paired=state.connection==="connected" || state.connection==="reconnecting" || state.connection==="Reconnecting…";
-  useEffect(()=>{if(opened==="link"&&state.error)setOpened("expired");},[opened,state.error]);
-  const linkPairing=opened==="link"&&!state.error;
+  // Only a refused link (401) is "expired"; another error keeps the link and offers Try again.
+  useEffect(()=>{if(opened==="link"&&state.expired)setOpened("expired");},[opened,state.expired]);
+  const linkPairing=opened==="link"&&!state.expired;
+  const linkFailed=linkPairing&&!!state.error&&!state.busy;
   const camWord=handheld?"Rear camera":"Camera";
   const hint=state.light<25?"Too dark · add a lamp beside the field.":state.sharpness<60?"Too blurry or too far · move closer and hold steady.":"Clear frame · keep the whole field visible.";
   return <main className={`${duelFontClasses} ${s.phone}`} data-testid="phone-camera-page">
     <header className={s.header}><span className={s.gem} aria-hidden="true"/><div><p className={s.eyebrow}>DUELING DOMAIN</p><h1>Field camera</h1></div><span className={s.seat}>{slug}</span></header>
     <div className={s.status} role="status" data-testid="phone-connection"><i data-on={paired}/>{state.connection}{paired?" · camera only":""}</div>
-    {!paired && linkPairing ? <p className={s.help} role="status" data-testid="phone-link-pairing">Connecting with your camera link…</p>:null}
+    {!paired && linkPairing && !linkFailed ? <p className={s.help} role="status" data-testid="phone-link-pairing">Connecting with your camera link…</p>:null}
+    {!paired && linkFailed ? <button className={s.primary} disabled={!camera||state.busy} data-testid="phone-link-retry" onClick={()=>{let device=false;try{device=!!sessionStorage.getItem(`remote-phone:${slug}`);}catch{/* storage blocked */}
+      // The link may already be used up when only the video step failed: then the stored device pass reconnects.
+      void camera?.connect(device?undefined:linkToken.current);}}>Try again</button>:null}
     {!paired && !linkPairing ? <form className={s.pairForm} onSubmit={e=>{e.preventDefault();void camera?.connect(undefined,code.trim().toUpperCase()||undefined);}}>
       <h2>Connect to your desktop</h2><p>{opened==="expired"?"Link expired. Get a new code on your desktop and enter it here.":"Scan its QR code, or enter the 8-character code here. No sign-in needed."}</p>
       <label>Pairing code<input aria-label="Pairing code" autoCapitalize="characters" autoComplete="off" maxLength={8} placeholder="ABCD2345" value={code} onChange={e=>setCode(e.target.value.toUpperCase())}/></label>
