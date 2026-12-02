@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { callDuelHost, requireDuelActor } from "@/lib/duel-host";
 import { getDb } from "@/lib/db";
 import { cardImageCachePath, type CardImageSource } from "@/lib/card-image-cache";
-import { CardFetchError, CardFetchLimitError, CardImageValidationError, fetchCardImageResource, readCardImageResponse, trustedCardImageUrl, validateCardImage, type CardImageResource } from "@yugidraft/shared/services";
+import { ACTIVITY_IMAGE_BUCKET, loadArtworkIdentityCatalog, CardFetchError, CardFetchLimitError, CardImageValidationError, fetchCardImageResource, readCardImageResponse, trustedCardImageUrl, validateCardImage, type CardImageResource } from "@yugidraft/shared/services";
 
 const YGOPRODECK_IMAGE_URL = "https://images.ygoprodeck.com/images/cards";
 const YGOPRODECK_SMALL_URL = "https://images.ygoprodeck.com/images/cards_small";
@@ -24,6 +24,8 @@ const inFlight = new Map<string, Promise<CachedImage>>();
 const missingImages = new Map<string, number>();
 // Prewarm cannot resolve aliases, so its misses must not hide an alias-only card from a viewer: a separate map, read only by prewarm.
 const prewarmMisses = new Map<string, number>();
+// DuelCam Activity requests have no session: their misses (and upstream errors, briefly) are remembered apart, so a flood cannot reach the upstream again.
+const activityMisses = new Map<string, number>();
 const PREWARM_ERROR_TTL_MS = 60 * 1000;
 const NEGATIVE_CACHE_LIMIT = 4096;
 
@@ -71,12 +73,17 @@ async function fetchImage(passcode: number, variant: ImageVariant, memberId?: nu
  * Normal Monster "Black Luster Soldier" (10000100) has no YGOPRODeck image of its own,
  * but its alias (the Ritual Monster, 5405694) does.
  */
-async function aliasOf(passcode: number): Promise<number | null | undefined> {
+async function aliasOf(passcode: number, activity = false): Promise<number | null | undefined> {
   const cached = aliases.get(passcode);
   if (cached && cached.expires > Date.now()) return cached.alias;
   aliases.delete(passcode);
   const artwork = artworkOf(passcode);
   if (artwork && artwork.card_id !== passcode) return rememberAlias(passcode, artwork.card_id);
+  // The Activity has no session for the duel host: read the alias from the engine's own card file (the same data the host uses).
+  if (activity) {
+    const card = engineIdentity().get(passcode);
+    return card ? rememberAlias(passcode, card.alias && card.alias !== passcode ? card.alias : null) : undefined;
+  }
   const session = await auth();
   // Owner watch must not register gameplay identity; normal image readers keep alias fallback.
   const owner = !!session && isOwnerUser(Number(session.user.id));
@@ -164,7 +171,16 @@ async function writeCachedImage(filename: string, source: CardImageSource, image
 
 /** Resolved only when the image must be fetched: a cache hit needs no session lookup. */
 export type MemberIdProvider = () => Promise<number | undefined>;
-type LoadOptions = { memberId?: MemberIdProvider; /** Prewarm has no session, so it cannot ask the duel host for aliases. */ noAlias?: boolean };
+type LoadOptions = { memberId?: MemberIdProvider; /** Prewarm has no session, so it cannot ask the duel host for aliases. */ noAlias?: boolean;
+  /** A DuelCam Activity request (no session): known cards only, its own fetch bucket and miss cache, aliases from the engine card file. */ activity?: boolean };
+
+function engineIdentity() {
+  try { return loadArtworkIdentityCatalog(); } catch { return new Map<number, { alias?: number }>(); }
+}
+/** A card the app knows (artwork row, catalog row or engine card). Only these may cause an upstream fetch without a session. */
+function knownCard(passcode: number): boolean {
+  return !!artworkOf(passcode) || !!getDb().prepare("select 1 from card_catalog where ygoprodeck_id = ?").get(passcode) || engineIdentity().has(passcode);
+}
 
 async function loadImage(passcode: number, variant: ImageVariant, filename: string, options: LoadOptions): Promise<CachedImage> {
   const cached = await readCachedImage(passcode, variant, filename);
@@ -172,13 +188,26 @@ async function loadImage(passcode: number, variant: ImageVariant, filename: stri
   if ((missingImages.get(filename) ?? 0) > Date.now()) throw new ImageMissingError();
   missingImages.delete(filename);
   if (options.noAlias && (prewarmMisses.get(filename) ?? 0) > Date.now()) throw new ImageMissingError();
+  if (options.activity) {
+    if ((activityMisses.get(filename) ?? 0) > Date.now()) throw new ImageMissingError();
+    if (!knownCard(passcode)) { rememberMiss(activityMisses, filename, MISSING_TTL_MS); throw new ImageMissingError(); }
+    try { return await loadImageFetched(passcode, variant, filename, options); }
+    catch (error) {
+      if (!(error instanceof CardFetchLimitError)) rememberMiss(activityMisses, filename, error instanceof ImageMissingError ? MISSING_TTL_MS : PREWARM_ERROR_TTL_MS);
+      throw error;
+    }
+  }
+  return loadImageFetched(passcode, variant, filename, options);
+}
+
+async function loadImageFetched(passcode: number, variant: ImageVariant, filename: string, options: LoadOptions): Promise<CachedImage> {
 
   let fetched: FetchedImage | undefined;
   let memberId: number | undefined;
   let upstreamError: unknown;
   let fallbackError: unknown;
   try {
-    memberId = await options.memberId?.();
+    memberId = options.activity ? ACTIVITY_IMAGE_BUCKET : await options.memberId?.();
     fetched = await fetchImage(passcode, variant, memberId);
     fallbackError = fetched.fallbackError;
   } catch (error) {
@@ -204,7 +233,7 @@ async function loadImage(passcode: number, variant: ImageVariant, filename: stri
     throw upstreamError ?? fallbackError ?? new ImageMissingError(`No card image for ${passcode}`);
   }
   let alias: number | null | undefined;
-  try { alias = await aliasOf(passcode); }
+  try { alias = await aliasOf(passcode, options.activity === true); }
   catch (error) { throw upstreamError ?? fallbackError ?? error; }
   if (alias != null) {
     const cachedAlias = await readCachedImage(alias, variant, imageFilename(alias, variant));
@@ -247,7 +276,7 @@ async function loadThumb(passcode: number, filename: string, options: LoadOption
 
 export function getCardImage(passcode: number, variant: ImageVariant, options: LoadOptions = {}): Promise<CachedImage> {
   const filename = imageFilename(passcode, variant);
-  return dedupe(options.noAlias ? `${filename}:prewarm` : filename, () => variant === "thumb" ? loadThumb(passcode, filename, options) : loadImage(passcode, variant, filename, options));
+  return dedupe(options.noAlias ? `${filename}:prewarm` : options.activity ? `${filename}:activity` : filename, () => variant === "thumb" ? loadThumb(passcode, filename, options) : loadImage(passcode, variant, filename, options));
 }
 
 const prewarming = new Set<string>();

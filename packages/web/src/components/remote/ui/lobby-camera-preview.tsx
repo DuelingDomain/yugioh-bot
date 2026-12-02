@@ -1,6 +1,7 @@
 "use client";
 
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
+import { inActivity, publicOrigin } from "@/lib/activity/runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, Keyboard, LoaderCircle, Maximize2, Mic, RefreshCw, ScanLine, Smartphone, TriangleAlert } from "lucide-react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
@@ -141,7 +142,7 @@ function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, rem
 }
 
 /** Webcam: own preview stream, mic meter and a card check. Everything is released when this unmounts. */
-function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck }: { room: RemoteRoom; voiceRecognition: boolean; autoDetect:boolean; onCheck?: (check: WebcamCheck) => void }) {
+function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }: { room: RemoteRoom; voiceRecognition: boolean; autoDetect:boolean; onCheck?: (check: WebcamCheck) => void; /** Switch this seat to the phone / browser camera page. */ onUsePhone?: () => void }) {
   // With no player talk and no voice commands nothing here needs a mic: no test row and no permission check, so the browser never asks.
   const micTest = voiceRecognition || (REMOTE_TABLE_TALK && !room.solo);
   const video = useRef<HTMLVideoElement>(null);
@@ -311,8 +312,10 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck }: { room: Re
   if (problem) return <div className={s.problem} role="alert" data-testid="lobby-cam-problem">
     <TriangleAlert size={20} strokeWidth={1.5} aria-hidden />
     <div><p className={s.problemTitle}>{problem.kind === "denied" ? "Camera blocked" : problem.kind === "none" ? "No camera found" : problem.kind === "busy" ? "Camera busy" : "Camera unavailable"}</p>
-      <p className={ui.hint}>{problem.message}</p></div>
+      {/* Discord can block the camera in its Activity frame: the companion camera page (phone QR, or this computer's browser) works around it. */}
+      <p className={ui.hint}>{inActivity() && problem.kind !== "busy" ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser on this computer." : problem.message}</p></div>
     <SheetButton kind="primary" size="sm" onClick={() => void start(readSavedCamera())} data-testid="lobby-cam-retry"><RefreshCw size={14} aria-hidden /> Try again</SheetButton>
+    {inActivity() && onUsePhone ? <SheetButton kind="secondary" size="sm" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={14} aria-hidden /> Use phone or browser camera</SheetButton> : null}
   </div>;
 
   const checkLine = check === "found" ? <><Check size={15} strokeWidth={2} aria-hidden /> Card found</>
@@ -388,7 +391,7 @@ function PhonePanel({ room, autoDetect, onUnpaired, onRead }: { room: RemoteRoom
   const [now, setNow] = useState(() => Date.now());
   // Read by screen readers only when a code is made or runs out. The visible countdown is silent.
   const [codeNote, setCodeNote] = useState("");
-  const url = pair && typeof location !== "undefined" ? `${location.origin}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
+  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
   const { qr, failed } = useQr(url);
   useEffect(() => { if (!pair) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [pair]);
   // A code is done once its phone pairs. A code made while a phone is paired (to replace it) stays until it is used or dropped.
@@ -451,6 +454,7 @@ function PhonePanel({ room, autoDetect, onUnpaired, onRead }: { room: RemoteRoom
     <div className={s.phoneText}>
       <p className={s.lead}>Scan with your phone</p>
       <p className={ui.hint}>Your phone becomes the field camera. Keep this table open on your computer for card recognition.</p>
+      {inActivity() ? <p className={ui.hint} data-testid="activity-browser-camera">To use this computer&apos;s webcam instead, press Open camera link: the camera page opens in your browser, outside Discord.</p> : null}
       {pair ? <>
         <p className={s.code} data-testid="phone-pair-code">{pair.code}</p>
         <p className={ui.hint} aria-hidden>{expired ? "Code expired. Get a new one." : `One use · expires in ${seconds} s`}</p>
@@ -591,7 +595,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     {mode!=="manual"&&pairedPhone?.mode!=="scan"?<details data-testid="lobby-detection-advanced"><summary>Advanced</summary><label className={ui.label}>
       <input type="checkbox" checked={autoDetect} disabled={ended || fixedDetection} onChange={event=>chooseDetection(event.target.checked)} /> Auto-detect cards
     </label>{fixedDetection ? <p className={s.tcheckNote}>The organizer chose the starting detection mode.</p> : null}</details>:null}
-    {mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} />
+    {mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
       : mode === "phone" ? <PhonePanel room={room} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
       : <p className={s.manual} data-testid="lobby-manual-note"><Keyboard size={18} strokeWidth={1.5} aria-hidden /> No camera. You play by tapping and typing on the virtual field. Cards move when you tap them, drag them or type them.</p>}
     {tournament ? <TournamentCheck {...precheck} /> : null}

@@ -5,11 +5,16 @@ function positiveIntegerSetting(name: string, fallback: number): number {
 }
 
 const ANONYMOUS = -1;
+/**
+ * The image budget bucket of the DuelCam Discord Activity: its image requests carry no session (an <img> cannot send the
+ * Bearer), so they share one bucket of their own, apart from members and from other session-less requests (prewarm).
+ */
+export const ACTIVITY_IMAGE_BUCKET = -2;
 type Scheduler = { schedule<T>(work: () => Promise<T>, memberId?: number): Promise<T> };
 
 /** Start rate, concurrency and queue limits for one class of upstream request. */
 function createScheduler(
-  perSecond: number, maxActive: number, queueLimit: number, memberQueueLimit: number, anonymousQueueLimit?: number,
+  perSecond: number, maxActive: number, queueLimit: number, memberQueueLimit: number, anonymousQueueLimit?: number, activityQueueLimit?: number,
 ): Scheduler {
   const startInterval = Math.ceil(1000 / perSecond);
   const pendingByMember = new Map<number, number>();
@@ -34,7 +39,8 @@ function createScheduler(
   function schedule<T>(work: () => Promise<T>, memberId?: number): Promise<T> {
     // Requests without a member (prewarm, a failed session lookup) share one bucket when the scheduler has an anonymous limit.
     const bucket = memberId ?? (anonymousQueueLimit === undefined ? undefined : ANONYMOUS);
-    const limit = memberId === undefined ? anonymousQueueLimit ?? memberQueueLimit : memberQueueLimit;
+    const limit = memberId === undefined ? anonymousQueueLimit ?? memberQueueLimit
+      : memberId === ACTIVITY_IMAGE_BUCKET ? activityQueueLimit ?? memberQueueLimit : memberQueueLimit;
     if (bucket !== undefined && (pendingByMember.get(bucket) ?? 0) >= limit) return Promise.reject(new CardFetchLimitError());
     if (queue.length >= queueLimit) return Promise.reject(new CardFetchError());
     if (bucket !== undefined) pendingByMember.set(bucket, (pendingByMember.get(bucket) ?? 0) + 1);
@@ -69,6 +75,8 @@ const imageScheduler = createScheduler(
   positiveIntegerSetting("CARD_IMAGE_FETCH_REQUESTS_PER_SECOND", 12), positiveIntegerSetting("CARD_IMAGE_FETCH_CONCURRENCY", 8),
   positiveIntegerSetting("CARD_FETCH_QUEUE_LIMIT", 1024), positiveIntegerSetting("CARD_IMAGE_FETCH_MEMBER_QUEUE_LIMIT", 400),
   positiveIntegerSetting("CARD_IMAGE_FETCH_ANONYMOUS_QUEUE_LIMIT", 16),
+  // All DuelCam Activity viewers share this bucket (no session per image): enough for one cold table, never the whole budget.
+  positiveIntegerSetting("CARD_IMAGE_FETCH_ACTIVITY_QUEUE_LIMIT", 100),
 );
 const backoff = new Map<string, number>();
 

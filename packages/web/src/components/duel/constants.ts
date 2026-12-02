@@ -1,4 +1,5 @@
 import type { DuelCard, DuelCardInfo } from "@yugidraft/shared/duels";
+import { cardImageBase } from "@/lib/activity/runtime";
 
 export const LOCATION_DECK = 0x01;
 export const LOCATION_HAND = 0x02;
@@ -144,7 +145,7 @@ export function zoneKey(controller: number, location: number, sequence: number):
 }
 
 export function cardArtUrl(code: number, size: "small" | "full" = "small"): string {
-  return size === "small" ? `/api/cards/${code}/image?size=small` : `/api/cards/${code}/image`;
+  return size === "small" ? `${cardImageBase()}/${code}/image?size=small` : `${cardImageBase()}/${code}/image`;
 }
 
 export function formatLp(lp: number): string {

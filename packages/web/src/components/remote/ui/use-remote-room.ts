@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { io, type Socket } from "socket.io-client";
 import { remoteApi, tabId } from "./api";
+import { remotePath, remoteSocketUrl } from "@/lib/activity/runtime";
 import { cardInfo, preloadRoomCards } from "./catalog";
 import { deckIdsOf } from "./model";
 import type { RemoteAction, RemoteActionProposal, RemoteBestOf, RemoteClientEvents, RemoteRoom, RemoteServerEvents } from "@yugidraft/shared/remote";
@@ -105,7 +106,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   useEffect(() => {
     if (mySeat === undefined || status === "ended") return;
     let disposed = false; let renewing = false;
-    const socket: Socket<RemoteServerEvents, RemoteClientEvents> = io(process.env.NEXT_PUBLIC_WS_URL || undefined, { autoConnect: false });
+    const socket: Socket<RemoteServerEvents, RemoteClientEvents> = io(remoteSocketUrl(), { autoConnect: false });
     socketRef.current = socket;
     async function join() {
       if (renewing) return; renewing = true;
@@ -186,7 +187,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     setBusy(true); setError("");
     try {
       await remoteApi(`/${slug}/${path}`, body);
-      if (path === "leave") router.push("/duels"); else await mutate();
+      if (path === "leave") router.push(remotePath("/duels")); else await mutate();
       return true;
     } catch (e) { setError(isTransientError(e) ? "Could not reach the table. Try again in a moment." : (e as Error).message); void mutate(); return false; } finally { setBusy(false); }
   }, [slug, router, mutate]);

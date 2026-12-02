@@ -911,7 +911,7 @@ Manually open `https://<SITE_DOMAIN>` in a browser, exercise email/password and 
 
 ### DuelCam Discord Activity
 
-The Activity is its own Discord application (`DISCORD_ACTIVITY_CLIENT_ID`), never the admin bot's. Web reads `DISCORD_ACTIVITY_ENABLED`, `DISCORD_ACTIVITY_CLIENT_ID` and `DISCORD_ACTIVITY_CLIENT_SECRET` from the explicit Compose list; the secret lives in the protected VM `.env` only, never in a build argument. With `DISCORD_ACTIVITY_ENABLED=0` (the Compose default) `/discord` and `POST /api/discord/token` answer 404 and an Activity Bearer header is ignored, so every route works as before. The session key is derived from the client secret: a new secret ends all Activity sessions (12 hours at most).
+The Activity is its own Discord application (`DISCORD_ACTIVITY_CLIENT_ID`), never the admin bot's. Web reads `DISCORD_ACTIVITY_ENABLED`, `DISCORD_ACTIVITY_CLIENT_ID` and `DISCORD_ACTIVITY_CLIENT_SECRET` from the explicit Compose list; the secret lives in the protected VM `.env` only, never in a build argument. With `DISCORD_ACTIVITY_ENABLED=0` (the Compose default) `/discord` and `POST /api/discord/token` answer 404 and an Activity Bearer header is ignored, so every route works as before. The session key is derived from the client secret: a new secret ends all Activity sessions (12 hours at most). Optional `DISCORD_ACTIVITY_BOT_TOKEN` (Bot → Token of the DuelCam application, never the admin bot's; VM `.env` only) lets web check each voice-channel instance with Discord (`GET /applications/{id}/activity-instances/{instance}`): the player must be in the instance, and the channel and server labels come from Discord. Without it, web logs one warning and uses the client's labels (format check and a per-user rate limit only).
 
 Developer Portal for the application: OAuth2 → Client Secret into `.env`; Activities → Settings: enable the Activity; Activities → URL Mappings:
 
@@ -920,7 +920,7 @@ Developer Portal for the application: OAuth2 → Client Secret into `.env`; Acti
 | `/` | `<SITE_DOMAIN>` (the app, for example `app.duelingdomain.com`) |
 | `/livekit` | `<RTC_DOMAIN>` (the host of `LIVEKIT_URL`, for example `rtc.duelingdomain.com`) |
 
-Discord opens `/` with `frame_id` and `instance_id`; web redirects that launch to `/discord`. Caddy lets Discord (stable, PTB, Canary and the application's `discordsays.com` origin) frame only `/discord` and `/discord/*`. To turn it on, set `DISCORD_ACTIVITY_ENABLED=1` and recreate `web`. Launch the Activity in a voice channel and read the pass/fail list on `/discord`. To turn it off, set `0` and recreate `web`.
+Discord opens `/` with `frame_id` and `instance_id`; web redirects that launch to `/discord`. Caddy lets Discord (stable, PTB, Canary and the application's `discordsays.com` origin) frame only `/discord` and `/discord/*`. To turn it on, set `DISCORD_ACTIVITY_ENABLED=1` and recreate `web`. Launch the Activity in a voice channel: `/discord` is the launch pad (the table of this voice channel, or Start table / Join by code / Solo demo), and `/discord/remote`, `/discord/remote/<slug>` and `.../replay` show the website's Remote Duels UI. The pass/fail platform check is at `/discord/diagnostics` (the launch pad links to it when sign-in fails). Activity pages load no Clerk and no analytics script. Card images in the Activity come from `/discord/cards/<passcode>/image` (no session; cache misses use the anonymous fetch queue). Links for phones and browsers use `WEB_URL`. To turn it off, set `0` and recreate `web`.
 
 ### Product analytics
 

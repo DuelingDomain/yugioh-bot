@@ -58,7 +58,9 @@ export async function requireRemoteActor() {
   if (!isRemoteDuelAccount(getDb(), access.userId, access.source)) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
   const guildId = process.env.DISCORD_GUILD_ID;
   if (!guildId) return { ok: false as const, response: remoteJson({ error: "Guild is not configured" }, 500) };
-  return { ok: true as const, userId: access.userId, displayName: access.userName, guildId, source: access.source, remote: createRemoteDuelService(getDb(), { openingRoll: process.env.REMOTE_OPENING_ROLL !== "0" }) };
+  // A DuelCam Activity session never gets owner powers, even for an owner-listed user (private tables, all tables, others' replays, developer tools).
+  return { ok: true as const, userId: access.userId, displayName: access.userName, discordUserId: access.discordUserId, guildId, source: access.source,
+    remote: createRemoteDuelService(getDb(), { openingRoll: process.env.REMOTE_OPENING_ROLL !== "0", actorOwnerPowers: access.source !== "discord_activity" }) };
 }
 export function remoteError(error: unknown) {
   if (error instanceof TournamentRemoteError) return remoteJson({ error: error.message, code: error.code,

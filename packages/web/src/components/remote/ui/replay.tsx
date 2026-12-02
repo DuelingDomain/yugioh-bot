@@ -13,6 +13,7 @@ import { matchClockDisplay } from "./match-model";
 import { cardCode, cardName, cellsFor, hasExtraZones, EK, PHASE_LONG, ZK, zoneLabel, type ZoneKey } from "./model";
 import { boardAt, turnStarts } from "./replay-model";
 import s from "./replay.module.css";
+import { remotePath } from "@/lib/activity/runtime";
 
 const humanize = (type: string) => type.replace(/[._]/g, " ").replace(/^./, c => c.toUpperCase());
 
@@ -92,7 +93,7 @@ function Player({ replay }: { replay: RemoteReplay }) {
         <h1><span className={s.chip}>Remote</span>{replay.table.seats.map(seat => seat.displayName).join(" vs ")}</h1>
         <div className={s.meta}>{remoteFormatName(replay.table.format?.id)} · {replay.table.seatCount} players · {replay.steps.length} events{winner ? ` · ${winner} won` : ""}{replay.viewer === "spectator" ? " · Spectator view" : ""}</div>
       </div>
-      <a href="/duels" className={sheetButtonClass("quiet", "sm")}>Back to duels</a>
+      <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")}>Back to duels</a>
     </div>
     <div className={s.layout}>
       <div className={s.board} data-seats={replay.table.seatCount} aria-live="off">

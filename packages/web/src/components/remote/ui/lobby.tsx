@@ -12,7 +12,7 @@ import { COLORS } from "./model";
 import { isTournamentTable } from "@/lib/remote/tournament-detection";
 import type { RemoteTournamentLink } from "@/lib/remote-tournament-link";
 import type { RoomController } from "./use-remote-room";
-import { deckFailedKey, remoteFormatName, remoteMatchTimeLabel, remoteTableHref, REMOTE_MATCH_TIME_CHOICES, useSavedDecks } from "./create";
+import { deckFailedKey, remoteFormatName, remoteMatchTimeLabel, REMOTE_MATCH_TIME_CHOICES, useSavedDecks } from "./create";
 import { matchTimeRule } from "./match-model";
 import { LobbyDeckList } from "./lobby-deck-list";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
@@ -20,6 +20,7 @@ import { useVideoHub } from "./video-hub";
 import { remoteRetentionNotice } from "./retention-notice";
 import { EMPTY_SETUP, LobbyChecklist, SetupBadge, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
 import r from "./lobby-room.module.css";
+import { publicOrigin, remotePath } from "@/lib/activity/runtime";
 
 const formatName = remoteFormatName;
 
@@ -31,7 +32,8 @@ function CopyInvite({ slug }: { slug: string }) {
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return <div className={r.invite}>
     <SheetButton size="sm" data-testid="copy-invite" onClick={async () => {
-      const href = new URL(remoteTableHref(slug), window.location.origin).href;
+      // The website link: a friend outside Discord opens it in a browser (in the Activity the frame origin is discordsays.com).
+      const href = new URL(`/duels/remote/${slug}`, publicOrigin()).href;
       try { await navigator.clipboard.writeText(href); setCopied(true); setManual(null); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setCopied(false), 2000); }
       catch { setCopied(false); setManual(href); }
     }}>
@@ -131,7 +133,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         </div>
         <div className={room_.headActions}>
           {room.solo ? null : <CopyInvite slug={room.slug} />}
-          <a href="/duels" className={sheetButtonClass("quiet", "sm")}>All tables</a>
+          <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")}>All tables</a>
           {canClose && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
         </div>
       </header>

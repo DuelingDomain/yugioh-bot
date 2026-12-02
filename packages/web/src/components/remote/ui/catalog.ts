@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { CardSummary } from "@/lib/card-types";
 import { recentReadsFor } from "@/lib/remote/recent-reads";
+import { cardImageBase } from "@/lib/activity/runtime";
 import { deckIdsOf, seenCardIds } from "./model";
 
 /** Card details the table screen needs: name, type line, ATK/DEF and text. Shared by every component. */
@@ -155,4 +156,4 @@ export const isTrapMonsterInfo = (info: CardInfo | undefined) => !!info && /trap
 /** A card with battle stats on the field: a monster, or a Trap Monster. */
 export const hasBattleStats = (info: CardInfo | undefined) => isMonsterInfo(info) || isTrapMonsterInfo(info);
 export const isLinkInfo = (info: CardInfo | undefined) => !!info && (/link/i.test(info.frameType) || /link/i.test(info.type));
-export const cardArt = (id: number, size: "small" | "cropped" | "full" = "small") => `/api/cards/${id}/image?variant=${size}`;
+export const cardArt = (id: number, size: "small" | "cropped" | "full" = "small") => `${cardImageBase()}/${id}/image?variant=${size}`;

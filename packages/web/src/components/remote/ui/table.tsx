@@ -2,6 +2,7 @@
 
 import {announceNotACard} from '@/lib/remote/set-card-diagnostics';
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
+import { remotePath } from "@/lib/activity/runtime";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVENT, type RemoteHandSuggestionEvent, isRemoteTimerEdit, matchCardsByName, pendingRemoteHandActivations, previousYgoPhase, normalizeRemoteFormat, remoteGameTimed, remoteHandActivationAction, remoteOwnFirstPending, remoteRecognitionRef, remoteRecognitionRefs, type RemoteActionProposal, type RemoteEvent, type RemoteRoom, type RemoteUndoEntry } from "@yugidraft/shared/remote";
@@ -158,7 +159,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   // The host closed a table that never started: a seated guest (not the host, who is already on the way) goes back to the tables list with a short notice, not to a dead table.
   const closedByHost = !!room && !tournament && !room.spectator && room.status === "ended" && room.startedAt === null && room.endReason === "creator-left"
     && room.seats.find(seat => seat.seat === room.mySeat)?.userId !== room.createdBy;
-  useEffect(() => { if (closedByHost) router.replace("/duels?notice=closed"); }, [closedByHost, router]);
+  useEffect(() => { if (closedByHost) router.replace(remotePath("/duels?notice=closed")); }, [closedByHost, router]);
   const isDeveloper = room?.isDeveloper === true;
   useEffect(() => { setFieldDeveloper(isDeveloper); return () => setFieldDeveloper(false); }, [isDeveloper]);
   if (!room) return <div className={`${duelFontClasses} ${s.app}`} data-mode="1v1"><div className={s.shell} style={{ display: "grid", placeItems: "center", alignContent: "center", gap: 12 }}>
@@ -491,7 +492,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const router = useRouter();
   // Everyone agreed to the rematch: go to the new table.
   const rematchSlug = room.rematch?.slug;
-  useEffect(() => { if (rematchSlug && room.mySeat >= 0) router.push(`/duels/remote/${encodeURIComponent(rematchSlug)}`); }, [rematchSlug, room.mySeat, router]);
+  useEffect(() => { if (rematchSlug && room.mySeat >= 0) router.push(remotePath(`/duels/remote/${encodeURIComponent(rematchSlug)}`)); }, [rematchSlug, room.mySeat, router]);
   const matchSeat = mySeat >= 0 ? mySeat : 0;
   const [matchBusy, setMatchBusy] = useState(false);
   const [boardView, setBoardView] = useState(false);
@@ -552,7 +553,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // A seat that left the match watches the rest of it: it cannot ready, continue or choose.
   const leftMatch = mySeat >= 0 && !!state.seats[mySeat]?.accountDeleted;
   const [leaveMode, setLeaveMode] = useState<"game" | "match">("game");
-  const quit = () => { void act({ type: "player.leave", actorSeat: mySeat }).then(done => { if (done) router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : "/duels"); }); };
+  const quit = () => { void act({ type: "player.leave", actorSeat: mySeat }).then(done => { if (done) router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels")); }); };
   const openingShown = match.phase === "duel" && !!match.opening && (match.opening.chosenSeat === undefined || !!match.opening.auto) && !state.ended && room.status === "active";
   // The opening screen can end by itself (a bot roll) while `openingShown` stays true. Its dock then must go, or two Surrender buttons overlap.
   const [openingCovers, setOpeningCovers] = useState(false);
@@ -2375,7 +2376,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? <div className={s.ended} role="status" data-testid="table-ended">
           <b>This table has ended.</b>
           <span>{matchTimeReason(match, name, { of: seat => state.seats[seat]?.resources.lp ?? 0, seats: seatCount, out: seat => !!state.seats[seat]?.eliminated }) ?? endedWhy(room, state.winnerSeat != null ? name(state.winnerSeat) : null)}</span>
-          <a className={`${s.btn} ${s.go} ${s.sm}`} href="/duels/new?type=remote" data-testid="new-table">New table</a>
+          <a className={`${s.btn} ${s.go} ${s.sm}`} href={remotePath("/duels/new?type=remote")} data-testid="new-table">New table</a>
         </div> : null}
         {!solo && seatCount > 2 && mySeat >= 0 && live && state.seats[mySeat]?.eliminated ? <div className={s.ended} role="status" data-testid="out-watching">
           <b>You are out of this game.</b>
@@ -2529,7 +2530,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         tournamentResult={tournament ? <RemoteResultSlot tournamentSlug={tournament.tournamentSlug} tournamentMatchId={tournament.tournamentMatchId} pair={tournament.pair} viewerId={tournament.viewerPlayerId} /> : null}
         undo={canUndo && mySeat >= 0 && !newestUndo?.reason ? { label: undoText, onUndo: () => void doUndo() } : null}
         rematch={mySeat >= 0 && !leftMatch && !solo && !tournament ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }) } : null}
-        onContinue={() => matchStep({ type: "match.continue", actorSeat: matchSeat })} onLeave={() => router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : "/duels")} onClose={() => setBoardView(true)} />
+        onContinue={() => matchStep({ type: "match.continue", actorSeat: matchSeat })} onLeave={() => router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels"))} onClose={() => setBoardView(true)} />
       : match.phase === "siding" && match.siding && room.status === "active"
         ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={sidingTimeControl} /> : null}
     {match.phase === "duel" && match.opening && (match.opening.chosenSeat === undefined || match.opening.auto) && !state.ended && room.status === "active"

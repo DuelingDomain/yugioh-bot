@@ -1955,6 +1955,14 @@ function migrateRemoteDuels(db: Database.Database) {
   addColumnIfMissing(db, "remote_tables", "show_cards_set_from_deck", "integer not null default 1 check (show_cards_set_from_deck in (0,1))");
   // Tables from before this setting stay closed to spectators. New tables choose at creation.
   addColumnIfMissing(db, "remote_tables", "visibility", "text not null default 'private' check (visibility in ('public','private'))");
+  // DuelCam Discord Activity: the voice-channel Activity instance a table belongs to, so everyone who opens the Activity
+  // in that channel finds the same table. Channel and server ids are labels only: every Discord server plays in the one
+  // community (guild_id stays DISCORD_GUILD_ID). One live table per instance.
+  addColumnIfMissing(db, "remote_tables", "discord_instance_id", "text");
+  addColumnIfMissing(db, "remote_tables", "discord_channel_id", "text");
+  addColumnIfMissing(db, "remote_tables", "discord_guild_id", "text");
+  db.exec(`create unique index if not exists remote_tables_discord_instance_live_idx
+    on remote_tables(discord_instance_id) where discord_instance_id is not null and status != 'ended'`);
   // A spectator slot, held by the viewer's room poll. No seat, no event, no idle clock. user_id has no foreign key: rows live for seconds.
   db.exec(`create table if not exists remote_spectators (
     table_id integer not null references remote_tables(id) on delete cascade,
