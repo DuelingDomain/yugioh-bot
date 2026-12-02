@@ -150,7 +150,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
       {me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
         onReady={next => void operation("ready", { ready: next })} /> : null}
 
-      <div className={r.layout} data-camera-first={cameraFirst && !!me ? "" : undefined}>
+      <div className={r.layout} data-camera-first={cameraFirst && !!me ? "" : undefined} data-activity={activity ? "" : undefined}>
         <section className={cx(room_.panel, r.seatsPanel)} aria-label="Seats and decks">
           <h2 className={ui.sectionTitle}>Seats and decks</h2>
           <ul className={room_.seats}>{Array.from({ length: room.seatCount }, (_, index) => {

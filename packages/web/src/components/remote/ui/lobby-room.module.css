@@ -58,6 +58,9 @@
   .side { display: contents; }
   .rulesPanel { grid-area: rules; }
   .actions { grid-area: actions; }
+  /* DuelCam Activity (narrow frames): the camera-first areas above have two columns, so keep one column here. The website has
+     the same rule order; it is left as is there (website unchanged in this change). */
+  .layout[data-activity][data-camera-first] { grid-template-areas: "camera" "seats" "rules" "actions"; grid-template-rows: none; }
 }
 
 /* ---------- header ---------- */
