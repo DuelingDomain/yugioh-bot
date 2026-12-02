@@ -128,7 +128,7 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
     return () => document.removeEventListener("click", onClick);
   }, [session, router]);
 
-  if (!session) return <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 px-4 text-center">
+  if (!session) return <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-4 px-4 text-center">
     <p className="text-xs uppercase tracking-widest text-text-secondary">Dueling Domain · DuelCam</p>
     <p role="status" className="text-sm text-text-secondary">{problem || "Connecting to Discord…"}</p>
     {problem ? <a className="text-xs text-text-secondary underline" href={`/discord/diagnostics${typeof window === "undefined" ? "" : window.location.search}`}>Run the Activity check</a> : null}

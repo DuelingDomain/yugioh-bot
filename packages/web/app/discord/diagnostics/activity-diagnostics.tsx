@@ -119,7 +119,7 @@ export function ActivityDiagnostics({ clientId, livekitHost }: { clientId: strin
     } catch (error) { set("external", "fail", message(error)); }
   };
 
-  return <main className="mx-auto flex min-h-screen max-w-3xl flex-col gap-5 px-4 py-6">
+  return <main className="mx-auto flex min-h-dvh max-w-3xl flex-col gap-5 px-4 py-6">
     <header className="flex flex-col gap-1">
       <p className="text-xs uppercase tracking-widest text-text-secondary">Dueling Domain · DuelCam</p>
       <h1 className="font-display text-2xl">Activity diagnostics</h1>
