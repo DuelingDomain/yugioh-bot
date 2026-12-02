@@ -55,7 +55,7 @@ function CameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voi
 
 function ReadyCameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
-  const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : hub.phones.some(item => item.seat === room.mySeat) ? "phone" : "webcam");
+  const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop") ? "phone" : "webcam");
   return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
