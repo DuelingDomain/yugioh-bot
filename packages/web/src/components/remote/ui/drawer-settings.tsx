@@ -12,6 +12,7 @@ import { stateMode } from "@/lib/remote/tournament-detection";
 import { FieldOrientationSettings } from "../field-orientation";
 import { PhonePairing } from "../phone/pairing";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
+import { clearDevice } from "@/lib/remote/camera-device-client";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
 import { remoteFormatName } from "./create";
 import { CARD_READERS, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode } from "./recognition-backend";
@@ -26,6 +27,28 @@ import d from "./table-drawer.module.css";
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
 function Row({ label, note, children, stack = false, testId, keys, keys2 }: { label: ReactNode; note?: ReactNode; children?: ReactNode; stack?: boolean; testId?: string; keys?: string; keys2?: string }) {
   return <div className={`${d.row} ${stack ? d.stack : ""}`} data-row="" data-testid={testId}><span>{label}{keys ? <kbd className={d.key} aria-hidden="true">{keys}</kbd> : null}{keys2 ? <kbd className={d.key} aria-hidden="true">{keys2}</kbd> : null}{note ? <small>{note}</small> : null}</span>{children ? <div className={d.ctl}>{children}</div> : null}</div>;
+}
+
+/**
+ * "Remember this PC" control for the website settings too: the player's remembered camera PCs (DuelCam webcam companion)
+ * and one Forget button. Nothing shows when none are remembered or the Activity is off (the API answers 404).
+ */
+function RememberedPcsRow() {
+  const [devices, setDevices] = useState<{ id: string; label: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void fetch("/api/remote/camera-devices", { cache: "no-store" }).then(r => r.ok ? r.json() : { devices: [] }).then(data => { if (live) setDevices(data.devices ?? []); }, () => undefined);
+    return () => { live = false; };
+  }, []);
+  if (!devices.length) return null;
+  const forget = async () => {
+    setBusy(true);
+    try { const response = await fetch("/api/remote/camera-devices", { method: "DELETE" }); if (response.ok) { clearDevice(); setDevices([]); } }
+    finally { setBusy(false); }
+  };
+  return <Row label="Remembered PCs" testId="remembered-pcs-row" note={devices.length === 1 ? `${devices[0].label} starts your DuelCam camera by itself.` : `${devices.length} PCs start your DuelCam camera by themselves.`}>
+    <button type="button" className={d.mini} disabled={busy} data-testid="remembered-pcs-forget" onClick={() => void forget()}>Forget this PC</button></Row>;
 }
 
 function Switch({ on, onChange, label, disabled, testId }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean; testId?: string }) {
@@ -144,6 +167,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
       <Switch on={!!browser.pair} disabled={browser.busy} label="Camera" testId="camera-switch" onChange={on => void (on ? browser.open() : browser.stop())} />
     </Row>
     {side && grid.setCalibration ? <Row label="My side of the image" stack><FieldOrientationSettings calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+    <RememberedPcsRow />
   </>;
   return <>
     <Row label="Camera" note={hub.starting ? "Starting the camera..." : hub.cameraOn ? (phone ? "Your phone sends the table video." : "On. Opponents see your table.") : "Off. Turn it on to show your table."}>
@@ -153,6 +177,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
     {choose ? <Row label="Which camera"><ThemedSelect variant="menu" label="Which camera" hideLabel testId="camera-choice" value={hub.cameraId}
       choices={hub.devices.map(device => ({ value: device.deviceId, label: device.label || "Camera" }))} onChange={value => void hub.selectCamera(value)} /></Row> : null}
     {side && grid.setCalibration ? <Row label="My side of the image" stack><FieldOrientationSettings calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+    <RememberedPcsRow />
   </>;
 }
 

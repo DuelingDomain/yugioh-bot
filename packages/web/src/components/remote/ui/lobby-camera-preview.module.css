@@ -119,3 +119,4 @@
 .textButton{background:none;border:0;padding:0;font:inherit;color:var(--duel-pen-ink);text-decoration:underline;cursor:pointer}
 .textButton:disabled{opacity:.5;cursor:wait}
 @media (max-width:760px){.companion{grid-template-columns:minmax(0,1fr)}.companionIcon{display:none}}
+.inkIcon{color:var(--duel-ink)}
