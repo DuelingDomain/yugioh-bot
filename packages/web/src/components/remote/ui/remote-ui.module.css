@@ -1927,6 +1927,10 @@
   .seat[data-tile] .sh .nm{font-size:calc(13*var(--u));min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .seat[data-tile] .sbody{padding:0 6px 6px;gap:4px}
   .seat[data-tile] .feedcol>:not(.cams){display:none}
+  /* The Hide and Report row stays on a small tile (Discord App Verification wants it on every remote camera). */
+  .seat[data-tile] .feedcol>[data-safety-row]{display:flex;margin-top:0}
+  /* No layer of its own on a tile, so the row (z-index 31, camera-safety.module.css) is above .tileTap and the first tap reaches it. */
+  .seat[data-tile] .sbody{z-index:auto}
   .seat[data-tile] .cams :is(.ctag,.camq,.fctl,.feedTagRow,.peerBadge,.seatDock){display:none}
   .seat[data-tile] .seatDock{display:none}
   .seat[data-tile] .cams :is(button,select,[role=combobox],[role=listbox]){display:none}

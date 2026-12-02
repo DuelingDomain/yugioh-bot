@@ -5,6 +5,8 @@
 /* Phone, 3-way and 4-way tiles: a full-tile tap target (.tileTap, z-index 30) enlarges the seat. The row sits above it, so the first tap works. */
 [data-tile] .strip { position: relative; z-index: 31; }
 @container safety (max-width: 380px) { .long, .strip .kbd { display: none; } }
+/* A small tile (3-way, 4-way, phone): icons only; the names stay in aria-label and title. */
+@container safety (max-width: 220px) { .lbl { display: none; } .strip .btn { padding: 0; width: 34px; } }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: calc(28 * var(--u, 1px)); min-height: 26px; min-width: 28px; padding: 0 9px;
   border-radius: 7px; border: 1px solid var(--line2); background: rgb(7 4 14 / 0.82); color: var(--ink2);

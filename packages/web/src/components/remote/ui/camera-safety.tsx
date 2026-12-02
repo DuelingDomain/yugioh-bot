@@ -135,12 +135,12 @@ export function CameraSafetyControls({ seat, name }: { seat: number; name: strin
   return <div className={c.strip} data-safety-row="" role="group" aria-label={`${name}'s camera`} data-testid={`camera-safety-${seat}`}>
     <button type="button" className={c.btn} aria-pressed={hidden} aria-keyshortcuts="X" title={`${hidden ? "Show" : "Hide"} ${name}'s camera (X)`} aria-label={`${hidden ? "Show" : "Hide"} ${name}'s camera`}
       onClick={() => safety.setHidden(seat, !hidden)} data-testid={`camera-hide-${seat}`}>
-      <Icon name={hidden ? "eye" : "eyeoff"} /><span>{hidden ? "Show" : "Hide"}<span className={c.long}> camera</span></span><kbd className={c.kbd}>X</kbd>
+      <Icon name={hidden ? "eye" : "eyeoff"} /><span className={c.lbl}>{hidden ? "Show" : "Hide"}<span className={c.long}> camera</span></span><kbd className={c.kbd}>X</kbd>
     </button>
     <span className={c.gap} />
     <button type="button" className={`${c.btn} ${c.rep}`} title={`Report ${name}'s camera`} aria-label={`Report ${name}'s camera`} aria-haspopup="dialog"
       onClick={() => safety.report(seat, name)} data-testid={`camera-report-${seat}`}>
-      <Icon name="flag" /><span>Report<span className={c.long}> camera</span></span>
+      <Icon name="flag" /><span className={c.lbl}>Report<span className={c.long}> camera</span></span>
     </button>
   </div>;
 }
