@@ -1,0 +1,45 @@
+/**
+ * Browser side of "Remember this PC" for the DuelCam webcam companion. The credential is for the Remote camera only:
+ * it can ask for a camera link to the owner's seated DuelCam table and forget itself. It never signs anybody in.
+ */
+const KEY = "dd-camera-device";
+const CAMERA_KEY = "dd-desktop-camera-id";
+export type StoredDevice = { credential: string; id: string; label: string };
+export type Claim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
+
+export function readDevice(): StoredDevice | null {
+  try { const value = JSON.parse(localStorage.getItem(KEY) ?? "null") as StoredDevice | null; return value && typeof value.credential === "string" ? value : null; }
+  catch { return null; }
+}
+function store(value: StoredDevice | null) {
+  try { if (value) localStorage.setItem(KEY, JSON.stringify(value)); else localStorage.removeItem(KEY); } catch { /* private window: not remembered */ }
+}
+export const readCameraId = () => { try { return localStorage.getItem(CAMERA_KEY) ?? ""; } catch { return ""; } };
+export const saveCameraId = (id: string) => { try { if (id) localStorage.setItem(CAMERA_KEY, id); } catch { /* not remembered */ } };
+
+async function call(body: Record<string, unknown>) {
+  const response = await fetch("/api/remote/camera-device", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
+  const value = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Request failed"), { status: response.status });
+  return value;
+}
+/** A short name the player can recognise in the forget list. */
+function label() {
+  const ua = navigator.userAgent;
+  const os = /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "PC";
+  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Browser";
+  return `${browser} on ${os}`;
+}
+/** Proves the live desktop pair (its device token) and keeps the credential in this browser. */
+export async function rememberDevice(deviceToken: string) {
+  const value = await call({ action: "remember", device: deviceToken, label: label() }) as { credential: string; id: string; label: string };
+  const stored = { credential: value.credential, id: value.id, label: value.label }; store(stored); return stored;
+}
+export async function claimDevice(device: StoredDevice): Promise<Claim> {
+  try { return await call({ action: "claim", credential: device.credential }) as Claim; }
+  catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
+}
+export async function forgetDevice(device: StoredDevice) {
+  store(null);
+  await call({ action: "forget", credential: device.credential }).catch(() => undefined);
+}
