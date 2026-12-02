@@ -55,6 +55,11 @@ export function createRemoteDuelService(db: Database.Database, options: {
   dataDirectory?: string; openFormats?: readonly string[];
   /** Roll a die at start to decide who chooses the first player of game 1. Off unless the caller asks; the web app turns it on. */
   openingRoll?: boolean;
+  /**
+   * False: the calling user never gets owner powers (private tables, scope "all", admin watch, replays of others, developer
+   * tools), even when on the owner list. The web app sets it for DuelCam Discord Activity sessions. Default true.
+   */
+  actorOwnerPowers?: boolean;
 } = {}) {
   const event = (e: EventRow, seats: RemoteSeat[]): RemoteEvent => ({ id: e.idempotency_key, seq: e.seq, actorSeat: e.actor_seat, userId: e.user_id, at: e.created_at, action: JSON.parse(e.action_json),
   ...((e.effects_json || e.facts_hash) ? { effects: readRemoteEffects(db,e.effects_json,e.facts_hash) } : {}),
@@ -66,6 +71,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
   const assertFormatOpen = (id: unknown, current?: string) =>
     remoteAssert(id === undefined || id === current || openFormats.includes(id as string), "This duel format is not open for Remote Duels yet");
   const transaction = <T>(work: () => T): T => db.transaction(work).immediate();
+  /** Owner powers of the calling user. Only checks about the caller use this; lists about other people use isOwnerUser. */
+  const actorOwner = (userId: number) => options.actorOwnerPowers !== false && isOwnerUser(userId);
   function load(slug: string, guildId: string): Row {
     const row = db.prepare("select *,json_extract(state_json,'$.match.bestOf') as best_of,json_extract(state_json,'$.revealedHand') as revealed_hand,json_extract(state_json,'$.firstPlayer') as first_player from remote_tables where slug=? and guild_id=?").get(slug, guildId) as Row | undefined;
     remoteAssert(row, "Remote table not found", 404, "REMOTE_NOT_FOUND"); return row;
@@ -207,7 +214,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
   function readReplay(slug: string, guildId: string, userId: number, shareRebuild = false) {
     return db.transaction(() => {
       const row = load(slug, guildId), metadata = table(row);
-      const seated = metadata.seats.some(s => s.userId === userId), admin = isOwnerUser(userId);
+      const seated = metadata.seats.some(s => s.userId === userId), admin = actorOwner(userId);
       remoteAssert(seated || admin || (!row.solo && row.visibility === "public" && row.tournament_match_id == null), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       remoteAssert(row.status === "ended" && row.started_at != null, "The replay opens when the duel has ended", 409, "REPLAY_NOT_READY");
       const mine = privateSeats(row, userId), spectator = !seated;
@@ -268,7 +275,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       .all(row.id, afterSeq ?? Math.max(0, row.last_seq - 50)) as EventRow[];
     const metadata = liveTable(row);
     const projected=projectRemoteSnapshot({table:metadata,state:knownState ?? readState(row),events:events.map(e=>event(e,metadata.seats))}, privateSeats(row,userId));
-    return {...projected.table,mySeat:viewer.seat,state:projected.state,events:projected.events,isDeveloper:isOwnerUser(userId),...(metadata.recorded?{recordingEnabled:true}:{}),spectatorCount:spectatorCount(row)};
+    return {...projected.table,mySeat:viewer.seat,state:projected.state,events:projected.events,isDeveloper:actorOwner(userId),...(metadata.recorded?{recordingEnabled:true}:{}),spectatorCount:spectatorCount(row)};
   }
   function privateSeats(row:Row,userId:number):Set<number> {
     return new Set(seats(row).filter(s=>s.userId===userId || (!!row.solo && row.created_by===userId && s.bot)).map(s=>s.seat));
@@ -617,7 +624,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         let row = load(slug, guildId);
         if (seats(row).some(s => s.userId === userId)) return room(row, userId);
         // The override needs both the caller's request and the owner list; the route checks the list too.
-        assertWatchable(row, options.admin === true && isOwnerUser(userId));
+        assertWatchable(row, options.admin === true && actorOwner(userId));
         if (row.status !== "ended" && now - row.last_event_at < REMOTE_IDLE_CLOSE_MS) {
           db.prepare("delete from remote_spectators where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
           db.prepare("delete from remote_spectator_tabs where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
@@ -626,7 +633,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
           remoteAssert(holding || spectatorCount(row, now) < REMOTE_SPECTATOR_CAP, `This table has reached its limit of ${REMOTE_SPECTATOR_CAP} spectators. Try again soon.`, 409, "SPECTATORS_FULL");
           db.prepare("insert into remote_spectators(table_id,user_id,last_seen_at) values(?,?,?) on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, now);
           if (options.tab) db.prepare("insert into remote_spectator_tabs(table_id,user_id,tab_id,last_seen_at) values(?,?,?,?) on conflict(table_id,user_id,tab_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, options.tab, now);
-          if (isOwnerUser(userId)) {
+          if (actorOwner(userId)) {
             // One public line per admin watch (not per poll, not per reload within the grace). It keeps the idle clock, so an admin never holds a table open.
             const open = db.prepare("update remote_admin_watch set ending_at=null where table_id=? and user_id=?").run(row.id, userId).changes;
             if (!open) { db.prepare("insert into remote_admin_watch(table_id,user_id,ending_at) values(?,?,null)").run(row.id, userId); append(row, adminWatchAction(userId, true), now, userId, null, false); row = load(slug, guildId); }
@@ -658,7 +665,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       const row = loadTable(slug, guildId);
       const rows = seats(row), seat = rows.find(s => s.userId === userId);
       if (!seat) {
-        remoteAssert((row.visibility === "public" || isOwnerUser(userId)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
+        remoteAssert((row.visibility === "public" || actorOwner(userId)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       }
       // `recorded`: some seated player is a record user, so every seated player's own camera is recorded (the recording route asks this, not only the actor's own listing).
       return { slug: row.slug, status: row.status, solo: !!row.solo, lastEventAt: row.last_event_at, lastSeq: row.last_seq, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator", recorded: isRemoteTableRecorded(rows.map(s => s.userId)) };
@@ -681,7 +688,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     list(guildId: string, userId: number, scope: "mine" | "open" | "live" | "all" = "mine"): RemoteTable[] {
       // "open": what a person can join or watch, as in the normal duel list. A private table is reached only by its invite.
       // "all": every live table of the guild, private ones too, for an admin who watches. The owner list is checked here as well as in the route.
-      if (scope === "all") remoteAssert(isOwnerUser(userId), "Remote table not found", 404, "REMOTE_NOT_FOUND");
+      if (scope === "all") remoteAssert(actorOwner(userId), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       const rows = db.prepare(`select ${tableColumns} from remote_tables t where t.guild_id=? and ${scope === "open"
         ? "t.solo=0 and t.visibility='public' and t.status!='ended'"
         : scope === "all" ? "t.solo=0 and t.status!='ended'"
@@ -1067,7 +1074,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     listHistory(guildId: string, userId: number, options: RemoteHistoryOptions = {}): RemoteHistoryPage {
       const scope = options.scope ?? "mine";
       remoteAssert(scope === "mine" || scope === "all", "Scope must be mine or all");
-      const canSeeAll = isOwnerUser(userId);
+      const canSeeAll = actorOwner(userId);
       const limit = Math.min(options.limit ?? 50, 100);
       remoteAssert(Number.isSafeInteger(limit) && limit > 0, "Limit must be a positive integer");
       const params: Record<string, string | number> = { guild: guildId, viewer: userId, limit: limit + 1 };

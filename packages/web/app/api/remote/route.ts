@@ -9,6 +9,8 @@ export async function GET(request: Request) {
     // My ended tables (Match history) for clients that cannot use /api/duels: the DuelCam Activity. Same rows as the website history.
     if (scope === "history") return remoteJson(actor.remote.listHistory(actor.guildId, actor.userId, { scope: "mine", cursor: query.get("cursor"), limit: 25 }));
     remoteAssert(scope === "mine" || scope === "open" || scope === "live" || scope === "all", "Invalid table scope");
+    // Every live table is an owner view: never through a DuelCam Activity session.
+    if (scope === "all" && actor.source === "discord_activity") return remoteJson({ error: "Not found" }, 404);
     return remoteJson({ tables: actor.remote.list(actor.guildId, actor.userId, scope) });
   } catch (error) { return remoteError(error); }
 }
