@@ -909,6 +909,19 @@ After deploy, run `scripts/smoke-test-site.sh <SITE_DOMAIN> <VM IP>` from the re
 
 Manually open `https://<SITE_DOMAIN>` in a browser, exercise email/password and Discord sign-in, invitation ticket + Discord with locked email/required username/consent, email code/resend and password reset. Confirm history recovery, account refresh, channel-free drafts/decks/duels, WS updates, worker deadlines and published legal links; the smoke script cannot verify these checks.
 
+### DuelCam Discord Activity
+
+The Activity is its own Discord application (`DISCORD_ACTIVITY_CLIENT_ID`), never the admin bot's. Web reads `DISCORD_ACTIVITY_ENABLED`, `DISCORD_ACTIVITY_CLIENT_ID` and `DISCORD_ACTIVITY_CLIENT_SECRET` from the explicit Compose list; the secret lives in the protected VM `.env` only, never in a build argument. With `DISCORD_ACTIVITY_ENABLED=0` (the Compose default) `/discord` and `POST /api/discord/token` answer 404 and an Activity Bearer header is ignored, so every route works as before. The session key is derived from the client secret: a new secret ends all Activity sessions (12 hours at most).
+
+Developer Portal for the application: OAuth2 → Client Secret into `.env`; Activities → Settings: enable the Activity; Activities → URL Mappings:
+
+| Prefix | Target |
+| --- | --- |
+| `/` | `<SITE_DOMAIN>` (the app, for example `app.duelingdomain.com`) |
+| `/livekit` | `<RTC_DOMAIN>` (the host of `LIVEKIT_URL`, for example `rtc.duelingdomain.com`) |
+
+Discord opens `/` with `frame_id` and `instance_id`; web redirects that launch to `/discord`. Caddy lets Discord (stable, PTB, Canary and the application's `discordsays.com` origin) frame only `/discord` and `/discord/*`. To turn it on, set `DISCORD_ACTIVITY_ENABLED=1` and recreate `web`. Launch the Activity in a voice channel and read the pass/fail list on `/discord`. To turn it off, set `0` and recreate `web`.
+
 ### Product analytics
 
 Leave `NEXT_PUBLIC_POSTHOG_KEY` and `POSTHOG_KEY` empty until the owner-approved privacy policy is live. Create a PostHog EU project and enable cookieless server hash mode. Set repository variable `NEXT_PUBLIC_POSTHOG_KEY` for the Actions web build; changing it requires a new image. Set the same project key as `NEXT_PUBLIC_POSTHOG_KEY` in the VM `.env` for the marketing landing page. Caddy templates omit the script when this key is empty; other marketing pages never include it.

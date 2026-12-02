@@ -8,7 +8,7 @@ const recording = useRecordingObservability();
 const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), getUser: vi.fn(), update: vi.fn(), cookie: undefined as string | undefined }));
 vi.mock("@/lib/db", () => ({ getDb: () => state.db! }));
 vi.mock("@clerk/nextjs/server", () => ({ auth: state.auth }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => state.cookie ? { value: state.cookie } : undefined }) }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => state.cookie ? { value: state.cookie } : undefined }), headers: async () => new Headers() }));
 vi.mock("@yugidraft/shared/clerk", async importOriginal => ({ ...await importOriginal<typeof import("@yugidraft/shared/clerk")>(), createClerkBackend: () => ({ getUser: state.getUser, updateUserExternalId: state.update }) }));
 import { resolveSessionIdentity } from "../src/lib/session-identity";
 import { signE2ESession } from "../src/lib/e2e-auth";

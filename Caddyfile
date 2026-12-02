@@ -69,6 +69,16 @@
         X-Frame-Options "DENY"
         Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://clerk.app.duelingdomain.com https://challenges.cloudflare.com https://*.protect.clerk.com; connect-src 'self' wss://{$SITE_DOMAIN} wss://{$RTC_DOMAIN:rtc-disabled.localhost} https://{$RTC_DOMAIN:rtc-disabled.localhost} https://clerk.app.duelingdomain.com https://*.protect.clerk.com:* https://clerk-telemetry.com https://*.clerk-telemetry.com https://img.clerk.com https://api.pwnedpasswords.com; img-src 'self' data: blob: https://img.clerk.com https://images.ygoprodeck.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src https://challenges.cloudflare.com https://*.protect.clerk.com https://www.youtube-nocookie.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
     }
+    # DuelCam Discord Activity shell only: Discord shows /discord in an iframe. Framing is decided by the
+    # document's headers, so assets, APIs and Socket.IO need no change. Every other path keeps DENY.
+    # The deletion is deferred, so it runs after the block above. The report-only frame-ancestors is ignored by browsers.
+    # The page itself answers 404 unless DISCORD_ACTIVITY_ENABLED=1. Parents: the Discord clients the Embedded App SDK
+    # accepts (stable, PTB, Canary) and the DuelCam application's own proxy origin (client ID 1577473754873864333).
+    @discordActivity path /discord /discord/*
+    header @discordActivity {
+        -X-Frame-Options
+        >Content-Security-Policy "frame-ancestors https://discord.com https://ptb.discord.com https://canary.discord.com https://1577473754873864333.discordsays.com"
+    }
     handle /robots.txt {
         header Content-Type "text/plain; charset=utf-8"
         respond "User-agent: *

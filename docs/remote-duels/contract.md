@@ -310,12 +310,15 @@ Remote tables, including active solo tables, never enter engine `duels`/`drafts`
 
 `REMOTE_DUELS_USERS` (web and ws, read per request): comma list of `users.id` values or `*`; unset = everybody (keeps local setups), empty = nobody, `REMOTE_DUELS=0` closes everything, and production must set it (its Compose default is empty). Rollout: two ids → more ids → `*`, then restart web and ws after each change.
 
+A DuelCam Discord Activity session (`source: discord_activity`, Bearer token from `POST /api/discord/token`) is admitted without the list while `DISCORD_ACTIVITY_ENABLED=1` (web and ws, the same value). Each Activity sign-in sets `users.activity_seen_at`; checks with no session (the ws read check, the LiveKit spectator sweep, phone pairing and card data) admit a marked user through `isRemoteDuelAccount`, and so does a later website session of that person. Activity sessions never record (`/api/remote/[slug]/recording` answers 403 `REMOTE_RECORD_DISCORD`, also with `REMOTE_RECORD_ALL=1`), and the vision feedback, field diagnostics and AI second opinion routes refuse them.
+
 ## Environment and local use
 
 | Variable | Where / default |
 | --- | --- |
 | `REMOTE_DUELS=1` | Web and ws. Off by default (`0` in `.env.example` and Compose). Gates UI/nav/API/room registration/sweep. |
 | `REMOTE_DUELS_USERS` | Web and ws, the same value. See [Per-user rollout](#per-user-rollout). |
+| `DISCORD_ACTIVITY_ENABLED`, `DISCORD_ACTIVITY_CLIENT_ID`, `DISCORD_ACTIVITY_CLIENT_SECRET` | Web; ws reads `DISCORD_ACTIVITY_ENABLED` too. DuelCam Discord Activity; only literal `1` turns it on (Compose default `0`). The secret is runtime only. See [Per-user rollout](#per-user-rollout). |
 | `REMOTE_RECORD_ALL` | Web only. `1` = test recording of every seated player's camera at every table; default off. See [test-recording.md](test-recording.md). |
 | `REMOTE_RECORD_USERS` | Web only. Test recording allowlist (`users.id` list, no `*`); a table is recorded when a seated player is listed (all seated players are recorded); unset or empty = off. Ignored while `REMOTE_RECORD_ALL=1`. See [test-recording.md](test-recording.md). |
 | `DUEL_DATA_DIR` | Web read-only card bundle (`cards.cdb`, `strings.conf`, `card-scripts`). Uses the existing deck data-directory resolver if omitted. Needed for selected-deck validation and live identity/banlist facts; not a running engine. |

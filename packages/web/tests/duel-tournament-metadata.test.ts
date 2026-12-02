@@ -56,7 +56,7 @@ function expectHidden(payload: unknown) {
 
 describe("private tournament metadata in accessible duels", () => {
   it("redacts the web lobby room while retaining spectator access and unredacted internal data", async () => {
-    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null });
+    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null, source: "clerk" });
     const response = await readRoom(new Request("http://localhost/duel"), { params: Promise.resolve({ slug: app.started.duel.slug }) });
     expect(response.status).toBe(200);
     const room = await response.json();
@@ -96,7 +96,7 @@ describe("private tournament metadata in accessible duels", () => {
   it("does not turn a duel invite grant into a tournament grant and redacts the admission response", async () => {
     app.db.prepare("update duels set settings_json = json_set(settings_json, '$.visibility', 'private'), invite_code = 'duel-invite' where id = ?").run(app.started.duel.id);
     expect(() => app.duels.room(app.started.duel.slug, "g1", app.players.stranger!)).toThrow("Duel is invite-only");
-    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null });
+    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null, source: "clerk" });
     const { NextRequest } = await import("next/server");
     const response = await admitRoom(new NextRequest("http://localhost/invite", { method: "POST", body: JSON.stringify({ inviteCode: "duel-invite" }) }), { params: Promise.resolve({ slug: app.started.duel.slug }) });
     expect(response.status).toBe(200);
@@ -137,7 +137,7 @@ describe("private tournament metadata in accessible duels", () => {
   });
 
   it("does not identify a private tournament in a stranger's series cancellation denial", async () => {
-    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null });
+    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null, source: "clerk" });
     const response = await cancelSeries(new Request("http://localhost/cancel", { method: "POST" }), { params: Promise.resolve({ id: String(app.started.series.id) }) });
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "Only a player of this match can cancel it" });
@@ -145,7 +145,7 @@ describe("private tournament metadata in accessible duels", () => {
   });
 
   it("continues issuing a spectator connection token without tournament identifiers", async () => {
-    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null });
+    vi.mocked(requireWebAccess).mockResolvedValue({ ok: true, userId: fixtureUserId("stranger"), userName: "stranger", discordUserId: null, source: "clerk" });
     const response = await connection(new Request("http://localhost/connection"), { params: Promise.resolve({ slug: app.started.duel.slug }) });
     expect(response.status).toBe(200);
     const payload = await response.json();

@@ -88,10 +88,11 @@ describe("replay fork schema", () => {
     migrate(copied);
     expect(copied.serialize()).toEqual(once);
     const after = snapshot(copied);
-    after.users = (after.users as Array<Record<string, unknown>>).map(({ last_seen_at, last_route, online_since, image_url, heard_from, heard_from_detail, creator_id, ...row }) => {
+    after.users = (after.users as Array<Record<string, unknown>>).map(({ last_seen_at, last_route, online_since, image_url, heard_from, heard_from_detail, creator_id, activity_seen_at, ...row }) => {
       // Presence is new and unset for every pre-change account. Keep comparing
       // all original identity values below, just as for new duel columns.
       expect(last_seen_at).toBeNull();
+      expect(activity_seen_at).toBeNull();
       expect(last_route).toBeNull();
       expect(online_since).toBeNull();
       expect(image_url).toBeNull();

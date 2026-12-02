@@ -13,9 +13,11 @@
   },
   "dependencies": {
     "@clerk/nextjs": "7.9.11",
+    "@discord/embedded-app-sdk": "2.5.0",
     "@sentry/nextjs": "^10.76.2",
     "@tanstack/react-virtual": "^3.13.24",
     "@yugidraft/shared": "*",
+    "@yugidraft/vision": "*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "double-metaphone": "^2.0.1",
@@ -32,8 +34,7 @@
     "swr": "^2.3.0",
     "tailwind-merge": "^3.5.0",
     "three": "^0.186.1",
-    "zustand": "^5.0.0",
-    "@yugidraft/vision": "*"
+    "zustand": "^5.0.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.0",

@@ -1,6 +1,7 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse, type NextRequest, type NextMiddleware, type NextFetchEvent } from "next/server";
 import { E2E_SESSION_COOKIE, isE2EAuthEnabled, verifyE2ESession } from "@/lib/e2e-auth";
+import { activityBearer, isDiscordActivityEnabled, verifyActivitySession } from "@/lib/discord-activity-token";
 import { fxLabEnabled, isFxLabPublicPath, visionAssetsEnabled } from "@/lib/fx-lab";
 import { TOURNAMENT_BRIDGE_START } from "@/lib/auth-return";
 import { tournamentSignInRedirect, tournamentStartFailure } from "@/lib/tournament-auth-return";
@@ -25,6 +26,28 @@ function unauthorized(request: NextRequest) {
   const url = new URL("/sign-in", request.url);
   url.searchParams.set("redirect_url", request.nextUrl.pathname + request.nextUrl.search);
   return NextResponse.redirect(url);
+}
+// A Bearer is accepted only on these. POST /api/discord/token has its own rule in activityGate.
+const ACTIVITY_API = ["/api/remote/", "/api/cards/"];
+/**
+ * DuelCam Discord Activity, only with DISCORD_ACTIVITY_ENABLED=1 (off: null, so every request goes on exactly as before).
+ * The Activity shell, its sign-in exchange and a valid Activity Bearer on the Activity APIs skip Clerk. A Bearer anywhere
+ * else, or an invalid one, is refused here, so a route behind Clerk never sees an Activity token.
+ */
+function activityGate(request: NextRequest): Response | null {
+  if (!isDiscordActivityEnabled()) return null;
+  const path = request.nextUrl.pathname;
+  if ((request.method === "GET" || request.method === "HEAD") && (path === "/discord" || path.startsWith("/discord/"))) return NextResponse.next();
+  // Discord opens the root of the "/" URL Mapping with its launch parameters. Send that launch to the Activity shell, query kept (the SDK reads frame_id).
+  if (request.method === "GET" && path === "/" && request.nextUrl.searchParams.has("frame_id") && request.nextUrl.searchParams.has("instance_id")) {
+    const url = request.nextUrl.clone(); url.pathname = "/discord";
+    return NextResponse.redirect(url, 307);
+  }
+  if (request.method === "POST" && path === "/api/discord/token") return NextResponse.next();
+  const bearer = activityBearer(request.headers.get("authorization"));
+  if (bearer === null) return null;
+  if (ACTIVITY_API.some(prefix => path.startsWith(prefix)) && verifyActivitySession(bearer)) return NextResponse.next();
+  return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: { "cache-control": "private, no-store" } });
 }
 // Construct Clerk lazily: an E2E request must never initialize its middleware.
 let clerkProxy: NextMiddleware | undefined;
@@ -57,6 +80,7 @@ export default async function proxy(request: NextRequest, event: NextFetchEvent)
   if (request.nextUrl.pathname.startsWith("/api/test-auth/") && !isE2EAuthEnabled()) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
+  const activity = activityGate(request); if (activity) return activity;
   if (isE2EAuthEnabled()) {
     const early = beforeAuth(request); if (early) return early;
     const id = verifyE2ESession(request.cookies.get(E2E_SESSION_COOKIE)?.value, process.env.E2E_AUTH_SECRET ?? "");

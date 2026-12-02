@@ -2,6 +2,8 @@ import { requireRemoteActor } from '@/lib/remote-duels';
 import { requireWebAccess } from '@/lib/web-access';
 import { readJsonBody } from '@/lib/bug-reports/read-body';
 import { feedbackJson,feedbackOrigin,feedbackService,validFeedbackIndex } from '@/lib/vision-feedback';
+/** Discord Activity (DuelCam) sessions never share camera samples. */
+const discordBlocked=()=>feedbackJson({error:'not_available_in_discord'},403);
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export async function GET() {
@@ -10,6 +12,7 @@ export async function GET() {
 }
 export async function PATCH(request:Request) {
   const actor=await requireWebAccess();if(!actor.ok)return actor.response;
+  if(actor.source==='discord_activity')return discordBlocked();
   if(!feedbackOrigin(request))return feedbackJson({error:'invalid_origin'},403);
   const input=await readJsonBody(request,1024);if(!input.ok)return input.response;
   const value=input.value;
@@ -28,6 +31,7 @@ export async function DELETE(request:Request) {
 }
 export async function POST(request:Request) {
   const actor=await requireRemoteActor();if(!actor.ok)return actor.response;
+  if(actor.source==='discord_activity')return discordBlocked();
   if(!feedbackOrigin(request))return feedbackJson({error:'invalid_origin'},403);
   const service=feedbackService(),pref=service.preference(actor.userId);
   if(!pref.collectionEnabled)return feedbackJson({error:'collection_disabled'},404);

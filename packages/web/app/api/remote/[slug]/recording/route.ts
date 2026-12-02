@@ -9,6 +9,8 @@ export const runtime = "nodejs";
 
 async function guard(context: RemoteRouteContext) {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor;
+  // A Discord Activity (DuelCam) session is never recorded, also with REMOTE_RECORD_ALL=1: the Activity promises non-recorded camera feeds.
+  if (actor.source === "discord_activity") return { ok: false as const, response: remoteJson({ error: "Recording is off in Discord", code: "REMOTE_RECORD_DISCORD" }, 403) };
   const { slug } = await context.params;
   const access = actor.remote.connectionAccess(slug, actor.guildId, actor.userId);
   if (!access.recorded) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
