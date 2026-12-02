@@ -699,6 +699,32 @@ describe("GET /api/cards/[passcode]/image", () => {
     expect(callDuelHost).not.toHaveBeenCalled();
   });
 
+  it("DuelCam Activity images: known cards only, aliases from the engine card file, misses remembered", async () => {
+    vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "1"); vi.stubEnv("DISCORD_ACTIVITY_CLIENT_ID", "1577473754873864333"); vi.stubEnv("DISCORD_ACTIVITY_CLIENT_SECRET", "activity-test-secret");
+    const engineDir = mkdtempSync(join(tmpdir(), "yugioh-engine-"));
+    const cdb = new Database(join(engineDir, "cards.cdb"));
+    cdb.exec("create table datas(id integer primary key, alias integer, type integer); create table texts(id integer primary key, name text)");
+    cdb.prepare("insert into datas values(10000100,5405694,129)").run(); cdb.prepare("insert into texts values(10000100,'Ritual')").run(); cdb.close();
+    process.env.DUEL_DATA_DIR = engineDir;
+    try {
+      const { GET } = await import("../app/discord/cards/[passcode]/image/route");
+      const activity = (passcode: string) => GET(new Request(`http://localhost/discord/cards/${passcode}/image`), { params: Promise.resolve({ passcode }) });
+      // An id the app does not know never reaches the upstream, then or later.
+      expect((await activity("12345678")).status).toBe(404);
+      expect((await activity("12345678")).status).toBe(404);
+      expect(fetched).toEqual([]);
+      // A known alias card: alias art with no session and no duel host.
+      const alias = await activity("10000100");
+      expect(alias.status).toBe(200);
+      expect(Buffer.from(await alias.arrayBuffer())).toEqual(RITUAL_ART);
+      expect(callDuelHost).not.toHaveBeenCalled();
+      expect(requireDuelActor).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs(); delete process.env.DUEL_DATA_DIR;
+      rmSync(engineDir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps prewarm from hiding alias art from a viewer, and does not refetch a card prewarm found missing", async () => {
     const { prewarmCardImages } = await import("../src/lib/card-image-store");
     // A viewer asks while prewarm is still loading the same alias-only card: the viewer must still get the alias art.

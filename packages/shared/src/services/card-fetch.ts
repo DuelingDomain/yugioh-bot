@@ -5,6 +5,11 @@ function positiveIntegerSetting(name: string, fallback: number): number {
 }
 
 const ANONYMOUS = -1;
+/**
+ * The image budget bucket of the DuelCam Discord Activity: its image requests carry no session (an <img> cannot send the
+ * Bearer), so they share one bucket of their own, apart from members and from other session-less requests (prewarm).
+ */
+export const ACTIVITY_IMAGE_BUCKET = -2;
 type Scheduler = { schedule<T>(work: () => Promise<T>, memberId?: number): Promise<T> };
 
 /** Start rate, concurrency and queue limits for one class of upstream request. */

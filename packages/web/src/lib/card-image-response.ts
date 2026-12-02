@@ -6,9 +6,10 @@ import { CARD_BACK_SVG, CardFetchLimitError, isCardFetchError } from "@yugidraft
 /**
  * One card image (`?variant=full|small|cropped|thumb`, legacy `?size=small`) from the shared disk cache. `memberId` is
  * asked only on a cache miss, to charge the upstream fetch to that member; undefined uses the anonymous fetch queue.
- * Used by `/api/cards/:passcode/image` (website) and `/discord/cards/:passcode/image` (DuelCam Activity).
+ * Used by `/api/cards/:passcode/image` (website) and `/discord/cards/:passcode/image` (DuelCam Activity, `activity`: known
+ * cards only, its own fetch bucket and miss cache).
  */
-export async function cardImageResponse(request: Request, raw: string, memberId: () => Promise<number | undefined>): Promise<Response> {
+export async function cardImageResponse(request: Request, raw: string, memberId: () => Promise<number | undefined>, activity = false): Promise<Response> {
   try {
     if (!/^\d{1,10}$/.test(raw)) {
       return NextResponse.json({ error: "Invalid card passcode" }, { status: 400 });
@@ -19,7 +20,7 @@ export async function cardImageResponse(request: Request, raw: string, memberId:
       return NextResponse.json({ error: "Invalid image variant" }, { status: 400 });
     }
 
-    const { image, cacheControl } = await getCardImage(Number(raw), variant as ImageVariant, { memberId });
+    const { image, cacheControl } = await getCardImage(Number(raw), variant as ImageVariant, { memberId, activity });
 
     return new Response(new Uint8Array(image), {
       headers: {
