@@ -61,14 +61,19 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   useEffect(() => {
     document.title = "Camera · DuelCam";
     const stored = readDevice(); setDevice(stored);
-    const timer = setTimeout(() => {
+    const start = () => {
       const pair = new URLSearchParams(location.hash.slice(1)).get("pair") ?? undefined;
       if (location.hash) history.replaceState(null, "", location.pathname);
       let resume = false; try { resume = !!sessionStorage.getItem(`remote-phone:${firstSlug}`); } catch { /* none */ }
       if (pair || resume) open(firstSlug, pair);
       else setMode(stored ? "waiting" : "expired");
-    }, 0);
-    return () => { clearTimeout(timer); cameraRef.current?.dispose(); cameraRef.current = null; };
+    };
+    // Only a page the person sees starts: a prerendered or background tab would use up the one-time link.
+    const shown = () => document.visibilityState === "visible" && !(document as Document & { prerendering?: boolean }).prerendering;
+    const onShow = () => { if (shown()) { detach(); start(); } };
+    const detach = () => { document.removeEventListener("visibilitychange", onShow); document.removeEventListener("prerenderingchange", onShow); };
+    const timer = setTimeout(() => { if (shown()) start(); else { document.addEventListener("visibilitychange", onShow); document.addEventListener("prerenderingchange", onShow); } }, 0);
+    return () => { clearTimeout(timer); detach(); cameraRef.current?.dispose(); cameraRef.current = null; };
   }, [firstSlug, open]);
 
   // One companion per browser: a newer window takes over, an idle older one steps back.
