@@ -15,6 +15,18 @@ import { remoteApi } from "@/components/remote/ui/api";
 import { ActivityFooter, useActivitySession } from "./activity-shell";
 
 const VISIBILITY: readonly Choice<RemoteVisibility>[] = [{ value: "public", label: "Public" }, { value: "private", label: "Private" }];
+/** Plain sentences for the error codes of POST /api/discord/instance. A table rule message (already a sentence) is shown as is. */
+const INSTANCE_ERRORS: Record<string, string> = {
+  not_in_instance: "Discord does not list you in this Activity. Close DuelCam and open it again from the voice channel.",
+  instance_not_found: "Discord does not know this Activity any more. Close DuelCam and open it again from the voice channel.",
+  discord_unavailable: "Discord did not answer. Try again in a minute.",
+  rate_limited: "Too many requests. Wait a minute, then try again.",
+  unauthorized: "Your DuelCam sign-in ended. Close DuelCam and open it again.",
+};
+function instanceError(code: unknown, fallback: string): string {
+  if (typeof code !== "string" || !code) return fallback;
+  return INSTANCE_ERRORS[code] ?? (/^[a-z_]+$/.test(code) ? fallback : code);
+}
 const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}`;
 
 /**
@@ -29,8 +41,8 @@ export function ActivityLaunchPad({ remoteFormats }: { remoteFormats: readonly s
   const ids = { instanceId: session.instanceId, channelId: session.channelId ?? undefined, guildId: session.guildId ?? undefined };
   const instance = useSWR("activity:instance", async () => {
     const response = await fetch("/api/discord/instance", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(ids) });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error ?? "Could not load the table of this channel");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(instanceError(data.error, "Could not load the table of this voice channel. Try again in a minute."));
     return data as { table: ActivityInstanceTable | null };
   }, { refreshInterval: 5000 });
   const table = instance.data?.table ?? null;
@@ -64,8 +76,8 @@ export function ActivityLaunchPad({ remoteFormats }: { remoteFormats: readonly s
           if (settings.solo) return (await createRemoteRoom({ seatCount: settings.seatCount, solo: true, format: settings.format, savedDeckId: settings.savedDeckId, showCardsSetFromDeck: settings.showSet, matchTimeMinutes: settings.matchTime })).slug;
           const response = await fetch("/api/discord/instance", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...ids, create: {
             seatCount: settings.seatCount, format: settings.format, visibility: settings.visibility, matchTimeMinutes: settings.matchTime, showCardsSetFromDeck: settings.showSet } }) });
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error ?? "Could not start the table");
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(instanceError(data.error, "Could not start the table. Try again in a minute."));
           const created = data as { table: ActivityInstanceTable; created: boolean };
           // Someone in the channel was first: go to their table, my settings are not used.
           if (created.created && settings.savedDeckId) await remoteApi<RemoteRoom>(`/${created.table.slug}/deck`, { savedDeckId: settings.savedDeckId }).catch((e: unknown) => {

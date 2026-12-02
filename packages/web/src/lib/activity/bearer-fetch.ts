@@ -9,18 +9,21 @@ let token: string | null = null;
 let installed = false;
 let reauth: (() => Promise<string | null>) | null = null;
 let renewing: Promise<string | null> | null = null;
+/** When the token last changed. A 401 within 30 s of that is not a stale session, so it starts no new sign-in. */
+let renewedAt = 0;
+const RENEW_GUARD_MS = 30_000;
 
-export function setActivityBearer(value: string | null) { token = value; }
+export function setActivityBearer(value: string | null) { token = value; renewedAt = Date.now(); }
 /** The shell's silent Discord sign-in. Returns the new session token, or null when it failed. */
 export function setActivityReauth(fn: (() => Promise<string | null>) | null) { reauth = fn; }
 
 function renew(): Promise<string | null> {
-  renewing ??= (reauth ? reauth() : Promise.resolve(null)).then(next => { if (next) token = next; return next; }, () => null).finally(() => { renewing = null; });
+  renewing ??= (reauth ? reauth() : Promise.resolve(null)).then(next => { if (next) { token = next; renewedAt = Date.now(); } return next; }, () => null).finally(() => { renewing = null; });
   return renewing;
 }
 
 export function installActivityBearer(value: string) {
-  token = value;
+  token = value; renewedAt = Date.now();
   if (installed) return;
   installed = true;
   const original = window.fetch.bind(window);
@@ -39,7 +42,8 @@ export function installActivityBearer(value: string) {
     // A streamed body (a Request with a body, or a ReadableStream) is gone after the first send: no retry then.
     const replayable = !(input instanceof Request && input.body) && !(init?.body instanceof ReadableStream);
     if (response.status !== 401 || !replayable) return response;
-    const next = token !== used ? token : await renew();
+    // Another request renewed meanwhile: use its token. A fresh token that still gets 401 is refused for another reason: no new sign-in.
+    const next = token !== used ? token : Date.now() - renewedAt < RENEW_GUARD_MS ? null : await renew();
     return next ? send(next) : response;
   };
 }
