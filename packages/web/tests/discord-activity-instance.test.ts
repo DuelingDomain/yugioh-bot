@@ -168,8 +168,13 @@ it("keeps a website player's seat, and holds the channel for a rematch after a f
   state.db!.prepare("update remote_tables set status='ended',started_at=?,ended_at=?,end_reason='game' where slug=?").run(Date.now() - 60_000, Date.now(), slug);
   expect(await (await ask(late, { ...held, enter: true })).json()).toMatchObject({ table: null, created: false, hold: { slug } });
   expect(state.db!.prepare("select count(*) as n from remote_tables where discord_instance_id='i-held'").get()).toEqual({ n: 1 });
-  // A declined rematch frees the channel at once.
+  // An asked rematch that nobody answers for 5 minutes frees the channel; a declined one frees it at once.
   const tableId = (state.db!.prepare("select id from remote_tables where slug=?").get(slug) as { id: number }).id;
-  state.db!.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,updated_at) values(?,0,'[0]',1,null,?)").run(tableId, Date.now());
+  state.db!.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,updated_at) values(?,0,'[0]',null,null,?)").run(tableId, Date.now() - 6 * 60_000);
+  state.db!.prepare("update remote_tables set ended_at=? where slug=?").run(Date.now() - 6 * 60_000, slug);
+  expect(await (await ask(late, held)).json()).toMatchObject({ hold: null });
+  state.db!.prepare("update remote_rematches set updated_at=? where table_id=?").run(Date.now(), tableId);
+  expect(await (await ask(late, held)).json()).toMatchObject({ hold: { slug } });
+  state.db!.prepare("update remote_rematches set declined_by=1 where table_id=?").run(tableId);
   expect(await (await ask(late, { ...held, enter: true })).json()).toMatchObject({ created: true, hold: null, table: { mySeat: 0 } });
 });

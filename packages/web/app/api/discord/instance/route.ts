@@ -35,17 +35,19 @@ function activeElsewhere(instanceId: string, guildId: string, userId: number): A
 
 /** After a finished match, the channel waits this long for a rematch before a new opener makes a new table. */
 const REMATCH_HOLD_MS = 2 * 60_000;
+/** An asked rematch holds the channel while someone answered in the last 5 minutes; an abandoned request frees it. */
+const REMATCH_ASKED_HOLD_MS = 5 * 60_000;
 /**
- * The channel's last table, while it may still become a rematch: it ended with a finished match and a rematch is asked and
- * open, or nobody answered yet and it ended less than REMATCH_HOLD_MS ago. Then DuelCam opens that table (result screen,
+ * The channel's last table, while it may still become a rematch: it ended with a finished match and a rematch is asked, not
+ * declined and answered less than REMATCH_ASKED_HOLD_MS ago, or nobody asked yet and it ended less than REMATCH_HOLD_MS ago. Then DuelCam opens that table (result screen,
  * Rematch) instead of a new one, so the rematch can still take the channel (openRematchTable needs no live table here).
  */
 function rematchHold(instanceId: string, guildId: string, now: number): { slug: string } | null {
-  const last = getDb().prepare(`select t.slug,t.ended_at,t.end_reason,t.started_at,r.table_id as asked,r.declined_by,r.new_slug from remote_tables t
+  const last = getDb().prepare(`select t.slug,t.ended_at,t.end_reason,t.started_at,r.table_id as asked,r.declined_by,r.new_slug,r.updated_at from remote_tables t
     left join remote_rematches r on r.table_id=t.id where t.discord_instance_id=? and t.guild_id=? and t.status='ended'
-    order by t.ended_at desc,t.id desc limit 1`).get(instanceId, guildId) as { slug: string; ended_at: number; end_reason: string | null; started_at: number | null; asked: number | null; declined_by: number | null; new_slug: string | null } | undefined;
+    order by t.ended_at desc,t.id desc limit 1`).get(instanceId, guildId) as { slug: string; ended_at: number; end_reason: string | null; started_at: number | null; asked: number | null; declined_by: number | null; new_slug: string | null; updated_at: number | null } | undefined;
   if (!last || last.end_reason !== "game" || last.started_at === null || last.new_slug) return null;
-  const open = last.asked !== null ? last.declined_by === null : last.ended_at > now - REMATCH_HOLD_MS;
+  const open = last.asked !== null ? last.declined_by === null && (last.updated_at ?? 0) > now - REMATCH_ASKED_HOLD_MS : last.ended_at > now - REMATCH_HOLD_MS;
   return open ? { slug: last.slug } : null;
 }
 
