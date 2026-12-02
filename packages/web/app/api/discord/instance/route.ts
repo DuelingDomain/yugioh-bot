@@ -1,5 +1,6 @@
 import { remoteAssert, type RemoteVisibility } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
+import type { ActivityInstanceTable } from "@/lib/activity/instance-types";
 import { isDiscordActivityEnabled } from "@/lib/discord-activity-token";
 import { notifyRemoteChange, remoteBody, remoteError, remoteJson, remoteMaxLiveRooms, remoteSeatCount, requireRemoteActor } from "@/lib/remote-duels";
 
@@ -7,8 +8,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Row = { id: number; slug: string; status: "lobby" | "active"; seat_count: number; visibility: RemoteVisibility; created_by: number; format_json: string | null };
-/** What the launch pad needs to route a person: the live table of this voice-channel Activity, and where this person sits. */
-export type ActivityInstanceTable = { slug: string; status: "lobby" | "active"; seatCount: number; seatsTaken: number; visibility: RemoteVisibility; mySeat: number | null; hostedByMe: boolean; formatId: string | null };
 
 const snowflake = (value: unknown) => value === undefined || value === null || (typeof value === "string" && /^[0-9]{1,25}$/.test(value));
 
