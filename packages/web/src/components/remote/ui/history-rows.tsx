@@ -10,7 +10,7 @@ import styles from "@/components/duel/lobby.module.css";
 import { remoteFormatName, remoteTableHref } from "./create";
 import { remoteApi } from "./api";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
-import { remotePath } from "@/lib/activity/runtime";
+import { inActivity, openOutside, remotePath } from "@/lib/activity/runtime";
 
 const dateTime = (text: string | null) => text ? new Date(text).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 const length = (ms: number | null) => {
@@ -46,7 +46,10 @@ export function RemoteHistoryRow({ duel }: { duel: RemoteHistoryItem }) {
       {meta.length ? <p className={styles.meta}>{meta.map((part, index) => <span key={index}>{part}</span>)}</p> : null}
     </div>
     <div className={styles.historyActions}>
-      {duel.tournament?.slug ? <Link href={`/tournament/${encodeURIComponent(duel.tournament.slug)}`} className={sheetButtonClass("secondary", "sm")} data-testid={`remote-tournament-${duel.slug}`}>Tournament</Link> : null}
+      {/* Tournament pages are on the website only: in the Discord Activity they open outside Discord. */}
+      {duel.tournament?.slug ? inActivity()
+        ? <button type="button" onClick={() => openOutside(`/tournament/${encodeURIComponent(duel.tournament!.slug!)}`)} className={sheetButtonClass("secondary", "sm")} data-testid={`remote-tournament-${duel.slug}`}>Tournament</button>
+        : <Link href={`/tournament/${encodeURIComponent(duel.tournament.slug)}`} className={sheetButtonClass("secondary", "sm")} data-testid={`remote-tournament-${duel.slug}`}>Tournament</Link> : null}
       <Link href={remotePath(`/duels/remote/${duel.slug}/replay`)} className={sheetButtonClass("primary", "sm")} data-testid={`remote-replay-${duel.slug}`}>Replay</Link>
     </div>
   </li>;
