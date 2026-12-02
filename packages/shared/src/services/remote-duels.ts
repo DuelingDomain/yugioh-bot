@@ -101,9 +101,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
       events: (db.prepare("select * from remote_events where table_id=? and seq>? order by seq").all(row.id, Math.max(0, row.last_seq - 50)) as EventRow[]).map(e => event(e, metadata.seats)) });
   }
   /** An admin (the owner list) who asked to watch may open a private table. Everyone else keeps the public rule. */
-  function assertWatchable(row: Pick<TableRow, "visibility" | "solo">, admin = false) {
+  function assertWatchable(row: Pick<TableRow, "visibility" | "solo">, admin = false, member = false) {
     remoteAssert(!row.solo, "Remote table not found", 404, "REMOTE_NOT_FOUND");
-    remoteAssert(row.visibility === "public" || admin, "This table is private. No spectators.", 403, "TABLE_PRIVATE");
+    // A private DuelCam voice-channel table is open to the people of that voice channel (`member`), as a private website table is to admins.
+    remoteAssert(row.visibility === "public" || admin || member, "This table is private. No spectators.", 403, "TABLE_PRIVATE");
   }
   /** Admins with a live spectator slot, for the "Admin watching" badge. A slot on a private table can only come from an admin. */
   function adminWatchers(row: Pick<TableRow, "id">, now = Date.now()): { userId: number; name: string }[] {
@@ -441,6 +442,30 @@ export function createRemoteDuelService(db: Database.Database, options: {
     if (allReady) api.start(slug, old.guild_id, host.userId!, now);
     return slug;
   }
+  /** A DuelCam voice-channel table (bound to a Discord Activity instance). */
+  const voiceTable = (row: Row) => (row as Row & { discord_instance_id?: string | null }).discord_instance_id != null;
+  /** A verified member of the table's voice-channel Activity: they may watch a private voice-channel table (see remote_instance_members). */
+  const instanceMember = (tableId: number, userId: number) => !!db.prepare("select 1 from remote_instance_members where table_id=? and user_id=?").get(tableId, userId);
+  /**
+   * A seated player leaves a lobby. The host closes the table for everyone; a guest frees the seat. A DuelCam voice-channel
+   * table belongs to the channel, not to its host: when the host leaves and another person sits there, that person becomes the
+   * host and the lobby stays. It ends only when nobody else sits there.
+   */
+  function vacateLobbySeat(row: Row, s: RemoteSeat, now: number) {
+    const userId = s.userId!;
+    const heir = voiceTable(row) && row.created_by === userId ? seats(row).find(other => !other.bot && other.userId !== null && other.userId !== userId) : undefined;
+    if (heir) db.prepare("update remote_tables set created_by=? where id=?").run(heir.userId, row.id);
+    if (row.created_by === userId && !heir) {
+      append(row, { type: "table.ended", reason: "creator-left" }, now, userId, s.seat);
+      db.prepare("update remote_tables set status='ended',ended_at=?,end_reason='creator-left' where id=?").run(now, row.id);
+      captureRemoteTournamentEvidence(db, row.id, now);
+    } else {
+      db.prepare("delete from remote_seats where table_id=? and user_id=?").run(row.id, userId);
+      const state = readState(row); delete state.deckChecks.registrations[s.seat];
+      db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
+      append(row, { type: "seat.left", seat: s.seat, userId }, now, userId, s.seat);
+    }
+  }
   const api = {
     /** Explicit retention cap, or only abandoned lobbies: at most `limit` rooms per transaction.
      * Started tables and their replay/Undo facts are kept by default by the hourly caller. */
@@ -624,7 +649,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         let row = load(slug, guildId);
         if (seats(row).some(s => s.userId === userId)) return room(row, userId);
         // The override needs both the caller's request and the owner list; the route checks the list too.
-        assertWatchable(row, options.admin === true && actorOwner(userId));
+        assertWatchable(row, options.admin === true && actorOwner(userId), instanceMember(row.id, userId));
         if (row.status !== "ended" && now - row.last_event_at < REMOTE_IDLE_CLOSE_MS) {
           db.prepare("delete from remote_spectators where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
           db.prepare("delete from remote_spectator_tabs where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
@@ -665,7 +690,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       const row = loadTable(slug, guildId);
       const rows = seats(row), seat = rows.find(s => s.userId === userId);
       if (!seat) {
-        remoteAssert((row.visibility === "public" || actorOwner(userId)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
+        remoteAssert((row.visibility === "public" || actorOwner(userId) || instanceMember(row.id, userId)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       }
       // `recorded`: some seated player is a record user, so every seated player's own camera is recorded (the recording route asks this, not only the actor's own listing).
       return { slug: row.slug, status: row.status, solo: !!row.solo, lastEventAt: row.last_event_at, lastSeq: row.last_seq, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator", recorded: isRemoteTableRecorded(rows.map(s => s.userId)) };
@@ -682,7 +707,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         seated: (db.prepare("select user_id from remote_seats where table_id=? and user_id is not null").all(row.id) as { user_id: number }[]).map(seat => seat.user_id),
         slots: row.status === "ended" ? [] : (db.prepare("select user_id from remote_spectators where table_id=? and last_seen_at>?").all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { user_id: number }[]).map(slot => slot.user_id)
           // A private table has slots only for admins.
-          .filter(user => row.visibility === "public" || isOwnerUser(user)),
+          .filter(user => row.visibility === "public" || isOwnerUser(user) || instanceMember(row.id, user)),
       }));
     },
     list(guildId: string, userId: number, scope: "mine" | "open" | "live" | "all" = "mine"): RemoteTable[] {
@@ -704,7 +729,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(!row.solo, "Solo tables only accept their owner", 403, "SOLO_OWNER_ONLY");
         // A private table has no invite secret: its link is the invite. So the only live slot on it is an admin's watch, and that admin takes no seat
         // while watching (stop watching first). A paired tournament player always may: assertTournamentSeat above already let only them through.
-        remoteAssert(!(row.visibility === "private" && !row.tournament_match_id
+        remoteAssert(!(row.visibility === "private" && !row.tournament_match_id && !instanceMember(row.id, userId)
           && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS)),
           "An admin who is watching a private table cannot take a seat. Stop watching first.", 403, "ADMIN_SPECTATOR_NO_SEAT");
         remoteAssert(row.status === "lobby", "Table is no longer in its lobby", 409);
@@ -726,17 +751,87 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (row.status === "lobby" && idleExpired(row, now)) { closeIdle(row, now); return projectRemoteTable(table(loadTable(slug, guildId))); }
         assertOpen(row, now);
         remoteAssert(row.status === "lobby", "Use player.concede to leave an active game", 409);
-        if (row.created_by === userId) {
-          append(row, { type: "table.ended", reason: "creator-left" }, now, userId, s.seat);
-          db.prepare("update remote_tables set status='ended',ended_at=?,end_reason='creator-left' where id=?").run(now, row.id);
-          captureRemoteTournamentEvidence(db, row.id, now);
-        } else {
-          db.prepare("delete from remote_seats where table_id=? and user_id=?").run(row.id, userId);
-          const state = readState(row); delete state.deckChecks.registrations[s.seat];
-          db.prepare("update remote_tables set state_json=? where id=?").run(writeRemoteState(db,row.id,state), row.id);
-          append(row, { type: "seat.left", seat: s.seat, userId }, now, userId, s.seat);
-        }
+        vacateLobbySeat(row, s, now);
         return projectRemoteTable(table(loadTable(slug, guildId)));
+      });
+    },
+    /**
+     * DuelCam presence: a verified member of the table's voice-channel Activity checks in (every Activity open and a 20 s
+     * heartbeat). That person may watch the table even when it is private. In a lobby, a seated member who has not checked in
+     * for REMOTE_SPECTATOR_SLOT_MS (the spectator slot rule: Discord closed, the red leave button, a lost connection) loses the
+     * seat as if they left (host passes on, the last one ends the table). A running duel keeps every seat; `away` names them.
+     */
+    instancePresence(slug: string, guildId: string, userId: number, now = Date.now()): { away: string[] } {
+      return transaction(() => {
+        let row = load(slug, guildId);
+        remoteAssert(voiceTable(row), "Remote table not found", 404, "REMOTE_NOT_FOUND");
+        db.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) values(?,?,?) on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, now);
+        const gone = () => (db.prepare(`select s.seat,s.user_id from remote_seats s join remote_instance_members m on m.table_id=s.table_id and m.user_id=s.user_id
+          where s.table_id=? and m.last_seen_at<=? order by s.seat`).all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { seat: number; user_id: number }[]);
+        if (row.status === "lobby" && !idleExpired(row, now)) for (const absent of gone()) {
+          row = load(slug, guildId); if (row.status !== "lobby") break;
+          const seat = seats(row).find(item => item.userId === absent.user_id); if (seat) vacateLobbySeat(row, seat, now);
+        }
+        row = load(slug, guildId);
+        if (row.status !== "active") return { away: [] };
+        return { away: gone().map(absent => seats(row).find(item => item.userId === absent.user_id)?.displayName ?? "A player") };
+      });
+    },
+    /** The host makes a lobby public or private (DuelCam voice-channel tables; the website chooses it at creation). */
+    setVisibility(slug: string, guildId: string, userId: number, visibility: RemoteVisibility, now = Date.now()): RemoteRoom {
+      return transaction(() => {
+        const row = load(slug, guildId); const viewer = member(row, userId); assertOpen(row, now);
+        remoteAssert(visibility === "public" || visibility === "private", "Invalid visibility");
+        remoteAssert(row.status === "lobby", "Visibility can only change in the lobby", 409);
+        remoteAssert(row.created_by === userId, "Only the host can change who may watch", 403);
+        remoteAssert(!row.solo && !row.tournament_match_id, "This table cannot change who may watch", 409);
+        if (row.visibility === visibility) return room(row, userId);
+        db.prepare("update remote_tables set visibility=? where id=?").run(visibility, row.id);
+        // A plain event, so every screen reloads the table (the settings themselves do not change).
+        const state = readState(row);
+        append(load(slug, guildId), { type: "table.configured", format: format(row), bestOf: state.match.bestOf, registrations: state.deckChecks.registrations, showCardsSetFromDeck: state.showCardsSetFromDeck, revealedHand: state.revealedHand, firstPlayer: state.firstPlayer,
+          ...(remoteConfiguredMatchMinutes(state.match.clock) !== undefined ? { matchTimeMinutes: remoteConfiguredMatchMinutes(state.match.clock) } : {}) }, now, userId, viewer.seat);
+        return room(load(slug, guildId), userId);
+      });
+    },
+    /**
+     * The host changes the number of seats of a table in its lobby (DuelCam voice-channel tables; the website chooses it at
+     * creation). A seated player keeps a seat: a player above the new count moves to a free lower seat and keeps no deck.
+     * The rules restart from the format's defaults for that seat count (banlist and Genesys cap kept); every ready mark clears.
+     */
+    resizeLobby(slug: string, guildId: string, userId: number, seatCount: SeatCount, now = Date.now()): RemoteRoom {
+      return transaction(() => {
+        let row = load(slug, guildId); member(row, userId); assertOpen(row, now);
+        remoteAssert(row.status === "lobby", "Seats can only change in the lobby", 409);
+        remoteAssert(row.created_by === userId, "Only the host can change the seats", 403);
+        remoteAssert(!row.solo && !row.tournament_match_id, "This table has a fixed number of seats", 409);
+        const game = getRemoteGame(row.game_id);
+        remoteAssert(game.seatsAllowed.includes(seatCount), "Invalid seat count");
+        if (seatCount === row.seat_count) return room(row, userId);
+        const all = seats(row);
+        remoteAssert(all.length <= seatCount, "More players sit here than that. Ask a player to leave first.", 409, "SEATS_TAKEN");
+        const before = readState(row);
+        const free = Array.from({ length: seatCount }, (_, n) => n).filter(n => !all.some(s => s.seat === n));
+        for (const moved of all.filter(s => s.seat >= seatCount)) {
+          const to = free.shift()!;
+          db.prepare("update remote_seats set seat=?,saved_deck_id=null,deck_json=null where table_id=? and seat=?").run(to, row.id, moved.seat);
+          delete before.deckChecks.registrations[moved.seat];
+          append(row, { type: "seat.left", seat: moved.seat, userId: moved.userId! }, now, moved.userId, moved.seat); row = load(slug, guildId);
+          append(row, { type: "seat.joined", seat: to, userId: moved.userId! }, now, moved.userId, to); row = load(slug, guildId);
+        }
+        const old = format(row).settings;
+        const chosenFormat = normalizeRemoteFormat(format(row).id, { banlist: old.banlist, ...(old.genesys ? { genesys: old.genesys } : {}) }, seatCount);
+        const state = applyRemoteFormat(game.initialState({ seatCount, bestOf: seatCount === 2 ? 3 : 1 }), chosenFormat);
+        const minutes = remoteConfiguredMatchMinutes(before.match.clock);
+        if (minutes !== undefined) state.match.clock = { minutes, tie: "draw" };
+        state.showCardsSetFromDeck = before.showCardsSetFromDeck; state.revealedHand = before.revealedHand; state.firstPlayer = before.firstPlayer;
+        for (const [seat, registration] of Object.entries(before.deckChecks.registrations))
+          if (registration && Number(seat) < seatCount) state.deckChecks.registrations[Number(seat)] = { ...registration, validation: deckRules.inspect(chosenFormat, registration.deck) };
+        db.prepare("update remote_tables set seat_count=?,format_json=?,state_json=? where id=?").run(seatCount, JSON.stringify(chosenFormat), writeRemoteState(db, row.id, state), row.id);
+        db.prepare("update remote_seats set ready=0 where table_id=?").run(row.id);
+        row = load(slug, guildId); syncDecks(row, state);
+        append(row, { type: "table.configured", format: chosenFormat, bestOf: state.match.bestOf, registrations: state.deckChecks.registrations, showCardsSetFromDeck: state.showCardsSetFromDeck, revealedHand: state.revealedHand, firstPlayer: state.firstPlayer, ...(minutes !== undefined ? { matchTimeMinutes: minutes } : {}) }, now, userId, member(row, userId).seat);
+        return room(load(slug, guildId), userId);
       });
     },
     ready(slug: string, guildId: string, userId: number, ready: boolean, now = Date.now()): RemoteRoom {
