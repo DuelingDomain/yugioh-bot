@@ -15,7 +15,7 @@ export function PhoneCameraPage({slug}:{slug:string}){
   const paired=state.connection==="connected" || state.connection==="reconnecting" || state.connection==="Reconnecting…";
   const hint=state.light<25?"Too dark · add a lamp beside the field.":state.sharpness<60?"Too blurry or too far · move closer and hold steady.":"Clear frame · keep the whole field visible.";
   return <main className={`${duelFontClasses} ${s.phone}`} data-testid="phone-camera-page">
-    <header className={s.header}><span className={s.gem} aria-hidden="true"/><div><p className={s.eyebrow}>DUELING DOMAIN / FIELD CAMERA</p><h1>Your phone. Your field.</h1></div><span className={s.seat}>{slug}</span></header>
+    <header className={s.header}><span className={s.gem} aria-hidden="true"/><div><p className={s.eyebrow}>DUELING DOMAIN</p><h1>Field camera</h1></div><span className={s.seat}>{slug}</span></header>
     <div className={s.status} role="status" data-testid="phone-connection"><i data-on={paired}/>{state.connection}{paired?" · camera only":""}</div>
     {!paired ? <form className={s.pairForm} onSubmit={e=>{e.preventDefault();const token=pair.current;pair.current=undefined;void camera?.connect(token,code.trim().toUpperCase()||undefined);}}>
       <h2>Connect to your desktop</h2><p>Scan its QR code, or enter the 8-character code here. No sign-in needed.</p>
