@@ -91,6 +91,8 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
     const keys = { rematch: ["answer"], seat: ["seat"], leave: [], activity: [], ready: ["ready"], start: [], actions: ["baseSeq", "action"], deck: ["savedDeckId", "seat"], format: ["format", "bestOf", "rules", "showCardsSetFromDeck", "revealedHand", "firstPlayer", "matchTimeMinutes"] };
     // Empty bodies are accepted for the bodyless operations.
     const body = operation === "leave" || operation === "start" || operation === "activity" ? {} : await remoteBody(request, keys[operation]);
+    // A website session at a DuelCam voice-channel table: its Activity check-ins stop counting (no stale seat release).
+    if (actor.source !== "discord_activity") actor.remote.seenFromWebsite(slug, actor.guildId, actor.userId);
     let result;
     switch (operation) {
       case "format": {
@@ -112,7 +114,7 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
       case "rematch":
         remoteAssert(body.answer === "request" || body.answer === "accept" || body.answer === "decline", "Invalid rematch answer");
         result = actor.remote.rematch(slug, actor.guildId, actor.userId, body.answer); break;
-      case "leave": result = actor.remote.leave(slug, actor.guildId, actor.userId); break;
+      case "leave": result = actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { handover: actor.source === "discord_activity" }); break;
       // Presence only: nothing changed for other viewers, so skip the phone cleanup and the broadcast.
       case "activity": return remoteJson(actor.remote.touch(slug, actor.guildId, actor.userId));
       case "ready": remoteAssert(typeof body.ready === "boolean", "Invalid readiness");

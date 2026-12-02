@@ -444,16 +444,18 @@ export function createRemoteDuelService(db: Database.Database, options: {
   }
   /** A DuelCam voice-channel table (bound to a Discord Activity instance). */
   const voiceTable = (row: Row) => (row as Row & { discord_instance_id?: string | null }).discord_instance_id != null;
-  /** A verified member of the table's voice-channel Activity: they may watch a private voice-channel table (see remote_instance_members). */
-  const instanceMember = (tableId: number, userId: number) => !!db.prepare("select 1 from remote_instance_members where table_id=? and user_id=?").get(tableId, userId);
+  /** A verified member of the table's voice-channel Activity who checked in recently: they may watch a private voice-channel table (see remote_instance_members). */
+  const instanceMember = (tableId: number, userId: number, now = Date.now()) =>
+    !!db.prepare("select 1 from remote_instance_members where table_id=? and user_id=? and last_seen_at>?").get(tableId, userId, now - REMOTE_SPECTATOR_SLOT_MS);
   /**
    * A seated player leaves a lobby. The host closes the table for everyone; a guest frees the seat. A DuelCam voice-channel
    * table belongs to the channel, not to its host: when the host leaves and another person sits there, that person becomes the
-   * host and the lobby stays. It ends only when nobody else sits there.
+   * host and the lobby stays (`handover`: an Activity leave or a lost Activity seat; a website Close table still closes it).
+   * It ends only when nobody else sits there.
    */
-  function vacateLobbySeat(row: Row, s: RemoteSeat, now: number) {
+  function vacateLobbySeat(row: Row, s: RemoteSeat, now: number, handover: boolean) {
     const userId = s.userId!;
-    const heir = voiceTable(row) && row.created_by === userId ? seats(row).find(other => !other.bot && other.userId !== null && other.userId !== userId) : undefined;
+    const heir = handover && voiceTable(row) && row.created_by === userId ? seats(row).find(other => !other.bot && other.userId !== null && other.userId !== userId) : undefined;
     if (heir) db.prepare("update remote_tables set created_by=? where id=?").run(heir.userId, row.id);
     if (row.created_by === userId && !heir) {
       append(row, { type: "table.ended", reason: "creator-left" }, now, userId, s.seat);
@@ -649,7 +651,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         let row = load(slug, guildId);
         if (seats(row).some(s => s.userId === userId)) return room(row, userId);
         // The override needs both the caller's request and the owner list; the route checks the list too.
-        assertWatchable(row, options.admin === true && actorOwner(userId), instanceMember(row.id, userId));
+        assertWatchable(row, options.admin === true && actorOwner(userId), instanceMember(row.id, userId, now));
         if (row.status !== "ended" && now - row.last_event_at < REMOTE_IDLE_CLOSE_MS) {
           db.prepare("delete from remote_spectators where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
           db.prepare("delete from remote_spectator_tabs where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
@@ -690,7 +692,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       const row = loadTable(slug, guildId);
       const rows = seats(row), seat = rows.find(s => s.userId === userId);
       if (!seat) {
-        remoteAssert((row.visibility === "public" || actorOwner(userId) || instanceMember(row.id, userId)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
+        remoteAssert((row.visibility === "public" || actorOwner(userId) || instanceMember(row.id, userId, now)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       }
       // `recorded`: some seated player is a record user, so every seated player's own camera is recorded (the recording route asks this, not only the actor's own listing).
       return { slug: row.slug, status: row.status, solo: !!row.solo, lastEventAt: row.last_event_at, lastSeq: row.last_seq, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator", recorded: isRemoteTableRecorded(rows.map(s => s.userId)) };
@@ -707,7 +709,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         seated: (db.prepare("select user_id from remote_seats where table_id=? and user_id is not null").all(row.id) as { user_id: number }[]).map(seat => seat.user_id),
         slots: row.status === "ended" ? [] : (db.prepare("select user_id from remote_spectators where table_id=? and last_seen_at>?").all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { user_id: number }[]).map(slot => slot.user_id)
           // A private table has slots only for admins.
-          .filter(user => row.visibility === "public" || isOwnerUser(user) || instanceMember(row.id, user)),
+          .filter(user => row.visibility === "public" || isOwnerUser(user) || instanceMember(row.id, user, now)),
       }));
     },
     list(guildId: string, userId: number, scope: "mine" | "open" | "live" | "all" = "mine"): RemoteTable[] {
@@ -729,7 +731,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(!row.solo, "Solo tables only accept their owner", 403, "SOLO_OWNER_ONLY");
         // A private table has no invite secret: its link is the invite. So the only live slot on it is an admin's watch, and that admin takes no seat
         // while watching (stop watching first). A paired tournament player always may: assertTournamentSeat above already let only them through.
-        remoteAssert(!(row.visibility === "private" && !row.tournament_match_id && !instanceMember(row.id, userId)
+        remoteAssert(!(row.visibility === "private" && !row.tournament_match_id && !instanceMember(row.id, userId, now)
           && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS)),
           "An admin who is watching a private table cannot take a seat. Stop watching first.", 403, "ADMIN_SPECTATOR_NO_SEAT");
         remoteAssert(row.status === "lobby", "Table is no longer in its lobby", 409);
@@ -743,7 +745,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
         return room(load(slug, guildId), userId);
       });
     },
-    leave(slug: string, guildId: string, userId: number, now = Date.now()): RemoteTable {
+    /** `options.handover`: the caller is a DuelCam Activity session (see vacateLobbySeat). */
+    leave(slug: string, guildId: string, userId: number, now = Date.now(), options: { handover?: boolean } = {}): RemoteTable {
       return transaction(() => {
         const row = load(slug, guildId); const s = member(row, userId);
         // Leaving a table that is already over is not an error: the person only wants out. An idle lobby the sweep has not closed yet closes here.
@@ -751,7 +754,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (row.status === "lobby" && idleExpired(row, now)) { closeIdle(row, now); return projectRemoteTable(table(loadTable(slug, guildId))); }
         assertOpen(row, now);
         remoteAssert(row.status === "lobby", "Use player.concede to leave an active game", 409);
-        vacateLobbySeat(row, s, now);
+        vacateLobbySeat(row, s, now, options.handover === true);
         return projectRemoteTable(table(loadTable(slug, guildId)));
       });
     },
@@ -770,11 +773,29 @@ export function createRemoteDuelService(db: Database.Database, options: {
           where s.table_id=? and m.last_seen_at<=? order by s.seat`).all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { seat: number; user_id: number }[]);
         if (row.status === "lobby" && !idleExpired(row, now)) for (const absent of gone()) {
           row = load(slug, guildId); if (row.status !== "lobby") break;
-          const seat = seats(row).find(item => item.userId === absent.user_id); if (seat) vacateLobbySeat(row, seat, now);
+          const seat = seats(row).find(item => item.userId === absent.user_id); if (seat) vacateLobbySeat(row, seat, now, true);
         }
         row = load(slug, guildId);
         if (row.status !== "active") return { away: [] };
         return { away: gone().map(absent => seats(row).find(item => item.userId === absent.user_id)?.displayName ?? "A player") };
+      });
+    },
+    /**
+     * The person used this table from the website (a room read or an action of a website session). Their Activity check-ins
+     * no longer say whether they are here, so their member row goes: a website player never loses a seat to a stale row, and
+     * never shows as disconnected. Read first, so an ordinary website poll takes no write lock.
+     */
+    seenFromWebsite(slug: string, guildId: string, userId: number): void {
+      const row = db.prepare("select id from remote_tables where slug=? and guild_id=? and discord_instance_id is not null").get(slug, guildId) as { id: number } | undefined;
+      if (!row || !db.prepare("select 1 from remote_instance_members where table_id=? and user_id=?").get(row.id, userId)) return;
+      transaction(() => { db.prepare("delete from remote_instance_members where table_id=? and user_id=?").run(row.id, userId); });
+    },
+    /** A lobby past the idle close that the sweep has not closed yet closes now (true), so DuelCam does not open a dead table. */
+    closeIdleLobby(slug: string, guildId: string, now = Date.now()): boolean {
+      return transaction(() => {
+        const row = load(slug, guildId);
+        if (row.status !== "lobby" || !idleExpired(row, now)) return false;
+        closeIdle(row, now); return true;
       });
     },
     /** The host makes a lobby public or private (DuelCam voice-channel tables; the website chooses it at creation). */
