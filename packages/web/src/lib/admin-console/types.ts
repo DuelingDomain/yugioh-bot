@@ -12,7 +12,7 @@ export type SectionResult<T> =
   /** A configured service did not answer. `message` is safe to show: never a key, URL secret or stack. */
   | { state: "error"; message: string; updatedAt: number };
 
-export const SECTION_IDS = ["online", "waitlist", "live", "today", "stats", "errors", "usage", "system", "creators", "vision", "bridges"] as const;
+export const SECTION_IDS = ["online", "waitlist", "live", "today", "stats", "errors", "usage", "system", "creators", "vision", "bridges", "camera-reports"] as const;
 export type SectionId = (typeof SECTION_IDS)[number];
 
 /** How the app keys a person: users.id here. (The Discord-only local build keys people by Discord ID.) */
@@ -432,6 +432,12 @@ export interface BridgesData {
   inReview: number;
 }
 
+/** Newest camera reports from Remote Duels (remote_camera_reports). */
+export interface CameraReportsData {
+  reports: import("@yugidraft/shared/services").CameraReportRow[];
+  lastDay: number;
+}
+
 export interface SectionDataMap {
   vision: ReturnType<ReturnType<typeof import("@yugidraft/shared/services").createVisionFeedbackService>["summary"]>;
   online: OnlineData;
@@ -444,4 +450,5 @@ export interface SectionDataMap {
   system: SystemData;
   creators: CreatorsData;
   bridges: BridgesData;
+  "camera-reports": CameraReportsData;
 }

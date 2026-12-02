@@ -9,6 +9,7 @@ import { Notice, SectionHead, Since, Tag, WatchLink } from "../parts";
 import styles from "../admin-console.module.css";
 import { DuelRangeSection } from "./duel-range";
 import { Seat } from "./duel-parts";
+import { CameraReports } from "./camera-reports";
 
 type Filter = "all" | "duels" | "drafts";
 function turnText(duel: LiveDuel): { big: string; small: string } {
@@ -22,7 +23,7 @@ export function DuelsView({ s, actions }: { s: Snapshots; actions: ConsoleAction
   const live = okData(s.live);
   const counts = liveCounts(live);
   // The duel history has its own requests, so it shows even when the live tables do not.
-  const todaySection = <DuelRangeSection onOpen={actions.openPerson} />;
+  const todaySection = <><CameraReports /><DuelRangeSection onOpen={actions.openPerson} /></>;
   if (result && result.state !== "ok") {
     return <><Notice tone={result.state === "error" ? "warn" : "info"} title="Live tables are not available">{result.message}</Notice>{todaySection}</>;
   }
