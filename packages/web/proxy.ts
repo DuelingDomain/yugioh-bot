@@ -31,7 +31,7 @@ function unauthorized(request: NextRequest) {
 // A Bearer is accepted only on these. POST /api/discord/token has its own rule in activityGate.
 const ACTIVITY_API = ["/api/remote/", "/api/cards/"];
 /** Exact method + path pairs that also take the Bearer: saved decks, deck import (lobby deck step), the table list and instance routing. */
-const ACTIVITY_EXACT = new Set(["GET /api/remote", "POST /api/remote", "GET /api/decks", "POST /api/decks/import/preview", "POST /api/decks/import/bulk", "POST /api/discord/instance"]);
+const ACTIVITY_EXACT = new Set(["GET /api/remote", "POST /api/remote", "GET /api/decks", "POST /api/decks/import/preview", "POST /api/decks/import/bulk", "POST /api/discord/instance", "POST /api/discord/instance/table"]);
 /**
  * DuelCam Discord Activity, only with DISCORD_ACTIVITY_ENABLED=1 (off: null, so every request goes on exactly as before).
  * The Activity shell, its sign-in exchange and a valid Activity Bearer on the Activity APIs skip Clerk. A Bearer anywhere
