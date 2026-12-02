@@ -405,6 +405,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const slug = generateWebSlug();
     db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id) values(?,?,?,?,'lobby',?,?,?,?,0,?,?,?,null)")
       .run(slug, old.guild_id, old.game_id, old.seat_count, host.userId, JSON.stringify(initial), now, now, JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), old.visibility);
+    // A DuelCam voice-channel table hands its channel to the rematch, unless the channel already started another live table.
+    db.prepare(`update remote_tables set (discord_instance_id,discord_channel_id,discord_guild_id)=(select discord_instance_id,discord_channel_id,discord_guild_id from remote_tables where id=@old)
+      where slug=@slug and (select discord_instance_id from remote_tables where id=@old) is not null
+      and not exists(select 1 from remote_tables t where t.discord_instance_id=(select discord_instance_id from remote_tables where id=@old) and t.status!='ended')`).run({ old: old.id, slug });
     const created = load(slug, old.guild_id);
     for (const s of all) db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,?,?,?)").run(created.id, s.seat, s.userId, s.displayName);
     append(created, { type: "table.created", gameId: old.game_id, seatCount: old.seat_count, tournament: false, bestOf: initial.match.bestOf, solo: false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes }, now, host.userId, host.seat);
