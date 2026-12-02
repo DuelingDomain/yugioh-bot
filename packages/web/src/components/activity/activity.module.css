@@ -1,0 +1,34 @@
+/* DuelCam Activity additions to the shared table screens: the Invite + More row, its menu and the away notice.
+   Same tokens as the sheet and the table bar; purple for the action, never gold text on a button. */
+.row { position: relative; display: inline-flex; align-items: center; gap: 8px; }
+.kbd {
+  font: 600 11px/1 var(--duel-f-ui, system-ui), system-ui, sans-serif; padding: 2px 5px; margin-left: 2px;
+  border: 1px solid rgb(181 153 99 / 0.3); border-bottom-width: 2px; border-radius: 4px; color: #c3bba8; background: rgb(0 0 0 / 0.25);
+}
+.barBtn.barBtn[aria-expanded="true"] { border-color: #9b7eff; color: #efe7d5; }
+.menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 60; min-width: 248px; padding: 6px;
+  display: flex; flex-direction: column; gap: 2px;
+  background: #0e1729; border: 1px solid rgb(181 153 99 / 0.3); border-radius: 10px; box-shadow: 0 14px 40px rgb(0 0 0 / 0.55);
+  color: #efe7d5; font-size: 14px;
+}
+.item {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 0 10px;
+  border: 0; border-radius: 7px; background: transparent; color: #efe7d5; font: inherit; text-align: left; cursor: pointer;
+}
+.item:hover, .item:focus-visible { background: rgb(155 126 255 / 0.13); outline: none; }
+.item:disabled { color: #5f5c57; cursor: default; background: transparent; }
+.item svg { flex: none; color: #c3bba8; }
+.sep { height: 1px; margin: 4px 6px; background: rgb(181 153 99 / 0.16); }
+.code { display: flex; gap: 6px; padding: 4px 6px; }
+.code input {
+  flex: 1; min-width: 0; height: 32px; padding: 0 9px; border: 1px solid rgb(181 153 99 / 0.3); border-radius: 6px;
+  background: #070b15; color: #efe7d5; font: inherit;
+}
+.note { padding: 4px 10px 6px; color: #958f81; font-size: 12.5px; line-height: 1.4; word-break: break-all; }
+.away {
+  position: fixed; top: 54px; left: 50%; transform: translateX(-50%); z-index: 70; max-width: calc(100vw - 32px);
+  padding: 7px 14px; border: 1px solid rgb(240 178 79 / 0.55); border-radius: 999px; background: #0e1729;
+  color: #efe7d5; font-size: 13.5px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+}
+@media (max-width: 720px) { .label { display: none; } .kbd { display: none; } }

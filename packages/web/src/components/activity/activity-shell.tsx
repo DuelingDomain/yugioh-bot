@@ -11,6 +11,8 @@ export type ActivitySession = {
   user: { id: number; displayName: string };
   /** Opens a URL outside Discord. A website path is resolved against the public origin. */
   openExternal: (url: string) => void;
+  /** Discord's own invite dialog for this Activity (discordSdk.commands.openInviteDialog). False when Discord refused. */
+  openInvite: () => Promise<boolean>;
   publicOrigin: string;
 };
 const ActivityContext = createContext<ActivitySession | null>(null);
@@ -95,7 +97,8 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
         await sdk.commands.authenticate({ access_token: signedIn.access_token }).catch(() => undefined);
         const openExternal = (url: string) => { void sdk.commands.openExternalLink({ url: new URL(url, publicOrigin).href }).catch(() => undefined); };
         setActivityRuntime({ publicOrigin, openExternal, navigate: (path, options) => options?.replace ? router.replace(path) : router.push(path) });
-        setSession({ instanceId: sdk.instanceId, channelId: sdk.channelId, guildId: sdk.guildId, user: signedIn.user, openExternal, publicOrigin });
+        const openInvite = () => sdk.commands.openInviteDialog().then(() => true, () => false);
+        setSession({ instanceId: sdk.instanceId, channelId: sdk.channelId, guildId: sdk.guildId, user: signedIn.user, openExternal, openInvite, publicOrigin });
       } catch (error) {
         setProblem(error instanceof Error && error.message ? error.message : "Sign-in failed.");
       }

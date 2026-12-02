@@ -45,6 +45,7 @@ import { RollOverlay, useRollHold } from "./coin-die";
 import { TimeCallOverlay, useTimeCallHold } from "./match-timer";
 import { aliveSeats, chainOf, thinkingSeats } from "./think-model";
 import { remoteNavigate, remotePath } from "@/lib/activity/runtime";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
 
 const NO_ACTIONS: CardActions = { readOnly: true, canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined };
 const fmtTime = (at: number) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -67,14 +68,18 @@ export function SpectatorScreen({ ctl, room }: { ctl: RoomController; room: Remo
 
 function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: RemoteRoom }) {
   const open = room.seatCount - room.seats.length;
+  // DuelCam: the voice channel's table offers its open seats to the channel, private too (the channel is its invite).
+  const activity = useActivityTableSlot();
+  const voice = !!activity?.voiceTable;
   return <div className={`${duelFontClasses} ${sheetPage}`} data-testid="spectator-lobby"><div className={v.lobby}>
-    <h1 style={{ margin: 0 }}>Remote table</h1>
+    {activity ? <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}><h1 style={{ margin: 0 }}>Remote table</h1><activity.Actions variant="sheet" /></div>
+      : <h1 style={{ margin: 0 }}>Remote table</h1>}
     <p role="status" style={{ margin: 0 }}><span className={v.badge} data-testid="spectator-badge">Spectator</span> Waiting for the table to start. {room.spectatorCount ?? 0} watching.</p>
     <ul>{room.seats.map(seat => <li key={seat.seat}><span>{seat.displayName}</span><span>{seat.ready ? "Ready" : "Not ready"}</span></li>)}</ul>
     {ctl.error ? <p role="alert">{ctl.error}</p> : null}
     {/* A private table has no seat for an admin who watches it: only a public table offers one. */}
-    {open > 0 && room.visibility !== "private" ? <SheetButton kind="primary" disabled={ctl.busy} data-testid="spectator-join-seat" onClick={() => void ctl.operation("seat")}>Join · {open} open</SheetButton> : null}
-    <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")} onClick={() => void stopWatching(room.slug)}>Back to duels</a>
+    {open > 0 && (room.visibility !== "private" || voice) ? <SheetButton kind="primary" disabled={ctl.busy} data-testid="spectator-join-seat" onClick={() => void ctl.operation("seat")}>{voice ? "Take seat" : "Join"} · {open} open</SheetButton> : null}
+    {voice ? null : <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")} onClick={() => void stopWatching(room.slug)}>Back to duels</a>}
   </div></div>;
 }
 
@@ -128,6 +133,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
 
 function SpectatorTable({ room }: { room: RemoteRoom }) {
   const layers = useLayers();
+  const activity = useActivityTableSlot();
   const [webcamChoice, setWebcamOnlyState] = useState(true);
   // 3-way and 4-way tables show only the cameras: no virtual field, no toggle, no W.
   const multi = room.seatCount > 2; const webcamOnly = multi || webcamChoice;
@@ -307,6 +313,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
         {match.clock ? <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info /> : null}
         <span className={v.watching} data-testid="spectator-count">{room.spectatorCount ?? 0} watching</span>
         <span className={s.sp} />
+        {activity ? <activity.Actions variant="bar" /> : null}
         <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={layers.layer === "log"} data-layer-opener data-testid="log-button" onClick={event => layers.toggle("log", event.currentTarget)}><Icon name="log" /><span className={s.lbl}>Log</span></button>
         <a className={`${s.tb} ${v.leave}`} href={remotePath("/duels")} data-testid="spectator-leave" onClick={() => void stopWatching(room.slug)}>Stop watching</a>
       </header>

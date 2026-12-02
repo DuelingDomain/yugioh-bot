@@ -8,6 +8,7 @@ import useSWR from "swr";
 import { io, type Socket } from "socket.io-client";
 import { remoteApi, tabId } from "./api";
 import { remotePath, remoteSocketUrl } from "@/lib/activity/runtime";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { cardInfo, preloadRoomCards } from "./catalog";
 import { deckIdsOf } from "./model";
 import type { RemoteAction, RemoteActionProposal, RemoteBestOf, RemoteClientEvents, RemoteRoom, RemoteServerEvents } from "@yugidraft/shared/remote";
@@ -23,6 +24,7 @@ const PEER_REPAIR_MS = 150;
 export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } = {}) {
   const watchAsAdmin = options.watchAsAdmin === true;
   const router = useRouter();
+  const activity = useActivityTableSlot();
   const [realtime, setRealtime] = useState("Connecting…");
   // A person with no seat watches a public table. The spectate request also keeps the spectator slot, so this poll holds it.
   const spectating = useRef(false);
@@ -187,10 +189,13 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     setBusy(true); setError("");
     try {
       await remoteApi(`/${slug}/${path}`, body);
-      if (path === "leave") router.push(remotePath("/duels")); else await mutate();
+      // DuelCam voice-channel table: leaving the seat keeps the person at the table as a spectator.
+      if (path === "seat") activity?.rememberWatching(false);
+      if (path === "leave" && activity?.voiceTable) { activity.rememberWatching(true); spectating.current = true; await mutate(); }
+      else if (path === "leave") router.push(remotePath("/duels")); else await mutate();
       return true;
     } catch (e) { setError(isTransientError(e) ? "Could not reach the table. Try again in a moment." : (e as Error).message); void mutate(); return false; } finally { setBusy(false); }
-  }, [slug, router, mutate]);
+  }, [slug, router, mutate, activity]);
 
   /** Lobby-only host setting; the server validates permissions and clears Ready marks. */
   const setBestOf = useCallback((bestOf: RemoteBestOf) => operation("format", { bestOf }), [operation]);

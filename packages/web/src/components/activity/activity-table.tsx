@@ -1,0 +1,116 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import useSWR from "swr";
+import { Check, Copy, ExternalLink, FlaskConical, KeyRound, List, MoreHorizontal, Radio, UserPlus } from "lucide-react";
+import type { RemoteRoom, RemoteVisibility, SeatCount } from "@yugidraft/shared/remote";
+import { ActivityTableSlotContext, type ActivityTableSlot } from "@/lib/activity/table-slot";
+import { isTypingTarget } from "@/lib/typing-target";
+import { SheetButton, cx } from "@/components/duel/sheet-ui";
+import { createRemoteRoom } from "@/components/remote/ui/create";
+import { RemoteTableScreen } from "@/components/remote/ui/table";
+import s from "@/components/remote/ui/remote-ui.module.css";
+import a from "./activity.module.css";
+import { useActivitySession, type ActivitySession } from "./activity-shell";
+import { askInstance, changeVoiceTable, setWantsToWatch, type InstanceIds } from "./instance-client";
+
+const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}`;
+/** The presence heartbeat. Below the 90 s seat grace even when a hidden frame's timers run once a minute. */
+const HEARTBEAT_MS = 20_000;
+
+/**
+ * A table inside DuelCam: the website's RemoteTableScreen, plus what only the Activity has (ActivityTableSlot): Invite through
+ * Discord, the More menu, the voice-channel lobby settings (seats, public or private), the presence heartbeat that keeps a
+ * seat while DuelCam is open, the "disconnected, waiting" notice of a running duel, and following the channel to its next
+ * table (a rematch).
+ */
+export function ActivityTable({ slug }: { slug: string }) {
+  const session = useActivitySession()!;
+  const router = useRouter();
+  const ids: InstanceIds = useMemo(() => ({ instanceId: session.instanceId, channelId: session.channelId ?? undefined, guildId: session.guildId ?? undefined }), [session]);
+  // The room as the table screen loaded it (same SWR key, no second fetch).
+  const { data: room } = useSWR<RemoteRoom>(`remote:${slug}`, null);
+  const ended = room?.status === "ended";
+  const presence = useSWR(["activity:presence", slug], () => askInstance(ids), { refreshInterval: ended ? 4000 : HEARTBEAT_MS, refreshWhenHidden: true, revalidateOnFocus: false });
+  const channelTable = presence.data?.table ?? null;
+  const voiceTable = channelTable?.slug === slug;
+  // The channel moved on (a rematch, or a new lobby after this table ended): follow it.
+  useEffect(() => { if (ended && channelTable && channelTable.slug !== slug) router.replace(tablePath(channelTable.slug)); }, [ended, channelTable, slug, router]);
+  const away = room?.status === "active" && voiceTable ? presence.data?.away ?? [] : [];
+
+  const refresh = presence.mutate;
+  const slot = useMemo<ActivityTableSlot>(() => ({
+    voiceTable,
+    Actions: ({ variant }) => <ActivityActions variant={variant} slug={slug} voiceTable={voiceTable} session={session} />,
+    setSeatCount: async (seatCount: SeatCount) => { await changeVoiceTable(slug, { seatCount }); },
+    setVisibility: async (visibility: RemoteVisibility) => { await changeVoiceTable(slug, { visibility }); },
+    rememberWatching: (on: boolean) => { setWantsToWatch(session.instanceId, on); void refresh(); },
+  }), [voiceTable, slug, session, refresh]);
+
+  return <ActivityTableSlotContext.Provider value={slot}>
+    <RemoteTableScreen slug={slug} hybridEnabled={false} />
+    {away.length ? <p className={a.away} role="status" data-testid="activity-away">{away.join(", ")} disconnected · waiting</p> : null}
+  </ActivityTableSlotContext.Provider>;
+}
+
+/** Invite (Discord's dialog, I) and More (M): the website link for people outside Discord, join by code, solo demo, lists. */
+function ActivityActions({ variant, slug, voiceTable, session }: { variant: "sheet" | "bar"; slug: string; voiceTable: boolean; session: ActivitySession }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState<"" | "done" | "manual">("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const link = new URL(`/duels/remote/${slug}`, session.publicOrigin).href;
+  const invite = useCallback(() => { void session.openInvite().then(ok => { if (!ok) setProblem("Discord did not open the invite. Use the website link in More."); }); }, [session]);
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
+      if (event.key === "Escape" && open) { setOpen(false); return; }
+      if (document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === "i" || event.key === "I") { event.preventDefault(); invite(); }
+      else if (event.key === "m" || event.key === "M") { event.preventDefault(); setOpen(value => !value); }
+    };
+    const outside = (event: PointerEvent) => { if (open && box.current && !box.current.contains(event.target as Node)) setOpen(false); };
+    window.addEventListener("keydown", key); window.addEventListener("pointerdown", outside);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener("pointerdown", outside); };
+  }, [open, invite]);
+
+  const go = (path: string) => { setOpen(false); router.push(path); };
+  const solo = async () => {
+    setBusy(true); setProblem("");
+    try { go(tablePath((await createRemoteRoom({ seatCount: 2, solo: true, format: "normal" })).slug)); }
+    catch (error) { setProblem(error instanceof Error ? error.message : "Could not start the solo demo."); }
+    finally { setBusy(false); }
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(link); setCopied("done"); } catch { setCopied("manual"); } };
+  const validCode = /^[A-Za-z0-9_-]{1,100}$/.test(code.trim());
+
+  const inviteLabel = <><UserPlus size={15} strokeWidth={1.7} aria-hidden /><span className={a.label}>Invite</span><kbd className={a.kbd}>I</kbd></>;
+  const moreLabel = <><MoreHorizontal size={15} strokeWidth={1.7} aria-hidden /><span className={a.label}>More</span><kbd className={a.kbd}>M</kbd></>;
+  return <div className={a.row} ref={box}>
+    {variant === "bar"
+      ? <><button type="button" className={s.tb} onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</button>
+        <button type="button" className={cx(s.tb, a.barBtn)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</button></>
+      : <><SheetButton size="sm" onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</SheetButton>
+        <SheetButton size="sm" kind="quiet" className={a.barBtn} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</SheetButton></>}
+    {open ? <div className={a.menu} role="menu" aria-label="More" data-testid="activity-menu">
+      <button type="button" role="menuitem" className={a.item} onClick={() => void copy()}>{copied === "done" ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}{copied === "done" ? "Website link copied" : "Copy website link"}</button>
+      {copied === "manual" ? <p className={a.note}>Copy this link: {link}</p> : null}
+      <button type="button" role="menuitem" className={a.item} onClick={() => { setOpen(false); session.openExternal(link); }}><ExternalLink size={15} aria-hidden />Open in browser</button>
+      <p className={a.note}>For friends outside Discord. Table code {slug}.</p>
+      <div className={a.sep} />
+      <form className={a.code} onSubmit={event => { event.preventDefault(); if (validCode) go(tablePath(code.trim())); }}>
+        <input value={code} onChange={event => setCode(event.target.value)} placeholder="Table code" aria-label="Table code" data-testid="activity-join-code" />
+        <SheetButton type="submit" size="sm" disabled={!validCode}><KeyRound size={14} strokeWidth={1.7} aria-hidden />Join</SheetButton>
+      </form>
+      <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void solo()} data-testid="activity-solo"><FlaskConical size={15} aria-hidden />Solo demo (you play every seat)</button>
+      {voiceTable ? null : <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord")}><Radio size={15} aria-hidden />This voice channel&apos;s table</button>}
+      <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord/remote")}><List size={15} aria-hidden />My tables and history</button>
+    </div> : null}
+    {problem ? <p className={a.note} role="alert">{problem}</p> : null}
+  </div>;
+}

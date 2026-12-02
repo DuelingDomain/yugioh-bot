@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { DUEL_BANLIST_OPTIONS } from "@yugidraft/shared/duels";
-import { REMOTE_FORMATS, REMOTE_OPEN_FORMATS, normalizeRemoteFormat, remoteConfiguredMatchMinutes, type RemoteFirstPlayerMode, type RemoteMatchMinutes, type RemoteRoom } from "@yugidraft/shared/remote";
+import { REMOTE_FORMATS, REMOTE_OPEN_FORMATS, normalizeRemoteFormat, remoteConfiguredMatchMinutes, type RemoteFirstPlayerMode, type RemoteMatchMinutes, type RemoteRoom, type RemoteVisibility } from "@yugidraft/shared/remote";
 import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Link2, Swords, UserPlus } from "lucide-react";
-import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, sheetButtonClass, sheetPage, SheetSegmented } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import room_ from "@/components/duel/room-lobby.module.css";
@@ -21,6 +21,7 @@ import { remoteRetentionNotice } from "./retention-notice";
 import { EMPTY_SETUP, LobbyChecklist, SetupBadge, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
 import r from "./lobby-room.module.css";
 import { publicOrigin, remotePath } from "@/lib/activity/runtime";
+import { useActivityTableSlot, type ActivityTableSlot } from "@/lib/activity/table-slot";
 
 const formatName = remoteFormatName;
 
@@ -61,6 +62,9 @@ function ReadyCameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom
 /** The setup room of a table that has not started: seats, decks, rules, camera, ready, start. */
 export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournament = null }: { ctl: RoomController; room: RemoteRoom; voiceRecognition?: boolean; /** Set for a paired player of a tournament match on this table. */ tournament?: RemoteTournamentLink | null }) {
   const { operation, busy, error } = ctl;
+  // DuelCam: the voice channel's table (Invite, More, seats and visibility here; Leave seat keeps the person watching).
+  const activity = useActivityTableSlot();
+  const voice = !!activity?.voiceTable;
   const saved = useSavedDecks();
   // The create screen leaves a note here when it made the room but could not seat the chosen deck.
   const [deckNote, setDeckNote] = useState("");
@@ -132,9 +136,10 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
           </p>
         </div>
         <div className={room_.headActions}>
-          {room.solo ? null : <CopyInvite slug={room.slug} />}
-          <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")}>All tables</a>
-          {canClose && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
+          {activity ? <activity.Actions variant="sheet" /> : <>
+            {room.solo ? null : <CopyInvite slug={room.slug} />}
+            <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")}>All tables</a></>}
+          {canClose && !voice && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
         </div>
       </header>
 
@@ -202,7 +207,10 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
               : !host ? <p className={r.startHint}>Waiting for the host to start the table.</p>
               : !canStart ? <p className={r.startHint}>{room.seats.length < room.seatCount ? "Start unlocks when every seat is filled and ready." : "Start unlocks when every seat is ready."}</p> : null}
             <div className={r.leaveZone}>
-              {canClose
+              {voice
+                // The voice channel's table: a player leaves the seat and keeps watching; a host with players hands the table on. A host alone has nothing to leave.
+                ? (!host || guests > 0 ? <SheetButton kind="quiet" size="lg" block disabled={busy} data-testid="leave-seat" title={host ? "The next player becomes the host." : undefined} onClick={() => void operation("leave")}>Leave seat</SheetButton> : null)
+                : canClose
                 ? confirmClose
                   ? <div className={r.closeConfirm} role="alertdialog" aria-labelledby="close-table-title" data-testid="close-confirm">
                     <p id="close-table-title" className={r.closeTitle}>Close this table?</p>
@@ -222,6 +230,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
               if (saved) setMatchTimeDraft(null);
             }); }}>
             <h2 className={ui.sectionTitle}>Rules</h2>
+            {voice && activity ? <VoiceTableSettings activity={activity} room={room} host={host} busy={busy} /> : null}
             <fieldset disabled={busy || !host || rulesLocked} className={r.fieldset}>
               <SheetSelect label="Match length" value={bestOf} testId="room-best-of"
                 choices={[{ value: "1", label: "Best of 1 (one game)" }, { value: "3", label: "Best of 3 (side decking between games)" }]}
@@ -253,5 +262,23 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         </div>
       </div>
     </div>
+  </div>;
+}
+
+const SEAT_CHOICES = [{ value: 2, label: "1v1" }, { value: 3, label: "3-way" }, { value: 4, label: "4-way" }] as const;
+const WATCH_CHOICES: { value: RemoteVisibility; label: string }[] = [{ value: "public", label: "Public" }, { value: "private", label: "Private" }];
+
+/** DuelCam voice-channel lobby: the host sets the seats (2 to 4) and who may watch; each change applies at once. */
+function VoiceTableSettings({ activity, room, host, busy }: { activity: ActivityTableSlot; room: RemoteRoom; host: boolean; busy: boolean }) {
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState("");
+  const apply = (work: () => Promise<void>) => { setSaving(true); setProblem(""); void work().catch((e: unknown) => setProblem(e instanceof Error ? e.message : "Could not change the table.")).finally(() => setSaving(false)); };
+  const off = busy || saving || !host;
+  return <div className={r.fieldset} data-testid="voice-table-settings">
+    <SheetSegmented label="Players" value={room.seatCount} choices={SEAT_CHOICES.map(choice => ({ ...choice, disabled: choice.value < room.seats.length }))} disabled={off} full
+      onChange={value => apply(() => activity.setSeatCount(value))} />
+    <div><SheetSegmented<RemoteVisibility> label="Who may watch" value={room.visibility ?? "private"} choices={WATCH_CHOICES} disabled={off} full onChange={value => apply(() => activity.setVisibility(value))} />
+      <p className={cx(ui.hint, r.below)}>{room.visibility === "private" ? "Only this voice channel and people with the table code." : "This voice channel, and website players with the link."}</p></div>
+    {problem ? <p className={ui.alert} role="alert">{problem}</p> : null}
   </div>;
 }
