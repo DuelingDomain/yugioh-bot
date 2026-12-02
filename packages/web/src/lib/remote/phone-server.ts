@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
 import { createRemotePhoneToken, verifyRemotePhoneToken, REMOTE_PHONE_PAIR_TTL_MS, type RemotePhoneClaims } from "@yugidraft/shared/ws";
-import { createRemoteDuelService } from "@yugidraft/shared/services";
+import { createRemoteDuelService, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
@@ -186,6 +186,8 @@ export function startPhoneCleanup() {
         }
         if(rooms.get(p.slug)!.has(phoneIdentity(p.id)))db.prepare("UPDATE remote_phone_pairs SET cleanup_pending=1 WHERE id=?").run(p.id);
       }
+      // Remembered PCs that ran out or were forgotten a day ago are gone for good.
+      db.prepare("DELETE FROM remote_camera_devices WHERE expires_at<=? OR revoked_at<=?").run(now,now-24*60*60_000);
       const slugs=db.prepare("SELECT DISTINCT slug FROM remote_phone_pairs WHERE cleanup_pending=1").all() as {slug:string}[];
       for(const row of slugs)await cleanupPhones(row.slug);
     }catch{ /* Durable pending rows are retried at the next tick. No capabilities are logged. */ }
@@ -248,30 +250,95 @@ export async function rememberCameraDevice(deviceToken: unknown, label: unknown)
   return { credential: `${CAMERA_DEVICE_PREFIX}${id}.${key}`, id, label: name, expiresAt: now + CAMERA_DEVICE_TTL_MS };
 }
 export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
+/** A remembered PC counts as open while it asks; it asks every 3 s and writes at most every 10 s. Server time only. */
+const DEVICE_OPEN_MS = 20_000;
+const hasTable = (db: ReturnType<typeof database>, name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+/** The player's seat on a live DuelCam table where they checked in from the Activity recently (they are in Discord now). */
+function activitySeat(db: ReturnType<typeof database>, userId: number, guildId: string, now: number) {
+  if (!hasTable(db, "remote_instance_members")) return undefined;
+  return db.prepare(`SELECT t.slug AS slug FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
+    JOIN remote_instance_members m ON m.table_id=t.id AND m.user_id=s.user_id
+    WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND t.discord_instance_id IS NOT NULL AND t.last_event_at>? AND m.last_seen_at>?
+    ORDER BY m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string } | undefined;
+}
+/** Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera or a stopped camera. */
+const wantsWebcam = (db: ReturnType<typeof database>, slug: string, userId: number) =>
+  ((db.prepare("SELECT mode FROM remote_phone_modes WHERE slug=? AND user_id=?").get(slug, userId) as { mode: string } | undefined)?.mode ?? "webcam") === "webcam";
+async function participantPresent(slug: string, identity: string) {
+  try { return (await service().listParticipants(`remote-${slug}`)).some(p => p.identity === identity); }
+  catch { return true; } // SFU unreachable: do not replace a camera that may be live.
+}
 /**
- * The open remembered companion asks every few seconds. It gets a fresh desktop camera link only for a live DuelCam
- * (voice-channel) table where its user sits, chose no other camera (no phone, no QR on screen, not "No camera"), and the
- * table is not idle. A website table is never claimed: there the page uses the webcam itself.
+ * The open remembered companion asks every few seconds. It gets a desktop camera link only for a live DuelCam
+ * (voice-channel) table where its user sits and checked in from the Activity recently, chose no other camera (no phone,
+ * no QR on screen, not "No camera", not stopped), and the table is not idle. A website table is never claimed.
  */
 export async function claimCameraDevice(credential: unknown): Promise<CameraClaim> {
   const device = deviceFor(credential); const db = database(); const now = Date.now();
-  // A write at most every 10 s per open companion (the Activity's "remembered PC is open" check allows 12 s).
   if (now - device.last_seen_at > 10_000) db.prepare("UPDATE remote_camera_devices SET last_seen_at=?,expires_at=? WHERE id=?").run(now, now + CAMERA_DEVICE_TTL_MS, device.id);
-  const seat = db.prepare(`SELECT t.slug AS slug FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
-    WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND t.discord_instance_id IS NOT NULL AND t.last_event_at>?
-    ORDER BY t.last_event_at DESC LIMIT 1`).get(device.user_id, device.guild_id, now - 10 * 60_000) as { slug: string } | undefined;
+  const seat = activitySeat(db, device.user_id, device.guild_id, now);
   if (!seat) return { state: "idle" };
-  // Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera or a stopped camera.
-  const chosen = db.prepare("SELECT mode FROM remote_phone_modes WHERE slug=? AND user_id=?").get(seat.slug, device.user_id) as { mode: string } | undefined;
-  if (chosen && chosen.mode !== "webcam") return { state: "busy", slug: seat.slug };
+  if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
   const current = db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(seat.slug, device.user_id, now) as Pair | undefined;
-  if (current && current.device_id === device.id && current.used_at) return { state: "connected", slug: seat.slug };
   if (current && current.device_id !== device.id) return { state: "busy", slug: seat.slug };
+  // Connected only while its camera is in the room; a stale pair (window closed) is replaced.
+  // (30 s grace: a camera that just used its link is still joining the room.)
+  if (current?.used_at && (now - current.used_at < 30_000 || await participantPresent(seat.slug, phoneIdentity(current.id)))) return { state: "connected", slug: seat.slug };
+  // Two windows with one credential get the same unused link while it is valid (the token is a pure signature of the row).
+  if (current && !current.used_at && current.expires_at > now) return { state: "pair", slug: seat.slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
   let room: RemoteRoom;
   try { room = createRemoteDuelService(getDb()).get(seat.slug, device.guild_id, device.user_id); } catch { return { state: "idle" }; }
   if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0) return { state: "idle" };
   const pair = await issuePhone(room, device.user_id, { kind: "desktop", deviceId: device.id });
   return { state: "pair", slug: seat.slug, token: pair.token, expiresAt: pair.expiresAt };
+}
+/** The live camera pair behind a device token (the companion holds it after it connected). */
+function livePair(deviceToken: unknown): Pair {
+  const claims = typeof deviceToken === "string" ? verifyRemotePhoneToken("device", deviceToken, secret()) : null;
+  const p = claims ? database().prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND used_at IS NOT NULL AND revoked=0 AND device_expires_at>?").get(claims.id, Date.now()) as Pair | undefined : undefined;
+  if (!p || JSON.stringify(claimsFor(p, p.device_expires_at)) !== JSON.stringify(claims)) { invalid(); throw new Error("unreachable"); }
+  return p;
+}
+/**
+ * Stop camera on the companion: the pair goes and the seat stores "off", so neither a reload nor a remembered PC starts it
+ * again. Only the player starts it again (Use webcam in DuelCam, or Start camera on a remembered PC).
+ */
+export async function stopCameraPair(deviceToken: unknown) {
+  const p = livePair(deviceToken); const db = database();
+  db.transaction(() => {
+    db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=?").run(p.id);
+    db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,'off') ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode='off'").run(p.slug, p.user_id, p.seat);
+  })();
+  await cleanupPhones(p.slug);
+}
+/** Start camera on a remembered PC after Stop: clears "off" on the player's DuelCam table, then claims as usual. */
+export async function startCameraDevice(credential: unknown): Promise<CameraClaim> {
+  const device = deviceFor(credential); const db = database();
+  const seat = activitySeat(db, device.user_id, device.guild_id, Date.now());
+  if (seat) db.prepare("DELETE FROM remote_phone_modes WHERE slug=? AND user_id=? AND mode='off'").run(seat.slug, device.user_id);
+  return claimCameraDevice(credential);
+}
+/**
+ * What a camera link opens, before it is used: the table code and the seat owner's name, so the person sees whose seat
+ * they send video to. `trusted`: this browser's remembered credential belongs to the same player (no click needed).
+ */
+export function previewPair(slug: string, token: unknown, credential?: unknown) {
+  const claims = typeof token === "string" ? verifyRemotePhoneToken("pair", token, secret()) : null;
+  const p = claims?.slug === slug ? database().prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND slug=?").get(claims.id, slug) as Pair | undefined : undefined;
+  if (!p || p.revoked || p.used_at || p.expires_at <= Date.now() || JSON.stringify(claimsFor(p, p.expires_at)) !== JSON.stringify(claims)) return invalid();
+  const room = member(p); if (!room) throw new Error("unreachable");
+  let trusted = false;
+  if (credential !== undefined && cameraDevicesEnabled()) { try { trusted = deviceFor(credential).user_id === p.user_id; } catch { trusted = false; } }
+  return { table: p.slug, seat: p.seat, name: room.seats.find(s => s.seat === p.seat)?.displayName ?? "A player", kind: p.kind ?? "phone", trusted };
+}
+/** Per-IP ceiling for the credential endpoint: one open companion asks about 100 times in 5 minutes. */
+export function limitCameraDeviceAttempts(request: Request) {
+  const db = database(); const now = Date.now();
+  const bucket = hash(`camera-device:${request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "direct"}`);
+  db.prepare("DELETE FROM remote_phone_attempts WHERE started_at<?").run(now-REMOTE_PHONE_PAIR_TTL_MS);
+  db.prepare("INSERT INTO remote_phone_attempts(bucket,started_at,count,slug) VALUES(?,?,1,NULL) ON CONFLICT(bucket) DO UPDATE SET count=count+1").run(bucket,now);
+  const row = db.prepare("SELECT count FROM remote_phone_attempts WHERE bucket=?").get(bucket) as { count:number };
+  remoteAssert(row.count <= 600, "Too many camera requests. Wait a few minutes.", 429, "CAMERA_DEVICE_RATE_LIMIT");
 }
 /** "Forget this PC" from the companion itself: the credential goes; the camera it shows now stays until its table ends. */
 export async function forgetCameraDevice(credential: unknown) {
@@ -283,8 +350,14 @@ export async function forgetCameraDevice(credential: unknown) {
 }
 /** The signed-in player's remembered PCs, for the revoke control. */
 export function listCameraDevices(userId: number) {
-  const rows = database().prepare("SELECT id,label,created_at,last_seen_at FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY last_seen_at DESC").all(userId, Date.now()) as { id: string; label: string; created_at: number; last_seen_at: number }[];
-  return rows.map(r => ({ id: r.id, label: r.label, createdAt: r.created_at, lastSeenAt: r.last_seen_at }));
+  const now = Date.now();
+  const rows = database().prepare("SELECT id,label,created_at,last_seen_at FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY last_seen_at DESC").all(userId, now) as { id: string; label: string; created_at: number; last_seen_at: number }[];
+  return rows.map(r => ({ id: r.id, label: r.label, createdAt: r.created_at, lastSeenAt: r.last_seen_at, open: now - r.last_seen_at < DEVICE_OPEN_MS }));
+}
+/** True when an open remembered PC will start the camera at this seat by itself (the seat wants the webcam). */
+export function cameraAutoStart(room: RemoteRoom, userId: number) {
+  const db = database();
+  return wantsWebcam(db, room.slug, userId) && listCameraDevices(userId).some(d => d.open);
 }
 /** Forget one remembered PC (or all of them) for the signed-in player. Its camera links stop at once. */
 export async function revokeCameraDevices(userId: number, id?: string) {

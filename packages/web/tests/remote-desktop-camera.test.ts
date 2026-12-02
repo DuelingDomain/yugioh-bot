@@ -4,7 +4,7 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn() }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[] }));
 vi.mock("@/lib/session-identity", async () => {
   const { sessionFixture } = await import("./fixtures/session"); return sessionFixture(state.auth);
 });
@@ -12,11 +12,11 @@ vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unus
 // No SFU here: room making and participant removal are no-ops.
 vi.mock("@/lib/remote/spectator-server", () => ({ makeRoomForPlayer: async () => undefined }));
 vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof import("livekit-server-sdk")>(),
-  RoomServiceClient: class { async updateParticipant() {} async removeParticipant() {} async listParticipants() { return []; } } }));
+  RoomServiceClient: class { async updateParticipant() {} async removeParticipant() {} async listParticipants() { return state.participants.map(identity => ({ identity })); } } }));
 
 const GUILD = "cam-guild";
 beforeEach(() => {
-  vi.resetModules(); state.auth.mockReset();
+  vi.resetModules(); state.auth.mockReset(); state.participants = [];
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
   for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
@@ -25,10 +25,11 @@ beforeEach(() => {
 });
 afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); });
 
-/** A DuelCam (voice-channel) table where user 101 sits. */
+/** A DuelCam (voice-channel) table where user 101 sits and just checked in from the Activity. */
 function activityTable(instance: string) {
   const slug = createRemoteDuelService(state.db!).create({ guildId: GUILD, userId: 101, displayName: "Yugi", gameId: "ygo", seatCount: 2 }).slug;
   state.db!.prepare("update remote_tables set discord_instance_id=? where slug=?").run(instance, slug);
+  state.db!.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) select id,101,? from remote_tables where slug=?").run(Date.now(), slug);
   return slug;
 }
 const json = (path: string, method: string, body?: unknown) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -47,6 +48,8 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect(link.code).toBeUndefined();
   expect(link.expiresAt - before).toBeGreaterThan(110_000); expect(link.expiresAt - before).toBeLessThanOrEqual(120_000 + 1000);
   const redeem = (slug: string, body: Record<string, string>) => connect(json(`/api/remote/${slug}/phone/connect`, "POST", body), ctx(slug));
+  // The page first shows whose seat and which table; the preview does not use up the link.
+  expect(await (await redeem(first, { preview: link.token })).json()).toEqual({ table: first, seat: 0, name: "Yugi", kind: "desktop", trusted: false });
   const joined = await redeem(first, { pair: link.token });
   expect(joined.status).toBe(200);
   const camera = await joined.json();
@@ -60,8 +63,22 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect(credential).toMatch(/^dd_cd_[a-f0-9]{32}\./);
   const claim = async () => { const response = await device(json("/api/remote/camera-device", "POST", { action: "claim", credential })); return { status: response.status, body: await response.json() }; };
   expect((await claim()).body).toEqual({ state: "connected", slug: first });
-  expect((await (await listPcs()).json()).devices).toMatchObject([{ label: "Chrome on Windows" }]);
+  // Connected only while its camera is in the room: after the join grace, a camera that left gets a new link.
+  state.db!.prepare("update remote_phone_pairs set used_at=used_at-60000").run();
+  state.participants = [`remote-phone-${camera.id}`];
+  expect((await claim()).body).toEqual({ state: "connected", slug: first });
+  state.participants = [];
+  const reissued = (await claim()).body;
+  expect(reissued).toMatchObject({ state: "pair", slug: first });
+  // Two windows with one credential see the same unused link; this browser is trusted for the player's own seat.
+  expect((await claim()).body).toEqual(reissued);
+  expect((await (await redeem(first, { preview: reissued.token, credential })).json()).trusted).toBe(true);
+  expect((await (await listPcs(json("/api/remote/camera-devices", "GET"))).json()).devices).toMatchObject([{ label: "Chrome on Windows" }]);
 
+  // Not checked in from the Activity recently (Discord closed): nothing to join.
+  state.db!.prepare("update remote_instance_members set last_seen_at=0").run();
+  expect((await claim()).body).toEqual({ state: "idle" });
+  state.db!.prepare("update remote_instance_members set last_seen_at=?").run(Date.now());
   // The table ends: nothing to join. The next DuelCam table where the player sits gets a fresh link, with no click.
   state.db!.prepare("update remote_tables set status='ended' where slug=?").run(first);
   expect((await claim()).body).toEqual({ state: "idle" });
@@ -72,17 +89,19 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect(rejoined.status).toBe(200);
   const nextDevice = (await rejoined.json()).device;
 
-  // Stop camera in DuelCam: the remembered PC must not start it again by itself.
-  const { PATCH: mode } = await import("../app/api/remote/[slug]/phone/route");
-  expect((await mode(json(`/api/remote/${next}/phone`, "PATCH", { mode: "off" }), ctx(next))).status).toBe(200);
+  // Stop camera on the companion: the pair goes and "off" holds (a reload or the remembered PC does not restart it).
+  expect((await device(json("/api/remote/camera-device", "POST", { action: "stop", device: nextDevice }))).status).toBe(200);
+  expect((await redeem(next, { device: nextDevice })).status).toBe(401);
   expect((await claim()).body).toEqual({ state: "busy", slug: next });
-  expect((await mode(json(`/api/remote/${next}/phone`, "PATCH", { mode: "webcam" }), ctx(next))).status).toBe(200);
-  expect((await claim()).body).toMatchObject({ state: "pair", slug: next });
+  // Start camera on the remembered PC clears the Stop; Use webcam in DuelCam does the same.
+  const restarted = await (await device(json("/api/remote/camera-device", "POST", { action: "start", credential }))).json();
+  expect(restarted).toMatchObject({ state: "pair", slug: next });
+  const restartedDevice = (await (await redeem(next, { pair: restarted.token })).json()).device;
 
   // Forget (from DuelCam): the credential and the camera it started stop at once.
   expect(await (await forgetPcs(json("/api/remote/camera-devices", "DELETE"))).json()).toEqual({ forgotten: 1 });
   expect((await claim()).status).toBe(401);
-  expect((await redeem(next, { device: nextDevice })).status).toBe(401);
+  expect((await redeem(next, { device: restartedDevice })).status).toBe(401);
 
   // Off switch: the endpoints and the desktop link kind are gone.
   vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "0");
