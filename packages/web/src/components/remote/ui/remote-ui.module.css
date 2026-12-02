@@ -2138,3 +2138,5 @@
 /* Card text shows in full in every card panel; only a text over 900 characters scrolls inside its own block. */
 .cardPop .btext[data-long],.zmCard .btext[data-long]{max-height:min(240px,32dvh);overflow:auto}
 @media(max-width:900px){.cardPop .btext[data-long],.zmCard .btext[data-long]{max-height:none;overflow:visible;mask-image:none;animation:none}}
+/* DuelCam Activity on a phone: the bar also holds Invite and More, so the logo link (back to the website lobby) gives way. */
+@media (max-width:480px){:global(html[data-activity]) .top .logo{display:none}}

@@ -308,7 +308,9 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
       <header className={s.top}>
         <a className={s.logo} href={remotePath("/duels")} aria-label="Stop watching and return to the Duels page" onClick={() => void stopWatching(room.slug)}><span className={s.gem} /><b>Dueling Domain</b></a>
         <span className={`${s.crumb} ${v.hideNarrow}`}><b>Remote Duel</b> · Table {room.slug.slice(0, 8)}</span>
-        <span className={v.badge} data-testid="spectator-badge">Spectator</span>
+        <span className={v.badge} data-testid="spectator-badge">{activity
+          ? <><span className={v.hideNarrow}>{room.seats.length >= seatCount ? "Table full · watching" : "Watching"}</span><span className={v.showNarrow}>Watching</span></>
+          : "Spectator"}</span>
         <span className={`${s.cchip} ${v.hideNarrow}`}>{formatLabel} · {seatCount} players</span>
         {match.clock ? <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info /> : null}
         <span className={v.watching} data-testid="spectator-count">{room.spectatorCount ?? 0} watching</span>

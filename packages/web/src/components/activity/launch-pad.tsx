@@ -4,11 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FlaskConical, KeyRound, List, RotateCcw, Swords } from "lucide-react";
 import type { ActivityElsewhere } from "@/lib/activity/instance-types";
-import { cx, SheetButton } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { createRemoteRoom } from "@/components/remote/ui/create";
 import { ActivityFooter, useActivitySession } from "./activity-shell";
 import { askInstance, wantsToWatch } from "./instance-client";
+import a from "./activity.module.css";
 
 const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}`;
 
@@ -50,22 +51,25 @@ export function ActivityLaunchPad() {
     catch (e) { setError(e instanceof Error ? e.message : "Could not start the solo demo."); setBusy(false); }
   };
 
-  return <main className="mx-auto flex min-h-screen w-full max-w-xl flex-col justify-center gap-5 px-4 py-6">
-    <p className="text-xs uppercase tracking-widest text-text-secondary">Dueling Domain · DuelCam</p>
-    {elsewhere ? <section className="flex flex-col gap-3 rounded-lg border border-border bg-bg-surface p-4" data-testid="activity-elsewhere">
-      <h1 className="font-display text-2xl">Your duel is still running</h1>
+  // sheetRoot: the same tokens as the lobby, so the buttons and the code field look the same as on the table screens.
+  return <main className={cx(sheetRoot, a.pad)}>
+    <div className={a.padBody}>
+    <p className={a.eyebrow}>Dueling Domain · DuelCam</p>
+    {elsewhere ? <section className={a.card} data-testid="activity-elsewhere">
+      <h1 className={a.padTitle}>Your duel is still running</h1>
       <p className={ui.hint}>You have a seat at a running duel at another table. Your seat and the board wait for you.</p>
-      <div className="flex flex-wrap gap-2">
+      <div className={a.padActions}>
         <SheetButton kind="primary" disabled={busy} onClick={() => router.push(tablePath(elsewhere.slug))} data-testid="activity-return"><RotateCcw size={15} strokeWidth={1.7} aria-hidden />Return to your table</SheetButton>
         <SheetButton disabled={busy} onClick={() => void open(true)} data-testid="activity-stay"><Swords size={15} strokeWidth={1.7} aria-hidden />Open this channel&apos;s table</SheetButton>
       </div>
     </section>
-      : error ? <section className="flex flex-col gap-3" data-testid="activity-open-error">
+      : error ? <section className={a.card} data-testid="activity-open-error">
         <p className={ui.alert} role="alert">{error}</p>
-        <div><SheetButton kind="primary" loading={busy} disabled={busy} onClick={() => void open()} data-testid="activity-retry">Try again</SheetButton></div>
+        <div className={a.padActions}><SheetButton kind="primary" loading={busy} disabled={busy} onClick={() => void open()} data-testid="activity-retry">Try again</SheetButton></div>
       </section>
-      : <p role="status" className="text-sm text-text-secondary">Opening the table of this voice channel…</p>}
+      : <p role="status" className={a.padStatus}>Opening the table of this voice channel…</p>}
     {elsewhere || error ? <SmallActions busy={busy} onJoin={code => router.push(tablePath(code))} onSolo={() => void solo()} onList={() => router.push("/discord/remote")} /> : null}
+    </div>
     <ActivityFooter />
   </main>;
 }
@@ -74,12 +78,12 @@ export function ActivityLaunchPad() {
 function SmallActions({ busy, onJoin, onSolo, onList }: { busy: boolean; onJoin: (code: string) => void; onSolo: () => void; onList: () => void }) {
   const [code, setCode] = useState("");
   const valid = /^[A-Za-z0-9_-]{1,100}$/.test(code.trim());
-  return <div className="flex flex-col gap-2 border-t border-border pt-4">
-    <form className="flex gap-2" onSubmit={event => { event.preventDefault(); if (valid) onJoin(code.trim()); }}>
+  return <div className={a.small}>
+    <form className={a.join} onSubmit={event => { event.preventDefault(); if (valid) onJoin(code.trim()); }}>
       <input className={cx(ui.input, "min-w-0 flex-1")} value={code} onChange={event => setCode(event.target.value)} placeholder="Table code" aria-label="Table code" data-testid="activity-join-code" />
       <SheetButton type="submit" size="sm" disabled={busy || !valid}><KeyRound size={15} strokeWidth={1.7} aria-hidden />Join</SheetButton>
     </form>
-    <div className="flex flex-wrap gap-2">
+    <div className={a.smallLinks}>
       <SheetButton size="sm" kind="quiet" disabled={busy} onClick={onSolo} data-testid="activity-solo"><FlaskConical size={15} strokeWidth={1.7} aria-hidden />Solo demo</SheetButton>
       <SheetButton size="sm" kind="quiet" onClick={onList} data-testid="activity-my-tables"><List size={15} strokeWidth={1.7} aria-hidden />My tables and history</SheetButton>
     </div>

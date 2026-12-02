@@ -96,17 +96,17 @@ function ActivityActions({ variant, slug, voiceTable, session }: { variant: "she
 
   const inviteLabel = <><UserPlus size={15} strokeWidth={1.7} aria-hidden /><span className={a.label}>Invite</span><kbd className={a.kbd}>I</kbd></>;
   const moreLabel = <><MoreHorizontal size={15} strokeWidth={1.7} aria-hidden /><span className={a.label}>More</span><kbd className={a.kbd}>M</kbd></>;
-  return <div className={a.row} ref={box}>
+  return <div className={cx(a.row, variant === "bar" && a.bar)} ref={box}>
     {variant === "bar"
       ? <><button type="button" className={s.tb} onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</button>
         <button type="button" className={cx(s.tb, a.barBtn)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</button></>
       : <><SheetButton size="sm" onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</SheetButton>
-        <SheetButton size="sm" kind="quiet" className={a.barBtn} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</SheetButton></>}
+        <SheetButton size="sm" className={a.barBtn} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</SheetButton></>}
     {open ? <div className={a.menu} role="menu" aria-label="More" data-testid="activity-menu">
       <button type="button" role="menuitem" className={a.item} onClick={() => void copy()}>{copied === "done" ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}{copied === "done" ? "Website link copied" : "Copy website link"}</button>
-      {copied === "manual" ? <p className={a.note}>Copy this link: {link}</p> : null}
+      {copied === "manual" ? <p className={cx(a.note, a.link)}>Copy this link: {link}</p> : null}
       <button type="button" role="menuitem" className={a.item} onClick={() => { setOpen(false); session.openExternal(link); }}><ExternalLink size={15} aria-hidden />Open in browser</button>
-      <p className={a.note}>For friends outside Discord. Table code {slug}.</p>
+      <p className={a.note}>For friends outside Discord. Table code <b className={a.codeText}>{slug}</b>.</p>
       <div className={a.sep} />
       <form className={a.code} onSubmit={event => { event.preventDefault(); if (validCode) go(tablePath(code.trim())); }}>
         <input value={code} onChange={event => setCode(event.target.value)} placeholder="Table code" aria-label="Table code" data-testid="activity-join-code" />

@@ -25,10 +25,37 @@
   flex: 1; min-width: 0; height: 32px; padding: 0 9px; border: 1px solid rgb(181 153 99 / 0.3); border-radius: 6px;
   background: #070b15; color: #efe7d5; font: inherit;
 }
-.note { padding: 4px 10px 6px; color: #958f81; font-size: 12.5px; line-height: 1.4; word-break: break-all; }
+.note { padding: 4px 10px 6px; color: #958f81; font-size: 12.5px; line-height: 1.4; }
+/* Only the long website link may break anywhere; the table code stays in one piece. */
+.link { overflow-wrap: anywhere; }
+.codeText { color: #c3bba8; font-weight: 600; letter-spacing: 0.04em; white-space: nowrap; }
 .away {
   position: fixed; top: 54px; left: 50%; transform: translateX(-50%); z-index: 70; max-width: calc(100vw - 32px);
   padding: 7px 14px; border: 1px solid rgb(240 178 79 / 0.55); border-radius: 999px; background: #0e1729;
   color: #efe7d5; font-size: 13.5px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
 }
 @media (max-width: 720px) { .label { display: none; } .kbd { display: none; } }
+/* The table bar is full on medium frames: Invite and More keep their icon and hotkey, like Card and Log. */
+@media (max-width: 1500px) { .bar .label { display: none; } }
+/* The menu never runs out of a narrow frame. */
+.menu { max-width: calc(100vw - 24px); }
+
+/* ---------- launch pad (opening, Return to your table, errors) ----------
+   Centred in the whole Activity frame at every size. The main choice is a card; the small actions are one row under it. */
+.pad {
+  display: flex; flex-direction: column; align-items: center; min-height: 100dvh; padding: clamp(16px, 3vw, 40px) 16px 16px;
+  background: radial-gradient(70% 60% at 50% 35%, rgb(22 34 62 / 0.55), transparent 72%), linear-gradient(180deg, #0a1122 0%, #070b15 60%, #05080f 100%);
+}
+.padBody { display: grid; gap: 16px; width: min(560px, 100%); margin: auto 0; }
+.eyebrow { color: var(--duel-ink-3); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; }
+.card { display: grid; gap: 12px; padding: clamp(16px, 2vw, 24px); border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(19 32 55 / 0.4), rgb(10 17 32 / 0.85)); }
+.padTitle { color: var(--duel-ink); font-size: clamp(22px, 2vw, 28px); font-weight: 450; line-height: 1.2; }
+.padActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.padStatus { color: var(--duel-ink-2); font-size: 14px; }
+.small { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-top: 12px; border-top: 1px solid var(--duel-rule-lo); }
+.join { display: flex; flex: 1 1 240px; gap: 8px; min-width: 0; }
+.join input { flex: 1; min-width: 0; height: 34px; }
+.smallLinks { display: flex; flex-wrap: wrap; gap: 4px; }
+.pad > footer { width: min(560px, 100%); padding-top: 16px; text-align: center; }
+/* On a phone the lobby's Invite + More row sits at the left, under the title: the menu opens to the right of it. */
+@media (max-width: 720px) { .row:not(.bar) .menu { left: 0; right: auto; } }
