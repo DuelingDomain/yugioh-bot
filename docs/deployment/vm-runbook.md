@@ -920,7 +920,7 @@ Developer Portal for the application: OAuth2 → Client Secret into `.env`; Acti
 | `/` | `<SITE_DOMAIN>` (the app, for example `app.duelingdomain.com`) |
 | `/livekit` | `<RTC_DOMAIN>` (the host of `LIVEKIT_URL`, for example `rtc.duelingdomain.com`) |
 
-Discord opens `/` with `frame_id` and `instance_id`; web redirects that launch to `/discord`. Caddy lets Discord (stable, PTB, Canary and the application's `discordsays.com` origin) frame only `/discord` and `/discord/*`. To turn it on, set `DISCORD_ACTIVITY_ENABLED=1` and recreate `web`. Launch the Activity in a voice channel and read the pass/fail list on `/discord`. To turn it off, set `0` and recreate `web`.
+Discord opens `/` with `frame_id` and `instance_id`; web redirects that launch to `/discord`. Caddy lets Discord (stable, PTB, Canary and the application's `discordsays.com` origin) frame only `/discord` and `/discord/*`. To turn it on, set `DISCORD_ACTIVITY_ENABLED=1` and recreate `web`. Launch the Activity in a voice channel: `/discord` is the launch pad (the table of this voice channel, or Start table / Join by code / Solo demo), and `/discord/remote`, `/discord/remote/<slug>` and `.../replay` show the website's Remote Duels UI. The pass/fail platform check is at `/discord/diagnostics` (the launch pad links to it when sign-in fails). Activity pages load no Clerk and no analytics script. Card images in the Activity come from `/discord/cards/<passcode>/image` (no session; cache misses use the anonymous fetch queue). Links for phones and browsers use `WEB_URL`. To turn it off, set `0` and recreate `web`.
 
 ### Product analytics
 

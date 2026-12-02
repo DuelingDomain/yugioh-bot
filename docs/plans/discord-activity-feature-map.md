@@ -90,7 +90,7 @@ Legend for the last column:
 
 ## Build order
 
-1. Shell + fetch layer + links (this branch): `/discord` launch pad, `/discord/remote`, `/discord/remote/[slug]`,
+1. Shell + fetch layer + links (this branch, built 2026-12-01; the in-iframe camera falls back to the phone/browser camera page): `/discord` launch pad, `/discord/remote`, `/discord/remote/[slug]`,
    `/discord/remote/[slug]/replay`; Bearer for decks, deck import and history; anonymous card images; same-origin
    Socket.IO; `/livekit` mapping; public origin for pairing and invites; `openExternalLink` for external links;
    instance binding.
