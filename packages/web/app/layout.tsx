@@ -6,7 +6,9 @@ import { waitlistHref } from "@/components/auth/marketing-links";
 import { marketingUrlFromEnv } from "@/lib/auth-page-params";
 import { connection } from "next/server";
 import { E2E_SESSION_COOKIE, isE2EAuthEnabled, verifyE2ESession } from "@/lib/e2e-auth";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { ACTIVITY_SHELL_HEADER } from "@/lib/activity/shell-header";
+import { isDiscordActivityEnabled } from "@/lib/discord-activity-token";
 import type { Metadata } from "next";
 import { russoOne, chakraPetch } from "@/lib/fonts";
 import { DuelNavigationGuard } from "@/lib/hooks/use-duel-leave-guard";
@@ -25,6 +27,16 @@ export default async function RootLayout({
   await connection();
   const e2e = isE2EAuthEnabled();
   const e2eUserId = e2e ? verifyE2ESession((await cookies()).get(E2E_SESSION_COOKIE)?.value, process.env.E2E_AUTH_SECRET ?? "") : null;
+  // DuelCam Discord Activity pages: no Clerk (the Activity has its own Bearer session) and no analytics script.
+  const activity = isDiscordActivityEnabled() && (await headers()).get(ACTIVITY_SHELL_HEADER) === "1";
+  if (activity) return (
+    <html lang="en" className={`${russoOne.variable} ${chakraPetch.variable} dark`}>
+      <body className="min-h-screen bg-bg-deep text-text-primary antialiased">
+        {/* No Clerk session here: the token context answers null, like offline E2E. */}
+        <SessionTokenProvider e2e e2eUserId={null}><DuelNavigationGuard />{children}</SessionTokenProvider>
+      </body>
+    </html>
+  );
   const content = <SessionTokenProvider e2e={e2e} e2eUserId={e2eUserId === null ? null : String(e2eUserId)}><PageViews /><DuelNavigationGuard />{children}</SessionTokenProvider>;
   return (
     <html lang="en" className={`${russoOne.variable} ${chakraPetch.variable} dark`}>
