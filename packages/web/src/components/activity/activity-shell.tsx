@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { DiscordSDK, patchUrlMappings } from "@discord/embedded-app-sdk";
 import { installActivityBearer, setActivityBearer, setActivityReauth } from "@/lib/activity/bearer-fetch";
 import { setActivityRuntime } from "@/lib/activity/runtime";
+import { ActivityPresence } from "./presence";
 
 export type ActivitySession = {
   instanceId: string; channelId: string | null; guildId: string | null;
@@ -132,7 +133,8 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
     <p role="status" className="text-sm text-text-secondary">{problem || "Connecting to Discord…"}</p>
     {problem ? <a className="text-xs text-text-secondary underline" href={`/discord/diagnostics${typeof window === "undefined" ? "" : window.location.search}`}>Run the Activity check</a> : null}
   </main>;
-  return <ActivityContext.Provider value={session}>{children}</ActivityContext.Provider>;
+  // The presence heartbeat runs on every Activity page (see presence.ts).
+  return <ActivityContext.Provider value={session}><ActivityPresence />{children}</ActivityContext.Provider>;
 }
 
 /** The disclaimer line for the Activity's own pages (launch pad and list). */

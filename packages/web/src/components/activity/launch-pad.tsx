@@ -32,9 +32,13 @@ export function ActivityLaunchPad() {
     try {
       const ids = { instanceId: session.instanceId, channelId: session.channelId ?? undefined, guildId: session.guildId ?? undefined };
       const answer = await askInstance(ids, { enter: !wantsToWatch(session.instanceId), ...(stay ? { stay: true } : {}) });
-      if (answer.table) { router.replace(tablePath(answer.table.slug)); return; }
-      setElsewhere(answer.elsewhere);
-      if (!answer.elsewhere) setError("Could not open the table of this voice channel. Try again in a minute.");
+      // A running duel elsewhere comes first, even when this channel has a table (until the person chooses to stay).
+      if (answer.elsewhere && !stay) { setElsewhere(answer.elsewhere); setBusy(false); return; }
+      // The channel's table, or its finished table while a rematch may still come (result screen and Rematch).
+      const slug = answer.table?.slug ?? answer.hold?.slug;
+      if (slug) { router.replace(tablePath(slug)); return; }
+      setElsewhere(null);
+      setError("Could not open the table of this voice channel. Try again in a minute.");
     } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); }
     setBusy(false);
   }, [session, router]);

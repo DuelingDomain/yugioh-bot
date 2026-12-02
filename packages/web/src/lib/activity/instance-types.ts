@@ -8,4 +8,5 @@ export type ActivityInstanceTable = {
 /** The person's running duel at another table, for the launch pad's "Return to your table". */
 export type ActivityElsewhere = { slug: string; status: "active" };
 /** POST /api/discord/instance answer. `away`: seated players of a running duel who left DuelCam (their seat waits). */
-export type ActivityInstanceAnswer = { table: ActivityInstanceTable | null; away: string[]; elsewhere: ActivityElsewhere | null; created?: boolean; seated?: boolean };
+/** `hold`: the channel's ended table while a rematch may still come; DuelCam opens it instead of a new table. */
+export type ActivityInstanceAnswer = { table: ActivityInstanceTable | null; away: string[]; elsewhere: ActivityElsewhere | null; hold: { slug: string } | null; created?: boolean; seated?: boolean };

@@ -42,7 +42,7 @@ async function fetchInstance(applicationId: string, token: string, instanceId: s
  */
 export async function verifyActivityInstance(instanceId: string, discordUserId: string | null, claimed: { channelId?: string; guildId?: string },
   env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<InstanceCheck> {
-  // The launch pad polls every 5 s (12 a minute); the limit only stops floods and repeated Discord lookups.
+  // DuelCam checks in every 20 s, and every 4 s on a finished table that waits for a rematch (15 a minute); the limit only stops floods and repeated Discord lookups.
   const retry = take([[`activity-instance:${discordUserId ?? "none"}`, 30]], now);
   if (retry !== null) return { ok: false, status: 429, error: "rate_limited", retryAfter: retry };
   const token = env.DISCORD_ACTIVITY_BOT_TOKEN?.trim(), applicationId = env.DISCORD_ACTIVITY_CLIENT_ID?.trim();

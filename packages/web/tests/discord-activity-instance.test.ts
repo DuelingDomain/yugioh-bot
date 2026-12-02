@@ -13,6 +13,7 @@ import { POST as tableSettings } from "../app/api/discord/instance/table/route";
 import { POST as leave } from "../app/api/remote/[slug]/leave/route";
 import { POST as spectate } from "../app/api/remote/[slug]/spectate/route";
 import { resetActivityInstanceChecks } from "../src/lib/activity/verify-instance";
+import { createRemoteDuelService } from "@yugidraft/shared/services";
 
 beforeEach(() => {
   state.db = new Database(":memory:"); migrate(state.db); state.db.pragma("foreign_keys=on"); state.authorization = "";
@@ -84,7 +85,13 @@ it("binds one live table to a voice-channel Activity and routes the next person 
 it("opens DuelCam straight into the channel's lobby: first person hosts, the next ones sit, then watch", async () => {
   const host = await activitySession("424242424211"), friend = await activitySession("424242424212");
   const third = await activitySession("424242424213"), fourth = await activitySession("424242424214");
-  // A group DM: no server id. Two people open DuelCam at the same moment: one table, two seats.
+  // Discord verifies every instance here (check-ins are written only then). A group DM: no server id.
+  vi.stubEnv("DISCORD_ACTIVITY_BOT_TOKEN", "bot-token");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const id = /activity-instances\/([^/?]+)/.exec(String(url))?.[1];
+    return Response.json({ application_id: "1577473754873864333", instance_id: id, location: { kind: "pc", channel_id: "555555555555" }, users: ["424242424211", "424242424212", "424242424213", "424242424214"] });
+  }));
+  // Two people open DuelCam at the same moment: one table, two seats.
   const dm = { instanceId: "i-dm-1", channelId: "555555555555" };
   const [a, b] = await Promise.all([ask(host, { ...dm, enter: true }), ask(friend, { ...dm, enter: true })]);
   const opened = [await a.json(), await b.json()];
@@ -128,4 +135,34 @@ it("opens DuelCam straight into the channel's lobby: first person hosts, the nex
   state.db!.prepare("update remote_tables set status='active',started_at=? where slug=?").run(Date.now(), duel);
   expect(await (await ask(host, { instanceId: "i-other", enter: true })).json()).toMatchObject({ table: null, created: false, elsewhere: { slug: duel } });
   expect(await (await ask(host, { instanceId: "i-other", enter: true, stay: true })).json()).toMatchObject({ created: true, table: { mySeat: 0 } });
+});
+
+it("keeps a website player's seat, and holds the channel for a rematch after a finished match", async () => {
+  vi.stubEnv("DISCORD_ACTIVITY_BOT_TOKEN", "bot-token");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).endsWith("/oauth2/token")
+    ? Response.json({ access_token: "discord-access", token_type: "Bearer", scope: "identify" })
+    : String(url).includes("/activity-instances/")
+      ? Response.json({ application_id: "1577473754873864333", instance_id: "i-held", location: { kind: "gc", channel_id: "333333333333", guild_id: "444444444444" }, users: ["424242424221", "424242424222", "424242424223"] })
+      : Response.json({ id: state.discordId, username: `user${state.discordId.slice(-2)}` })));
+  const host = await activitySession("424242424221"), friend = await activitySession("424242424222"), late = await activitySession("424242424223");
+  const held = { instanceId: "i-held" };
+  const slug = (await (await ask(host, { ...held, enter: true })).json()).table.slug as string;
+  await ask(friend, { ...held, enter: true });
+  const remote = createRemoteDuelService(state.db!);
+  const friendId = (state.db!.prepare("select user_id from remote_seats s join remote_tables t on t.id=s.table_id where t.slug=? and s.seat=1").get(slug) as { user_id: number }).user_id;
+  // The friend goes on in a website tab: their old Activity check-in must not free the seat later.
+  remote.seenFromWebsite(slug, "guild-1", friendId);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 120_000);
+  expect(await (await ask(host, held)).json()).toMatchObject({ table: { slug, seatsTaken: 2 } });
+  vi.useRealTimers();
+
+  // A finished match: someone who opens DuelCam now gets the finished table (Rematch can still take the channel), not a new one.
+  state.db!.prepare("update remote_tables set status='ended',started_at=?,ended_at=?,end_reason='game' where slug=?").run(Date.now() - 60_000, Date.now(), slug);
+  expect(await (await ask(late, { ...held, enter: true })).json()).toMatchObject({ table: null, created: false, hold: { slug } });
+  expect(state.db!.prepare("select count(*) as n from remote_tables where discord_instance_id='i-held'").get()).toEqual({ n: 1 });
+  // A declined rematch frees the channel at once.
+  const tableId = (state.db!.prepare("select id from remote_tables where slug=?").get(slug) as { id: number }).id;
+  state.db!.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,updated_at) values(?,0,'[0]',1,null,?)").run(tableId, Date.now());
+  expect(await (await ask(late, { ...held, enter: true })).json()).toMatchObject({ created: true, hold: null, table: { mySeat: 0 } });
 });

@@ -13,11 +13,10 @@ import { RemoteTableScreen } from "@/components/remote/ui/table";
 import s from "@/components/remote/ui/remote-ui.module.css";
 import a from "./activity.module.css";
 import { useActivitySession, type ActivitySession } from "./activity-shell";
-import { askInstance, changeVoiceTable, setWantsToWatch, type InstanceIds } from "./instance-client";
+import { changeVoiceTable, setWantsToWatch } from "./instance-client";
+import { HEARTBEAT_MS, useActivityPresence } from "./presence";
 
 const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}`;
-/** The presence heartbeat. Below the 90 s seat grace even when a hidden frame's timers run once a minute. */
-const HEARTBEAT_MS = 20_000;
 
 /**
  * A table inside DuelCam: the website's RemoteTableScreen, plus what only the Activity has (ActivityTableSlot): Invite through
@@ -28,15 +27,20 @@ const HEARTBEAT_MS = 20_000;
 export function ActivityTable({ slug }: { slug: string }) {
   const session = useActivitySession()!;
   const router = useRouter();
-  const ids: InstanceIds = useMemo(() => ({ instanceId: session.instanceId, channelId: session.channelId ?? undefined, guildId: session.guildId ?? undefined }), [session]);
   // The room as the table screen loaded it (same SWR key, no second fetch).
   const { data: room } = useSWR<RemoteRoom>(`remote:${slug}`, null);
   const ended = room?.status === "ended";
-  const presence = useSWR(["activity:presence", slug], () => askInstance(ids), { refreshInterval: ended ? 4000 : HEARTBEAT_MS, refreshWhenHidden: true, revalidateOnFocus: false });
+  // Faster on a finished table, so a rematch opens for the watchers too.
+  const presence = useActivityPresence(ended ? 4000 : HEARTBEAT_MS);
   const channelTable = presence.data?.table ?? null;
   const voiceTable = channelTable?.slug === slug;
-  // The channel moved on (a rematch, or a new lobby after this table ended): follow it.
-  useEffect(() => { if (ended && channelTable && channelTable.slug !== slug) router.replace(tablePath(channelTable.slug)); }, [ended, channelTable, slug, router]);
+  // Follow the channel only into this table's own rematch. Any other new table of the channel is offered, never forced, so
+  // nobody loses the result screen.
+  const rematchSlug = room?.rematch?.slug;
+  useEffect(() => { if (ended && rematchSlug && channelTable?.slug === rematchSlug) router.replace(tablePath(rematchSlug)); }, [ended, rematchSlug, channelTable, router]);
+  const offer = !ended || (rematchSlug && channelTable?.slug === rematchSlug) ? null
+    : channelTable && channelTable.slug !== slug ? { label: "Go to this channel's new table", path: tablePath(channelTable.slug) }
+    : !channelTable && presence.data && presence.data.hold?.slug !== slug && !room?.solo ? { label: "New table in this channel", path: "/discord" } : null;
   const away = room?.status === "active" && voiceTable ? presence.data?.away ?? [] : [];
 
   const refresh = presence.mutate;
@@ -51,6 +55,7 @@ export function ActivityTable({ slug }: { slug: string }) {
   return <ActivityTableSlotContext.Provider value={slot}>
     <RemoteTableScreen slug={slug} hybridEnabled={false} />
     {away.length ? <p className={a.away} role="status" data-testid="activity-away">{away.join(", ")} disconnected · waiting</p> : null}
+    {offer ? <p className={a.away} data-testid="activity-channel-offer"><SheetButton size="sm" onClick={() => router.push(offer.path)}>{offer.label}</SheetButton></p> : null}
   </ActivityTableSlotContext.Provider>;
 }
 
