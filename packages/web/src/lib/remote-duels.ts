@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createRemoteDuelService, TournamentRemoteError } from "@yugidraft/shared/services";
 import { remoteActionSchema, remoteAssert, remoteBestOfSchema, type RemoteTable, type RemoteRevealedHand, type RemoteFirstPlayerMode, RemoteDuelError, type SeatCount } from "@yugidraft/shared/remote";
-import { isRemoteDuelUser } from "@yugidraft/shared/access/remote-duel-users";
+import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
 import { signedTransport } from "@yugidraft/shared/internal-auth";
 import { errorResponseBody, log } from "@yugidraft/shared/observability";
 import { requireWebAccess } from "./web-access";
@@ -23,7 +23,7 @@ export const remoteMaxLiveRooms = () => {
   }
   return Number(value) || undefined;
 };
-export const remoteDuelsEnabledFor = (userId: number) => remoteDuelsEnabled() && isRemoteDuelUser(userId);
+export const remoteDuelsEnabledFor = (userId: number) => remoteDuelsEnabled() && isRemoteDuelAccount(getDb(), userId);
 const listed = (value: string | undefined, userId: number) => Number.isSafeInteger(userId) && userId > 0 &&
   (value ?? "").split(",").some(part => part.trim() === String(userId));
 /** Server runtime switches; unlike REMOTE_DUELS_USERS, neither list accepts a wildcard. */
@@ -43,7 +43,7 @@ export function remoteRoomForViewer<T extends RemoteTable & { mySeat?: number; s
 export async function remoteDuelViewerId(): Promise<number | null> {
   if (!remoteDuelsEnabled()) return null;
   const access = await requireWebAccess();
-  return access.ok && isRemoteDuelUser(access.userId, access.source) ? access.userId : null;
+  return access.ok && isRemoteDuelAccount(getDb(), access.userId, access.source) ? access.userId : null;
 }
 export async function remoteDuelsForViewer() {
   return (await remoteDuelViewerId()) !== null;
@@ -55,7 +55,7 @@ export async function requireRemoteActor() {
   if (!remoteDuelsEnabled()) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
   const access = await requireWebAccess();
   if (!access.ok) { access.response.headers.set("cache-control", "private, no-store"); return access; }
-  if (!isRemoteDuelUser(access.userId, access.source)) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
+  if (!isRemoteDuelAccount(getDb(), access.userId, access.source)) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
   const guildId = process.env.DISCORD_GUILD_ID;
   if (!guildId) return { ok: false as const, response: remoteJson({ error: "Guild is not configured" }, 500) };
   return { ok: true as const, userId: access.userId, displayName: access.userName, guildId, source: access.source, remote: createRemoteDuelService(getDb(), { openingRoll: process.env.REMOTE_OPENING_ROLL !== "0" }) };

@@ -72,22 +72,12 @@
     # DuelCam Discord Activity shell only: Discord shows /discord in an iframe. Framing is decided by the
     # document's headers, so assets, APIs and Socket.IO need no change. Every other path keeps DENY.
     # The deletion is deferred, so it runs after the block above. The report-only frame-ancestors is ignored by browsers.
-    # The page itself answers 404 unless DISCORD_ACTIVITY_ENABLED=1. Discord's launch opens "/" with frame_id and
-    # instance_id; web redirects that one request to /discord, so it gets the same headers.
-    @discordActivity {
-        path /discord /discord/*
-    }
-    @discordLaunch {
-        path /
-        query frame_id=* instance_id=*
-    }
+    # The page itself answers 404 unless DISCORD_ACTIVITY_ENABLED=1. Parents: the Discord clients the Embedded App SDK
+    # accepts (stable, PTB, Canary) and the DuelCam application's own proxy origin (client ID 1577473754873864333).
+    @discordActivity path /discord /discord/*
     header @discordActivity {
         -X-Frame-Options
-        >Content-Security-Policy "frame-ancestors https://discord.com https://*.discordsays.com"
-    }
-    header @discordLaunch {
-        -X-Frame-Options
-        >Content-Security-Policy "frame-ancestors https://discord.com https://*.discordsays.com"
+        >Content-Security-Policy "frame-ancestors https://discord.com https://ptb.discord.com https://canary.discord.com https://1577473754873864333.discordsays.com"
     }
     handle /robots.txt {
         header Content-Type "text/plain; charset=utf-8"

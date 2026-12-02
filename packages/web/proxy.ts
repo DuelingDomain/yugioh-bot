@@ -27,7 +27,8 @@ function unauthorized(request: NextRequest) {
   url.searchParams.set("redirect_url", request.nextUrl.pathname + request.nextUrl.search);
   return NextResponse.redirect(url);
 }
-const ACTIVITY_API = ["/api/discord/", "/api/remote/", "/api/cards/"];
+// A Bearer is accepted only on these. POST /api/discord/token has its own rule in activityGate.
+const ACTIVITY_API = ["/api/remote/", "/api/cards/"];
 /**
  * DuelCam Discord Activity, only with DISCORD_ACTIVITY_ENABLED=1 (off: null, so every request goes on exactly as before).
  * The Activity shell, its sign-in exchange and a valid Activity Bearer on the Activity APIs skip Clerk. A Bearer anywhere

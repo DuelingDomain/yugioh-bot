@@ -1,3 +1,4 @@
+import { clerkClient } from "@clerk/nextjs/server";
 import { recordProductEvent } from "@yugidraft/shared/analytics";
 import { createPlayerService, createUserService } from "@yugidraft/shared/services";
 import { getDb } from "./db";
@@ -7,7 +8,7 @@ export { isDiscordActivityEnabled } from "./discord-activity-token";
 const DISCORD_API = "https://discord.com/api";
 
 export class ActivityAuthError extends Error {
-  constructor(readonly code: "discord_unavailable" | "discord_refused" | "not_configured", readonly status: number) { super(code); }
+  constructor(readonly code: "discord_unavailable" | "discord_refused" | "not_configured" | "account_blocked" | "account_check_unavailable", readonly status: number) { super(code); }
 }
 export type DiscordProfile = { id: string; displayName: string };
 export type ActivitySignIn = { accessToken: string; sessionToken: string; expiresAt: number; user: { id: number; discordUserId: string; displayName: string } };
@@ -60,6 +61,8 @@ export function linkActivityUser(profile: DiscordProfile, guildId: string, now =
       user = users.findById(players.findOrCreateByDiscord(guildId, profile.id, profile.displayName).userId)!;
       recordProductEvent(db, "account_created", user.id);
     }
+    // The marker that admits this person to Remote Duels where no session exists (ws, SFU sweep, phones). See isRemoteDuelAccount.
+    db.prepare("update users set activity_seen_at=? where id=?").run(now, user.id);
     if (db.prepare("update users set first_sign_in_at=? where id=? and first_sign_in_at is null").run(now, user.id).changes > 0) {
       recordProductEvent(db, "first_sign_in", user.id);
     }
@@ -67,10 +70,29 @@ export function linkActivityUser(profile: DiscordProfile, guildId: string, now =
   }).immediate();
 }
 
+/**
+ * A Discord ID that already belongs to a website account must not get around a Clerk ban or lock (same rule as
+ * existing-player recovery). Clerk is asked every time; when it cannot answer, sign-in is refused (503), never let through.
+ * A Clerk user that no longer exists (deleted in Clerk) is a stale link with nothing to enforce, so the person may continue.
+ */
+export async function assertClerkAccountAllowed(clerkUserId: string | null): Promise<void> {
+  if (!clerkUserId) return;
+  let user;
+  try { user = await (await clerkClient()).users.getUser(clerkUserId); }
+  catch (error) {
+    const failure = error as { status?: number; errors?: { code?: string }[] } | null;
+    if (failure?.status === 404 && failure.errors?.[0]?.code === "resource_not_found") return;
+    throw new ActivityAuthError("account_check_unavailable", 503);
+  }
+  if (!user || user.id !== clerkUserId) throw new ActivityAuthError("account_check_unavailable", 503);
+  if (user.banned || user.locked) throw new ActivityAuthError("account_blocked", 403);
+}
+
 export async function signInWithActivityCode(code: string, env: NodeJS.ProcessEnv = process.env): Promise<ActivitySignIn> {
   const guildId = env.DISCORD_GUILD_ID?.trim();
   if (!guildId) throw new ActivityAuthError("not_configured", 500);
   const { accessToken, profile } = await exchangeActivityCode(code, env);
+  await assertClerkAccountAllowed(createUserService(getDb()).findByDiscordId(profile.id)?.clerkUserId ?? null);
   const user = linkActivityUser(profile, guildId);
   const session = signActivitySession(user.id, profile.id, Date.now(), env);
   return { accessToken, sessionToken: session.token, expiresAt: session.expiresAt, user: { id: user.id, discordUserId: profile.id, displayName: user.displayName } };

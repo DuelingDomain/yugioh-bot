@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { migrate } from "@yugidraft/shared/db";
-import { isRemoteDuelUser } from "@yugidraft/shared/access/remote-duel-users";
+import { isRemoteDuelAccount, isRemoteDuelUser } from "@yugidraft/shared/access/remote-duel-users";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ db: null as Database.Database | null, authorization: "" }));
 vi.mock("@/lib/db", () => ({ getDb: () => state.db! }));
@@ -35,6 +35,8 @@ it("signs in a Discord-only player without Clerk or the waitlist and resolves th
   // The empty production rollout list does not stop an Activity session, and it still stops everybody else.
   expect(isRemoteDuelUser(body.user.id, "discord_activity")).toBe(true);
   expect(isRemoteDuelUser(body.user.id)).toBe(false);
+  // The stored marker admits the same person where no session exists (ws, SFU sweep, phones).
+  expect(isRemoteDuelAccount(state.db!, body.user.id)).toBe(true);
 
   // A second sign-in reuses the row. A forged token, or the switch off, gives no session.
   const again = await (await POST(new Request("http://app.test/api/discord/token", { method: "POST", body: JSON.stringify({ code: "def456" }) }))).json();

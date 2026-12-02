@@ -1458,6 +1458,9 @@ export function migrate(db: Database.Database) {
   addColumnIfMissing(db, "users", "online_since", "integer");
   // Profile picture URL from Clerk, written at sign-in sync. The admin console shows it; null means initials.
   addColumnIfMissing(db, "users", "image_url", "text");
+  // Last DuelCam Discord Activity sign-in (epoch ms). Set = Discord proved this person, so no waitlist and no
+  // REMOTE_DUELS_USERS entry while DISCORD_ACTIVITY_ENABLED=1 (see isRemoteDuelAccount).
+  addColumnIfMissing(db, "users", "activity_seen_at", "integer");
   migrateCreatorAccess(db);
   migrateRemoteDuels(db);
 

@@ -920,7 +920,7 @@ Developer Portal for the application: OAuth2 → Client Secret into `.env`; Acti
 | `/` | `<SITE_DOMAIN>` (the app, for example `app.duelingdomain.com`) |
 | `/livekit` | `<RTC_DOMAIN>` (the host of `LIVEKIT_URL`, for example `rtc.duelingdomain.com`) |
 
-Caddy lets Discord frame only `/discord` and `/discord/*`. To turn it on, set `DISCORD_ACTIVITY_ENABLED=1` and recreate `web`. Launch the Activity in a voice channel and read the pass/fail list on `/discord`. To turn it off, set `0` and recreate `web`.
+Discord opens `/` with `frame_id` and `instance_id`; web redirects that launch to `/discord`. Caddy lets Discord (stable, PTB, Canary and the application's `discordsays.com` origin) frame only `/discord` and `/discord/*`. To turn it on, set `DISCORD_ACTIVITY_ENABLED=1` and recreate `web`. Launch the Activity in a voice channel and read the pass/fail list on `/discord`. To turn it off, set `0` and recreate `web`.
 
 ### Product analytics
 

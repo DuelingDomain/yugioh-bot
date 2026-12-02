@@ -12,6 +12,8 @@ services:
     environment:
       - REMOTE_DUELS=${REMOTE_DUELS:-0}
       - REMOTE_DUELS_USERS=${REMOTE_DUELS_USERS:-}
+      # With 1, ws read checks also admit users marked by a DuelCam Discord Activity sign-in (users.activity_seen_at). Same value as web.
+      - DISCORD_ACTIVITY_ENABLED=${DISCORD_ACTIVITY_ENABLED:-0}
       - SENTRY_DSN=${SENTRY_DSN:-}
       - SENTRY_ENVIRONMENT=${SENTRY_ENVIRONMENT:-}
       - SENTRY_RELEASE=${SENTRY_RELEASE:-}
