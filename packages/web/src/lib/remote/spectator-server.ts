@@ -35,7 +35,7 @@ async function reconcile(sdk: RoomServiceClient, slug: string) {
   const [inRoom, inVoice] = await Promise.all([identities(sdk, room), identities(sdk, voice)]);
   const roster = createRemoteDuelService(getDb()).mediaRosters(Date.now(), slug)[0];
   if (!roster) return null;
-  const seated = new Set(roster.seated), slots = new Set(roster.slots.filter(isRemoteDuelUser));
+  const seated = new Set(roster.seated), slots = new Set(roster.slots.filter(userId => isRemoteDuelUser(userId)));
   const noSeat = (identity: string) => { const user = userOf(identity, SEATED); return user !== null && !seated.has(user); };
   // Deleted accounts lose their pairing rows. Discover orphaned SFU identities here so
   // deleting credentials also disconnects old phones, including refreshed-token rejoins.

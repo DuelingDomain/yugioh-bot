@@ -43,7 +43,7 @@ export function remoteRoomForViewer<T extends RemoteTable & { mySeat?: number; s
 export async function remoteDuelViewerId(): Promise<number | null> {
   if (!remoteDuelsEnabled()) return null;
   const access = await requireWebAccess();
-  return access.ok && isRemoteDuelUser(access.userId) ? access.userId : null;
+  return access.ok && isRemoteDuelUser(access.userId, access.source) ? access.userId : null;
 }
 export async function remoteDuelsForViewer() {
   return (await remoteDuelViewerId()) !== null;
@@ -55,10 +55,10 @@ export async function requireRemoteActor() {
   if (!remoteDuelsEnabled()) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
   const access = await requireWebAccess();
   if (!access.ok) { access.response.headers.set("cache-control", "private, no-store"); return access; }
-  if (!isRemoteDuelUser(access.userId)) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
+  if (!isRemoteDuelUser(access.userId, access.source)) return { ok: false as const, response: remoteJson({ error: "Not found" }, 404) };
   const guildId = process.env.DISCORD_GUILD_ID;
   if (!guildId) return { ok: false as const, response: remoteJson({ error: "Guild is not configured" }, 500) };
-  return { ok: true as const, userId: access.userId, displayName: access.userName, guildId, remote: createRemoteDuelService(getDb(), { openingRoll: process.env.REMOTE_OPENING_ROLL !== "0" }) };
+  return { ok: true as const, userId: access.userId, displayName: access.userName, guildId, source: access.source, remote: createRemoteDuelService(getDb(), { openingRoll: process.env.REMOTE_OPENING_ROLL !== "0" }) };
 }
 export function remoteError(error: unknown) {
   if (error instanceof TournamentRemoteError) return remoteJson({ error: error.message, code: error.code,

@@ -7,7 +7,7 @@ export function sessionFixture(read: () => unknown) {
       const session = await read() as { user?: { id?: unknown; name?: string; email?: string | null; image?: string | null; discordUserId?: string | null } } | null;
       const userId = parseUserId(session?.user?.id);
       if (userId === null) return { ok: false, status: 401 };
-      return { ok: true, identity: { userId, clerkUserId: null, name: session?.user?.name ?? "Unknown", email: session?.user?.email ?? null, image: session?.user?.image ?? null, discordUserId: session?.user?.discordUserId || null, conflict: null } };
+      return { ok: true, identity: { userId, clerkUserId: null, name: session?.user?.name ?? "Unknown", email: session?.user?.email ?? null, image: session?.user?.image ?? null, discordUserId: session?.user?.discordUserId || null, conflict: null, source: "clerk" } };
     } catch { return { ok: false, status: 503 }; }
   } };
 }
