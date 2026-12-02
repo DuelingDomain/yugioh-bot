@@ -318,7 +318,7 @@ A DuelCam Discord Activity session (`source: discord_activity`, Bearer token fro
 | --- | --- |
 | `REMOTE_DUELS=1` | Web and ws. Off by default (`0` in `.env.example` and Compose). Gates UI/nav/API/room registration/sweep. |
 | `REMOTE_DUELS_USERS` | Web and ws, the same value. See [Per-user rollout](#per-user-rollout). |
-| `DISCORD_ACTIVITY_ENABLED`, `DISCORD_ACTIVITY_CLIENT_ID`, `DISCORD_ACTIVITY_CLIENT_SECRET` | Web; ws reads `DISCORD_ACTIVITY_ENABLED` too. DuelCam Discord Activity; only literal `1` turns it on (Compose default `0`). The secret is runtime only. See [Per-user rollout](#per-user-rollout). |
+| `DISCORD_ACTIVITY_ENABLED`, `DISCORD_ACTIVITY_CLIENT_ID`, `DISCORD_ACTIVITY_CLIENT_SECRET`, `DISCORD_ACTIVITY_BOT_TOKEN` | Web; ws reads `DISCORD_ACTIVITY_ENABLED` too. DuelCam Discord Activity; only literal `1` turns it on (Compose default `0`). The secret and the optional bot token (instance check) are runtime only. See [Per-user rollout](#per-user-rollout). |
 | `REMOTE_RECORD_ALL` | Web only. `1` = test recording of every seated player's camera at every table; default off. See [test-recording.md](test-recording.md). |
 | `REMOTE_RECORD_USERS` | Web only. Test recording allowlist (`users.id` list, no `*`); a table is recorded when a seated player is listed (all seated players are recorded); unset or empty = off. Ignored while `REMOTE_RECORD_ALL=1`. See [test-recording.md](test-recording.md). |
 | `DUEL_DATA_DIR` | Web read-only card bundle (`cards.cdb`, `strings.conf`, `card-scripts`). Uses the existing deck data-directory resolver if omitted. Needed for selected-deck validation and live identity/banlist facts; not a running engine. |

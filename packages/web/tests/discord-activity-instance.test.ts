@@ -7,15 +7,20 @@ vi.mock("@clerk/nextjs/server", () => ({ auth: vi.fn(async () => ({ userId: null
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }), headers: async () => new Headers(state.authorization ? { authorization: state.authorization } : {}) }));
 import { POST as signIn } from "../app/api/discord/token/route";
 import { POST as instance } from "../app/api/discord/instance/route";
+import { resetActivityInstanceChecks } from "../src/lib/activity/verify-instance";
 
 beforeEach(() => {
   state.db = new Database(":memory:"); migrate(state.db); state.db.pragma("foreign_keys=on"); state.authorization = "";
   vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "1"); vi.stubEnv("DISCORD_ACTIVITY_CLIENT_ID", "1577473754873864333");
   vi.stubEnv("DISCORD_ACTIVITY_CLIENT_SECRET", "activity-test-secret"); vi.stubEnv("DISCORD_GUILD_ID", "guild-1");
   vi.stubEnv("E2E_AUTH", "0"); vi.stubEnv("REMOTE_DUELS", "1"); vi.stubEnv("REMOTE_DUELS_USERS", ""); vi.stubEnv("WS_INTERNAL_URL", "");
+  resetActivityInstanceChecks();
   vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).endsWith("/oauth2/token")
     ? Response.json({ access_token: "discord-access", token_type: "Bearer", scope: "identify" })
-    : Response.json({ id: state.discordId, username: `user${state.discordId.slice(-2)}` })));
+    : String(url).includes("/activity-instances/i-verified")
+      ? Response.json({ application_id: "1577473754873864333", instance_id: "i-verified", location: { kind: "gc", channel_id: "333333333333", guild_id: "444444444444" }, users: ["424242424201"] })
+      : String(url).includes("/activity-instances/") ? new Response("{}", { status: 404 })
+      : Response.json({ id: state.discordId, username: `user${state.discordId.slice(-2)}` })));
 });
 afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -53,6 +58,16 @@ it("binds one live table to a voice-channel Activity and routes the next person 
   // An ended table frees the channel.
   state.db!.prepare("update remote_tables set status='ended' where slug=?").run(first.table.slug);
   expect(await (await ask(friend, ids)).json()).toEqual({ table: null });
+
+  // With the DuelCam bot token, Discord decides: a member of the instance gets Discord's channel and server labels, not the
+  // client's; a person outside the instance and an instance Discord does not know are refused.
+  vi.stubEnv("DISCORD_ACTIVITY_BOT_TOKEN", "bot-token");
+  const verified = await (await ask(host, { instanceId: "i-verified", channelId: "999999999999", create: { seatCount: 2 } })).json();
+  expect(state.db!.prepare("select discord_channel_id,discord_guild_id from remote_tables where slug=?").get(verified.table.slug))
+    .toEqual({ discord_channel_id: "333333333333", discord_guild_id: "444444444444" });
+  expect((await ask(friend, { instanceId: "i-verified" })).status).toBe(403);
+  expect((await ask(host, { instanceId: "i-gone" })).status).toBe(404);
+  vi.stubEnv("DISCORD_ACTIVITY_BOT_TOKEN", "");
 
   // Not for a website session or a bad instance id, and nothing at all with the switch off.
   expect((await ask("", ids)).status).toBe(401);
