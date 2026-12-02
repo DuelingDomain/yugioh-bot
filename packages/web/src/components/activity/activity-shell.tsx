@@ -5,12 +5,15 @@ import { useRouter } from "next/navigation";
 import { DiscordSDK, patchUrlMappings } from "@discord/embedded-app-sdk";
 import { installActivityBearer, setActivityBearer, setActivityReauth } from "@/lib/activity/bearer-fetch";
 import { setActivityRuntime } from "@/lib/activity/runtime";
+import { ActivityPresence } from "./presence";
 
 export type ActivitySession = {
   instanceId: string; channelId: string | null; guildId: string | null;
   user: { id: number; displayName: string };
   /** Opens a URL outside Discord. A website path is resolved against the public origin. */
   openExternal: (url: string) => void;
+  /** Discord's own invite dialog for this Activity (discordSdk.commands.openInviteDialog). False when Discord refused. */
+  openInvite: () => Promise<boolean>;
   publicOrigin: string;
 };
 const ActivityContext = createContext<ActivitySession | null>(null);
@@ -95,7 +98,8 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
         await sdk.commands.authenticate({ access_token: signedIn.access_token }).catch(() => undefined);
         const openExternal = (url: string) => { void sdk.commands.openExternalLink({ url: new URL(url, publicOrigin).href }).catch(() => undefined); };
         setActivityRuntime({ publicOrigin, openExternal, navigate: (path, options) => options?.replace ? router.replace(path) : router.push(path) });
-        setSession({ instanceId: sdk.instanceId, channelId: sdk.channelId, guildId: sdk.guildId, user: signedIn.user, openExternal, publicOrigin });
+        const openInvite = () => sdk.commands.openInviteDialog().then(() => true, () => false);
+        setSession({ instanceId: sdk.instanceId, channelId: sdk.channelId, guildId: sdk.guildId, user: signedIn.user, openExternal, openInvite, publicOrigin });
       } catch (error) {
         setProblem(error instanceof Error && error.message ? error.message : "Sign-in failed.");
       }
@@ -124,12 +128,13 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
     return () => document.removeEventListener("click", onClick);
   }, [session, router]);
 
-  if (!session) return <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 px-4 text-center">
+  if (!session) return <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-4 px-4 text-center">
     <p className="text-xs uppercase tracking-widest text-text-secondary">Dueling Domain · DuelCam</p>
     <p role="status" className="text-sm text-text-secondary">{problem || "Connecting to Discord…"}</p>
     {problem ? <a className="text-xs text-text-secondary underline" href={`/discord/diagnostics${typeof window === "undefined" ? "" : window.location.search}`}>Run the Activity check</a> : null}
   </main>;
-  return <ActivityContext.Provider value={session}>{children}</ActivityContext.Provider>;
+  // The presence heartbeat runs on every Activity page (see presence.ts).
+  return <ActivityContext.Provider value={session}><ActivityPresence />{children}</ActivityContext.Provider>;
 }
 
 /** The disclaimer line for the Activity's own pages (launch pad and list). */

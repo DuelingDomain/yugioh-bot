@@ -58,6 +58,9 @@
 }
 @media (min-width: 640px) { .page { margin: -24px; } }
 @media (min-width: 1024px) { .page { margin: -32px; } }
+/* DuelCam Activity: no app shell around the page, so no negative margin (it made a sideways scroll and a bar of other
+   ground at the bottom of Discord's frame). The page fills the frame. */
+:global(html[data-activity]) .page { margin: 0; padding: clamp(14px, 2vw, 28px) clamp(16px, 2.6vw, 40px) 24px; }
 
 .srOnly {
   position: absolute;

@@ -1963,6 +1963,14 @@ function migrateRemoteDuels(db: Database.Database) {
   addColumnIfMissing(db, "remote_tables", "discord_guild_id", "text");
   db.exec(`create unique index if not exists remote_tables_discord_instance_live_idx
     on remote_tables(discord_instance_id) where discord_instance_id is not null and status != 'ended'`);
+  // DuelCam: the verified members of a voice-channel table's Activity instance and when each last checked in. A member may
+  // watch the table when it is private; a seated member who stops checking in loses a lobby seat (see instancePresence).
+  db.exec(`create table if not exists remote_instance_members (
+    table_id integer not null references remote_tables(id) on delete cascade,
+    user_id integer not null,
+    last_seen_at integer not null,
+    primary key (table_id,user_id)
+  ) without rowid`);
   // A spectator slot, held by the viewer's room poll. No seat, no event, no idle clock. user_id has no foreign key: rows live for seconds.
   db.exec(`create table if not exists remote_spectators (
     table_id integer not null references remote_tables(id) on delete cascade,

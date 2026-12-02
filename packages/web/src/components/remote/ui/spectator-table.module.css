@@ -28,3 +28,7 @@
 .app section[data-view="camera"] .noZoom{cursor:default}
 /* A narrow seat keeps the zone grid button but drops the long words: "Show zone grid" becomes "grid". */
 @container seat (max-width:520px){.zgLong{display:none}}
+/* DuelCam Activity: the spectator badge says why this person watches ("Table full · watching"); phones show "Watching". */
+.showNarrow{display:none}
+@media (max-width:1100px){.showNarrow{display:inline}}
+@media (max-width:480px){:global(html[data-activity]) .watching{display:none}}

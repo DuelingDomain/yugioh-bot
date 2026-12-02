@@ -1,0 +1,6 @@
+/* DuelCam Activity document (html[data-activity], set by the root layout on /discord pages only). Discord shows the
+   Activity in an iframe and draws its own header and control bar around it; our page fills the whole iframe edge to edge,
+   with one dark ground, no outer margin and no sideways scroll. */
+html[data-activity] { height: 100%; overflow-x: hidden; background: #070b15; }
+/* No overflow on body: it would make body its own scroller and stop the sticky action bars. */
+html[data-activity] body { min-height: 100dvh; margin: 0; background: #070b15; }

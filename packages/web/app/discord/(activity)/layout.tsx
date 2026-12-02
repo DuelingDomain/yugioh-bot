@@ -5,6 +5,7 @@ import { isDiscordActivityEnabled } from "@/lib/discord-activity-token";
 import { remoteDuelsEnabled } from "@/lib/remote-duels";
 import { activityLivekitHost, activityPublicOrigin } from "@/lib/activity/server-config";
 import { ActivityShell } from "@/components/activity/activity-shell";
+import "@/components/activity/activity-frame.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "DuelCam | Dueling Domain", robots: { index: false, follow: false }, referrer: "no-referrer" };

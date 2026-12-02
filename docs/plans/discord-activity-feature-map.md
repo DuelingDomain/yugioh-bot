@@ -97,3 +97,16 @@ Legend for the last column:
 2. Device tests (owner): in-iframe camera, LiveKit media, Socket.IO transport on Desktop, Web, mobile.
 3. Companion `/cam` `?mode=desktop` (PC webcam), vision on `/cam`, digital seats (plan PR 3).
 4. Moderation (hide/report camera), layout modes, card-art kill switch (plan PR 4).
+
+## Voice-channel auto lobby (2026-12-01, branch `feat/discord-auto-lobby`)
+
+- Opening DuelCam goes straight to the instance's table (`POST /api/discord/instance` with `enter`): the first person makes
+  it (1v1, first open format, tap reading, public) and hosts; the next ones take an open seat, or watch (Take seat when one
+  opens). Same in a DM or group DM. One table per instance: BEGIN IMMEDIATE plus the live-instance unique index.
+- Lobby (Activity only, `ActivityTableSlot`): Invite = `openInviteDialog` (I), More menu (M) with the website link, join by
+  code, solo demo and lists; host changes Players (2-4) and Public/Private (`POST /api/discord/instance/table`).
+  Private = the voice channel's members (`remote_instance_members`) and people with the code.
+- Leave seat keeps the person watching; a host with other players hands the table on; the last player ends it.
+- Presence: a 20 s heartbeat. In a lobby a seat frees 90 s after the last check-in (the spectator slot rule); a running duel
+  keeps every seat and shows "X disconnected · waiting". Reopening in the same channel returns to the seat; from another
+  channel the launch pad offers "Return to your table". A rematch keeps the channel; watchers follow it.

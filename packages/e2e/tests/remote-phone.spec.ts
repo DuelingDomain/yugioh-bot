@@ -56,7 +56,7 @@ test("phone latency: prewarm, native crop, video coordinates and pointerdown at 
   try{
     const mobile=await phone.newPage();mobile.on("pageerror",e=>errors.push(e.message));await installPhoneFrame(mobile,bytes,true);
     const phoneCdp=await phone.newCDPSession(mobile);await phoneCdp.send("Emulation.setCPUThrottlingRate",{rate:4});
-    await mobile.goto(url!);await mobile.getByTestId("phone-connect").click();
+    await mobile.goto(url!);
     const feed=page.getByTestId("lobby-phone-feed-0");await expect(feed).toBeVisible();
     await expect.poll(()=>feed.locator("video").evaluate((v:HTMLVideoElement)=>v.videoWidth)).toBeGreaterThan(0);
     await page.evaluate(()=>{
@@ -192,7 +192,6 @@ test("no-camera desktop pairs an unsigned-in mobile, scans a real still and conf
     await installPhoneFrame(mobile,bytes);
     const cdp=await phone.newCDPSession(mobile);await cdp.send("Emulation.setCPUThrottlingRate",{rate:4});
     await mobile.goto(url!);await expect(mobile.getByTestId("phone-camera-page")).toBeVisible();expect(mobile.url()).not.toContain("sign-in");
-    await mobile.getByTestId("phone-connect").click();
     await expect(mobile.getByTestId("phone-connection")).toContainText(/^connected\b/,{timeout:60_000});
     await expect(page.getByTestId("lobby-phone-qr-box")).toHaveCount(0);
     await expect(page.getByRole("status").filter({hasText:"Phone camera · connected"})).toBeVisible();
@@ -298,7 +297,7 @@ test("another player clicks the phone feed and receives recognition from its own
     await peer.request.post(`/api/remote/${slug}/seat`,{data:{seat:1}});
     await page.goto(`/duels/remote/${slug}`);await page.getByRole("radio",{name:"Phone"}).click({force:true});await page.getByTestId("pair-phone").click();
     const url=await page.getByTestId("phone-pair-url").getAttribute("href");
-    const mobile=await phone.newPage();await installPhoneFrame(mobile,bytes);await mobile.goto(url!);await mobile.getByTestId("phone-connect").click();
+    const mobile=await phone.newPage();await installPhoneFrame(mobile,bytes);await mobile.goto(url!);
     await expect(page.getByTestId("lobby-phone-feed-0")).toBeVisible();
     // The first reader is an opponent: include model/index cold start in the phone budget.
     const opponent=await peer.newPage();await opponent.goto(`/duels/remote/${slug}`);
@@ -313,7 +312,7 @@ test("another player clicks the phone feed and receives recognition from its own
     // Replace the phone while its first scan awaits confirmation; the new device must not inherit that lock.
     await page.getByTestId("pair-phone").click();
     const replacement=await page.getByTestId("phone-pair-url").getAttribute("href");
-    await mobile.goto(replacement!);await mobile.getByTestId("phone-connect").click();
+    await mobile.goto(replacement!);
     await expect(page.getByTestId("phone-scan-review")).toHaveCount(0);
     await mobile.getByTestId("phone-scan").click();
     await expect(page.getByTestId("phone-scan-review")).toContainText("Sacred Sword of Seven Stars",{timeout:60_000});

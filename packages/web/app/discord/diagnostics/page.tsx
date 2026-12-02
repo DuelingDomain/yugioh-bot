@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { isDiscordActivityEnabled } from "@/lib/discord-activity-token";
 import { activityLivekitHost } from "@/lib/activity/server-config";
 import { ActivityDiagnostics } from "./activity-diagnostics";
+import "@/components/activity/activity-frame.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "DuelCam | Dueling Domain", robots: { index: false, follow: false }, referrer: "no-referrer" };

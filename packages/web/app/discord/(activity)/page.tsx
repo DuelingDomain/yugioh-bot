@@ -1,9 +1,8 @@
-import { REMOTE_OPEN_FORMATS } from "@yugidraft/shared/remote";
 import { ActivityLaunchPad } from "@/components/activity/launch-pad";
 
 export const dynamic = "force-dynamic";
 
-/** Where Discord opens DuelCam: the table of this voice channel, or Start table / Join by code / Solo demo. */
+/** Where Discord opens DuelCam: straight into the table of this voice channel (see ActivityLaunchPad). */
 export default function ActivityLaunchPage() {
-  return <ActivityLaunchPad remoteFormats={REMOTE_OPEN_FORMATS} />;
+  return <ActivityLaunchPad />;
 }

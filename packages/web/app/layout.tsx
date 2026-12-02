@@ -29,9 +29,10 @@ export default async function RootLayout({
   const e2eUserId = e2e ? verifyE2ESession((await cookies()).get(E2E_SESSION_COOKIE)?.value, process.env.E2E_AUTH_SECRET ?? "") : null;
   // DuelCam Discord Activity pages: no Clerk (the Activity has its own Bearer session) and no analytics script.
   const activity = isDiscordActivityEnabled() && (await headers()).get(ACTIVITY_SHELL_HEADER) === "1";
+  // data-activity: the Activity-only styles (frame fill, layouts sized for Discord's Activity frame) key on it.
   if (activity) return (
-    <html lang="en" className={`${russoOne.variable} ${chakraPetch.variable} dark`}>
-      <body className="min-h-screen bg-bg-deep text-text-primary antialiased">
+    <html lang="en" className={`${russoOne.variable} ${chakraPetch.variable} dark`} data-activity="">
+      <body className="min-h-dvh bg-bg-deep text-text-primary antialiased">
         {/* No Clerk session here: the token context answers null, like offline E2E. */}
         <SessionTokenProvider e2e e2eUserId={null}><DuelNavigationGuard />{children}</SessionTokenProvider>
       </body>
