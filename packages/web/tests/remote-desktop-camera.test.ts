@@ -1,0 +1,84 @@
+import Database from "better-sqlite3";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { migrate } from "@yugidraft/shared/db";
+import { createRemoteDuelService } from "@yugidraft/shared/services";
+import { seedIdentity } from "../../shared/tests/helpers/identity";
+
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn() }));
+vi.mock("@/lib/session-identity", async () => {
+  const { sessionFixture } = await import("./fixtures/session"); return sessionFixture(state.auth);
+});
+vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unused/bot.sqlite" }));
+// No SFU here: room making and participant removal are no-ops.
+vi.mock("@/lib/remote/spectator-server", () => ({ makeRoomForPlayer: async () => undefined }));
+vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof import("livekit-server-sdk")>(),
+  RoomServiceClient: class { async updateParticipant() {} async removeParticipant() {} async listParticipants() { return []; } } }));
+
+const GUILD = "cam-guild";
+beforeEach(() => {
+  vi.resetModules(); state.auth.mockReset();
+  state.db = new Database(":memory:"); migrate(state.db);
+  seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
+  for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
+    WS_INTERNAL_SECRET: "desktop-camera-secret", LIVEKIT_URL: "ws://127.0.0.1:7880", LIVEKIT_API_KEY: "devkey", LIVEKIT_API_SECRET: "secret" })) vi.stubEnv(key, value);
+  state.auth.mockResolvedValue({ user: { id: "101", name: "Yugi" } });
+});
+afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); });
+
+/** A DuelCam (voice-channel) table where user 101 sits. */
+function activityTable(instance: string) {
+  const slug = createRemoteDuelService(state.db!).create({ guildId: GUILD, userId: 101, displayName: "Yugi", gameId: "ygo", seatCount: 2 }).slug;
+  state.db!.prepare("update remote_tables set discord_instance_id=? where slug=?").run(instance, slug);
+  return slug;
+}
+const json = (path: string, method: string, body?: unknown) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+const ctx = (slug: string) => ({ params: Promise.resolve({ slug }) });
+
+it("a 2-minute desktop link connects with no code, works once, and a remembered PC joins the next table until it is forgotten", async () => {
+  const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const { GET: listPcs, DELETE: forgetPcs } = await import("../app/api/remote/camera-devices/route");
+  const first = activityTable("instance-1");
+
+  // Token -> automatic connect: the Activity asks for a desktop link (no short code), the companion redeems it one time.
+  const before = Date.now();
+  const link = await (await issue(json(`/api/remote/${first}/phone`, "POST", { kind: "desktop" }), ctx(first))).json();
+  expect(link.code).toBeUndefined();
+  expect(link.expiresAt - before).toBeGreaterThan(110_000); expect(link.expiresAt - before).toBeLessThanOrEqual(120_000 + 1000);
+  const redeem = (slug: string, body: Record<string, string>) => connect(json(`/api/remote/${slug}/phone/connect`, "POST", body), ctx(slug));
+  const joined = await redeem(first, { pair: link.token });
+  expect(joined.status).toBe(200);
+  const camera = await joined.json();
+  expect(camera).toMatchObject({ kind: "desktop", seat: 0, userId: 101 });
+  expect((await redeem(first, { pair: link.token })).status).toBe(401); // single use
+
+  // Remember this PC: the live desktop pair's device token buys a credential for this user.
+  const remembered = await device(json("/api/remote/camera-device", "POST", { action: "remember", device: camera.device, label: "Chrome on Windows" }));
+  expect(remembered.status).toBe(201);
+  const { credential } = await remembered.json();
+  expect(credential).toMatch(/^dd_cd_[a-f0-9]{32}\./);
+  const claim = async () => { const response = await device(json("/api/remote/camera-device", "POST", { action: "claim", credential })); return { status: response.status, body: await response.json() }; };
+  expect((await claim()).body).toEqual({ state: "connected", slug: first });
+  expect((await (await listPcs()).json()).devices).toMatchObject([{ label: "Chrome on Windows" }]);
+
+  // The table ends: nothing to join. The next DuelCam table where the player sits gets a fresh link, with no click.
+  state.db!.prepare("update remote_tables set status='ended' where slug=?").run(first);
+  expect((await claim()).body).toEqual({ state: "idle" });
+  const next = activityTable("instance-2");
+  const offer = (await claim()).body;
+  expect(offer).toMatchObject({ state: "pair", slug: next });
+  const rejoined = await redeem(next, { pair: offer.token });
+  expect(rejoined.status).toBe(200);
+  const nextDevice = (await rejoined.json()).device;
+
+  // Forget (from DuelCam): the credential and the camera it started stop at once.
+  expect(await (await forgetPcs(json("/api/remote/camera-devices", "DELETE"))).json()).toEqual({ forgotten: 1 });
+  expect((await claim()).status).toBe(401);
+  expect((await redeem(next, { device: nextDevice })).status).toBe(401);
+
+  // Off switch: the endpoints and the desktop link kind are gone.
+  vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "0");
+  expect((await device(json("/api/remote/camera-device", "POST", { action: "claim", credential }))).status).toBe(404);
+  expect((await issue(json(`/api/remote/${next}/phone`, "POST", { kind: "desktop" }), ctx(next))).status).toBe(400);
+}, 20_000);

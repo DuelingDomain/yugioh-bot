@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
 import { createRemotePhoneToken, verifyRemotePhoneToken, REMOTE_PHONE_PAIR_TTL_MS, type RemotePhoneClaims } from "@yugidraft/shared/ws";
@@ -7,7 +7,11 @@ import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
 
-type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number };
+/** `phone`: the QR / code camera page. `desktop`: the browser webcam companion that the DuelCam Activity opens (2-minute link, no code). */
+export type PairKind = "phone" | "desktop";
+type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null };
+/** The Activity opens the desktop companion with a short single-use link; Discord sees the full URL, so it must die fast. */
+export const DESKTOP_PAIR_TTL_MS = 2 * 60_000;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const secret = () => { const value = process.env.WS_INTERNAL_SECRET; if (!value) throw new Error("Missing phone signing secret"); return value; };
 /** Additive web-owned schema; no game events/images are stored here. */
@@ -29,6 +33,14 @@ function database() {
     CREATE TRIGGER IF NOT EXISTS remote_phone_table_ended AFTER UPDATE OF status ON remote_tables WHEN NEW.status='ended' BEGIN
     UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=NEW.slug AND revoked=0;
     END;`);
+  const columns = new Set((db.prepare("PRAGMA table_info(remote_phone_pairs)").all() as { name: string }[]).map(c => c.name));
+  if (!columns.has("kind")) db.exec("ALTER TABLE remote_phone_pairs ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'");
+  if (!columns.has("device_id")) db.exec("ALTER TABLE remote_phone_pairs ADD COLUMN device_id TEXT");
+  // "Remember this PC": a revocable credential of one user, for the Remote camera companion only (no session, no other API).
+  db.exec(`CREATE TABLE IF NOT EXISTS remote_camera_devices (
+    id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, guild_id TEXT NOT NULL, secret_hash TEXT NOT NULL, label TEXT NOT NULL,
+    created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER);
+    CREATE INDEX IF NOT EXISTS remote_camera_devices_user ON remote_camera_devices(user_id) WHERE revoked_at IS NULL;`);
   return db;
 }
 export function phoneConfig() {
@@ -60,23 +72,26 @@ export async function removePhones(slug:string,userId:number) {
   database().prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(slug,userId);
   await cleanupPhones(slug);
 }
-export async function issuePhone(room: RemoteRoom, userId: number) {
+export async function issuePhone(room: RemoteRoom, userId: number, options: { kind?: PairKind; deviceId?: string } = {}) {
   phoneConfig();
+  const kind = options.kind ?? "phone";
   const now = Date.now(); const db = database();
   db.prepare("DELETE FROM remote_phone_pairs WHERE device_expires_at<? AND cleanup_pending=0").run(now-20*60_000);
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const code = [...randomBytes(8)].map(byte => alphabet[byte % 32]).join("");
   const id = randomBytes(16).toString("hex");
   const p: Pair = { id, slug: room.slug, guild_id: room.guildId, user_id: userId, seat: room.mySeat,
-    code_hash: hash(code), expires_at: now + REMOTE_PHONE_PAIR_TTL_MS, used_at: null, revoked: 0, device_expires_at: now + 12 * 60 * 60_000, mode: "video", cleanup_pending:0 };
+    code_hash: hash(code), expires_at: now + (kind === "desktop" ? DESKTOP_PAIR_TTL_MS : REMOTE_PHONE_PAIR_TTL_MS), used_at: null, revoked: 0, device_expires_at: now + 12 * 60 * 60_000, mode: "video", cleanup_pending:0, kind, device_id: options.deviceId ?? null };
   db.transaction(()=>{
   db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(room.slug,userId);
   db.prepare("DELETE FROM remote_phone_modes WHERE slug=? AND user_id=?").run(room.slug,userId);
-  db.prepare(`INSERT INTO remote_phone_pairs(id,slug,guild_id,user_id,seat,code_hash,expires_at,device_expires_at) VALUES(?,?,?,?,?,?,?,?)`)
-    .run(id,p.slug,p.guild_id,userId,p.seat,p.code_hash,p.expires_at,p.device_expires_at);
+  db.prepare(`INSERT INTO remote_phone_pairs(id,slug,guild_id,user_id,seat,code_hash,expires_at,device_expires_at,kind,device_id) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+    .run(id,p.slug,p.guild_id,userId,p.seat,p.code_hash,p.expires_at,p.device_expires_at,kind,p.device_id);
   })();
   await cleanupPhones(room.slug);
-  return { token: createRemotePhoneToken("pair", claimsFor(p,p.expires_at), secret()), code, expiresAt: p.expires_at };
+  // The desktop link carries only the token: no short code, nothing to type.
+  const token = createRemotePhoneToken("pair", claimsFor(p,p.expires_at), secret());
+  return kind === "desktop" ? { token, expiresAt: p.expires_at, kind } : { token, code, expiresAt: p.expires_at };
 }
 /** Uniform failure for wrong table, expired, replayed, revoked or changed membership. */
 const invalid = () => remoteAssert(false, "Pairing expired or revoked. Get a new code on your desktop.", 401, "PHONE_PAIR_INVALID");
@@ -89,7 +104,7 @@ function member(p: Pair) {
 }
 export function phoneRoster(room: RemoteRoom) {
   const rows = database().prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND revoked=0 AND device_expires_at>?").all(room.slug,Date.now()) as Pair[];
-  return rows.filter(p => room.seats.some(s => s.seat === p.seat && s.userId === p.user_id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at }));
+  return rows.filter(p => room.seats.some(s => s.seat === p.seat && s.userId === p.user_id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at, kind:p.kind ?? "phone" }));
 }
 export function limitPhoneAttempts(request: Request, slug: string) {
   const db = database(); const now = Date.now();
@@ -122,11 +137,11 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
   member(p);
   const c = phoneConfig();
   await makeRoomForPlayer(slug, phoneIdentity(p.id));
-  const token = new AccessToken(c.key,c.secret,{ identity:phoneIdentity(p.id), name:"Phone camera", ttl:30,
-    metadata:JSON.stringify({ guildId:p.guild_id,tableId:p.slug,userId:p.user_id,seat:p.seat,role:"field-phone",pairId:p.id }) });
+  const token = new AccessToken(c.key,c.secret,{ identity:phoneIdentity(p.id), name:p.kind === "desktop" ? "Desktop camera" : "Phone camera", ttl:30,
+    metadata:JSON.stringify({ guildId:p.guild_id,tableId:p.slug,userId:p.user_id,seat:p.seat,role:"field-phone",pairId:p.id,kind:p.kind ?? "phone" }) });
   token.addGrant({roomJoin:true,room:`remote-${slug}`,canPublish:true,canSubscribe:false,canPublishData:true,
     canPublishSources:[TrackSource.CAMERA],canUpdateOwnMetadata:false});
-  return { url:c.url, token:await token.toJwt(), room:`remote-${slug}`, seat:p.seat, userId:p.user_id, guildId:p.guild_id, id:p.id,
+  return { url:c.url, token:await token.toJwt(), room:`remote-${slug}`, seat:p.seat, userId:p.user_id, guildId:p.guild_id, id:p.id, kind:p.kind ?? "phone",
     device:createRemotePhoneToken("device",claimsFor(p,p.device_expires_at),secret()) };
 }
 
@@ -173,4 +188,102 @@ export function startPhoneCleanup() {
     finally{running=false;}
   },15_000);
   root[janitorKey].unref();
+}
+
+/* ---------- "Remember this PC": the remembered camera companion (DuelCam Activity only) ---------- */
+type CameraDevice = { id: string; user_id: number; guild_id: string; secret_hash: string; label: string; created_at: number; last_seen_at: number; expires_at: number; revoked_at: number | null };
+export const CAMERA_DEVICE_PREFIX = "dd_cd_";
+/** Unused for this long, a remembered PC is forgotten. Each use moves the limit. */
+export const CAMERA_DEVICE_TTL_MS = 30 * 24 * 60 * 60_000;
+const MAX_CAMERA_DEVICES = 5;
+/** Only an Activity seat uses the companion; the switch also hides the remembered PC endpoints. */
+export const cameraDevicesEnabled = () => process.env.DISCORD_ACTIVITY_ENABLED === "1";
+const deviceInvalid = (): never => { remoteAssert(false, "This PC is not remembered any more. Open the camera from DuelCam again.", 401, "CAMERA_DEVICE_INVALID"); throw new Error("unreachable"); };
+function parseCredential(value: unknown) {
+  const match = typeof value === "string" ? /^dd_cd_([a-f0-9]{32})\.([A-Za-z0-9_-]{43})$/.exec(value) : null;
+  return match ? { id: match[1], secret: match[2] } : null;
+}
+function revokeDevicePairs(db: ReturnType<typeof database>, ids: string[]) {
+  if (!ids.length) return [];
+  const marks = ids.map(() => "?").join(",");
+  const slugs = (db.prepare(`SELECT DISTINCT slug FROM remote_phone_pairs WHERE device_id IN (${marks}) AND revoked=0`).all(...ids) as { slug: string }[]).map(r => r.slug);
+  db.prepare(`UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE device_id IN (${marks}) AND revoked=0`).run(...ids);
+  return slugs;
+}
+/** The signed-in owner of a remembered PC, or an error. Expired and revoked credentials look the same. */
+function deviceFor(credential: unknown, now = Date.now()) {
+  const parsed = parseCredential(credential); if (!parsed) return deviceInvalid();
+  const row = database().prepare("SELECT * FROM remote_camera_devices WHERE id=? AND revoked_at IS NULL AND expires_at>?").get(parsed.id, now) as CameraDevice | undefined;
+  const given = Buffer.from(hash(parsed.secret), "hex");
+  if (!row || !timingSafeEqual(Buffer.from(row.secret_hash, "hex"), given)) return deviceInvalid();
+  if (!isRemoteDuelAccount(getDb(), row.user_id, "discord_activity")) return deviceInvalid();
+  return row;
+}
+/**
+ * Opt-in. The companion proves it holds a live desktop pair (its device token, which only a redeemed pair gets) and receives a
+ * credential for this user. It can do one thing: ask for a camera link to the user's next seated DuelCam table.
+ */
+export async function rememberCameraDevice(deviceToken: unknown, label: unknown) {
+  const claims = typeof deviceToken === "string" ? verifyRemotePhoneToken("device", deviceToken, secret()) : null;
+  const db = database(); const now = Date.now();
+  const p = claims ? db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND used_at IS NOT NULL AND revoked=0 AND device_expires_at>?").get(claims.id, now) as Pair | undefined : undefined;
+  if (!p || p.kind !== "desktop" || JSON.stringify(claimsFor(p, p.device_expires_at)) !== JSON.stringify(claims)) return invalid();
+  if (!isRemoteDuelAccount(db, p.user_id, "discord_activity")) return invalid();
+  const id = randomBytes(16).toString("hex"), key = randomBytes(32).toString("base64url");
+  const name = typeof label === "string" && label.trim() ? label.trim().replace(/[^\w .()-]/g, "").slice(0, 60) || "This PC" : "This PC";
+  let dropped: string[] = [];
+  db.transaction(() => {
+    db.prepare("INSERT INTO remote_camera_devices(id,user_id,guild_id,secret_hash,label,created_at,last_seen_at,expires_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(id, p.user_id, p.guild_id, hash(key), name, now, now, now + CAMERA_DEVICE_TTL_MS);
+    db.prepare("UPDATE remote_phone_pairs SET device_id=? WHERE id=?").run(id, p.id);
+    // A few PCs per player; the oldest is forgotten first.
+    const extra = (db.prepare("SELECT id FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT -1 OFFSET ?").all(p.user_id, MAX_CAMERA_DEVICES) as { id: string }[]).map(r => r.id);
+    if (extra.length) { db.prepare(`UPDATE remote_camera_devices SET revoked_at=? WHERE id IN (${extra.map(() => "?").join(",")})`).run(now, ...extra); dropped = revokeDevicePairs(db, extra); }
+  })();
+  for (const slug of dropped) await cleanupPhones(slug);
+  return { credential: `${CAMERA_DEVICE_PREFIX}${id}.${key}`, id, label: name, expiresAt: now + CAMERA_DEVICE_TTL_MS };
+}
+export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
+/**
+ * The open remembered companion asks every few seconds. It gets a fresh desktop camera link only for a live DuelCam
+ * (voice-channel) table where its user sits, chose no other camera (no phone, no QR on screen, not "No camera"), and the
+ * table is not idle. A website table is never claimed: there the page uses the webcam itself.
+ */
+export async function claimCameraDevice(credential: unknown): Promise<CameraClaim> {
+  const device = deviceFor(credential); const db = database(); const now = Date.now();
+  db.prepare("UPDATE remote_camera_devices SET last_seen_at=?,expires_at=? WHERE id=?").run(now, now + CAMERA_DEVICE_TTL_MS, device.id);
+  const seat = db.prepare(`SELECT t.slug AS slug FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
+    WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND t.discord_instance_id IS NOT NULL AND t.last_event_at>?
+    ORDER BY t.last_event_at DESC LIMIT 1`).get(device.user_id, device.guild_id, now - 10 * 60_000) as { slug: string } | undefined;
+  if (!seat) return { state: "idle" };
+  const manual = db.prepare("SELECT 1 FROM remote_phone_modes WHERE slug=? AND user_id=? AND mode='manual'").get(seat.slug, device.user_id);
+  if (manual) return { state: "busy", slug: seat.slug };
+  const current = db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(seat.slug, device.user_id, now) as Pair | undefined;
+  if (current && current.device_id === device.id && current.used_at) return { state: "connected", slug: seat.slug };
+  if (current && current.device_id !== device.id) return { state: "busy", slug: seat.slug };
+  let room: RemoteRoom;
+  try { room = createRemoteDuelService(getDb()).get(seat.slug, device.guild_id, device.user_id); } catch { return { state: "idle" }; }
+  if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0) return { state: "idle" };
+  const pair = await issuePhone(room, device.user_id, { kind: "desktop", deviceId: device.id });
+  return { state: "pair", slug: seat.slug, token: pair.token, expiresAt: pair.expiresAt };
+}
+/** "Forget this PC" from the companion itself. */
+export async function forgetCameraDevice(credential: unknown) {
+  const device = deviceFor(credential); const db = database();
+  db.prepare("UPDATE remote_camera_devices SET revoked_at=? WHERE id=?").run(Date.now(), device.id);
+  for (const slug of revokeDevicePairs(db, [device.id])) await cleanupPhones(slug);
+}
+/** The signed-in player's remembered PCs, for the revoke control. */
+export function listCameraDevices(userId: number) {
+  const rows = database().prepare("SELECT id,label,created_at,last_seen_at FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY last_seen_at DESC").all(userId, Date.now()) as { id: string; label: string; created_at: number; last_seen_at: number }[];
+  return rows.map(r => ({ id: r.id, label: r.label, createdAt: r.created_at, lastSeenAt: r.last_seen_at }));
+}
+/** Forget one remembered PC (or all of them) for the signed-in player. Its camera links stop at once. */
+export async function revokeCameraDevices(userId: number, id?: string) {
+  const db = database(); const now = Date.now();
+  const ids = (db.prepare(`SELECT id FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL${id ? " AND id=?" : ""}`).all(...(id ? [userId, id] : [userId])) as { id: string }[]).map(r => r.id);
+  if (!ids.length) return 0;
+  db.prepare(`UPDATE remote_camera_devices SET revoked_at=? WHERE id IN (${ids.map(() => "?").join(",")})`).run(now, ...ids);
+  for (const slug of revokeDevicePairs(db, ids)) await cleanupPhones(slug);
+  return ids.length;
 }

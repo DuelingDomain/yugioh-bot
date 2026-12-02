@@ -25,7 +25,8 @@ export const phoneMessageSchema = z.discriminatedUnion("type",[
 export type PhoneMessage = z.infer<typeof phoneMessageSchema>;
 export type PhoneReading = { guesses:{cardId:number;name:string;score:number|null}[];reader:"vision"|"priors"|"none";frames:number;note:string;tier?:"sure"|"not sure"|"low match";faceDown?:boolean;covered?:boolean;visionTimingsMs?:Record<string,number>;backend?:string };
 export type PhoneScan = {id:string;zone:PhoneZone;reading:PhoneReading;ms:number;pairId:string};
-export type PhoneMember = { id:string;seat:number;userId:number;paired:boolean;mode:string };
+/** `kind` "desktop": the DuelCam webcam companion (a browser tab on the same computer), shown as the seat's webcam. */
+export type PhoneMember = { id:string;seat:number;userId:number;paired:boolean;mode:string;kind?:"phone"|"desktop" };
 /** Phone identity, role and seat are immutable server-minted metadata. DB roster excludes revoked pairs. */
 export function phoneSeat(identity:string, metadata:string|undefined, guildId:string, slug:string, members:VideoMember[], phones:PhoneMember[]) {
   try {

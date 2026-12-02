@@ -1,24 +1,29 @@
 import { remoteBody, remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { remoteAssert } from "@yugidraft/shared/remote";
 import { setupSteps } from "@/lib/remote/setup-steps";
-import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, cleanupPhones } from "@/lib/remote/phone-server";
+import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, cleanupPhones, cameraDevicesEnabled, type PairKind } from "@/lib/remote/phone-server";
 export const runtime = "nodejs";
-async function handle(method:string, context:RemoteRouteContext) {
+async function handle(method:string, context:RemoteRouteContext, kind:PairKind = "phone") {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params; const room = actor.remote.get(slug,actor.guildId,actor.userId);
     await cleanupPhones(slug);
     remoteAssert(room.status !== "ended", "Table has ended",409);
-    if(method === "POST") return remoteJson(await issuePhone(room,actor.userId),201);
+    if(method === "POST") return remoteJson(await issuePhone(room,actor.userId,{kind}),201);
     if(method === "DELETE") { await removePhones(slug,actor.userId); return remoteJson({ok:true}); }
     return remoteJson({phones:phoneRoster(room),modes:cameraModes(room),setup:setupSteps(room)});
   } catch(e) { return remoteError(e); }
 }
 export const GET = (_request:Request,ctx:RemoteRouteContext) => handle("GET",ctx);
 export async function POST(request:Request,ctx:RemoteRouteContext) {
-  // Strict small bodies; no client may select a different user or seat.
-  try { await remoteBody(request,[]); } catch(e) { return remoteError(e); }
-  return handle("POST",ctx);
+  // Strict small bodies; no client may select a different user or seat. `kind: "desktop"` is the DuelCam webcam companion link.
+  let kind: PairKind = "phone";
+  try {
+    const body = await remoteBody(request,["kind"]);
+    remoteAssert(body.kind === undefined || body.kind === "phone" || (body.kind === "desktop" && cameraDevicesEnabled()), "Invalid camera kind");
+    if (body.kind === "desktop") kind = "desktop";
+  } catch(e) { return remoteError(e); }
+  return handle("POST",ctx,kind);
 }
 export const DELETE = (_request:Request,ctx:RemoteRouteContext) => handle("DELETE",ctx);
 

@@ -81,7 +81,9 @@ export default async function proxy(request: NextRequest, event: NextFetchEvent)
   }
   // Public camera shell + one narrowly scoped capability exchange. All other APIs retain session auth.
   if ((request.method === "GET" && /^\/duels\/remote\/[A-Za-z0-9_-]{1,100}\/cam$/.test(path)) ||
-      (request.method === "POST" && /^\/api\/remote\/[A-Za-z0-9_-]{1,100}\/phone\/connect$/.test(path))) return NextResponse.next();
+      (request.method === "POST" && /^\/api\/remote\/[A-Za-z0-9_-]{1,100}\/phone\/connect$/.test(path)) ||
+      // The remembered camera companion: its own credential, checked in the route (404 while DISCORD_ACTIVITY_ENABLED is off).
+      (request.method === "POST" && path === "/api/remote/camera-device")) return NextResponse.next();
   if (request.nextUrl.pathname === "/monitoring") return NextResponse.next();
   if (request.nextUrl.pathname === "/unsubscribe" && ["GET", "POST"].includes(request.method)) return NextResponse.next();
   // Clerk calls this signed endpoint without a browser session. Do not initialize
