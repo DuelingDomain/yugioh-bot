@@ -40,7 +40,7 @@
 .secondary:hover { border-color: rgb(167 139 255 / 0.5); }
 .primary:disabled, .secondary:disabled { opacity: 0.5; cursor: wait; }
 .primary:focus-visible, .secondary:focus-visible, .remember input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-kbd { font: 600 11px / 1 ui-monospace, monospace; padding: 3px 6px; border-radius: 4px; border: 1px solid rgb(255 255 255 / 0.3); background: rgb(0 0 0 / 0.2); }
+.primary kbd, .secondary kbd { font: 600 11px / 1 ui-monospace, monospace; padding: 3px 6px; border-radius: 4px; border: 1px solid rgb(255 255 255 / 0.3); background: rgb(0 0 0 / 0.2); }
 .secondary kbd { border-color: var(--line); color: var(--muted); }
 .remember { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
 .remember input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
