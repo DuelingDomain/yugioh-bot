@@ -59,6 +59,11 @@ function activityGate(request: NextRequest): Response | null {
 let clerkProxy: NextMiddleware | undefined;
 export default async function proxy(request: NextRequest, event: NextFetchEvent) {
   const path = request.nextUrl.pathname;
+  // Only this proxy sets the Activity shell header, and only for /discord pages. Anywhere else a client sent it: refuse, so no
+  // website page can be told to drop Clerk (browsers never send this header on their own).
+  if (request.headers.has(ACTIVITY_SHELL_HEADER) && path !== "/discord" && !path.startsWith("/discord/")) {
+    return NextResponse.json({ error: "invalid_request" }, { status: 400, headers: { "cache-control": "private, no-store" } });
+  }
   // Tournament bridge: disabled routes never initialize Clerk. Only these signed API methods bypass it.
   if (path === "/api/tournament-bridge" || path.startsWith("/api/tournament-bridge/")) {
     if (!process.env.TOURNAMENT_URL?.trim()) {
