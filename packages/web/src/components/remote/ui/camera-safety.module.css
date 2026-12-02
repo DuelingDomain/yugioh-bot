@@ -2,6 +2,8 @@
 /* The strip under a remote camera: full camera width, one row, never on the video. */
 .strip { container: safety / inline-size; flex: none; align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; }
 .gap { flex: 1; }
+/* Phone, 3-way and 4-way tiles: a full-tile tap target (.tileTap, z-index 30) enlarges the seat. The row sits above it, so the first tap works. */
+[data-tile] .strip { position: relative; z-index: 31; }
 @container safety (max-width: 380px) { .long, .strip .kbd { display: none; } }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: calc(28 * var(--u, 1px)); min-height: 26px; min-width: 28px; padding: 0 9px;
@@ -23,8 +25,8 @@
 }
 .hidden > :global(svg) { width: 28px; height: 28px; }
 
-/* The dialog and the note render beside the table's .app (in the provider), so they carry the table colours themselves. */
-.scrim, .note {
+/* The dialog and the note render beside the table's .app (in the provider), and the lobby tiles sit outside it, so these carry the table colours themselves. */
+.scrim, .note, .strip, .hidden {
   --p0: #0d0819; --p2: #1c1334; --p3: #2a1d4b; --line: rgb(167 139 255 / 0.16); --line2: rgb(167 139 255 / 0.36); --pen: #a78bff;
   --gold: #e8b94f; --ink: #f1ead9; --ink2: #d4cbbd; --ink3: #aaa1ba; --loss: #ff8f84; --lossd: #e45a4d; --ok: #79d9a8;
   font-family: var(--font-duel-ui), "Sofia Sans Semi Condensed", system-ui, sans-serif; color-scheme: dark;
@@ -51,8 +53,9 @@
 .actions .send { background: var(--lossd); border-color: var(--lossd); color: #1b0604; }
 .actions .send:disabled { opacity: 0.5; }
 
+/* Top centre, under the top bar: never over the LP buttons or the cards. */
 .note {
-  position: fixed; left: 50%; bottom: calc(var(--dock, 78px) + var(--rail, 54px) + 14px); transform: translateX(-50%); z-index: 330;
+  position: fixed; left: 50%; top: calc(var(--hdr, 48px) + 10px); transform: translateX(-50%); z-index: 330; max-width: calc(100vw - 32px);
   display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--line2); border-radius: 10px;
   background: rgb(20 13 38 / 0.97); box-shadow: 0 12px 36px rgb(0 0 0 / 0.6); font-size: 14px; color: var(--ink); pointer-events: none;
 }

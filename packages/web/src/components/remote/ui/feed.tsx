@@ -144,7 +144,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   const backs = useFieldBacks(seat);
   const peerVision = usePeerVision(seat);
   // A remote camera this viewer hid (Hide or Report) shows nothing: the video is not attached, so no frame of it reaches the screen.
-  const safety = useCameraSafety(), veiled = !you && !!safety?.hidden(seat);
+  const safety = useCameraSafety(), veiled = !you && !!safetyControls && !!safety?.hidden(seat);
   const source = veiled ? null : hub.sourceFor(seat);
   const video = useRef<HTMLVideoElement>(null); const wrap = useRef<HTMLDivElement>(null); const cam = useRef<HTMLDivElement>(null); const holder = useRef<HTMLDivElement>(null);
   const maskId = useId().replace(/:/g, "");
@@ -603,7 +603,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
 
   return <div className={s.feedcol} data-testid={`feed-col-${seat}`} style={{ "--vr": ratio } as CSSProperties}><div className={s.cams} ref={wrap} tabIndex={source ? 0 : -1} role="group" onKeyDown={key} onPointerEnter={() => setHovered(true)} onPointerLeave={leave}
     aria-label={`${name}'s field camera. ${you ? "Your" : "Their"} view. Click a card to read it. Press F to freeze the frame and outline every card. Then Tab moves between cards and Enter opens one.`}
-    data-testid={`feed-box-${seat}`} {...(you ? {} : { [SAFETY_SEAT_ATTR]: seat })} data-frozen={isFrozen ? frozen.status : "live"}>
+    data-testid={`feed-box-${seat}`} {...(safetyControls ? { [SAFETY_SEAT_ATTR]: seat } : {})} data-frozen={isFrozen ? frozen.status : "live"}>
     <div className={`${s.fcam} ${isFrozen ? s.fcamFrozen : ""}`} ref={cam} onClick={click} onPointerMove={move} onPointerLeave={() => onHoverEnd?.(seat)}
       onPointerDown={event => {
         lastPointer.current = event.pointerType;

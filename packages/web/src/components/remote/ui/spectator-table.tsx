@@ -87,7 +87,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   /** A click on the camera at a point of the frame (0..1). */ onCard: (seat: number, x: number, y: number, anchor: Rect, feed: Rect) => void;
 }) {
   const snapshot = useSyncExternalStore(video.subscribe, video.getSnapshot, video.getSnapshot);
-  const veiled = !!useCameraSafety()?.hidden(seat);
+  const veiled = reportable && !!useCameraSafety()?.hidden(seat);
   const track = veiled ? undefined : snapshot.feeds.find(feed => feed.seat === seat)?.video;
   const element = useRef<HTMLVideoElement>(null);
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
@@ -111,7 +111,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
     onCard(seat, x, y, { left: event.clientX - w / 2, right: event.clientX + w / 2, top: event.clientY - h / 2, bottom: event.clientY + h / 2 }, { left, top, right: left + width, bottom: top + height });
   };
   return <div className={s.feedcol} data-testid={`feed-col-${seat}`} style={{ "--vr": ratio } as CSSProperties}>
-    <div className={s.cams} role="group" aria-label={`${name}'s field camera. Click a public card to see it.`} data-testid={`feed-${seat}`} data-layer-asked={video.layerName} {...{ [SAFETY_SEAT_ATTR]: seat }}>
+    <div className={s.cams} role="group" aria-label={`${name}'s field camera. Click a public card to see it.`} data-testid={`feed-${seat}`} data-layer-asked={video.layerName} {...(reportable ? { [SAFETY_SEAT_ATTR]: seat } : {})}>
       {track ? <div className={s.feedTagRow}><SpectatorVisionChip video={video} seat={seat} name={name} /></div> : null}
       <div className={s.fcam} style={{ cursor: "default" }} onClick={click}>
         {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>

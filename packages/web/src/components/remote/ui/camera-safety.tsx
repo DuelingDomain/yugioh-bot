@@ -24,10 +24,12 @@ export const useCameraSafety = () => useContext(CameraSafetyContext);
 export const SAFETY_SEAT_ATTR = "data-camera-safety-seat";
 
 export function CameraSafetyProvider({ slug, mySeat, children }: { slug: string; /** -1 or undefined for a spectator: every seat is remote. */ mySeat?: number; children: ReactNode }) {
-  const [state, setState] = useState<CameraSafetyState>({ hidden: [], muted: [] });
+  // Read at once (the provider mounts on the client after the room loads), so a hidden camera never shows one frame after a reload.
+  const [state, setState] = useState<CameraSafetyState>(() => readCameraSafety(slug));
   const [dialog, setDialog] = useState<{ seat: number; name: string } | null>(null);
   const [note, setNote] = useState("");
-  useEffect(() => { setState(readCameraSafety(slug)); }, [slug]);
+  const loaded = useRef(slug);
+  useEffect(() => { if (loaded.current !== slug) { loaded.current = slug; setState(readCameraSafety(slug)); } }, [slug]);
   useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(""), 4000); return () => clearTimeout(timer); }, [note]);
   const setHidden = useCallback((seat: number, hidden: boolean) => setState(prev => {
     const next = { ...prev, hidden: hidden ? [...new Set([...prev.hidden, seat])].sort() : prev.hidden.filter(value => value !== seat) };
@@ -41,6 +43,8 @@ export function CameraSafetyProvider({ slug, mySeat, children }: { slug: string;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "x" || isTypingTarget(event.target) || dialog) return;
+      // The same test as the table keys: a modal dialog keeps its keys.
+      if (document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) return;
       const tile = document.querySelector<HTMLElement>(`[${SAFETY_SEAT_ATTR}]:hover`) ?? (document.activeElement as HTMLElement | null)?.closest<HTMLElement>(`[${SAFETY_SEAT_ATTR}]`);
       const seat = Number(tile?.getAttribute(SAFETY_SEAT_ATTR));
       if (!tile || !Number.isInteger(seat) || seat === mySeat) return;
@@ -64,12 +68,23 @@ function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; sea
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => { first.current?.focus(); }, []);
+  const first = useRef<HTMLInputElement>(null), form = useRef<HTMLFormElement>(null);
+  // Focus goes into the dialog and comes back to the button that opened it.
+  useEffect(() => { const opener = document.activeElement as HTMLElement | null; first.current?.focus(); return () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); }; }, []);
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onClose(); } };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) { event.stopPropagation(); onClose(); return; }
+      if (event.key !== "Tab" || !form.current) return;
+      // Tab stays inside the dialog. A radio group is one stop: only the checked radio (or the first one) is tabbable.
+      const items = [...form.current.querySelectorAll<HTMLElement>("input,textarea,button:not(:disabled)")].filter(el => !(el instanceof HTMLInputElement && el.type === "radio") || el.checked || (!reason && el === first.current));
+      if (!items.length) return;
+      const head = items[0]!, tail = items[items.length - 1]!, at = document.activeElement;
+      if (!form.current.contains(at)) { event.preventDefault(); head.focus(); }
+      else if (event.shiftKey && at === head) { event.preventDefault(); tail.focus(); }
+      else if (!event.shiftKey && at === tail) { event.preventDefault(); head.focus(); }
+    };
     window.addEventListener("keydown", onKey, true); return () => window.removeEventListener("keydown", onKey, true);
-  }, [busy, onClose]);
+  }, [busy, onClose, reason]);
   const send = async () => {
     if (!reason || busy) return;
     setBusy(true); setError("");
@@ -77,11 +92,12 @@ function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; sea
     catch (failure) {
       const code = (failure as { code?: string }).code;
       if (code === "CAMERA_REPORT_RECENT") { onSent(true); return; }
+      // Over the hourly cap the report is not stored, but the feed is still hidden for this viewer.
       setError(failure instanceof Error ? failure.message : "The report was not sent. Try again."); setBusy(false);
     }
   };
   return <div className={c.scrim} onPointerDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }} data-testid="camera-report-scrim">
-    <form className={c.dialog} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`} data-layer="camera-report" data-testid="camera-report"
+    <form ref={form} className={c.dialog} role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`} data-layer="camera-report" data-testid="camera-report"
       onSubmit={event => { event.preventDefault(); void send(); }}>
       <h2 id={`${id}-t`} className={c.title}>Report {name}&apos;s camera</h2>
       <p id={`${id}-d`} className={c.body}>The camera is hidden for you when you send. An admin checks the report.</p>
@@ -116,7 +132,7 @@ export function CameraSafetyControls({ seat, name }: { seat: number; name: strin
   const safety = useCameraSafety();
   if (!safety) return null;
   const hidden = safety.hidden(seat);
-  return <div className={c.strip} role="group" aria-label={`${name}'s camera`} data-testid={`camera-safety-${seat}`}>
+  return <div className={c.strip} data-safety-row="" role="group" aria-label={`${name}'s camera`} data-testid={`camera-safety-${seat}`}>
     <button type="button" className={c.btn} aria-pressed={hidden} aria-keyshortcuts="X" title={`${hidden ? "Show" : "Hide"} ${name}'s camera (X)`} aria-label={`${hidden ? "Show" : "Hide"} ${name}'s camera`}
       onClick={() => safety.setHidden(seat, !hidden)} data-testid={`camera-hide-${seat}`}>
       <Icon name={hidden ? "eye" : "eyeoff"} /><span>{hidden ? "Show" : "Hide"}<span className={c.long}> camera</span></span><kbd className={c.kbd}>X</kbd>

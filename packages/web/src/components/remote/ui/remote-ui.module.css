@@ -901,6 +901,8 @@
 .seat[data-view="field"]{--thumb:clamp(64px,24cqh,160px)}
 .seat[data-view="field"] .feedcol{flex:0 0 var(--thumb);--cellw:calc(var(--thumb) * var(--vr))}
 .seat[data-view="field"] .feedcol:has(.camsel){flex-basis:calc(var(--thumb) + 34px)}
+/* The Hide and Report row under another seat's camera reserves its height, as the camera picker does. */
+.seat[data-view="field"] .feedcol:has([data-safety-row]){flex-basis:calc(var(--thumb) + 40px)}
 .seat[data-view="field"] .fwrap{--fw:calc(100cqw - 16px - var(--scanw,0px));--fh:calc(100cqh - var(--thumb) - 150px - var(--scanh,0px))}
 .seat[data-view="field"] .fctl,.seat[data-view="field"] .ctag,.seat[data-view="field"] .peerBadge{display:none}
 .seat[data-view="field"] .nofeed button{position:relative;z-index:9}
