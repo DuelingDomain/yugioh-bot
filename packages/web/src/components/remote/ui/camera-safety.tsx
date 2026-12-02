@@ -57,12 +57,12 @@ export function CameraSafetyProvider({ slug, mySeat, children }: { slug: string;
   return <CameraSafetyContext.Provider value={value}>
     {children}
     {dialog ? <ReportDialog slug={slug} seat={dialog.seat} name={dialog.name} onClose={() => setDialog(null)}
-      onSent={already => { setHidden(dialog.seat, true); setDialog(null); setNote(already ? "Already reported. Feed hidden." : "Reported. Feed hidden."); }} /> : null}
+      onSent={outcome => { setHidden(dialog.seat, true); setDialog(null); setNote(outcome === "already" ? "Already reported. Feed hidden." : outcome === "limit" ? "Feed hidden. Report limit reached." : "Reported. Feed hidden."); }} /> : null}
     {note ? <div className={c.note} role="status" data-testid="camera-safety-note"><Icon name="check" />{note}</div> : null}
   </CameraSafetyContext.Provider>;
 }
 
-function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; seat: number; name: string; onClose: () => void; onSent: (already: boolean) => void }) {
+function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; seat: number; name: string; onClose: () => void; onSent: (outcome: "sent" | "already" | "limit") => void }) {
   const id = useId();
   const [reason, setReason] = useState<CameraReportReason | null>(null);
   const [details, setDetails] = useState("");
@@ -88,11 +88,12 @@ function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; sea
   const send = async () => {
     if (!reason || busy) return;
     setBusy(true); setError("");
-    try { await remoteApi(`/${encodeURIComponent(slug)}/report-camera`, { seat, reason, ...(details.trim() ? { details: details.trim() } : {}) }); onSent(false); }
+    try { await remoteApi(`/${encodeURIComponent(slug)}/report-camera`, { seat, reason, ...(details.trim() ? { details: details.trim() } : {}) }); onSent("sent"); }
     catch (failure) {
       const code = (failure as { code?: string }).code;
-      if (code === "CAMERA_REPORT_RECENT") { onSent(true); return; }
+      if (code === "CAMERA_REPORT_RECENT") { onSent("already"); return; }
       // Over the hourly cap the report is not stored, but the feed is still hidden for this viewer.
+      if (code === "CAMERA_REPORT_LIMIT") { onSent("limit"); return; }
       setError(failure instanceof Error ? failure.message : "The report was not sent. Try again."); setBusy(false);
     }
   };

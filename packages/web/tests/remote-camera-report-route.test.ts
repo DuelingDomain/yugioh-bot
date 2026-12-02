@@ -30,7 +30,7 @@ async function report(userId: number, body: Record<string, unknown>) {
 }
 
 it("stores a report from a seated player or a spectator, alerts the admins once, and refuses the rest", async () => {
-  expect((await report(101, { seat: 1, reason: "harassment", details: "rude `gestures` *bold* @everyone" })).status).toBe(200);
+  expect((await report(101, { seat: 1, reason: "harassment", details: "rude `gestures` *bold* @everyone http://x.test" })).status).toBe(200);
   expect(await (await report(101, { seat: 1, reason: "other" })).json()).toMatchObject({ code: "CAMERA_REPORT_RECENT" }); // ten-minute limit
   expect((await report(103, { seat: 0, reason: "not_game" })).status).toBe(200); // spectator
   expect((await report(101, { seat: 0, reason: "other" })).status).toBe(400); // own camera
@@ -38,13 +38,14 @@ it("stores a report from a seated player or a spectator, alerts the admins once,
   expect((await report(104, { seat: 0, reason: "other" })).status).toBe(404); // not at the table
   const db = state.db!;
   expect(db.prepare("select reporter_user_id,target_seat,target_user_id,reason,details from remote_camera_reports order by id").all()).toEqual([
-    { reporter_user_id: 101, target_seat: 1, target_user_id: 102, reason: "harassment", details: "rude  gestures  *bold* @everyone" },
+    { reporter_user_id: 101, target_seat: 1, target_user_id: 102, reason: "harassment", details: "rude  gestures  *bold* @everyone http://x.test" },
     { reporter_user_id: 103, target_seat: 0, target_user_id: 101, reason: "not_game", details: null },
   ]);
   const alerts = db.prepare("select kind,channel_id,subject_hash,payload_json from discord_outbox order by id").all() as { kind: string; channel_id: string; subject_hash: string | null; payload_json: string }[];
   expect(alerts.map(row => [row.kind, row.channel_id, !!row.subject_hash])).toEqual([["camera_report", "555", true], ["camera_report", "555", true]]);
   expect(alerts[0]!.payload_json).toContain("\\\\*bold\\\\*"); // Discord Markdown escaped
   expect(alerts[0]!.payload_json).toContain("@\u200beveryone"); // no mention
+  expect(alerts[0]!.payload_json).toContain("http:\u200b//x.test"); // no link
   // Ten reports an hour per reporter, over all tables.
   for (let i = 0; i < 9; i++) db.prepare("insert into remote_camera_reports(table_slug,reporter_user_id,target_seat,reason,created_at) values('old',103,0,'other',?)").run(Date.now());
   expect(await (await report(103, { seat: 1, reason: "other" })).json()).toMatchObject({ code: "CAMERA_REPORT_LIMIT" });

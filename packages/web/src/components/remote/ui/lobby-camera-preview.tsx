@@ -89,7 +89,8 @@ async function calibrationCards(frame:HTMLCanvasElement){
 }
 function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, remote = false }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; room?:RemoteRoom; cameraKey?:string; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void }) {
   const hub = useVideoHub();
-  const veiled = remote && !!useCameraSafety()?.hidden(seat);
+  const safety = useCameraSafety();
+  const veiled = remote && !!safety?.hidden(seat);
   const source = veiled ? null : hub.sourceFor(seat);
   const video = useRef<HTMLVideoElement>(null);
   const [calibration,setCalibration]=useState<FieldCalibration>();

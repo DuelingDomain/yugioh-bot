@@ -87,7 +87,8 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   /** A click on the camera at a point of the frame (0..1). */ onCard: (seat: number, x: number, y: number, anchor: Rect, feed: Rect) => void;
 }) {
   const snapshot = useSyncExternalStore(video.subscribe, video.getSnapshot, video.getSnapshot);
-  const veiled = reportable && !!useCameraSafety()?.hidden(seat);
+  const safety = useCameraSafety();
+  const veiled = reportable && !!safety?.hidden(seat);
   const track = veiled ? undefined : snapshot.feeds.find(feed => feed.seat === seat)?.video;
   const element = useRef<HTMLVideoElement>(null);
   const [ratio, setRatio] = useState(DEFAULT_RATIO);

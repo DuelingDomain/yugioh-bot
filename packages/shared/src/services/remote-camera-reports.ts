@@ -35,7 +35,7 @@ export const CAMERA_REPORT_HOURLY_CAP = 10;
 /** Stored text: control characters and backticks become spaces, bounded. */
 const plain = (value: string, max: number) => value.replace(/[`\u0000-\u001f]/g, " ").trim().slice(0, max);
 /** Discord embed text: Markdown characters escaped and every @ broken with a zero-width space (the outbox also sets allowed_mentions). */
-export const discordText = (value: string, max: number) => plain(value, max).replace(/[\\*_~|>[\]()#]/g, "\\$&").replace(/@/g, "@\u200b");
+export const discordText = (value: string, max: number) => plain(value, max).replace(/[\\*_~|>[\]()#]/g, "\\$&").replace(/@/g, "@\u200b").replace(/:\/\//g, ":\u200b//");
 /** Subject of a camera report alert in discord_outbox: account deletion of the reported person removes a pending alert by this hash. */
 export const cameraReportSubjectHash = (userId: number) => createHash("sha256").update(`site-user:${userId}`).digest("hex");
 
