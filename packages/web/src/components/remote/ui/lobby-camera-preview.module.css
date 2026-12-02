@@ -111,3 +111,12 @@
 .advanced>summary{cursor:pointer;padding:8px 0;color:var(--duel-ink-2);font-size:13.5px}
 .advanced[open]>summary{margin-bottom:6px}
 .advanced>summary:focus-visible{outline:2px solid var(--duel-pen-ink);outline-offset:2px}
+
+/* DuelCam Activity: the webcam runs in the browser companion. */
+.companion{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start;padding:16px;border:1px solid var(--duel-rule-lo);border-radius:10px;background:rgb(255 255 255/.02)}
+.companionIcon{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--duel-pen-ink);background:var(--duel-pen-soft,rgb(155 126 255/.13))}
+.kbd{font:600 10.5px/1 ui-monospace,monospace;padding:2px 5px;margin-left:4px;border-radius:4px;border:1px solid currentColor;opacity:.7}
+.textButton{background:none;border:0;padding:0;font:inherit;color:var(--duel-pen-ink);text-decoration:underline;cursor:pointer}
+.textButton:disabled{opacity:.5;cursor:wait}
+@media (max-width:760px){.companion{grid-template-columns:minmax(0,1fr)}.companionIcon{display:none}}
+.inkIcon{color:var(--duel-ink)}
