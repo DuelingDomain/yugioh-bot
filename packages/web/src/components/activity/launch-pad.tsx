@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { mutate } from "swr";
 import { FlaskConical, KeyRound, List, RotateCcw, Swords } from "lucide-react";
 import type { ActivityElsewhere } from "@/lib/activity/instance-types";
 import { cx, SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
@@ -37,7 +38,9 @@ export function ActivityLaunchPad() {
       if (answer.elsewhere && !stay) { setElsewhere(answer.elsewhere); setBusy(false); return; }
       // The channel's table, or its finished table while a rematch may still come (result screen and Rematch).
       const slug = answer.table?.slug ?? answer.hold?.slug;
-      if (slug) { router.replace(tablePath(slug)); return; }
+      // The table page reads the channel's table from the shared check-in cache: give it this answer now, so a table made or
+      // joined just now (Open this channel's table, a normal open) gets the voice-channel controls at once, not after the next check-in.
+      if (slug) { await mutate("activity:presence", answer, { revalidate: false }); router.replace(tablePath(slug)); return; }
       setElsewhere(null);
       setError("Could not open the table of this voice channel. Try again in a minute.");
     } catch (e) { setError(e instanceof Error ? e.message : "Something went wrong"); }

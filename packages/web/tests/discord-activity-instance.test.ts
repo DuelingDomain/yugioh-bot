@@ -138,7 +138,10 @@ it("opens DuelCam straight into the channel's lobby: first person hosts, the nex
   const duel = (await (await ask(host, { instanceId: "i-run", enter: true })).json()).table.slug as string;
   state.db!.prepare("update remote_tables set status='active',started_at=? where slug=?").run(Date.now(), duel);
   expect(await (await ask(host, { instanceId: "i-other", enter: true })).json()).toMatchObject({ table: null, created: false, elsewhere: { slug: duel } });
-  expect(await (await ask(host, { instanceId: "i-other", enter: true, stay: true })).json()).toMatchObject({ created: true, table: { mySeat: 0 } });
+  const stayed = await (await ask(host, { instanceId: "i-other", enter: true, stay: true })).json();
+  expect(stayed).toMatchObject({ created: true, table: { mySeat: 0 } });
+  // The check-in after "Open this channel's table" names that table as the channel's (the page shows the voice-channel controls).
+  expect(await (await ask(host, { instanceId: "i-other" })).json()).toMatchObject({ table: { slug: stayed.table.slug, hostedByMe: true, mySeat: 0 }, elsewhere: null });
 });
 
 it("keeps a website player's seat, and holds the channel for a rematch after a finished match", async () => {

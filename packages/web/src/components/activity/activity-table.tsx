@@ -34,6 +34,10 @@ export function ActivityTable({ slug }: { slug: string }) {
   const presence = useActivityPresence(ended ? 4000 : HEARTBEAT_MS);
   const channelTable = presence.data?.table ?? null;
   const voiceTable = channelTable?.slug === slug;
+  // A check-in answer from before this table existed (another page, the launch pad's choice screen): ask once more for this table.
+  const asked = useRef("");
+  const staleAnswer = !!presence.data && !voiceTable && !ended && presence.data.hold?.slug !== slug;
+  useEffect(() => { if (staleAnswer && asked.current !== slug) { asked.current = slug; void presence.mutate(); } }, [staleAnswer, slug, presence]);
   // Follow the channel only into this table's own rematch. Any other new table of the channel is offered, never forced, so
   // nobody loses the result screen.
   const rematchSlug = room?.rematch?.slug;
