@@ -61,6 +61,8 @@ export function linkActivityUser(profile: DiscordProfile, guildId: string, now =
       user = users.findById(players.findOrCreateByDiscord(guildId, profile.id, profile.displayName).userId)!;
       recordProductEvent(db, "account_created", user.id);
     }
+    // The marker that admits this person to Remote Duels where no session exists (ws, SFU sweep, phones). See isRemoteDuelAccount.
+    db.prepare("update users set activity_seen_at=? where id=?").run(now, user.id);
     if (db.prepare("update users set first_sign_in_at=? where id=? and first_sign_in_at is null").run(now, user.id).changes > 0) {
       recordProductEvent(db, "first_sign_in", user.id);
     }
