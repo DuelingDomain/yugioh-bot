@@ -95,8 +95,8 @@ function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; sea
         placeholder="Add a note (optional)" aria-label="Note for the admins (optional)" data-testid="camera-report-note" />
       {error ? <p className={c.error} role="alert">{error}</p> : null}
       <div className={c.actions}>
-        <button type="button" className={s.btn} onClick={onClose} disabled={busy}>Cancel</button>
-        <button type="submit" className={`${s.btn} ${c.send}`} disabled={!reason || busy} data-testid="camera-report-send">{busy ? "Sending…" : "Send report"}</button>
+        <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
+        <button type="submit" className={c.send} disabled={!reason || busy} data-testid="camera-report-send">{busy ? "Sending…" : "Send report"}</button>
       </div>
     </form>
   </div>;
@@ -111,19 +111,20 @@ export function HiddenFeed({ seat, name }: { seat: number; name: string }) {
   </div>;
 }
 
-/** Hide and Report for one remote camera. `compact` shows icons only (labels stay in aria-label and title). */
-export function CameraSafetyControls({ seat, name, compact = false }: { seat: number; name: string; compact?: boolean }) {
+/** The row under each remote camera (owner pick, option C): Hide on the left, Report apart on the right so it is not pressed by mistake. Outside the video, so it never covers cards. */
+export function CameraSafetyControls({ seat, name }: { seat: number; name: string }) {
   const safety = useCameraSafety();
   if (!safety) return null;
   const hidden = safety.hidden(seat);
-  return <span className={c.controls} role="group" aria-label={`${name}'s camera safety`} data-compact={compact || undefined} data-testid={`camera-safety-${seat}`}>
+  return <div className={c.strip} role="group" aria-label={`${name}'s camera`} data-testid={`camera-safety-${seat}`}>
     <button type="button" className={c.btn} aria-pressed={hidden} aria-keyshortcuts="X" title={`${hidden ? "Show" : "Hide"} ${name}'s camera (X)`} aria-label={`${hidden ? "Show" : "Hide"} ${name}'s camera`}
       onClick={() => safety.setHidden(seat, !hidden)} data-testid={`camera-hide-${seat}`}>
-      <Icon name={hidden ? "eye" : "eyeoff"} /><span className={c.lbl}>{hidden ? "Show" : "Hide"}</span><kbd className={c.kbd}>X</kbd>
+      <Icon name={hidden ? "eye" : "eyeoff"} /><span>{hidden ? "Show" : "Hide"}<span className={c.long}> camera</span></span><kbd className={c.kbd}>X</kbd>
     </button>
+    <span className={c.gap} />
     <button type="button" className={`${c.btn} ${c.rep}`} title={`Report ${name}'s camera`} aria-label={`Report ${name}'s camera`} aria-haspopup="dialog"
       onClick={() => safety.report(seat, name)} data-testid={`camera-report-${seat}`}>
-      <Icon name="flag" /><span className={c.lbl}>Report</span>
+      <Icon name="flag" /><span>Report<span className={c.long}> camera</span></span>
     </button>
-  </span>;
+  </div>;
 }

@@ -6,7 +6,7 @@ import type {RemoteFieldCard,TwinCard} from '@yugidraft/shared/remote';
 import {hitTrackedCards} from '@/lib/remote/field-track-cache';
 import { sameObservedCard } from "./model";
 import { Icon } from "./icons";
-import { HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
+import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import type { Rect } from "./popup";
 import { attachOwnFeed, detachOwnFeed, detectCards, type BoardRead, type Peek } from "./recognizer";
 import { hitTest, neighbour, readableCards, toFeedCards, type FeedCard, type Pt } from "./quads";
@@ -97,7 +97,7 @@ function FirstRunHint({ camRef }: { camRef: { current: HTMLElement | null } }) {
   return <div className={s.firstHint} role="status" data-testid="first-run-hint"><span><span className={s.hintClick}>Click a card to see it and act</span><span className={s.hintTap}>Tap a card to see it and act</span></span><button type="button" onClick={dismiss} aria-label="Dismiss hint" data-testid="first-run-hint-close">Got it</button></div>;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss }: {
+export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls }: {
   seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
@@ -107,6 +107,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   onMiss: (seat: number, point?: { x: number; y: number }) => void;
   /** Where a Tap read just ended on No match. The pre-scan is watched there for a while: a card it reads opens as a normal pre-scan read. */
   tapMiss?: { x: number; y: number } | null;
+  /** Another person's camera: the Hide and Report row under it (it shows before the video arrives too). */ safetyControls?: boolean;
   /** The "Search card" link on the no-card note: opens the popup for a manual search at that point. */
   onSearch: (seat: number, start: FeedStart) => void;
   onSelect: (seat: number, hit: FeedHit) => void; onAdd: (mark: FeedMark) => void;
@@ -692,5 +693,5 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     </div> : null}
     <div className={s.sr} aria-live="polite" role="status">{say}</div>
     {extra}
-  </div>{you && source ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
+  </div>{!you && safetyControls ? <CameraSafetyControls seat={seat} name={name} /> : null}{you && source ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
 }
