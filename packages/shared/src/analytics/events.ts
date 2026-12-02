@@ -21,6 +21,8 @@ export interface ProductEventProps {
   cube_created: EmptyProps;
   deck_saved: { mode?: DuelMode };
   bug_reported: EmptyProps;
+  /** Fixed reason code and the reporter's role only; never the note or who was reported. */
+  camera_reported: { reason?: "inappropriate" | "harassment" | "not_game" | "other"; spectator?: boolean };
   $delete_person: EmptyProps;
 }
 
@@ -34,5 +36,5 @@ export const propertyKeys: { [N in ProductEventName]: readonly (keyof ProductEve
   duel_finished: ["mode", "format", "seatCount", "engine", "endedBy", "turnCount", "durationSeconds"],
   tournament_created: ["format", "participantCount"], tournament_joined: ["format", "participantCount"],
   tournament_finished: ["format", "participantCount", "durationSeconds"],
-  cube_created: [], deck_saved: ["mode"], bug_reported: [], $delete_person: [],
+  cube_created: [], deck_saved: ["mode"], bug_reported: [], camera_reported: ["reason", "spectator"], $delete_person: [],
 };

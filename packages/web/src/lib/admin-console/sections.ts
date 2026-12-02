@@ -13,4 +13,5 @@ export const POLL_MS: Record<SectionId, number> = {
   creators: 30_000,
   vision: 30_000,
   bridges: 60_000,
+  "camera-reports": 30_000,
 };

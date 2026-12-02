@@ -1987,6 +1987,23 @@ function migrateRemoteDuels(db: Database.Database) {
     new_slug text,
     updated_at integer not null
   )`);
+  // A viewer's report of another seat's camera, for the admins. It outlives the 24-hour room purge (table_id goes null, the slug stays).
+  // Account deletion removes the rows of the reporter and of the target.
+  db.exec(`create table if not exists remote_camera_reports (
+    id integer primary key autoincrement,
+    table_id integer references remote_tables(id) on delete set null,
+    table_slug text not null,
+    reporter_user_id integer not null references users(id) on delete cascade,
+    target_seat integer not null check (target_seat between 0 and 3),
+    target_user_id integer references users(id) on delete cascade,
+    reason text not null check (reason in ('inappropriate','harassment','not_game','other')),
+    details text check (details is null or length(details) <= 500),
+    created_at integer not null
+  );
+  create index if not exists remote_camera_reports_limit_idx on remote_camera_reports(table_slug,reporter_user_id,target_seat,created_at);
+  create index if not exists remote_camera_reports_recent_idx on remote_camera_reports(created_at desc);
+  create index if not exists remote_camera_reports_target_idx on remote_camera_reports(target_user_id);
+  create index if not exists remote_camera_reports_reporter_idx on remote_camera_reports(reporter_user_id,created_at);`);
   for (const table of ["remote_seats", "remote_bot_seats"]) {
     addColumnIfMissing(db, table, "saved_deck_id", "integer");
     addColumnIfMissing(db, table, "deck_json", "text");

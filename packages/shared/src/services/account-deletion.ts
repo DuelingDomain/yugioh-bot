@@ -1,4 +1,5 @@
 import { createVisionFeedbackService } from "./vision-feedback.js";
+import { createCameraReportService } from "./remote-camera-reports.js";
 import { suppressDeletedAccountEmail } from "../email/storage.js";
 import { recordProductEvent } from "../analytics/index.js";
 import type Database from "better-sqlite3";
@@ -92,6 +93,8 @@ export function deleteUserAccount(db: Database.Database, userId: number, known?:
     const remote = deleteUserRemoteData(db, userId, DELETED_PLAYER_NAME, now);
     remoteTables = remote.tables;
     note("remote_tables", remote.deleted);
+    // Camera reports hold the reporter's note and both identities: remove the rows the person made and the rows about them, and their Discord alerts.
+    note("remote_camera_reports", createCameraReportService(db).deleteForUser(userId));
     note("vision_samples", db.prepare("delete from vision_samples where user_id=?").run(userId).changes);
     db.prepare("delete from vision_feedback_preferences where user_id=?").run(userId);
     suppressDeletedAccountEmail(db, user.email, user.clerk_user_id);

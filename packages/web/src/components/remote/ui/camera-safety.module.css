@@ -1,0 +1,64 @@
+/* Camera safety: Hide and Report on each remote camera, the report dialog and the hidden placeholder. Inside .app, so its colour variables apply. */
+/* The strip under a remote camera: full camera width, one row, never on the video. */
+.strip { container: safety / inline-size; flex: none; align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.gap { flex: 1; }
+/* Phone, 3-way and 4-way tiles: a full-tile tap target (.tileTap, z-index 30) enlarges the seat. The row sits above it, so the first tap works. */
+[data-tile] .strip { position: relative; z-index: 31; }
+@container safety (max-width: 380px) { .long, .strip .kbd { display: none; } }
+/* A small tile (3-way, 4-way, phone): icons only; the names stay in aria-label and title. */
+@container safety (max-width: 220px) { .lbl { display: none; } .strip .btn { padding: 0; width: 34px; } }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: calc(28 * var(--u, 1px)); min-height: 26px; min-width: 28px; padding: 0 9px;
+  border-radius: 7px; border: 1px solid var(--line2); background: rgb(7 4 14 / 0.82); color: var(--ink2);
+  font: 600 calc(12.5 * var(--u, 1px)) / 1 var(--font-duel-ui), "Sofia Sans Semi Condensed", system-ui, sans-serif; white-space: nowrap; cursor: pointer;
+}
+.btn :global(svg) { width: 15px; height: 15px; flex: none; }
+.btn:hover { border-color: var(--pen); color: var(--ink); }
+.btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.btn[aria-pressed="true"] { background: var(--p3); border-color: var(--pen); color: var(--ink); }
+.rep:hover { border-color: var(--lossd); color: var(--loss); }
+.kbd { font: 600 10px/1 ui-monospace, monospace; padding: 2px 4px; border-radius: 3px; border: 1px solid var(--line2); color: var(--ink3); background: var(--p0); }
+/* Touch screens: a bigger target, no key hint. */
+@media (pointer: coarse) { .btn { height: 34px; min-width: 34px; } .strip .kbd { display: none; } }
+
+.hidden {
+  position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; padding: 12px;
+  background: #05030b; color: var(--ink3); text-align: center; font-size: calc(14 * var(--u, 1px));
+}
+.hidden > :global(svg) { width: 28px; height: 28px; }
+
+/* The dialog and the note render beside the table's .app (in the provider), and the lobby tiles sit outside it, so these carry the table colours themselves. */
+.scrim, .note, .strip, .hidden {
+  --p0: #0d0819; --p2: #1c1334; --p3: #2a1d4b; --line: rgb(167 139 255 / 0.16); --line2: rgb(167 139 255 / 0.36); --pen: #a78bff;
+  --gold: #e8b94f; --ink: #f1ead9; --ink2: #d4cbbd; --ink3: #aaa1ba; --loss: #ff8f84; --lossd: #e45a4d; --ok: #79d9a8;
+  font-family: var(--font-duel-ui), "Sofia Sans Semi Condensed", system-ui, sans-serif; color-scheme: dark;
+}
+.scrim { position: fixed; inset: 0; z-index: 240; display: grid; place-items: center; padding: 16px; background: rgb(6 3 14 / 0.62); }
+.dialog {
+  width: min(360px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px 16px 14px; border: 1px solid var(--line2); border-radius: 12px;
+  background: linear-gradient(180deg, #1a1030, #0d0819); color: var(--ink); box-shadow: 0 24px 70px rgb(0 0 0 / 0.7);
+}
+.title { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
+.body { margin: 0 0 12px; font-size: 13px; color: var(--ink3); }
+.reasons { margin: 0 0 8px; padding: 0; border: 0; display: grid; gap: 6px; }
+.reason { display: flex; align-items: center; gap: 9px; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; cursor: pointer; }
+.reason[data-on] { border-color: var(--pen); background: var(--p2); }
+.reason:has(:focus-visible) { outline: 2px solid var(--gold); outline-offset: 1px; }
+.reason input { accent-color: var(--pen); margin: 0; }
+.details { width: 100%; height: 60px; resize: none; margin: 2px 0 10px; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line2); background: var(--p0); color: var(--ink); font: inherit; font-size: 13px; }
+.details:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.error { margin: 0 0 10px; font-size: 13px; color: var(--loss); }
+.actions { display: flex; gap: 8px; justify-content: flex-end; }
+.actions button { height: 36px; padding: 0 15px; font-size: 14px; font-weight: 700; border-radius: 8px; border: 1px solid var(--line2); background: var(--p2); color: var(--ink); cursor: pointer; }
+.actions button:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+/* Light on red is about 5:1, the same as the Surrender confirm. */
+.actions .send { background: var(--lossd); border-color: var(--lossd); color: #1b0604; }
+.actions .send:disabled { opacity: 0.5; }
+
+/* Top centre, under the top bar: never over the LP buttons or the cards. */
+.note {
+  position: fixed; left: 50%; top: calc(var(--hdr, 48px) + 10px); transform: translateX(-50%); z-index: 330; width: max-content; max-width: calc(100vw - 32px);
+  display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border: 1px solid var(--line2); border-radius: 10px;
+  background: rgb(20 13 38 / 0.97); box-shadow: 0 12px 36px rgb(0 0 0 / 0.6); font-size: 14px; color: var(--ink); pointer-events: none;
+}
+.note :global(svg) { width: 16px; height: 16px; color: var(--ok); }

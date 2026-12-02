@@ -28,6 +28,7 @@ import { isTournamentTable, tournamentDetectionDefault } from "@/lib/remote/tour
 import { tableAutoDetect, saveTapChoice } from "@/lib/remote/tap-offer";
 import type { LobbySetup } from "./lobby-checklist";
 import s from "./lobby-camera-preview.module.css";
+import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
@@ -86,9 +87,11 @@ async function calibrationCards(frame:HTMLCanvasElement){
   if(result.status!=='ready')throw new Error(result.note);
   return result.cards;
 }
-function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead }: { seat: number; name: string; room?:RemoteRoom; cameraKey?:string; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void }) {
+function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, remote = false }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; room?:RemoteRoom; cameraKey?:string; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void }) {
   const hub = useVideoHub();
-  const source = hub.sourceFor(seat);
+  const safety = useCameraSafety();
+  const veiled = remote && !!safety?.hidden(seat);
+  const source = veiled ? null : hub.sourceFor(seat);
   const video = useRef<HTMLVideoElement>(null);
   const [calibration,setCalibration]=useState<FieldCalibration>();
   const [phonePlaced,setPhonePlaced]=useState(false);
@@ -114,8 +117,9 @@ function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead }: {
     catch (e) { setNote(e instanceof Error ? e.message : "Could not read this frame"); }
     finally { inFlight.current = false; setReading(false); }
   }
+  if (veiled) return <div className={s.feed} {...{ [SAFETY_SEAT_ATTR]: seat }}><div className={s.view} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}><HiddenFeed seat={seat} name={name} /></div><CameraSafetyControls seat={seat} name={name} /></div>;
   if (!source) return null;
-  return <div className={s.feed}>
+  return <div className={s.feed} {...(remote ? { [SAFETY_SEAT_ATTR]: seat } : {})}>
     <div className={s.view} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}>
       <button type="button" className={s.feedButton} disabled={reading} aria-label={`Test card reader on ${name}'s camera`} data-testid={`lobby-phone-feed-${seat}`}
         onPointerDown={event => { if (event.button === 0 && event.isPrimary) void read(event.clientX, event.clientY); }}
@@ -126,6 +130,7 @@ function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead }: {
       {room&&autoDetect?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="phone" ratio={ratio}/>:null}
       <span className={s.chip}><i aria-hidden /> {name} · {hub.health(seat).label}</span>
     </div>
+    {remote ? <CameraSafetyControls seat={seat} name={name} /> : null}
     {room&&autoDetect?<><FieldOrientationControls calibration={calibration} defaultSide={defaultSideFor("phone")} onChange={grid=>saveCalibration(grid)}/>
       <SheetButton size="sm" onClick={()=>setCalibrating(true)}>Calibrate phone zones</SheetButton>
       {calibrating?<FieldCalibrationControl defaultSide={defaultSideFor("phone")} video={video.current} format={formatOf(room)} initialCalibration={calibration} placed={phonePlaced} detectCalibrationCards={calibrationCards}
@@ -467,11 +472,12 @@ function PhonePanel({ room, autoDetect, onUnpaired, onRead }: { room: RemoteRoom
 /** Table video of the other seats, so each player sees the opponents' cameras and can test the card reader on them. */
 function OtherSeats({ room }: { room: RemoteRoom }) {
   const hub = useVideoHub();
-  const others = room.seats.filter(item => item.seat !== room.mySeat && hub.sourceFor(item.seat));
+  const safety = useCameraSafety();
+  const others = room.seats.filter(item => item.seat !== room.mySeat && item.userId != null && (hub.sourceFor(item.seat) || safety?.hidden(item.seat)));
   if (!others.length) return null;
   return <div className={s.others} data-testid="lobby-table-video">
     <p className={ui.label}>Other seats</p>
-    <div className={s.otherGrid}>{others.map(item => <SeatFeed key={item.seat} seat={item.seat} name={item.displayName} />)}</div>
+    <div className={s.otherGrid}>{others.map(item => <SeatFeed key={item.seat} seat={item.seat} name={item.displayName} remote />)}</div>
   </div>;
 }
 

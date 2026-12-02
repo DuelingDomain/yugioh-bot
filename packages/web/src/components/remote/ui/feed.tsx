@@ -6,6 +6,7 @@ import type {RemoteFieldCard,TwinCard} from '@yugidraft/shared/remote';
 import {hitTrackedCards} from '@/lib/remote/field-track-cache';
 import { sameObservedCard } from "./model";
 import { Icon } from "./icons";
+import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import type { Rect } from "./popup";
 import { attachOwnFeed, detachOwnFeed, detectCards, type BoardRead, type Peek } from "./recognizer";
 import { hitTest, neighbour, readableCards, toFeedCards, type FeedCard, type Pt } from "./quads";
@@ -96,7 +97,7 @@ function FirstRunHint({ camRef }: { camRef: { current: HTMLElement | null } }) {
   return <div className={s.firstHint} role="status" data-testid="first-run-hint"><span><span className={s.hintClick}>Click a card to see it and act</span><span className={s.hintTap}>Tap a card to see it and act</span></span><button type="button" onClick={dismiss} aria-label="Dismiss hint" data-testid="first-run-hint-close">Got it</button></div>;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss }: {
+export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls }: {
   seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
@@ -106,6 +107,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   onMiss: (seat: number, point?: { x: number; y: number }) => void;
   /** Where a Tap read just ended on No match. The pre-scan is watched there for a while: a card it reads opens as a normal pre-scan read. */
   tapMiss?: { x: number; y: number } | null;
+  /** Another person's camera: the Hide and Report row under it (it shows before the video arrives too). */ safetyControls?: boolean;
   /** The "Search card" link on the no-card note: opens the popup for a manual search at that point. */
   onSearch: (seat: number, start: FeedStart) => void;
   onSelect: (seat: number, hit: FeedHit) => void; onAdd: (mark: FeedMark) => void;
@@ -141,7 +143,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   const hub = useVideoHub();
   const backs = useFieldBacks(seat);
   const peerVision = usePeerVision(seat);
-  const source = hub.sourceFor(seat);
+  // A remote camera this viewer hid (Hide or Report) shows nothing: the video is not attached, so no frame of it reaches the screen.
+  const safety = useCameraSafety(), veiled = !you && !!safetyControls && !!safety?.hidden(seat);
+  const source = veiled ? null : hub.sourceFor(seat);
   const video = useRef<HTMLVideoElement>(null); const wrap = useRef<HTMLDivElement>(null); const cam = useRef<HTMLDivElement>(null); const holder = useRef<HTMLDivElement>(null);
   const maskId = useId().replace(/:/g, "");
   const [box, setBox] = useState<Box | null>(null);
@@ -599,7 +603,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
 
   return <div className={s.feedcol} data-testid={`feed-col-${seat}`} style={{ "--vr": ratio } as CSSProperties}><div className={s.cams} ref={wrap} tabIndex={source ? 0 : -1} role="group" onKeyDown={key} onPointerEnter={() => setHovered(true)} onPointerLeave={leave}
     aria-label={`${name}'s field camera. ${you ? "Your" : "Their"} view. Click a card to read it. Press F to freeze the frame and outline every card. Then Tab moves between cards and Enter opens one.`}
-    data-testid={`feed-box-${seat}`} data-frozen={isFrozen ? frozen.status : "live"}>
+    data-testid={`feed-box-${seat}`} {...(safetyControls ? { [SAFETY_SEAT_ATTR]: seat } : {})} data-frozen={isFrozen ? frozen.status : "live"}>
     <div className={`${s.fcam} ${isFrozen ? s.fcamFrozen : ""}`} ref={cam} onClick={click} onPointerMove={move} onPointerLeave={() => onHoverEnd?.(seat)}
       onPointerDown={event => {
         lastPointer.current = event.pointerType;
@@ -622,7 +626,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       }}
       data-testid={`feed-${seat}`} data-remote-seat={seat}
       style={{ cursor: !source ? "default" : hover >= 0 ? "pointer" : "crosshair" }}>
-      {source ? <video ref={video} autoPlay playsInline muted aria-hidden="true" /> : <div className={s.nofeed}>
+      {source ? <video ref={video} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
         <Icon name="cam" /><span>{emptyText}</span>{emptyAction}
       </div>}
       {frozen ? <div className={s.still} style={boxStyle} data-testid="frozen-frame"><div className={s.stillCanvas} ref={holder} /><i className={s.stillScan} hidden={frozen.status !== "detecting"} /></div> : null}
@@ -689,5 +693,5 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     </div> : null}
     <div className={s.sr} aria-live="polite" role="status">{say}</div>
     {extra}
-  </div>{you && source ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
+  </div>{!you && safetyControls ? <CameraSafetyControls seat={seat} name={name} /> : null}{you && source ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
 }
