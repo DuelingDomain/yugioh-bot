@@ -99,6 +99,7 @@ export { mergeHistory } from "./history-merge.js";
 export type { HistoryType, MergedHistoryPage } from "./history-merge.js";
 
 export * from "./remote-access.js";
+export * from "./remote-camera-reports.js";
 
 export { createVisionFeedbackService, VISION_FEEDBACK_LIMITS } from './vision-feedback.js';
 export type { VisionFeedbackInput, VisionSample, VisionLearning } from './vision-feedback.js';
