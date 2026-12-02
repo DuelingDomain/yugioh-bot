@@ -43,6 +43,7 @@ import { OkBanner, ThinkingCallout, ThinkingChip, useOkHold } from "./think";
 import { RollOverlay, useRollHold } from "./coin-die";
 import { TimeCallOverlay, useTimeCallHold } from "./match-timer";
 import { aliveSeats, chainOf, thinkingSeats } from "./think-model";
+import { remoteNavigate, remotePath } from "@/lib/activity/runtime";
 
 const NO_ACTIONS: CardActions = { readOnly: true, canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined };
 const fmtTime = (at: number) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -72,7 +73,7 @@ function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: RemoteRoom }
     {ctl.error ? <p role="alert">{ctl.error}</p> : null}
     {/* A private table has no seat for an admin who watches it: only a public table offers one. */}
     {open > 0 && room.visibility !== "private" ? <SheetButton kind="primary" disabled={ctl.busy} data-testid="spectator-join-seat" onClick={() => void ctl.operation("seat")}>Join · {open} open</SheetButton> : null}
-    <a href="/duels" className={sheetButtonClass("quiet", "sm")} onClick={() => void stopWatching(room.slug)}>Back to duels</a>
+    <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")} onClick={() => void stopWatching(room.slug)}>Back to duels</a>
   </div></div>;
 }
 
@@ -147,7 +148,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   const covered = ended || siding;
   // A drawer or card popup under the full screen would keep its focus: close them when it opens.
   useEffect(() => { if (covered) layers.close(); }, [covered]); // eslint-disable-line react-hooks/exhaustive-deps
-  const leave = () => { void stopWatching(room.slug); window.location.assign("/duels"); };
+  const leave = () => { void stopWatching(room.slug); remoteNavigate("/duels"); };
   // One connection for the page. It ends with the table and while the players side deck.
   const [video, setVideo] = useState<SpectatorVideo | null>(null);
   useEffect(() => {
@@ -295,7 +296,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} game={remoteGameTimed(state)} />
     <div className={s.shell} inert={covered ? true : undefined}>
       <header className={s.top}>
-        <a className={s.logo} href="/duels" aria-label="Stop watching and return to the Duels page" onClick={() => void stopWatching(room.slug)}><span className={s.gem} /><b>Dueling Domain</b></a>
+        <a className={s.logo} href={remotePath("/duels")} aria-label="Stop watching and return to the Duels page" onClick={() => void stopWatching(room.slug)}><span className={s.gem} /><b>Dueling Domain</b></a>
         <span className={`${s.crumb} ${v.hideNarrow}`}><b>Remote Duel</b> · Table {room.slug.slice(0, 8)}</span>
         <span className={v.badge} data-testid="spectator-badge">Spectator</span>
         <span className={`${s.cchip} ${v.hideNarrow}`}>{formatLabel} · {seatCount} players</span>
@@ -303,7 +304,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
         <span className={v.watching} data-testid="spectator-count">{room.spectatorCount ?? 0} watching</span>
         <span className={s.sp} />
         <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={layers.layer === "log"} data-layer-opener data-testid="log-button" onClick={event => layers.toggle("log", event.currentTarget)}><Icon name="log" /><span className={s.lbl}>Log</span></button>
-        <a className={`${s.tb} ${v.leave}`} href="/duels" data-testid="spectator-leave" onClick={() => void stopWatching(room.slug)}>Stop watching</a>
+        <a className={`${s.tb} ${v.leave}`} href={remotePath("/duels")} data-testid="spectator-leave" onClick={() => void stopWatching(room.slug)}>Stop watching</a>
       </header>
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" onPointerOver={hover}>
         {note ? <p className={v.note} role="status" data-testid="spectator-note">{note}{!ended && snapshot.error && !online

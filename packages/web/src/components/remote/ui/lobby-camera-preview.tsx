@@ -1,6 +1,7 @@
 "use client";
 
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
+import { publicOrigin } from "@/lib/activity/runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Check, Keyboard, LoaderCircle, Maximize2, Mic, RefreshCw, ScanLine, Smartphone, TriangleAlert } from "lucide-react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
@@ -383,7 +384,7 @@ function PhonePanel({ room, autoDetect, onUnpaired, onRead }: { room: RemoteRoom
   const [now, setNow] = useState(() => Date.now());
   // Read by screen readers only when a code is made or runs out. The visible countdown is silent.
   const [codeNote, setCodeNote] = useState("");
-  const url = pair && typeof location !== "undefined" ? `${location.origin}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
+  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
   const { qr, failed } = useQr(url);
   useEffect(() => { if (!pair) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [pair]);
   // A code is done once its phone pairs. A code made while a phone is paired (to replace it) stays until it is used or dropped.

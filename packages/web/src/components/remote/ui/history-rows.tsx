@@ -10,6 +10,7 @@ import styles from "@/components/duel/lobby.module.css";
 import { remoteFormatName, remoteTableHref } from "./create";
 import { remoteApi } from "./api";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
+import { remotePath } from "@/lib/activity/runtime";
 
 const dateTime = (text: string | null) => text ? new Date(text).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 const length = (ms: number | null) => {
@@ -46,7 +47,7 @@ export function RemoteHistoryRow({ duel }: { duel: RemoteHistoryItem }) {
     </div>
     <div className={styles.historyActions}>
       {duel.tournament?.slug ? <Link href={`/tournament/${encodeURIComponent(duel.tournament.slug)}`} className={sheetButtonClass("secondary", "sm")} data-testid={`remote-tournament-${duel.slug}`}>Tournament</Link> : null}
-      <Link href={`/duels/remote/${duel.slug}/replay`} className={sheetButtonClass("primary", "sm")} data-testid={`remote-replay-${duel.slug}`}>Replay</Link>
+      <Link href={remotePath(`/duels/remote/${duel.slug}/replay`)} className={sheetButtonClass("primary", "sm")} data-testid={`remote-replay-${duel.slug}`}>Replay</Link>
     </div>
   </li>;
 }

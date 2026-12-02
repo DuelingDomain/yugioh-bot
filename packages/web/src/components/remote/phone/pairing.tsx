@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { publicOrigin } from "@/lib/activity/runtime";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { Icon } from "../ui/icons";
 import { useVideoHub } from "../ui/video-hub";
@@ -10,7 +11,7 @@ export function PhonePairing({room}:{room:RemoteRoom}){
   const trigger=useRef<HTMLButtonElement>(null);const dialog=useRef<HTMLDivElement>(null);
   const phone=hub.phones.find(p=>p.seat===room.mySeat);
   const pairLabel=phone?.paired?"Re-pair phone":"Use phone as camera";
-  const url=pair&&typeof location!=="undefined"?`${location.origin}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}`:"";
+  const url=pair&&typeof location!=="undefined"?`${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}`:"";
   useEffect(()=>{if(!url){setQr("");return;}let live=true;void import("qrcode").then(q=>q.toDataURL(url,{width:260,margin:2,errorCorrectionLevel:"L"})).then(value=>{if(live)setQr(value);}).catch(()=>setError("Could not draw the QR. Open the camera link or use the short code."));return()=>{live=false;};},[url]);
   useEffect(()=>{if(!open)return;const timer=setInterval(()=>setNow(Date.now()),1000);const before=document.activeElement as HTMLElement|null;
     dialog.current?.querySelector<HTMLButtonElement>("button")?.focus();

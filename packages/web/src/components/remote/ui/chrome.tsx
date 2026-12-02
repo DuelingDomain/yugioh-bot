@@ -6,6 +6,7 @@ import { Icon } from "./icons";
 import { PHASES, PHASE_LONG, PHASE_SHORT, phaseIndex } from "./model";
 import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import s from "./remote-ui.module.css";
+import { remotePath } from "@/lib/activity/runtime";
 
 /** How long the duel has run: m:ss, and h:mm:ss from one hour. */
 export function formatDuelTime(ms: number): string {
@@ -50,7 +51,7 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
   /** True when the virtual fields are hidden and the camera feeds take the space. */ webcamOnly: boolean; /** Absent on a 3-way or 4-way table: only the cameras show, so there is no board switch. */ onView?: (webcamOnly: boolean) => void;
 }) {
   return <header className={s.top}>
-    <a className={s.logo} href={tournament?.href ?? "/duels"} aria-label={tournament ? `Leave the table and return to ${tournament.name}` : "Leave the table and return to the Remote Duels lobby"}><span className={s.gem} /><b>Dueling Domain</b></a>
+    <a className={s.logo} href={tournament?.href ?? remotePath("/duels")} aria-label={tournament ? `Leave the table and return to ${tournament.name}` : "Leave the table and return to the Remote Duels lobby"}><span className={s.gem} /><b>Dueling Domain</b></a>
     <span className={s.crumb}>{tournament ? <><a className={s.crumbLink} href={tournament.href} data-testid="table-tournament-link"><b>{tournament.name}</b></a> · </> : null}<b>Remote Duel</b> · {crumb}</span>
     <span className={s.cchip}>{chip}</span>
     {matchTimer === undefined ? <DuelTimer startedAt={startedAt} endedAt={endedAt} /> : matchTimer}

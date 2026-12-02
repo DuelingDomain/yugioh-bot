@@ -2,9 +2,10 @@ import useSWR from "swr";
 import { REMOTE_MATCH_MINUTES, type RemoteMatchMinutes, type RemoteRoom, type RemoteVisibility } from "@yugidraft/shared/remote";
 import type { Choice } from "@/components/duel/sheet-ui";
 import { remoteApi } from "./api";
+import { remotePath } from "@/lib/activity/runtime";
 
 /** The table page is cross-origin isolated (COOP/COEP), so we reach it with a full document load. */
-export const remoteTableHref = (slug: string) => `/duels/remote/${slug}`;
+export const remoteTableHref = (slug: string) => remotePath(`/duels/remote/${slug}`);
 export const REMOTE_SEAT_CHOICES: readonly Choice<number>[] = [{ value: 2, label: "1v1" }, { value: 3, label: "3-way" }, { value: 4, label: "4-way" }];
 export const remoteMatchTimeLabel = (minutes: RemoteMatchMinutes) => minutes === 0 ? "Off" : `${minutes} min`;
 export const REMOTE_MATCH_TIME_CHOICES = REMOTE_MATCH_MINUTES.map(minutes => ({ value: String(minutes), label: remoteMatchTimeLabel(minutes) }));
