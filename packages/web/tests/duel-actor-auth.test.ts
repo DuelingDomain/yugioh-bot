@@ -109,13 +109,13 @@ describe("common web actor boundary", () => {
   it.each([null, undefined, ""])("allows an email-only identity %s", async discordId => {
     state.auth.mockResolvedValue({ user: { id: String(userId), discordUserId: discordId, name: "Yugi" } });
     const { requireWebAccess } = await import("../src/lib/web-access");
-    expect(await requireWebAccess()).toEqual({ ok: true, userId, discordUserId: null, userName: "Yugi" });
+    expect(await requireWebAccess()).toEqual({ ok: true, userId, discordUserId: null, userName: "Yugi", source: "clerk" });
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("returns the integer application identity without Discord calls", async () => {
     const { requireWebAccess } = await import("../src/lib/web-access");
-    expect(await requireWebAccess()).toEqual({ ok: true, userId, discordUserId, userName: "Yugi" });
+    expect(await requireWebAccess()).toEqual({ ok: true, userId, discordUserId, userName: "Yugi", source: "clerk" });
     expect(fetch).not.toHaveBeenCalledWith(`https://discord.com/api/v10/guilds/guild-1/members/${userId}`, expect.any(Object));
   });
 
