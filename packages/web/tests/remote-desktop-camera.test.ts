@@ -72,6 +72,13 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect(rejoined.status).toBe(200);
   const nextDevice = (await rejoined.json()).device;
 
+  // Stop camera in DuelCam: the remembered PC must not start it again by itself.
+  const { PATCH: mode } = await import("../app/api/remote/[slug]/phone/route");
+  expect((await mode(json(`/api/remote/${next}/phone`, "PATCH", { mode: "off" }), ctx(next))).status).toBe(200);
+  expect((await claim()).body).toEqual({ state: "busy", slug: next });
+  expect((await mode(json(`/api/remote/${next}/phone`, "PATCH", { mode: "webcam" }), ctx(next))).status).toBe(200);
+  expect((await claim()).body).toMatchObject({ state: "pair", slug: next });
+
   // Forget (from DuelCam): the credential and the camera it started stop at once.
   expect(await (await forgetPcs(json("/api/remote/camera-devices", "DELETE"))).json()).toEqual({ forgotten: 1 });
   expect((await claim()).status).toBe(401);

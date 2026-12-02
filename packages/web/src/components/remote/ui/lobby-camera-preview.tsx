@@ -440,7 +440,8 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
   }, [api, room.slug, hub]);
   async function stop() {
     setBusy(true); setError("");
-    try { const response = await fetch(api, { method: "DELETE" }); if (!response.ok) throw new Error((await response.json()).error); setOpened(null); await hub.refreshPhones(); }
+    // "off", not only a dropped pair: a remembered PC must not start the camera again until the player asks.
+    try { const response = await fetch(api, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "off" }) }); if (!response.ok) throw new Error((await response.json()).error); setOpened(null); await hub.refreshPhones(); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not stop the camera"); }
     finally { setBusy(false); }
   }
@@ -667,8 +668,8 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   };
   const [webcamCheck, setWebcamCheck] = useState<WebcamCheck>({ camera: false, zones: false, cardCheck: false, cardSkipped: false });
   // In the DuelCam Activity Discord blocks the camera, so the webcam runs in the browser companion (unless Discord ever allows it).
-  const [companion, setCompanion] = useState(false);
-  useEffect(() => { setCompanion(inActivity() && !cameraAllowedInFrame()); }, []);
+  // Client-only component (the Activity runtime is set before it renders), so this is known on the first render: no webcam probe in Discord.
+  const [companion] = useState(() => typeof document !== "undefined" && inActivity() && !cameraAllowedInFrame());
   const [phoneRead, setPhoneRead] = useState(false);
 
   // The room can change this from elsewhere (a paired phone, a revoked phone, a reload): follow it.

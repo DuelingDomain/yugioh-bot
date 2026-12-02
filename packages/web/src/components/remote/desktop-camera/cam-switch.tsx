@@ -10,7 +10,9 @@ export function CamSwitch({ slug, phone }: { slug: string; phone: ReactNode }) {
   const [mode, setMode] = useState<"phone" | "desktop" | null>(null);
   useEffect(() => {
     let desktop = new URLSearchParams(location.hash.slice(1)).get("mode") === "desktop";
-    try { desktop ||= sessionStorage.getItem(`dd-cam-mode:${slug}`) === "desktop"; } catch { /* no storage: the link decides */ }
+    // A phone link (?pair=) always opens the phone page, also in a tab that showed the desktop page before.
+    const phoneLink = new URLSearchParams(location.search).has("pair");
+    try { if (!phoneLink) desktop ||= sessionStorage.getItem(`dd-cam-mode:${slug}`) === "desktop"; } catch { /* no storage: the link decides */ }
     setMode(desktop ? "desktop" : "phone");
   }, [slug]);
   if (mode === null) return null;

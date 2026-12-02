@@ -75,6 +75,7 @@ export async function removePhones(slug:string,userId:number) {
 export async function issuePhone(room: RemoteRoom, userId: number, options: { kind?: PairKind; deviceId?: string } = {}) {
   phoneConfig();
   const kind = options.kind ?? "phone";
+  if (kind === "desktop") remoteAssert(!!database().prepare("SELECT 1 FROM remote_tables WHERE slug=? AND discord_instance_id IS NOT NULL").get(room.slug), "The browser camera link is for DuelCam tables in Discord", 400, "DESKTOP_CAMERA_DISCORD_ONLY");
   const now = Date.now(); const db = database();
   db.prepare("DELETE FROM remote_phone_pairs WHERE device_expires_at<? AND cleanup_pending=0").run(now-20*60_000);
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -85,6 +86,8 @@ export async function issuePhone(room: RemoteRoom, userId: number, options: { ki
   db.transaction(()=>{
   db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(room.slug,userId);
   db.prepare("DELETE FROM remote_phone_modes WHERE slug=? AND user_id=?").run(room.slug,userId);
+  // The phone choice outlives an expired or unpaired QR, so a remembered webcam PC never takes the seat back by itself.
+  if (kind === "phone") db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,'phone')").run(room.slug,userId,room.mySeat);
   db.prepare(`INSERT INTO remote_phone_pairs(id,slug,guild_id,user_id,seat,code_hash,expires_at,device_expires_at,kind,device_id) VALUES(?,?,?,?,?,?,?,?,?,?)`)
     .run(id,p.slug,p.guild_id,userId,p.seat,p.code_hash,p.expires_at,p.device_expires_at,kind,p.device_id);
   })();
@@ -150,8 +153,9 @@ export function cameraModes(room:RemoteRoom) {
   return rows.filter(p=>room.seats.some(s=>s.seat===p.seat&&s.userId===p.user_id)).map(p=>({seat:p.seat,mode:p.mode}));
 }
 export async function setCameraMode(room:RemoteRoom,userId:number,mode:unknown) {
-  remoteAssert(mode === "manual" || mode === "webcam", "Invalid camera mode");
-  if(mode === "manual") await removePhones(room.slug,userId);
+  // "off": the player stopped the webcam companion; a remembered PC waits until they choose the webcam again.
+  remoteAssert(mode === "manual" || mode === "webcam" || (mode === "off" && cameraDevicesEnabled()), "Invalid camera mode");
+  if(mode === "manual" || mode === "off") await removePhones(room.slug,userId);
   database().prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,?) ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode=excluded.mode").run(room.slug,userId,room.mySeat,mode);
 }
 
@@ -251,13 +255,15 @@ export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slu
  */
 export async function claimCameraDevice(credential: unknown): Promise<CameraClaim> {
   const device = deviceFor(credential); const db = database(); const now = Date.now();
-  db.prepare("UPDATE remote_camera_devices SET last_seen_at=?,expires_at=? WHERE id=?").run(now, now + CAMERA_DEVICE_TTL_MS, device.id);
+  // A write at most every 10 s per open companion (the Activity's "remembered PC is open" check allows 12 s).
+  if (now - device.last_seen_at > 10_000) db.prepare("UPDATE remote_camera_devices SET last_seen_at=?,expires_at=? WHERE id=?").run(now, now + CAMERA_DEVICE_TTL_MS, device.id);
   const seat = db.prepare(`SELECT t.slug AS slug FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
     WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND t.discord_instance_id IS NOT NULL AND t.last_event_at>?
     ORDER BY t.last_event_at DESC LIMIT 1`).get(device.user_id, device.guild_id, now - 10 * 60_000) as { slug: string } | undefined;
   if (!seat) return { state: "idle" };
-  const manual = db.prepare("SELECT 1 FROM remote_phone_modes WHERE slug=? AND user_id=? AND mode='manual'").get(seat.slug, device.user_id);
-  if (manual) return { state: "busy", slug: seat.slug };
+  // Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera or a stopped camera.
+  const chosen = db.prepare("SELECT mode FROM remote_phone_modes WHERE slug=? AND user_id=?").get(seat.slug, device.user_id) as { mode: string } | undefined;
+  if (chosen && chosen.mode !== "webcam") return { state: "busy", slug: seat.slug };
   const current = db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(seat.slug, device.user_id, now) as Pair | undefined;
   if (current && current.device_id === device.id && current.used_at) return { state: "connected", slug: seat.slug };
   if (current && current.device_id !== device.id) return { state: "busy", slug: seat.slug };
@@ -267,11 +273,13 @@ export async function claimCameraDevice(credential: unknown): Promise<CameraClai
   const pair = await issuePhone(room, device.user_id, { kind: "desktop", deviceId: device.id });
   return { state: "pair", slug: seat.slug, token: pair.token, expiresAt: pair.expiresAt };
 }
-/** "Forget this PC" from the companion itself. */
+/** "Forget this PC" from the companion itself: the credential goes; the camera it shows now stays until its table ends. */
 export async function forgetCameraDevice(credential: unknown) {
   const device = deviceFor(credential); const db = database();
-  db.prepare("UPDATE remote_camera_devices SET revoked_at=? WHERE id=?").run(Date.now(), device.id);
-  for (const slug of revokeDevicePairs(db, [device.id])) await cleanupPhones(slug);
+  db.transaction(() => {
+    db.prepare("UPDATE remote_camera_devices SET revoked_at=? WHERE id=?").run(Date.now(), device.id);
+    db.prepare("UPDATE remote_phone_pairs SET device_id=NULL WHERE device_id=?").run(device.id);
+  })();
 }
 /** The signed-in player's remembered PCs, for the revoke control. */
 export function listCameraDevices(userId: number) {

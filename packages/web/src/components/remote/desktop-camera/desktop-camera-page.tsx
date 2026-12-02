@@ -60,11 +60,11 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   // The timer makes React's development double mount start only one session (a pair link works one time).
   useEffect(() => {
     document.title = "Camera · DuelCam";
-    const pair = new URLSearchParams(location.hash.slice(1)).get("pair") ?? undefined;
-    if (location.hash) history.replaceState(null, "", location.pathname);
     const stored = readDevice(); setDevice(stored);
-    let resume = false; try { resume = !!sessionStorage.getItem(`remote-phone:${firstSlug}`); } catch { /* none */ }
     const timer = setTimeout(() => {
+      const pair = new URLSearchParams(location.hash.slice(1)).get("pair") ?? undefined;
+      if (location.hash) history.replaceState(null, "", location.pathname);
+      let resume = false; try { resume = !!sessionStorage.getItem(`remote-phone:${firstSlug}`); } catch { /* none */ }
       if (pair || resume) open(firstSlug, pair);
       else setMode(stored ? "waiting" : "expired");
     }, 0);
@@ -84,8 +84,9 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   useEffect(() => { const el = video.current; if (!el) return; el.srcObject = state.stream; if (state.stream) void el.play().catch(() => undefined); return () => { el.srcObject = null; }; }, [state.stream]);
   useEffect(() => { if (state.deviceId) saveCameraId(state.deviceId); }, [state.deviceId]);
 
-  // The pair ended (used elsewhere, revoked, table over): a remembered PC waits for the next table, else the link is spent.
-  const ended = mode === "camera" && !!state.error && !paired && !state.busy && !state.problem && !!camera;
+  // The server refused the pair (used elsewhere, revoked, table over): a remembered PC waits for the next table, else the
+  // link is spent. Other errors (network, server) keep the session: PhoneCamera retries, and Try again shows.
+  const ended = mode === "camera" && state.expired && !!camera;
   useEffect(() => {
     if (!ended) return;
     close();
@@ -101,7 +102,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       void claimDevice(device).then(claim => {
         if (modeRef.current !== "waiting") return;
         if (claim.state === "pair") open(claim.slug, claim.token);
-        else if (claim.state === "busy") setNote("Your seat uses another camera now (phone, or No camera).");
+        else if (claim.state === "busy") setNote("Your seat uses no webcam now (phone, No camera, or the camera was stopped in DuelCam).");
         else if (claim.state === "connected") setNote("Your camera runs in another window.");
       }).catch(error => {
         if ((error as { status?: number }).status === 401) { setDevice(null); setMode("expired"); setNote("This PC is not remembered any more."); }
@@ -125,6 +126,8 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   }, [live]);
 
   const problem = mode === "camera" && (state.problem === "busy" || state.problem === "denied" || state.problem === "none") ? state.problem : null;
+  // An error that is neither a camera problem nor a refused link: show it with Try again.
+  const failed = mode === "camera" && !problem && !state.expired && !!state.error && !state.busy && !live;
   const stage: DesktopStage = mode !== "camera" ? mode : problem ?? (live ? "connected" : "connecting");
 
   const retry = useCallback(() => {
@@ -149,7 +152,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   }
 
   // Hotkeys: S stops or starts the camera, R tries again.
-  const keys = useRef({ stage, stopCamera, startCamera, retry }); keys.current = { stage, stopCamera, startCamera, retry };
+  const keys = useRef({ stage, stopCamera, startCamera, retry, failed }); keys.current = { stage, stopCamera, startCamera, retry, failed };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || typing(event.target)) return;
@@ -157,7 +160,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       const key = event.key.toLowerCase();
       if (key === "s" && now === "connected") { event.preventDefault(); void stop(); }
       else if (key === "s" && now === "stopped") { event.preventDefault(); start(); }
-      else if (key === "r" && (now === "busy" || now === "denied" || now === "none")) { event.preventDefault(); again(); }
+      else if (key === "r" && (now === "busy" || now === "denied" || now === "none" || keys.current.failed)) { event.preventDefault(); again(); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -186,7 +189,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
         onChange={id => { saveCameraId(id); void camera?.setCamera(id); }} /> : null}
 
       <div className={s.actions}>
-        {problem ? <button type="button" className={s.primary} onClick={retry} data-testid="desktop-camera-retry">Try again <kbd>R</kbd></button> : null}
+        {problem || failed ? <button type="button" className={s.primary} onClick={retry} data-testid="desktop-camera-retry">Try again <kbd>R</kbd></button> : null}
         {stage === "connected" ? <button type="button" className={s.secondary} disabled={working} onClick={() => void stopCamera()} data-testid="desktop-camera-stop">Stop camera <kbd>S</kbd></button> : null}
         {stage === "stopped" ? <button type="button" className={s.primary} onClick={startCamera} data-testid="desktop-camera-start">Start camera <kbd>S</kbd></button> : null}
       </div>
@@ -195,6 +198,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
         <input type="checkbox" checked={!!device} disabled={working} onChange={event => void toggleRemember(event.target.checked)} data-testid="desktop-camera-remember" />
         <span><b>Remember this PC</b><small>Next time, keep this window open: your camera starts by itself when you sit at a DuelCam table. You can forget this PC here or in DuelCam.</small></span>
       </label> : null}
+      {failed ? <p className={s.note} role="alert">{state.error}</p> : null}
       {note ? <p className={s.note} role="status" data-testid="desktop-camera-note">{note}</p> : null}
       {state.wake && stage === "connected" ? <p className={s.fine}>{state.wake}</p> : null}
       <p className={s.fine}>Video goes only to the players at your table. DuelCam does not record cameras that start in Discord.</p>
