@@ -4,7 +4,10 @@ export const runtime = "nodejs";
 export async function GET(request: Request) {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
-    const scope = new URL(request.url).searchParams.get("scope") ?? "mine";
+    const query = new URL(request.url).searchParams;
+    const scope = query.get("scope") ?? "mine";
+    // My ended tables (Match history) for clients that cannot use /api/duels: the DuelCam Activity. Same rows as the website history.
+    if (scope === "history") return remoteJson(actor.remote.listHistory(actor.guildId, actor.userId, { scope: "mine", cursor: query.get("cursor"), limit: 25 }));
     remoteAssert(scope === "mine" || scope === "open" || scope === "live" || scope === "all", "Invalid table scope");
     return remoteJson({ tables: actor.remote.list(actor.guildId, actor.userId, scope) });
   } catch (error) { return remoteError(error); }
