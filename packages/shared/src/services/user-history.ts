@@ -6,6 +6,7 @@ export const ownershipReferences: Readonly<Record<string, readonly string[]>> = 
   tournaments: ["created_by_user_id"], cubes: ["created_by_user_id"], drafts: ["created_by_user_id"],
   seasons: ["created_by_user_id"], saved_decks: ["owner_user_id"],
   remote_tables: ["created_by"], remote_seats: ["user_id"], remote_events: ["user_id"],
+  remote_camera_reports: ["reporter_user_id", "target_user_id"],
 };
 export const playerReferences: Readonly<Record<string, readonly string[]>> = {
   tournament_participants: ["player_id"], draft_player_cube: ["player_id"], draft_players: ["player_id"],

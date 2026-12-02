@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { recordProductEvent } from "../analytics/index.js";
 import { enqueueOutbox } from "../discord-admin/outbox.js";
@@ -28,8 +29,15 @@ export interface CameraReportRow {
   reason: CameraReportReason; details: string | null; createdAt: number;
 }
 
-/** Discord embed text: no mentions (the outbox sets allowed_mentions), no code fences, bounded. */
+/** One reporter may send this many reports per hour, over all tables. */
+export const CAMERA_REPORT_HOURLY_CAP = 10;
+
+/** Stored text: control characters and backticks become spaces, bounded. */
 const plain = (value: string, max: number) => value.replace(/[`\u0000-\u001f]/g, " ").trim().slice(0, max);
+/** Discord embed text: Markdown characters escaped and every @ broken with a zero-width space (the outbox also sets allowed_mentions). */
+export const discordText = (value: string, max: number) => plain(value, max).replace(/[\\*_~|>[\]()#]/g, "\\$&").replace(/@/g, "@\u200b");
+/** Subject of a camera report alert in discord_outbox: account deletion of the reported person removes a pending alert by this hash. */
+export const cameraReportSubjectHash = (userId: number) => createHash("sha256").update(`site-user:${userId}`).digest("hex");
 
 /**
  * Camera reports for Remote Duels. The report row, the analytics event and the admin alert commit together.
@@ -46,11 +54,13 @@ export function createCameraReportService(db: Database.Database) {
         const table = db.prepare("select id,slug from remote_tables where slug=? and guild_id=?").get(input.slug, input.guildId) as { id: number; slug: string } | undefined;
         remoteAssert(table, "Remote table not found", 404, "REMOTE_NOT_FOUND");
         const target = db.prepare("select user_id,display_name from remote_seats where table_id=? and seat=?").get(table.id, input.targetSeat) as { user_id: number; display_name: string } | undefined;
-        remoteAssert(target, "Nobody sits in that seat", 404, "CAMERA_REPORT_NO_SEAT");
+        remoteAssert(target && target.user_id != null, "Nobody sits in that seat", 404, "CAMERA_REPORT_NO_SEAT");
         remoteAssert(target.user_id !== input.reporterUserId, "You cannot report your own camera", 400, "CAMERA_REPORT_SELF");
         const recent = db.prepare(`select 1 from remote_camera_reports where table_slug=? and reporter_user_id=? and target_seat=? and created_at>?`)
           .get(table.slug, input.reporterUserId, input.targetSeat, now - CAMERA_REPORT_WINDOW_MS);
         remoteAssert(!recent, "You already reported this camera. It stays hidden for you.", 429, "CAMERA_REPORT_RECENT");
+        const { count } = db.prepare("select count(*) count from remote_camera_reports where reporter_user_id=? and created_at>?").get(input.reporterUserId, now - 3_600_000) as { count: number };
+        remoteAssert(count < CAMERA_REPORT_HOURLY_CAP, "You sent many reports in the last hour. Try again later.", 429, "CAMERA_REPORT_LIMIT");
         const id = Number(db.prepare(`insert into remote_camera_reports(table_id,table_slug,reporter_user_id,target_seat,target_user_id,reason,details,created_at)
           values(?,?,?,?,?,?,?,?)`).run(table.id, table.slug, input.reporterUserId, input.targetSeat, target.user_id, input.reason, details, now).lastInsertRowid);
         recordProductEvent(db, "camera_reported", input.reporterUserId, { reason: input.reason, spectator: input.spectator });
@@ -59,22 +69,32 @@ export function createCameraReportService(db: Database.Database) {
           const web = (process.env.WEB_URL ?? "").replace(/\/+$/, "");
           const reporter = db.prepare("select display_name from users where id=?").get(input.reporterUserId) as { display_name: string } | undefined;
           enqueueOutbox(db, {
-            idempotencyKey: `camera_report:${id}`, kind: "camera_report", channelId,
+            idempotencyKey: `camera_report:${id}`, kind: "camera_report", channelId, subjectHash: cameraReportSubjectHash(target.user_id),
             payload: { embeds: [{
               title: "Camera report: needs a look", color: 0xe45a4d, timestamp: new Date(now).toISOString(),
               ...(web.startsWith("https://") ? { url: `${web}/duels/remote/${encodeURIComponent(table.slug)}` } : {}),
               fields: [
                 { name: "Reason", value: CAMERA_REPORT_REASON_LABEL[input.reason], inline: true },
-                { name: "Table", value: plain(table.slug, 64), inline: true },
-                { name: "Reported seat", value: `Seat ${input.targetSeat + 1}: ${plain(target.display_name, 64) || "Player"} (user ${target.user_id})` },
-                { name: "Reporter", value: `${plain(reporter?.display_name ?? "", 64) || "Player"} (user ${input.reporterUserId}, ${input.spectator ? "spectator" : "seated"})` },
-                ...(details ? [{ name: "Note", value: details }] : []),
+                { name: "Table", value: discordText(table.slug, 64), inline: true },
+                { name: "Reported seat", value: `Seat ${input.targetSeat + 1}: ${discordText(target.display_name, 64) || "Player"} (user ${target.user_id})` },
+                { name: "Reporter", value: `${discordText(reporter?.display_name ?? "", 64) || "Player"} (user ${input.reporterUserId}, ${input.spectator ? "spectator" : "seated"})` },
+                ...(details ? [{ name: "Note", value: discordText(details, 1000) }] : []),
               ],
             }] },
           });
         }
         return { id };
       }).immediate();
+    },
+    /** Reports since a time, for the admin console count. */
+    countSince(since: number): number {
+      return (db.prepare("select count(*) count from remote_camera_reports where created_at>?").get(since) as { count: number }).count;
+    },
+    /** Account deletion: remove the person's reports and the Discord alerts about them (by report key and by subject hash). Call inside the deletion transaction. */
+    deleteForUser(userId: number): number {
+      db.prepare(`delete from discord_outbox where kind='camera_report' and (subject_hash=? or idempotency_key in
+        (select 'camera_report:'||id from remote_camera_reports where reporter_user_id=? or target_user_id=?))`).run(cameraReportSubjectHash(userId), userId, userId);
+      return db.prepare("delete from remote_camera_reports where reporter_user_id=? or target_user_id=?").run(userId, userId).changes;
     },
     /** Newest first, for the admin console. */
     recent(limit = 50): CameraReportRow[] {
