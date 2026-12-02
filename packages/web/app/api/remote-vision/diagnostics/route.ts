@@ -8,6 +8,7 @@ const reply=(value:unknown,status:number)=>Response.json(value,{status,headers:{
 export async function POST(request:Request) {
   if(process.env.REMOTE_VISION_FEEDBACK!=='1')return reply({error:'not_found'},404);
   const actor=await requireWebAccess();if(!actor.ok)return actor.response;
+  if(actor.source==='discord_activity')return reply({error:'not_found'},404);
   const host=new URL(request.url).hostname;
   if(!isOwnerUser(actor.userId)||!['localhost','127.0.0.1','[::1]'].includes(host)||!remoteDuelsEnabledFor(actor.userId))return reply({error:'not_found'},404);
   if(!localFieldDiagnosticRequest(request))return reply({error:'invalid_origin'},403);
