@@ -818,7 +818,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
     /**
      * The host changes the number of seats of a table in its lobby (DuelCam voice-channel tables; the website chooses it at
      * creation). A seated player keeps a seat: a player above the new count moves to a free lower seat and keeps no deck.
-     * The rules restart from the format's defaults for that seat count (banlist and Genesys cap kept); every ready mark clears.
+     * The rules stay as set (best-of, starting LP and the rest); every ready mark clears.
      */
     resizeLobby(slug: string, guildId: string, userId: number, seatCount: SeatCount, now = Date.now()): RemoteRoom {
       return transaction(() => {
@@ -840,9 +840,11 @@ export function createRemoteDuelService(db: Database.Database, options: {
           append(row, { type: "seat.left", seat: moved.seat, userId: moved.userId! }, now, moved.userId, moved.seat); row = load(slug, guildId);
           append(row, { type: "seat.joined", seat: to, userId: moved.userId! }, now, moved.userId, to); row = load(slug, guildId);
         }
-        const old = format(row).settings;
-        const chosenFormat = normalizeRemoteFormat(format(row).id, { banlist: old.banlist, ...(old.genesys ? { genesys: old.genesys } : {}) }, seatCount);
-        const state = applyRemoteFormat(game.initialState({ seatCount, bestOf: seatCount === 2 ? 3 : 1 }), chosenFormat);
+        // Owner rule: the rules stay as the host set them (best-of, starting LP, banlist, every other setting). Only the
+        // first-turn draw, which exists only for Domain 3-way and 4-way, goes back to its default when the seats leave that.
+        const { firstTurnDraw, ...kept } = format(row).settings;
+        const chosenFormat = normalizeRemoteFormat(format(row).id, { ...kept, ...(firstTurnDraw !== undefined && format(row).mode === "domain" && seatCount > 2 && row.seat_count > 2 ? { firstTurnDraw } : {}) }, seatCount);
+        const state = applyRemoteFormat(game.initialState({ seatCount, bestOf: before.match.bestOf }), chosenFormat);
         const minutes = remoteConfiguredMatchMinutes(before.match.clock);
         if (minutes !== undefined) state.match.clock = { minutes, tie: "draw" };
         state.showCardsSetFromDeck = before.showCardsSetFromDeck; state.revealedHand = before.revealedHand; state.firstPlayer = before.firstPlayer;

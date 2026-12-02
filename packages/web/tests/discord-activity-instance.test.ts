@@ -107,7 +107,11 @@ it("opens DuelCam straight into the channel's lobby: first person hosts, the nex
   const settings = (who: string, change: Record<string, unknown>) => { state.authorization = who; return tableSettings(new Request("http://app.test/api/discord/instance/table", { method: "POST", body: JSON.stringify({ slug, ...change }) })); };
   const resize = (who: string, seatCount: number) => settings(who, { seatCount });
   expect((await resize(friend, 3)).status).toBe(403);
+  // The host's rules stay when the seats change (owner rule): starting LP and best-of are kept.
+  state.db!.prepare("update remote_tables set format_json=json_set(format_json,'$.settings.startingLP',6000) where slug=?").run(slug);
   expect((await resize(host, 3)).status).toBe(200);
+  expect(state.db!.prepare("select json_extract(format_json,'$.settings.startingLP') as lp,json_extract(state_json,'$.match.bestOf') as bestOf from remote_tables where slug=?").get(slug))
+    .toEqual({ lp: 6000, bestOf: 3 });
   expect(await (await ask(third, { ...dm, enter: true })).json()).toMatchObject({ seated: true, table: { slug, seatCount: 3, mySeat: 2 } });
   expect((await resize(host, 2)).status).toBe(409);
   // A person who left their seat comes back as a watcher (enter: false). Private: the people of the voice channel still watch.
