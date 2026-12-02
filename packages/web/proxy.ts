@@ -37,6 +37,11 @@ function activityGate(request: NextRequest): Response | null {
   if (!isDiscordActivityEnabled()) return null;
   const path = request.nextUrl.pathname;
   if ((request.method === "GET" || request.method === "HEAD") && (path === "/discord" || path.startsWith("/discord/"))) return NextResponse.next();
+  // Discord opens the root of the "/" URL Mapping with its launch parameters. Send that launch to the Activity shell, query kept (the SDK reads frame_id).
+  if (request.method === "GET" && path === "/" && request.nextUrl.searchParams.has("frame_id") && request.nextUrl.searchParams.has("instance_id")) {
+    const url = request.nextUrl.clone(); url.pathname = "/discord";
+    return NextResponse.redirect(url, 307);
+  }
   if (request.method === "POST" && path === "/api/discord/token") return NextResponse.next();
   const bearer = activityBearer(request.headers.get("authorization"));
   if (bearer === null) return null;
