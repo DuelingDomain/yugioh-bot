@@ -3,23 +3,43 @@
  * same-origin `/api/...` paths, so a wrapper around `window.fetch` covers every call without a fork of the UI.
  * The token lives in this module only (memory): no cookie, no storage. Install after Discord's `patchUrlMappings`,
  * so a mapped request keeps its rewritten URL. Other origins and non-API paths pass through unchanged.
+ * A 401 (session ended or the key changed) signs in again once, shared by all requests waiting, and retries the request once.
  */
 let token: string | null = null;
 let installed = false;
+let reauth: (() => Promise<string | null>) | null = null;
+let renewing: Promise<string | null> | null = null;
 
 export function setActivityBearer(value: string | null) { token = value; }
+/** The shell's silent Discord sign-in. Returns the new session token, or null when it failed. */
+export function setActivityReauth(fn: (() => Promise<string | null>) | null) { reauth = fn; }
+
+function renew(): Promise<string | null> {
+  renewing ??= (reauth ? reauth() : Promise.resolve(null)).then(next => { if (next) token = next; return next; }, () => null).finally(() => { renewing = null; });
+  return renewing;
+}
 
 export function installActivityBearer(value: string) {
   token = value;
   if (installed) return;
   installed = true;
   const original = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!token) return original(input, init);
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
-    if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/")) return original(input, init);
-    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    headers.set("Authorization", `Bearer ${token}`);
-    return original(input, { ...init, headers });
+    // The sign-in exchange itself never carries the Bearer and is never retried here.
+    if (url.origin !== window.location.origin || !url.pathname.startsWith("/api/") || url.pathname === "/api/discord/token") return original(input, init);
+    const send = (bearer: string) => {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      headers.set("Authorization", `Bearer ${bearer}`);
+      return original(input, { ...init, headers });
+    };
+    const used = token;
+    const response = await send(used);
+    // A streamed body (a Request with a body, or a ReadableStream) is gone after the first send: no retry then.
+    const replayable = !(input instanceof Request && input.body) && !(init?.body instanceof ReadableStream);
+    if (response.status !== 401 || !replayable) return response;
+    const next = token !== used ? token : await renew();
+    return next ? send(next) : response;
   };
 }

@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { DiscordSDK, patchUrlMappings } from "@discord/embedded-app-sdk";
-import { installActivityBearer, setActivityBearer } from "@/lib/activity/bearer-fetch";
+import { installActivityBearer, setActivityBearer, setActivityReauth } from "@/lib/activity/bearer-fetch";
 import { setActivityRuntime } from "@/lib/activity/runtime";
 
 export type ActivitySession = {
@@ -84,6 +84,8 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
       try {
         const signedIn = await signIn(sdk, clientId);
         installActivityBearer(signedIn.sessionToken);
+        // A request that gets 401 (session ended, key changed) signs in again silently once and retries.
+        setActivityReauth(() => signIn(sdk, clientId).then(next => next.sessionToken, () => null));
         // Sign in again 10 minutes before the session ends; a failure keeps the old token until it expires.
         const renew = (expiresAt: number) => {
           refresh = setTimeout(() => void signIn(sdk, clientId).then(next => { setActivityBearer(next.sessionToken); renew(next.expiresAt); }).catch(() => renew(Date.now() + 11 * 60_000)),
