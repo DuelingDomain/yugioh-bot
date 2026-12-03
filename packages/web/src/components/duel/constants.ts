@@ -1,4 +1,5 @@
 import type { DuelCard, DuelCardInfo } from "@yugidraft/shared/duels";
+// Relative path: duel-server engine tests import this file, and their test setup has no "@/" alias.
 import { cardImageBase } from "../../lib/activity/runtime";
 
 export const LOCATION_DECK = 0x01;
