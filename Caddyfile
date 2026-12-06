@@ -74,7 +74,10 @@
     # The deletion is deferred, so it runs after the block above. The report-only frame-ancestors is ignored by browsers.
     # The page itself answers 404 unless DISCORD_ACTIVITY_ENABLED=1. Parents: the Discord clients the Embedded App SDK
     # accepts (stable, PTB, Canary) and the DuelCam application's own proxy origin (client ID 1577473754873864333).
-    @discordActivity path /discord /discord/*
+    @discordActivity {
+        path /discord /discord/*
+        not path /discord/cards/*
+    }
     header @discordActivity {
         -X-Frame-Options
         >Content-Security-Policy "frame-ancestors https://discord.com https://ptb.discord.com https://canary.discord.com https://1577473754873864333.discordsays.com"

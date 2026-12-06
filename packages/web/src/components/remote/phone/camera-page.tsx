@@ -64,6 +64,7 @@ export function PhoneCameraPage({slug}:{slug:string}){
       <div className={s.controls}>
         <div className={s.tabs} aria-label="Camera mode"><button aria-pressed={state.mode==="video"} disabled={!paired} onClick={()=>void camera?.setMode("video")}>Field camera</button><button aria-pressed={state.mode==="scan"} disabled={!paired} onClick={()=>void camera?.setMode("scan")} data-testid="phone-scan-mode">Scan mode</button></div>
         <p className={s.help}>{state.mode==="scan"?"No stand? Scan cards as you play. Everyone follows your board twin and log. Live video is off.":"Set your phone above the mat. Use landscape for a wider field. Keep this page open."}</p>
+        <p className={s.help} data-testid="phone-mat-only">Point your camera at your play mat, not your face.</p>
         <div className={s.meters}><label>LIGHT <meter min={0} max={100} low={25} value={state.light}/><b>{state.light}%</b></label><label>SHARPNESS <meter min={0} max={600} low={60} value={state.sharpness}/><b>{state.sharpness}</b></label></div>
         <p className={s.hint}>{state.stream?hint:"Move closer for scans. Keep the whole card visible and avoid glare."}</p>
         <ThemedSelect label={camWord} testId="rear-camera" disabled={!paired} value={state.deviceId}

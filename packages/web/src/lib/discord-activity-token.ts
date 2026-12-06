@@ -15,6 +15,14 @@ export type ActivitySessionClaims = { v: 1; userId: number; discordUserId: strin
 export function isDiscordActivityEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.DISCORD_ACTIVITY_ENABLED === "1" && !!env.DISCORD_ACTIVITY_CLIENT_ID?.trim() && !!env.DISCORD_ACTIVITY_CLIENT_SECRET?.trim();
 }
+
+/**
+ * Approval kill-switch for official card artwork in the Activity. Only literal 0 replaces the artwork with original
+ * Dueling Domain text/stat SVG placeholders, read at request time so no rebuild is needed. Default ON.
+ */
+export function isDiscordActivityCardArtEnabled(): boolean {
+  return process.env.DISCORD_ACTIVITY_CARD_ART !== "0";
+}
 const secret = (env: NodeJS.ProcessEnv) => env.DISCORD_ACTIVITY_CLIENT_SECRET?.trim() ?? "";
 
 export function signActivitySession(userId: number, discordUserId: string, now = Date.now(), env: NodeJS.ProcessEnv = process.env): { token: string; expiresAt: number } {

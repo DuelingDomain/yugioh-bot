@@ -32,8 +32,8 @@ const typing = (target: EventTarget | null) => target instanceof HTMLElement && 
 
 /**
  * The DuelCam webcam companion: a browser tab on the player's computer that the Discord Activity opens with a one-use
- * link (`/cam#pair=…&mode=desktop`). It connects by itself, starts the webcam and publishes it for the player's seat
- * (the phone camera pipeline, with desktop words). With "Remember this PC" it waits for the player's next seated
+ * link (`/cam#pair=…&mode=desktop`). After one Start camera click (none when this browser remembers the same player) it
+ * starts the webcam and publishes it for the player's seat (the phone camera pipeline, with desktop words). With "Remember this PC" it waits for the player's next seated
  * DuelCam table and starts the camera there with no click.
  */
 export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
@@ -255,6 +255,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       {failed ? <p className={s.note} role="alert">{state.error}</p> : null}
       {note ? <p className={s.note} role="status" data-testid="desktop-camera-note">{note}</p> : null}
       {state.wake && stage === "connected" ? <p className={s.fine}>{state.wake}</p> : null}
+      <p className={s.fine} data-testid="desktop-camera-mat-only">Point your camera at your play mat, not your face.</p>
       <p className={s.fine}>Video goes only to the players at your table. DuelCam does not record cameras that start in Discord.</p>
     </section>
   </main>;

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { DiscordSDK, patchUrlMappings } from "@discord/embedded-app-sdk";
 import { installActivityBearer, setActivityBearer, setActivityReauth } from "@/lib/activity/bearer-fetch";
 import { setActivityRuntime } from "@/lib/activity/runtime";
+import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { ActivityPresence } from "./presence";
 
 export type ActivitySession = {
@@ -137,9 +138,12 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
   return <ActivityContext.Provider value={session}><ActivityPresence />{children}</ActivityContext.Provider>;
 }
 
-/** The disclaimer line for the Activity's own pages (launch pad and list). */
+/** The disclaimer line for the Activity's own pages (launch pad and list), with the Privacy and Terms links (the shell's
+ * click handler opens them outside Discord). */
 export function ActivityFooter() {
   return <footer className="mt-auto pt-6 text-xs text-text-secondary">
     Dueling Domain is an unofficial fan-made tabletop companion. It is not affiliated with or endorsed by Konami, Discord or YGOPRODeck.
+    {" "}<a className="underline-offset-2 hover:text-text-primary hover:underline" href={PRIVACY_URL}>Privacy</a>
+    {" · "}<a className="underline-offset-2 hover:text-text-primary hover:underline" href={TERMS_URL}>Terms</a>
   </footer>;
 }
