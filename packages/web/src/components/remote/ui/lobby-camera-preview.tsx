@@ -387,8 +387,8 @@ const typingIn = (target: EventTarget | null) => target instanceof HTMLElement &
 
 /**
  * DuelCam Activity: the seat's webcam runs in the player's browser (the companion page), because Discord blocks the camera
- * here. "Use webcam" makes a one-use 2-minute link and opens it outside Discord; the browser connects with no code or
- * click and this panel shows the feed when it arrives. A remembered PC with its window open needs no click at all.
+ * here. "Use webcam" makes a one-use 2-minute link and opens it outside Discord; the browser asks for one Start camera click
+ * (no code) and this panel shows the feed when it arrives. A remembered PC with its window open needs no click at all.
  */
 function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: RemoteRoom; autoDetect: boolean; onCheck?: (check: WebcamCheck) => void; onUsePhone: () => void }) {
   const hub = useVideoHub();
@@ -474,7 +474,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
     <div className={s.phoneText}>
       {waiting ? <>
         <p className={s.lead}>Waiting for your browser…</p>
-        <p className={ui.hint}>The camera page opens outside Discord and connects by itself. Allow the camera if the browser asks.</p>
+        <p className={ui.hint}>The camera page opens outside Discord. Click Start camera there, and allow the camera if your browser asks.</p>
         <p className={ui.hint}>Tip: in Discord&apos;s link window, tick <b>Trust this domain</b> to skip that window next time.</p>
         {opened ? <p className={ui.hint} aria-hidden>{seconds > 0 ? `The link works for ${seconds} s.` : "The link expired. Open it again."}</p> : null}
       </> : rememberedOpen ? <>

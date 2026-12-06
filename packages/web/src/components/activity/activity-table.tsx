@@ -7,6 +7,7 @@ import { Check, Copy, ExternalLink, FlaskConical, KeyRound, List, MoreHorizontal
 import type { RemoteRoom, RemoteVisibility, SeatCount } from "@yugidraft/shared/remote";
 import { ActivityTableSlotContext, type ActivityTableSlot } from "@/lib/activity/table-slot";
 import { isTypingTarget } from "@/lib/typing-target";
+import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, cx } from "@/components/duel/sheet-ui";
 import { createRemoteRoom } from "@/components/remote/ui/create";
 import { RemoteTableScreen } from "@/components/remote/ui/table";
@@ -63,8 +64,11 @@ export function ActivityTable({ slug }: { slug: string }) {
   </ActivityTableSlotContext.Provider>;
 }
 
-/** Invite (Discord's dialog, I) and More (M): the website link for people outside Discord, join by code, solo demo, lists. */
-function ActivityActions({ variant, slug, voiceTable, session }: { variant: "sheet" | "bar"; slug: string; voiceTable: boolean; session: ActivitySession }) {
+/**
+ * Invite (Discord's dialog, I) and More (M): the website link for people outside Discord, join by code, solo demo, lists.
+ * A table opened straight from the voice channel has no footer: the More menu carries the Privacy and Terms links.
+ */
+export function ActivityActions({ variant, slug, voiceTable, session }: { variant: "sheet" | "bar"; slug: string; voiceTable: boolean; session: ActivitySession }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<"" | "done" | "manual">("");
@@ -119,6 +123,12 @@ function ActivityActions({ variant, slug, voiceTable, session }: { variant: "she
       <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void solo()} data-testid="activity-solo"><FlaskConical size={15} aria-hidden />Solo demo (you play every seat)</button>
       {voiceTable ? null : <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord")}><Radio size={15} aria-hidden />This voice channel&apos;s table</button>}
       <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord/remote")}><List size={15} aria-hidden />My tables and history</button>
+      <div className={a.sep} />
+      <div className={a.legal}>
+        <button type="button" role="menuitem" className={a.legalItem} onClick={() => { setOpen(false); session.openExternal(PRIVACY_URL); }} data-testid="activity-privacy">Privacy</button>
+        <span aria-hidden>·</span>
+        <button type="button" role="menuitem" className={a.legalItem} onClick={() => { setOpen(false); session.openExternal(TERMS_URL); }} data-testid="activity-terms">Terms</button>
+      </div>
     </div> : null}
     {problem ? <p className={a.note} role="alert">{problem}</p> : null}
   </div>;

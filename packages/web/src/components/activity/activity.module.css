@@ -20,6 +20,12 @@
 .item:disabled { color: #5f5c57; cursor: default; background: transparent; }
 .item svg { flex: none; color: #c3bba8; }
 .sep { height: 1px; margin: 4px 6px; background: rgb(181 153 99 / 0.16); }
+/* Privacy and Terms at the foot of the More menu: small and quiet, one row. */
+.legal { display: flex; align-items: center; gap: 2px; padding: 0 4px; color: #5f5c57; font-size: 12.5px; }
+.legalItem {
+  min-height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: #958f81; font: inherit; cursor: pointer;
+}
+.legalItem:hover, .legalItem:focus-visible { background: rgb(155 126 255 / 0.13); color: #efe7d5; outline: none; }
 .code { display: flex; gap: 6px; padding: 4px 6px; }
 .code input {
   flex: 1; min-width: 0; height: 32px; padding: 0 9px; border: 1px solid rgb(181 153 99 / 0.3); border-radius: 6px;
