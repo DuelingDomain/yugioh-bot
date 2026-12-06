@@ -312,7 +312,9 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     if (snap.connection === ConnectionState.Reconnecting || (snap.signalLost && snap.connection !== ConnectionState.Disconnected)) return { q: "warn", label: "Reconnecting", detail: "Your connection to table video dropped" };
     const feed = snap.feeds.find(f => f.seat === seat);
     if (feed?.video && frozen[seat]) return {q:"bad",label:"Frozen",detail:"No phone frames for 3 s"};
-    if (feed?.phone) return {q:"good",label:feed.mode === "scan" ? "Scan mode" : "Phone camera · connected",detail:feed.mode === "scan" ? "Use the board twin and log" : "Live phone field camera"};
+    // A desktop companion pair (the DuelCam webcam in the browser) is a webcam, not a phone.
+    const desktop = phones.some(p => p.seat === seat && p.paired && p.kind === "desktop");
+    if (feed?.phone) return {q:"good",label:feed.mode === "scan" ? "Scan mode" : desktop ? "Webcam · connected" : "Phone camera · connected",detail:feed.mode === "scan" ? "Use the board twin and log" : desktop ? "Live webcam from your browser" : "Live phone field camera"};
     // A connected player with the camera off is not a fault: grey. No feed, or a feed while table video is not connected, is a fault.
     if (!feed?.video) return feed && connected ? { q: "off", label: "Camera off", detail: "This player's camera is off" } : { q: "bad", label: "No feed", detail: connected ? "Disconnected" : "Table video is off" };
     if (frozen[seat]) return { q: "bad", label: "Frozen", detail: "No frames for 3 s" };
@@ -322,7 +324,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     if (/poor/i.test(q)) return { q: "warn", label: "Weak", detail: "Poor connection" };
     if (/lost/i.test(q)) return { q: "bad", label: "Lost", detail: "Connection lost" };
     return { q: "good", label: "Good", detail: q === "unknown" ? "Live" : q };
-  }, [room.seats, localOnly, local, snap.feeds, snap.connection, snap.signalLost, snap.sendFailed, mySeat, connected, frozen, manual]);
+  }, [room.seats, localOnly, local, snap.feeds, snap.connection, snap.signalLost, snap.sendFailed, mySeat, connected, frozen, manual, phones]);
 
   const wait = useRef(new Map<string, (r: ReadResult) => void>());
   useEffect(() => {

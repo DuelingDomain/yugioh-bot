@@ -4,12 +4,15 @@ import { publicOrigin } from "@/lib/activity/runtime";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { Icon } from "../ui/icons";
 import { useVideoHub } from "../ui/video-hub";
+import { companionCameraMode, useCompanionCamera } from "../ui/companion-camera";
 import s from "./phone.module.css";
 export function PhonePairing({room}:{room:RemoteRoom}){
   const hub=useVideoHub();const [open,setOpen]=useState(false);const [pair,setPair]=useState<{code:string;token:string;expiresAt:number}|null>(null);
   const [qr,setQr]=useState("");const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [now,setNow]=useState(Date.now());
   const trigger=useRef<HTMLButtonElement>(null);const dialog=useRef<HTMLDivElement>(null);
-  const phone=hub.phones.find(p=>p.seat===room.mySeat);
+  // DuelCam Activity: Discord blocks the camera, so "webcam" is the browser companion (a desktop pair), not a phone.
+  const [companion]=useState(companionCameraMode);const browser=useCompanionCamera(room);
+  const phone=hub.phones.find(p=>p.seat===room.mySeat&&p.kind!=="desktop");
   const pairLabel=phone?.paired?"Re-pair phone":"Use phone as camera";
   const url=pair&&typeof location!=="undefined"?`${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}`:"";
   useEffect(()=>{if(!url){setQr("");return;}let live=true;void import("qrcode").then(q=>q.toDataURL(url,{width:260,margin:2,errorCorrectionLevel:"L"})).then(value=>{if(live)setQr(value);}).catch(()=>setError("Could not draw the QR. Open the camera link or use the short code."));return()=>{live=false;};},[url]);
@@ -21,15 +24,22 @@ export function PhonePairing({room}:{room:RemoteRoom}){
   async function revoke(){setBusy(true);setError("");try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"DELETE"});if(!response.ok)throw new Error((await response.json()).error);setPair(null);setOpen(false);hub.clearPhoneScan("Phone pairing revoked");await hub.refreshPhones();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   async function manual(){setBusy(true);setError("");try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"manual"})});if(!response.ok)throw new Error((await response.json()).error);await hub.disableCamera();await hub.refreshPhones();if(!room.solo)await hub.receivePhone();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const mode=hub.manual(room.mySeat)?"manual":phone?"phone":"webcam";
+  const webcamLabel=companion?"Webcam (browser)":"Use webcam";
   const pick=(id:string,label:string,icon:"cam"|"phone"|"hand",on:()=>void,extra?:Record<string,string>)=><button type="button" role="radio" aria-checked={mode===id} className={`${s.cbtn} ${s.mode} ${mode===id?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={on} aria-label={label} title={label} {...extra}><Icon name={icon} /><span data-lbl>{label}</span></button>;
   return <div className={s.pairing} data-testid="phone-pairing" onClick={e=>e.stopPropagation()}>
     <div className={s.modes} role="radiogroup" aria-label="Camera source">
-      {pick("webcam","Use webcam","cam",()=>{setBusy(true);setError("");void hub.useWebcam().finally(()=>setBusy(false));},{"data-testid":"webcam-camera"})}
+      {pick("webcam",webcamLabel,"cam",companion?()=>{if(!browser.pair)void browser.open();}:()=>{setBusy(true);setError("");void hub.useWebcam().finally(()=>setBusy(false));},{"data-testid":"webcam-camera"})}
       <button ref={trigger} type="button" role="radio" aria-checked={mode==="phone"} className={`${s.cbtn} ${s.mode} ${mode==="phone"?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={()=>void issue()} data-testid="pair-phone" aria-label={pairLabel} title={pairLabel}><Icon name="phone" /><span data-lbl>{pairLabel}</span></button>
       {pick("manual","No camera (manual)","hand",()=>void manual(),{"data-testid":"manual-camera"})}
     </div>
     {phone?<button type="button" className={s.cbtn} disabled={busy} onClick={()=>void revoke()} data-testid="revoke-phone" aria-label="Revoke phone" title="Revoke phone"><Icon name="x" /><span data-lbl>Revoke phone</span></button>:null}
     {phone?.paired?<span className={s.paired}>Phone paired</span>:null}
+    {companion&&browser.pair?<>
+      <button type="button" className={s.cbtn} disabled={busy||browser.busy} onClick={()=>void browser.open()} data-testid="browser-webcam-reconnect" aria-label="Reconnect webcam" title="Reconnect webcam"><Icon name="cam" /><span data-lbl>Reconnect</span></button>
+      <button type="button" className={s.cbtn} disabled={busy||browser.busy} onClick={()=>void browser.stop()} data-testid="browser-webcam-stop" aria-label="Stop camera" title="Stop camera"><Icon name="x" /><span data-lbl>Stop camera</span></button>
+      <span className={s.paired}>{browser.live?"Webcam (browser) connected":browser.pair.paired?"Camera lost":"Waiting for your browser…"}</span>
+    </>:null}
+    {browser.error?<span role="alert">{browser.error}</span>:null}
     {error?<span role="alert">{error}</span>:null}
     {open&&pair?<div className={s.veil} onPointerDown={e=>{if(e.target===e.currentTarget)setOpen(false);}}><div ref={dialog} className={s.dialog} role="dialog" aria-modal="true" aria-labelledby="phone-pair-title" data-testid="phone-pair-dialog">
       <h2 id="phone-pair-title">Your phone is the camera</h2><p>Scan this QR with your phone. Keep this table open on your desktop for card recognition.</p>

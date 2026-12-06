@@ -161,6 +161,8 @@ export function mergeUsers(ctx: OpsContext, sourceId: number, targetId: number) 
           select ${column},?,created_at from ${table} where user_id=?`).run(targetId, sourceId);
         ctx.db.prepare(`delete from ${table} where user_id=?`).run(sourceId);
       }
+      // Remembered camera PCs are access credentials, not history: the source's stop working (the web creates the table lazily).
+      if (ctx.db.prepare("select 1 from sqlite_master where type='table' and name='remote_camera_devices'").get()) ctx.db.prepare("delete from remote_camera_devices where user_id=?").run(sourceId);
       const clerk = target.clerkUserId ?? source.clerkUserId;
       ctx.db.prepare("update users set clerk_user_id=null,discord_user_id=null where id=?").run(sourceId);
       ctx.db.prepare("update users set clerk_user_id=?,discord_user_id=?,updated_at=current_timestamp,synced_at=null where id=?").run(clerk, discord, targetId);

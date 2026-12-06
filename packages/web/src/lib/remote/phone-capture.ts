@@ -3,8 +3,11 @@ import { PHONE_TOPIC, MAX_JPEG_CHARS, CHUNK_CHARS, phoneMessageSchema, type Phon
 
 type Credentials={url:string;token:string;device:string;userId:number;seat:number;guildId:string;id:string};
 export type CameraCapabilities=MediaTrackCapabilities & {torch?:boolean;focusMode?:string[];exposureMode?:string[];focusDistance?:{min:number;max:number};exposureTime?:{min:number;max:number};zoom?:{min:number;max:number}};
-export type PhoneCameraState={connection:string;error:string;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string};
-export const initialPhoneState:PhoneCameraState={connection:"Not paired",error:"",expired:false,ownerReady:false,mode:"video",stream:null,devices:[],deviceId:"",caps:{},note:"",busy:false,sharpness:0,light:0,resolution:"",wake:"",battery:"Keep the phone cool. Scan mode uses less battery."};
+/** Why the camera did not start: `busy` = another app holds it (Windows lets one app use a webcam), `denied` = blocked, `none` = no camera. */
+export type CameraProblem=""|"busy"|"denied"|"none";
+export function cameraProblemOf(error:unknown):CameraProblem{const name=error instanceof Error?error.name:"";return name==="NotReadableError"||name==="TrackStartError"?"busy":name==="NotAllowedError"||name==="SecurityError"?"denied":name==="NotFoundError"||name==="DevicesNotFoundError"?"none":"";}
+export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string};
+export const initialPhoneState:PhoneCameraState={connection:"Not paired",error:"",problem:"",expired:false,ownerReady:false,mode:"video",stream:null,devices:[],deviceId:"",caps:{},note:"",busy:false,sharpness:0,light:0,resolution:"",wake:"",battery:"Keep the phone cool. Scan mode uses less battery."};
 /** Small sampled center-crop meter; a framing hint, never a claim that a card was detected. */
 export function frameQuality(source:CanvasImageSource,width:number,height:number,point?:{x:number;y:number}) {
   const w=point?64:160,h=point?64:120;
@@ -45,9 +48,10 @@ export class PhoneCamera {
     })().finally(()=>{this.buffering=undefined;});
     return this.buffering;
   }
-  constructor(private slug:string){
+  /** `desktop`: a computer webcam (the DuelCam companion): no rear-camera preference, no battery tips. `deviceId`: the camera to try first. */
+  constructor(private slug:string,private options:{desktop?:boolean;deviceId?:string}={}){
     this.storageKey=`remote-phone:${slug}`;
-    this.state={...initialPhoneState,mode:sessionStorage.getItem(`${this.storageKey}:mode`)==="scan"?"scan":"video"};
+    this.state={...initialPhoneState,deviceId:options.deviceId??"",battery:options.desktop?"":initialPhoneState.battery,mode:sessionStorage.getItem(`${this.storageKey}:mode`)==="scan"?"scan":"video"};
     this.room.on(RoomEvent.DataReceived,(bytes,participant,_kind,topic,_encryption,identity)=>{
       const isOwner=participant?this.owner(participant):!!this.credentials && identity===`remote-user-${this.credentials.userId}`;
       if(topic!==PHONE_TOPIC || bytes.byteLength>12_000 || !isOwner) return;
@@ -85,7 +89,7 @@ export class PhoneCamera {
     }finally{this.exchanges.delete(abort);}
   }
   async connect(pair?:string,code?:string){
-    if(this.working || this.closed)return;const gen=++this.sessionGeneration;this.working=true;this.patch({busy:true,error:"",expired:false,connection:"Pairing…"});
+    if(this.working || this.closed)return;const gen=++this.sessionGeneration;this.working=true;this.patch({busy:true,error:"",problem:"",expired:false,connection:"Pairing…"});
     try{
       // A fresh QR replaces a previous device capability; reloads resume with the stored scoped capability.
       const device=sessionStorage.getItem(this.storageKey);
@@ -96,18 +100,18 @@ export class PhoneCamera {
       this.valid(gen);
       if(this.state.mode==="video"){await this.startCamera();this.valid(gen);await this.publish();}
       await this.status();
-      this.valid(gen);await this.acquireWake();this.valid(gen);void this.batteryHint();
+      this.valid(gen);await this.acquireWake();this.valid(gen);if(!this.options.desktop)void this.batteryHint();
       if(this.renewal)clearInterval(this.renewal);
       this.renewal=setInterval(()=>void this.exchange({device:this.credentials?.device}).then(()=>this.status()).catch(e=>{if((e as Error).name!=="AbortError")this.patch({error:e.message});}),20_000);
       this.patch({connection:this.room.state});
-    }catch(e){if(gen===this.sessionGeneration&&!this.closed)this.patch({error:e instanceof Error?e.message:"Could not connect"});}
+    }catch(e){if(gen===this.sessionGeneration&&!this.closed)this.patch({error:e instanceof Error?e.message:"Could not connect",problem:cameraProblemOf(e)});}
     finally{this.working=false;this.patch({busy:false});}
   }
   private async reconnect(){
     if(this.closed || this.working || !this.credentials || this.room.state===ConnectionState.Connected)return;
     this.working=true;const gen=this.sessionGeneration;
     try{const c=await this.exchange({device:this.credentials.device});this.valid(gen);await this.room.connect(c.url,c.token,{autoSubscribe:false});this.valid(gen);if(this.state.mode === "video"){await this.startCamera();this.valid(gen);await this.publish();}}
-    catch(e){this.patch({error:e instanceof Error?e.message:"Reconnecting…"});if(this.credentials&&!this.closed)this.retry=setTimeout(()=>void this.reconnect(),3000);}
+    catch(e){this.patch({error:e instanceof Error?e.message:"Reconnecting…",problem:cameraProblemOf(e)});if(this.credentials&&!this.closed)this.retry=setTimeout(()=>void this.reconnect(),3000);}
     finally{this.working=false;}
   }
   private online=()=>void this.reconnect();
@@ -128,7 +132,12 @@ export class PhoneCamera {
     if(this.camera?.mediaStreamTrack.readyState === "live")return;
     if(!this.credentials||this.closed)throw new Error("Connect the camera first");
     const gen=++this.generation;
-    const stream=await navigator.mediaDevices.getUserMedia({video:{...(deviceId?{deviceId:{exact:deviceId}}:{facingMode:{ideal:"environment"}}),width:{ideal:1920,max:1920},height:{ideal:1080,max:1080},frameRate:{ideal:15,max:24}},audio:false});
+    const size={width:{ideal:1920,max:1920},height:{ideal:1080,max:1080},frameRate:{ideal:15,max:24}};
+    const any=this.options.desktop?{}:{facingMode:{ideal:"environment"}};
+    // A remembered camera can be unplugged: then the default camera. A blocked or busy camera still fails.
+    const stream=await navigator.mediaDevices.getUserMedia({video:{...(deviceId?{deviceId:{exact:deviceId}}:any),...size},audio:false}).catch(e=>{
+      if(!deviceId||!["NotFoundError","OverconstrainedError"].includes((e as Error).name))throw e;
+      return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});});
     if(this.closed || !this.credentials || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
     const track=stream.getVideoTracks()[0];track.contentHint="detail";this.camera=new LocalVideoTrack(track,undefined,false);
     this.video=document.createElement("video");this.video.muted=true;this.video.playsInline=true;this.video.srcObject=stream;await this.video.play();
@@ -151,7 +160,7 @@ export class PhoneCamera {
     if(this.video){this.video.pause();this.video.srcObject=null;this.video=undefined;}
     this.patch({stream:null});
   }
-  async setCamera(deviceId:string){try{await this.stopCamera();await this.startCamera(deviceId);if(this.state.mode==="video")await this.publish();}catch(e){this.patch({error:e instanceof Error?e.message:"Camera unavailable"});}}
+  async setCamera(deviceId:string){this.patch({error:"",problem:""});try{await this.stopCamera();await this.startCamera(deviceId);if(this.state.mode==="video")await this.publish();}catch(e){this.patch({error:e instanceof Error?e.message:"Camera unavailable",problem:cameraProblemOf(e)});}}
   async setMode(mode:"video"|"scan"){
     sessionStorage.setItem(`${this.storageKey}:mode`,mode);
     this.patch({mode,error:""});

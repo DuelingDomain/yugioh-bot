@@ -114,7 +114,7 @@ export function deleteUserRemoteData(db: Database.Database, userId: number, dele
   db.prepare("delete from remote_spectator_tabs where user_id=?").run(userId);
   db.prepare("delete from remote_admin_watch where user_id=?").run(userId);
   if (hasTable(db, "remote_instance_members")) db.prepare("delete from remote_instance_members where user_id=?").run(userId);
-  for (const name of ["remote_phone_pairs", "remote_phone_modes", "remote_vision_ai_limits"]) {
+  for (const name of ["remote_phone_pairs", "remote_phone_modes", "remote_vision_ai_limits", "remote_camera_devices"]) {
     if (hasTable(db, name)) db.prepare(`delete from ${name} where user_id=?`).run(userId);
   }
   // Phone rate buckets are shared by room/IP, with no user link. Only room collection
