@@ -2,7 +2,7 @@ import { ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoQuality
 import { remoteDataMessageSchema } from "@yugidraft/shared/remote";
 import { NO_ANSWER, SPECTATOR_READ_GAP_MS, SPECTATOR_READ_TOPIC, participantSeat, type RecognitionAnswer, type VideoMember } from "./video-protocol";
 import { FIELD_TRACKS_TOPIC, FieldTrackCache } from "./field-track-cache";
-import { CAMERA_PUBLISH } from "./video-profile";
+import { CAMERA_PUBLISH, lowPlayoutDelay } from "./video-profile";
 import { PEER_VISION_TOPIC, PeerVisionCache } from "./peer-vision";
 import { PEER_PREVIEW_TOPIC, peerPreviews } from "./peer-preview";
 
@@ -38,6 +38,7 @@ export class SpectatorVideo {
   private lastRead = -Infinity;
   constructor(private options: { slug: string; guildId: string; members: VideoMember[] }) {
     const sync = () => this.sync();
+    this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
     for (const event of [RoomEvent.TrackPublished, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed, RoomEvent.TrackUnpublished, RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.ParticipantMetadataChanged, RoomEvent.ConnectionStateChanged]) this.room.on(event, sync);
     this.room.on(RoomEvent.Disconnected, reason => {
       if (this.closed) return;

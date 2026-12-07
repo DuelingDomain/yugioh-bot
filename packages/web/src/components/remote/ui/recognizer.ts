@@ -1,5 +1,6 @@
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
 import { zoneInstantOption } from "@/lib/remote/zone-instant-gate";
+import { visionWorkerPaths } from "@/lib/activity/runtime";
 import type { RecognizeRawFeed } from "@/lib/remote/video";
 import { pickZoneTier, relatedPriors, toRemoteRecognitionResult, type RelatedCards, type RecognitionPriors, type RecognitionResult } from '@yugidraft/vision';
 import { voiceHintFor, type Priors } from '@/lib/remote/recognition-priors';
@@ -159,7 +160,7 @@ function loadRecognizer() {
     const { createRecognizer, yugioh } = await import("@yugidraft/vision");
     if (epoch !== recognizerEpoch) return null;
     return createRecognizer({
-      profile: yugioh, reader: hybridCatalogFailed ? 'current' : selected, backend: engineBackend(),
+      profile: yugioh, reader: hybridCatalogFailed ? 'current' : selected, backend: engineBackend(), ...visionWorkerPaths(),
       // Full-scene detection can still be running when someone clicks a card.
       workers: "interactive",
       onBackendChange: status => {

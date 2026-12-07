@@ -326,6 +326,36 @@ describe("access gate", () => {
     }
   });
 
+  it("serves the Discord Activity's card reader with no session, and nothing private", async () => {
+    await put(dataDir, "yugioh-index.meta.json", "{}");
+    await put(dataDir, "hybrid/catalog.json", "{}");
+    await put(dataDir, "diagnostics/field/crop.jpg", "private crop");
+    await put(dataDir, "hybrid-sources/sight-bank.bin", "source");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("DUEL_FX_LAB", "0");
+    vi.stubEnv("REMOTE_DUELS", "1");
+    vi.stubEnv("REMOTE_HYBRID_USER_IDS", undefined);
+    vi.stubEnv("DISCORD_ACTIVITY_CLIENT_ID", "123");
+    vi.stubEnv("DISCORD_ACTIVITY_CLIENT_SECRET", "secret");
+    state.listed.mockResolvedValue(false);
+    state.access.mockResolvedValue({ ok: false });
+    const files = [["yugioh-index.meta.json"], ["hybrid", "catalog.json"]];
+    vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "0");
+    for (const path of files) expect((await get(path)).status, path.join("/")).toBe(404);
+    vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "1");
+    state.listed.mockClear(); state.access.mockClear();
+    for (const path of files) expect((await get(path)).status, path.join("/")).toBe(200);
+    for (const path of [["diagnostics", "field", "crop.jpg"], ["hybrid-sources", "sight-bank.bin"]]) {
+      expect((await get(path)).status, path.join("/")).toBe(404);
+    }
+    // No session is read: the proxy skips Clerk for these requests.
+    expect(state.listed).not.toHaveBeenCalled();
+    expect(state.access).not.toHaveBeenCalled();
+    // A Hybrid allow list still decides who reads hybrid/*.
+    vi.stubEnv("REMOTE_HYBRID_USER_IDS", "17");
+    expect((await get(["hybrid", "catalog.json"])).status).toBe(404);
+  });
+
   it("still hides code files unless the lab is on or the viewer is listed", async () => {
     await put(codeDir, "worker.js", "export {}");
     vi.stubEnv("DUEL_FX_LAB", "0");

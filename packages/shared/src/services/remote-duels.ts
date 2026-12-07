@@ -38,10 +38,10 @@ export const REMOTE_SPECTATOR_SLOT_MS = 90_000;
 export const REMOTE_ADMIN_WATCH_GRACE_MS = 15_000;
 type TableRow = { tournament_match_id: number | null; detection_default: RemoteDetectionDefault; id: number; slug: string; guild_id: string; game_id: string; seat_count: SeatCount; status: RemoteStatus; solo: number;
   created_by: number | null; privacy_revision: number; best_of: RemoteBestOf | null; last_seq: number; created_at: number; started_at: number | null; ended_at: number | null;
-  last_event_at: number; idle_warning_at: number | null; end_reason: string | null; format_json: string | null; show_cards_set_from_deck: number; visibility: RemoteVisibility; revealed_hand?: RemoteRevealedHand | null; first_player?: RemoteFirstPlayerMode | null };
+  last_event_at: number; idle_warning_at: number | null; end_reason: string | null; format_json: string | null; show_cards_set_from_deck: number; visibility: RemoteVisibility; discord_instance_id: string | null; revealed_hand?: RemoteRevealedHand | null; first_player?: RemoteFirstPlayerMode | null };
 type Row = TableRow & { state_json: string };
 // Lists and idle notifications need metadata, never board/undo snapshots or event replay.
-const tableColumns = "tournament_match_id,detection_default,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility"
+const tableColumns = "tournament_match_id,detection_default,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility,discord_instance_id"
   .split(",").map(column => `t.${column}`).join(",") + ",json_extract(t.state_json,'$.match.bestOf') as best_of,json_extract(t.state_json,'$.revealedHand') as revealed_hand,json_extract(t.state_json,'$.firstPlayer') as first_player";
 const REPLAY_CACHE_SIZE = 6;
 /** One small cache per database: the web makes a new service for each request. */
@@ -443,10 +443,13 @@ export function createRemoteDuelService(db: Database.Database, options: {
     return slug;
   }
   /** A DuelCam voice-channel table (bound to a Discord Activity instance). */
-  const voiceTable = (row: Row) => (row as Row & { discord_instance_id?: string | null }).discord_instance_id != null;
-  /** A verified member of the table's voice-channel Activity who checked in recently: they may watch a private voice-channel table (see remote_instance_members). */
-  const instanceMember = (tableId: number, userId: number, now = Date.now()) =>
-    !!db.prepare("select 1 from remote_instance_members where table_id=? and user_id=? and last_seen_at>?").get(tableId, userId, now - REMOTE_SPECTATOR_SLOT_MS);
+  const voiceTable = (row: Pick<TableRow, "discord_instance_id">) => row.discord_instance_id != null;
+  /**
+   * A verified member of the table's voice-channel Activity who checked in recently: they may watch a private voice-channel table (see remote_instance_members).
+   * Only a voice-channel table: a member row from `seenFromActivity` on another table gives no spectator access.
+   */
+  const instanceMember = (row: Pick<TableRow, "id" | "discord_instance_id">, userId: number, now = Date.now()) =>
+    voiceTable(row) && !!db.prepare("select 1 from remote_instance_members where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS);
   /**
    * A seated player leaves a lobby. The host closes the table for everyone; a guest frees the seat. A DuelCam voice-channel
    * table belongs to the channel, not to its host: when the host leaves and another person sits there, that person becomes the
@@ -651,7 +654,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         let row = load(slug, guildId);
         if (seats(row).some(s => s.userId === userId)) return room(row, userId);
         // The override needs both the caller's request and the owner list; the route checks the list too.
-        assertWatchable(row, options.admin === true && actorOwner(userId), instanceMember(row.id, userId, now));
+        assertWatchable(row, options.admin === true && actorOwner(userId), instanceMember(row, userId, now));
         if (row.status !== "ended" && now - row.last_event_at < REMOTE_IDLE_CLOSE_MS) {
           db.prepare("delete from remote_spectators where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
           db.prepare("delete from remote_spectator_tabs where table_id=? and last_seen_at<=?").run(row.id, now - REMOTE_SPECTATOR_SLOT_MS);
@@ -692,7 +695,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       const row = loadTable(slug, guildId);
       const rows = seats(row), seat = rows.find(s => s.userId === userId);
       if (!seat) {
-        remoteAssert((row.visibility === "public" || actorOwner(userId) || instanceMember(row.id, userId, now)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
+        remoteAssert((row.visibility === "public" || actorOwner(userId) || instanceMember(row, userId, now)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       }
       // `recorded`: some seated player is a record user, so every seated player's own camera is recorded (the recording route asks this, not only the actor's own listing).
       return { slug: row.slug, status: row.status, solo: !!row.solo, lastEventAt: row.last_event_at, lastSeq: row.last_seq, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator", recorded: isRemoteTableRecorded(rows.map(s => s.userId)) };
@@ -702,14 +705,14 @@ export function createRemoteDuelService(db: Database.Database, options: {
      * A private table has slots only for admins, but a player who leaves its lobby must still lose the rooms.
      */
     mediaRosters(now = Date.now(), slug?: string): { slug: string; seated: number[]; slots: number[] }[] {
-      const rows = db.prepare(`select id,slug,status,visibility from remote_tables where solo=0 and (status!='ended' or ended_at>?)${slug ? " and slug=?" : ""}`)
-        .all(...(slug ? [now - 15 * 60_000, slug] : [now - 15 * 60_000])) as { id: number; slug: string; status: string; visibility: string }[];
+      const rows = db.prepare(`select id,slug,status,visibility,discord_instance_id from remote_tables where solo=0 and (status!='ended' or ended_at>?)${slug ? " and slug=?" : ""}`)
+        .all(...(slug ? [now - 15 * 60_000, slug] : [now - 15 * 60_000])) as { id: number; slug: string; status: string; visibility: string; discord_instance_id: string | null }[];
       return rows.map(row => ({
         slug: row.slug,
         seated: (db.prepare("select user_id from remote_seats where table_id=? and user_id is not null").all(row.id) as { user_id: number }[]).map(seat => seat.user_id),
         slots: row.status === "ended" ? [] : (db.prepare("select user_id from remote_spectators where table_id=? and last_seen_at>?").all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { user_id: number }[]).map(slot => slot.user_id)
           // A private table has slots only for admins.
-          .filter(user => row.visibility === "public" || isOwnerUser(user) || instanceMember(row.id, user, now)),
+          .filter(user => row.visibility === "public" || isOwnerUser(user) || instanceMember(row, user, now)),
       }));
     },
     list(guildId: string, userId: number, scope: "mine" | "open" | "live" | "all" = "mine"): RemoteTable[] {
@@ -731,7 +734,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(!row.solo, "Solo tables only accept their owner", 403, "SOLO_OWNER_ONLY");
         // A private table has no invite secret: its link is the invite. So the only live slot on it is an admin's watch, and that admin takes no seat
         // while watching (stop watching first). A paired tournament player always may: assertTournamentSeat above already let only them through.
-        remoteAssert(!(row.visibility === "private" && !row.tournament_match_id && !instanceMember(row.id, userId, now)
+        remoteAssert(!(row.visibility === "private" && !row.tournament_match_id && !instanceMember(row, userId, now)
           && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS)),
           "An admin who is watching a private table cannot take a seat. Stop watching first.", 403, "ADMIN_SPECTATOR_NO_SEAT");
         remoteAssert(row.status === "lobby", "Table is no longer in its lobby", 409);
@@ -781,12 +784,27 @@ export function createRemoteDuelService(db: Database.Database, options: {
       });
     },
     /**
+     * A seated player's Activity session read this table (voice-channel, solo or code-joined). The member row lets their
+     * remembered camera PC find it; `viewed_at` makes the table they look at win over the voice channel's heartbeat.
+     * A row that is already the newest view and under 10 s old is not written again, so polls take no write lock.
+     */
+    seenFromActivity(slug: string, guildId: string, userId: number, now = Date.now()): void {
+      const row = db.prepare(`select t.id from remote_tables t join remote_seats s on s.table_id=t.id
+        where t.slug=? and t.guild_id=? and s.user_id=? and t.status!='ended'`).get(slug, guildId, userId) as { id: number } | undefined;
+      if (!row || db.prepare(`select 1 from remote_instance_members m where m.table_id=? and m.user_id=? and m.last_seen_at>? and m.viewed_at>?
+        and not exists(select 1 from remote_instance_members o where o.user_id=m.user_id and o.viewed_at>m.viewed_at)`).get(row.id, userId, now - 10_000, now - 10_000)) return;
+      transaction(() => {
+        db.prepare(`insert into remote_instance_members(table_id,user_id,last_seen_at,viewed_at) values(?,?,?,?)
+          on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at,viewed_at=excluded.viewed_at`).run(row.id, userId, now, now);
+      });
+    },
+    /**
      * The person used this table from the website (a room read or an action of a website session). Their Activity check-ins
      * no longer say whether they are here, so their member row goes: a website player never loses a seat to a stale row, and
      * never shows as disconnected. Read first, so an ordinary website poll takes no write lock.
      */
     seenFromWebsite(slug: string, guildId: string, userId: number): void {
-      const row = db.prepare("select id from remote_tables where slug=? and guild_id=? and discord_instance_id is not null").get(slug, guildId) as { id: number } | undefined;
+      const row = db.prepare("select id from remote_tables where slug=? and guild_id=?").get(slug, guildId) as { id: number } | undefined;
       if (!row || !db.prepare("select 1 from remote_instance_members where table_id=? and user_id=?").get(row.id, userId)) return;
       transaction(() => { db.prepare("delete from remote_instance_members where table_id=? and user_id=?").run(row.id, userId); });
     },

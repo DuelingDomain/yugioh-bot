@@ -25,7 +25,7 @@ const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}
  * seat while DuelCam is open, the "disconnected, waiting" notice of a running duel, and following the channel to its next
  * table (a rematch).
  */
-export function ActivityTable({ slug }: { slug: string }) {
+export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEnabled: boolean }) {
   const session = useActivitySession()!;
   const router = useRouter();
   // The room as the table screen loaded it (same SWR key, no second fetch).
@@ -59,7 +59,7 @@ export function ActivityTable({ slug }: { slug: string }) {
   }), [voiceTable, slug, session, refresh]);
 
   return <ActivityTableSlotContext.Provider value={slot}>
-    <RemoteTableScreen slug={slug} hybridEnabled={false} />
+    <RemoteTableScreen slug={slug} hybridEnabled={hybridEnabled} />
     {away.length ? <p className={a.away} role="status" data-testid="activity-away">{away.join(", ")} disconnected · waiting</p> : null}
     {offer ? <p className={a.away} data-testid="activity-channel-offer"><SheetButton size="sm" onClick={() => router.push(offer.path)}>{offer.label}</SheetButton></p> : null}
   </ActivityTableSlotContext.Provider>;

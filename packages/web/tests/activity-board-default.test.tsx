@@ -1,0 +1,41 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import * as remoteRoom from "../src/components/remote/ui/use-remote-room";
+import * as scanReview from "../src/components/remote/phone/scan-review";
+import * as watcher from "../src/components/remote/field-watcher";
+import { RemoteTableScreen } from "../src/components/remote/ui/table";
+import { setActivityRuntime } from "../src/lib/activity/runtime";
+import { tapRoom } from "./tap-room-fixture";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+afterEach(() => { cleanup(); setActivityRuntime(null); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+function soloTable() {
+  const base = tapRoom();
+  const room = { ...base, solo: true, lastEventAt: Date.now(), startedAt: Date.now(),
+    seats: [base.seats[0], { seat: 1, userId: null, displayName: "Test Bot 1", bot: true, ready: true }] } as typeof base;
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: () => undefined, configurable: true });
+  const ctl = { room, action: vi.fn(), operation: vi.fn() } as unknown as remoteRoom.RoomController;
+  vi.spyOn(remoteRoom, "useRemoteRoom").mockReturnValue(ctl);
+  vi.spyOn(watcher, "AutoFieldWatcher").mockReturnValue(<></>);
+  vi.spyOn(scanReview, "PhoneScanReview").mockReturnValue(<></>);
+  render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />);
+  return screen.getByTestId("seat-1");
+}
+
+it("keeps the bot's virtual board on at a website 1v1 table", () => {
+  expect(soloTable()).not.toHaveAttribute("data-wc");
+});
+
+it("hides the virtual board of every seat in the Activity until the player turns it on", () => {
+  setActivityRuntime({ publicOrigin: "https://app.example", navigate: vi.fn(), openExternal: vi.fn() });
+  const bot = soloTable();
+  expect(bot).toHaveAttribute("data-wc");
+  expect(screen.getByTestId("seat-0")).toHaveAttribute("data-wc");
+  fireEvent.keyDown(document.body, { key: "w" });
+  expect(bot).not.toHaveAttribute("data-wc");
+});

@@ -14,7 +14,7 @@ import { FIELD_CAMERA } from "@/components/remote/ui/camera-choice";
 import { RemoteVoice } from "./voice";
 import { REMOTE_TABLE_TALK } from "./table-talk";
 import { keepCameraAuto, optimizeRecognitionCapture, releaseCameraLock } from './camera-lock';
-import { CAMERA_PUBLISH, applyCameraRate, capSendResolution, cpuLimited, publishCamera, republishAsFallback, watchCpuLimit, watchEncoder } from './video-profile';
+import { CAMERA_PUBLISH, applyCameraRate, capSendResolution, cpuLimited, lowPlayoutDelay, publishCamera, republishAsFallback, watchCpuLimit, watchEncoder } from './video-profile';
 import { readVideoRate, saveVideoRate, type VideoRate } from './video-rate';
 import { cameraTraffic, type CameraTraffic } from './video-stats';
 import { PEER_VISION_INTERVAL_MS, PEER_VISION_REFRESH_MS, PEER_VISION_TOPIC, PeerVisionCache, encodePeerVision, peerVisionChanged, roundMs, type PeerVision } from './peer-vision';
@@ -83,6 +83,7 @@ export class RemoteVideo {
     this.phone = new DesktopPhoneLink(this.room, { ...options, read: options.readPhone, onScan: options.onPhoneScan, changed: () => { if (this.phone.busy) this.abortSpectatorRead(); this.sync(); } });
     this.room.on(RoomEvent.ParticipantConnected, () => { this.options.onPhonePresence?.(); this.visionSent = undefined; });
     const sync = () => this.sync();
+    this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
     for (const event of [RoomEvent.TrackPublished, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed, RoomEvent.TrackUnpublished, RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected, RoomEvent.TrackMuted, RoomEvent.TrackUnmuted,
       RoomEvent.ConnectionQualityChanged, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished,

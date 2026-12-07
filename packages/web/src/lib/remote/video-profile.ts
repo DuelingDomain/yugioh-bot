@@ -74,8 +74,16 @@ export async function framesEncoded(camera: LocalVideoTrack): Promise<number> {
   return frames;
 }
 
+/** Live video, not smooth video: ask the browser for the smallest jitter buffer on a received video track. */
+export function lowPlayoutDelay(track: { kind?: string; receiver?: RTCRtpReceiver } | undefined): void {
+  try {
+    const receiver = track?.receiver;
+    if (track?.kind === "video" && receiver && "playoutDelayHint" in receiver) (receiver as RTCRtpReceiver & { playoutDelayHint: number }).playoutDelayHint = 0;
+  } catch { /* The browser keeps its own delay. */ }
+}
+
 /** Remove a half-added camera so a second publish does not add a second transceiver. */
-async function discard(participant: LocalParticipant, camera: LocalVideoTrack) {
+export async function discard(participant: LocalParticipant, camera: LocalVideoTrack) {
   try { await participant.unpublishTrack(camera, false); } catch { /* Not published. */ }
   const engine = (participant as unknown as { engine?: { pcManager?: { publisher?: { removeTrack(sender: RTCRtpSender): void } } } }).engine;
   if (camera.sender) { try { engine?.pcManager?.publisher?.removeTrack(camera.sender); } catch { /* Already removed. */ } }
@@ -125,7 +133,7 @@ export async function republishAsFallback(participant: LocalParticipant, camera:
  * (4); a connection that is not ready yet is waited for, up to 12 checks in all. A failed second publish is retried once with a fresh capture,
  * then reported through `failed`. Returns a cancel function.
  */
-export function watchEncoder(participant: LocalParticipant, camera: LocalVideoTrack, codec: string, hooks: { closed: () => boolean; connected: () => boolean; rate: () => VideoRate; /** Runs one publish step after the ones before it. */ run: <T>(work: () => Promise<T>) => Promise<T>; republished: () => void; failed: (error: unknown) => void }, waitMs: number = CAMERA_PUBLISH.encoderCheckMs): () => void {
+export function watchEncoder(participant: LocalParticipant, camera: LocalVideoTrack, codec: string, hooks: { closed: () => boolean; connected: () => boolean; rate: () => VideoRate; /** Runs one publish step after the ones before it. */ run: <T>(work: () => Promise<T>) => Promise<T>; republished: () => void; failed: (error: unknown) => void; /** The publish step for a sender with its own publish options. Default: `republishAsFallback`. */ fallback?: () => Promise<void> }, waitMs: number = CAMERA_PUBLISH.encoderCheckMs): () => void {
   if (codec === CAMERA_PUBLISH.fallbackCodec) return () => undefined;
   let stopped = false, timer: ReturnType<typeof setTimeout> | undefined, checks = 0, counted = 0, zeros = 0;
   const gone = () => stopped || hooks.closed();
@@ -133,7 +141,7 @@ export function watchEncoder(participant: LocalParticipant, camera: LocalVideoTr
     for (let attempt = 0; ; attempt++) {
       try {
         // The step is queued behind other publishes (a rate change): look again when it starts.
-        const done = await hooks.run(async () => { if (gone()) return false; await republishAsFallback(participant, camera, gone, hooks.rate()); return true; });
+        const done = await hooks.run(async () => { if (gone()) return false; await (hooks.fallback ? hooks.fallback() : republishAsFallback(participant, camera, gone, hooks.rate())); return true; });
         if (done && !hooks.closed()) hooks.republished();
         return;
       }

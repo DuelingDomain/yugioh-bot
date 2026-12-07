@@ -33,7 +33,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const roomRef = useRef<RemoteRoom | undefined>(undefined);
   const newest = useCallback((fetched: RemoteRoom) => { const held = roomRef.current; return held && held.slug === slug && held.lastSeq > fetched.lastSeq ? held : fetched; }, [slug]);
   // Set from the room below; a state, so SWR picks up the new hidden-tab rule.
-  const [lobbySeat, setLobbySeat] = useState(false);
+  const [heldSeat, setHeldSeat] = useState(false);
   const load = useCallback(async () => {
     // The Watch button of the admin list asks for the admin view; the server grants it to the owner list only, and a private table stays closed to everyone else.
     const watch = async () => { const view = await remoteApi<RemoteRoom>(`/${slug}/spectate`, watchAsAdmin ? { admin: true, tab: tabId } : { tab: tabId }); spectating.current = !!view.spectator; setWatching(spectating.current); return newest(view); };
@@ -42,12 +42,13 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
   }, [slug, newest, watchAsAdmin]);
   const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && latest.endReason === "game" && latest.mySeat >= 0 && !latest.solo && !latest.tournamentMatchId ? 2000 : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
-    still here (a DuelCam voice-channel lobby frees a seat whose player stopped checking in, see seenFromWebsite). */ refreshWhenHidden: watching || lobbySeat });
+    still here (a DuelCam voice-channel lobby frees a seat whose player stopped checking in, see seenFromWebsite). */ refreshWhenHidden: watching || heldSeat });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if(room&&(!roomRef.current||room.slug!==roomRef.current.slug||room.lastSeq>=roomRef.current.lastSeq))roomRef.current = room;
-  const inLobbySeat = !!room && room.status === "lobby" && room.mySeat >= 0 && !room.solo;
-  useEffect(() => { setLobbySeat(inLobbySeat); }, [inLobbySeat]);
+  // In the Activity every live seat keeps reading, solo too: the read is what a remembered camera PC follows.
+  const holdsSeat = !!room && room.mySeat >= 0 && (activity ? room.status !== "ended" : room.status === "lobby" && !room.solo);
+  useEffect(() => { setHeldSeat(holdsSeat); }, [holdsSeat]);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; endOutage(); }; }, []);
   const lastSeq = useRef(0),tableKey=useRef(slug),socketSeq=useRef(0);

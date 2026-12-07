@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {createFieldCalibration,matFitCalibration,type FieldCalibration,type MatFitResult,type PlayerSide} from '@yugidraft/vision';
 import table from './ui/remote-ui.module.css';
+import {visionWorkerPaths} from '@/lib/activity/runtime';
 
 const attempted=new WeakSet<HTMLVideoElement>();
 const fallback="We could not see your mat's zones clearly. Turn on the zone grid and place it on your mat.";
@@ -31,7 +32,7 @@ export function FitToMatControl(props:Props) {
       const {fitToMat}=await import('@yugidraft/vision');
       controller.signal.throwIfAborted();
       const prior=latest.current.calibration?.orientation;
-      const result=await fitToMat(frame,{signal:controller.signal,playerSide:prior?.playerSide??latest.current.defaultSide??'bottom',mirrored:prior?.mirrored});
+      const result=await fitToMat(frame,{signal:controller.signal,workerUrl:visionWorkerPaths().workerUrl,playerSide:prior?.playerSide??latest.current.defaultSide??'bottom',mirrored:prior?.mirrored});
       if(controller.signal.aborted)return;
       const calibration=matFitCalibration(result);
       if(!calibration){setNote(`${result.flags.colWindowAmbiguous?'Show the whole mat width, including Deck and GY. ':''}${fallback}`);return;}

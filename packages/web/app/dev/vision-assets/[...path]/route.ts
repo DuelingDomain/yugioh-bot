@@ -1,7 +1,8 @@
 import { extname } from "node:path";
 import { Readable } from "node:stream";
 import { fxLabEnabled, visionAssetsEnabled } from "@/lib/fx-lab";
-import { remoteDuelViewerId, remoteDuelsForViewer, remoteHybridEnabledFor } from "@/lib/remote-duels";
+import { isDiscordActivityEnabled } from "@/lib/discord-activity-token";
+import { remoteDuelViewerId, remoteDuelsEnabled, remoteDuelsForViewer, remoteHybridEnabledFor } from "@/lib/remote-duels";
 import { contentEtag, etagMatches, openVisionAsset, statEtag } from "@/lib/vision-assets";
 
 export const runtime = "nodejs";
@@ -32,16 +33,20 @@ export async function GET(request: Request, { params }: { params: Promise<{ path
   if (!path.length || path.some(part => !part || part === "." || part === ".." || /[/\\\0]/.test(part))) {
     return new Response(null, { status: 404 });
   }
+  if (path[0] === "diagnostics" || path[0] === "hybrid-sources") return new Response(null, { status: 404 });
   const hybrid = path[0] === "hybrid";
+  // The Discord Activity's card reader asks with no session (proxy.ts lets it through): do not read one for it.
+  const activity = isDiscordActivityEnabled() && remoteDuelsEnabled();
   if (hybrid) {
-    const userId = await remoteDuelViewerId();
-    if (userId === null || !remoteHybridEnabledFor(userId)) {
-      return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+    if (!(activity && process.env.REMOTE_HYBRID_USER_IDS === undefined)) {
+      const userId = await remoteDuelViewerId();
+      if (userId === null || !remoteHybridEnabledFor(userId)) {
+        return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+      }
     }
-  } else if (!fxLabEnabled() && !await remoteDuelsForViewer()) {
+  } else if (!activity && !fxLabEnabled() && !await remoteDuelsForViewer()) {
     return new Response(null, { status: 404 });
   }
-  if (path[0] === "diagnostics" || path[0] === "hybrid-sources") return new Response(null, { status: 404 });
   const mime = ["LICENSE", "NOTICE"].includes(path.at(-1)!) ? "text/plain; charset=utf-8" : MIME_TYPES[extname(path.at(-1)!).toLowerCase()];
   if (!mime) return new Response(null, { status: 404 });
 

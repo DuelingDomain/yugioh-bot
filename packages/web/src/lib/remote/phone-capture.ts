@@ -1,4 +1,5 @@
 import { LocalVideoTrack, Room, RoomEvent, Track, ConnectionState } from "livekit-client";
+import { canEncodeH264, discard, watchEncoder } from "./video-profile";
 import { PHONE_TOPIC, MAX_JPEG_CHARS, CHUNK_CHARS, phoneMessageSchema, type PhoneMessage, type PhoneZone, type PhoneCrop } from "./phone-protocol";
 
 type Credentials={url:string;token:string;device:string;userId:number;seat:number;guildId:string;id:string};
@@ -28,6 +29,10 @@ export class PhoneCamera {
   private wake?:WakeLockSentinel;private battery?:EventTarget;private batteryUpdate?:()=>void;private generation=0;
   private storageKey:string;
   private sessionGeneration=0;
+  private publishQueue:Promise<unknown>=Promise.resolve();
+  private stopEncoderWatch?:()=>void;
+  /** H.264 failed here (the publish threw, or it made no frames): later publishes go straight to VP8. */
+  private h264Broken=false;
   private exchanges=new Set<AbortController>();
   private activeScan?:string;
   private scanDeadline?:ReturnType<typeof setTimeout>;
@@ -132,26 +137,70 @@ export class PhoneCamera {
     if(this.camera?.mediaStreamTrack.readyState === "live")return;
     if(!this.credentials||this.closed)throw new Error("Connect the camera first");
     const gen=++this.generation;
-    const size={width:{ideal:1920,max:1920},height:{ideal:1080,max:1080},frameRate:{ideal:15,max:24}};
+    // A computer webcam favours low delay (720p, 30 fps); a phone favours card detail.
+    const size=this.options.desktop
+      ?{width:{ideal:1280,max:1920},height:{ideal:720,max:1080},frameRate:{ideal:30,max:30}}
+      :{width:{ideal:1920,max:1920},height:{ideal:1080,max:1080},frameRate:{ideal:15,max:24}};
     const any=this.options.desktop?{}:{facingMode:{ideal:"environment"}};
     // A remembered camera can be unplugged: then the default camera. A blocked or busy camera still fails.
     const stream=await navigator.mediaDevices.getUserMedia({video:{...(deviceId?{deviceId:{exact:deviceId}}:any),...size},audio:false}).catch(e=>{
       if(!deviceId||!["NotFoundError","OverconstrainedError"].includes((e as Error).name))throw e;
       return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});});
     if(this.closed || !this.credentials || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
-    const track=stream.getVideoTracks()[0];track.contentHint="detail";this.camera=new LocalVideoTrack(track,undefined,false);
+    const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";this.camera=new LocalVideoTrack(track,undefined,false);
     this.video=document.createElement("video");this.video.muted=true;this.video.playsInline=true;this.video.srcObject=stream;await this.video.play();
     if(this.closed || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
     const settings=track.getSettings();const caps=track.getCapabilities?.()??{};
     this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??this.video.videoWidth} × ${settings.height??this.video.videoHeight}`,devices:(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput")});
     if(this.ringTimer)clearInterval(this.ringTimer);
-    void this.bufferFrame().catch(()=>undefined);
-    this.ringTimer=setInterval(()=>void this.bufferFrame().catch(()=>undefined),200);
+    // The desktop copies no frames in the background (each copy stalls the main thread): `capture` takes one when a read asks.
+    if(!this.options.desktop){
+      void this.bufferFrame().catch(()=>undefined);
+      this.ringTimer=setInterval(()=>void this.bufferFrame().catch(()=>undefined),200);
+    }
     if(this.meter)clearInterval(this.meter);
     this.meter=setInterval(()=>{if(this.video?.videoWidth)this.patch(frameQuality(this.video,this.video.videoWidth,this.video.videoHeight));},1200);
   }
-  private async publish(){if(this.camera && !this.room.localParticipant.getTrackPublication(Track.Source.Camera))await this.room.localParticipant.publishTrack(this.camera,{name:"field-cam",source:Track.Source.Camera,simulcast:false,videoCodec:"vp8",videoEncoding:{maxBitrate:3_000_000,maxFramerate:15},degradationPreference:"maintain-resolution"});}
+  /** Publish steps run one after the other, so the encoder fallback and a camera or mode change never publish twice. */
+  private queued<T>(work:()=>Promise<T>):Promise<T>{const next=this.publishQueue.then(work);this.publishQueue=next.catch(()=>undefined);return next;}
+  private publish(){return this.queued(()=>this.publishNow());}
+  private async publishNow(){
+    const camera=this.camera,participant=this.room.localParticipant;
+    if(!camera || participant.getTrackPublication(Track.Source.Camera))return;
+    const base={name:"field-cam",source:Track.Source.Camera,simulcast:false};
+    if(!this.options.desktop){await participant.publishTrack(camera,{...base,videoCodec:"vp8",videoEncoding:{maxBitrate:3_000_000,maxFramerate:15},degradationPreference:"maintain-resolution"});return;}
+    // Low delay: hardware H.264 where the browser has it, and frame rate before resolution. The VP8 backup keeps the same cap.
+    const videoEncoding={maxBitrate:1_800_000,maxFramerate:30};
+    const options=(videoCodec:"h264"|"vp8")=>({...base,videoCodec,videoEncoding,degradationPreference:"maintain-framerate" as const,
+      backupCodec:videoCodec==="vp8"?false as const:{codec:"vp8" as const,encoding:videoEncoding}});
+    const codec=!this.h264Broken && canEncodeH264()?"h264":"vp8";
+    this.stopEncoderWatch?.();this.stopEncoderWatch=undefined;
+    const gone=()=>this.closed || this.camera!==camera;
+    const asVp8=async()=>{
+      await discard(participant,camera);
+      if(gone())return;
+      await participant.publishTrack(camera,options("vp8"));
+      // The camera was stopped while this publish ran: take the dead track off again.
+      if(gone())await participant.unpublishTrack(camera).catch(()=>undefined);
+    };
+    try{await participant.publishTrack(camera,options(codec));}
+    catch(e){
+      if(codec==="vp8" || gone())throw e;
+      await asVp8();
+      // VP8 worked where H.264 threw: do not try H.264 again.
+      if(!gone())this.h264Broken=true;
+      return;
+    }
+    if(codec!=="h264" || gone())return;
+    // Some browsers take H.264 and then encode nothing: after two empty 5 s checks, publish again as VP8.
+    this.stopEncoderWatch=watchEncoder(participant,camera,codec,{
+      closed:gone,connected:()=>this.room.state===ConnectionState.Connected,rate:()=>30,run:work=>this.queued(work),
+      fallback:asVp8,republished:()=>{this.h264Broken=true;},
+      failed:()=>this.patch({error:"Video could not be sent. Choose the camera again."}),
+    });
+  }
   private async stopCamera(){
+    this.stopEncoderWatch?.();this.stopEncoderWatch=undefined;
     ++this.generation;if(this.meter)clearInterval(this.meter);this.meter=undefined;
     if(this.ringTimer)clearInterval(this.ringTimer);this.ringTimer=undefined;
     this.ring.splice(0).forEach(f=>f.bitmap.close());
@@ -202,7 +251,10 @@ export class PhoneCamera {
     const gen=this.sessionGeneration;
     this.working=true;const started=performance.now();
     try{
-      await this.startCamera();this.valid(gen);await this.bufferFrame();this.valid(gen);this.pruneRing();
+      await this.startCamera();this.valid(gen);
+      // The desktop keeps no background frames: drop any left from the click before, so this read uses a fresh one.
+      if(this.options.desktop)this.ring.splice(0).forEach(f=>f.bitmap.close());
+      await this.bufferFrame();this.valid(gen);this.pruneRing();
       const frames=this.ring;
       if(!frames.length)throw new Error("No camera frame");
       const scores=frames.map(f=>frameQuality(f.bitmap,f.bitmap.width,f.bitmap.height,point).sharpness);
@@ -228,7 +280,11 @@ export class PhoneCamera {
       // Diagnostics contain only timings, quality, coordinates and size; never pixels or card identity.
       window.dispatchEvent(new CustomEvent("remote-phone-capture",{detail:{id,ms:performance.now()-started,...timing,sendMs:performance.now()-encodeStarted-timing.encodeMs,scores,selected,width,height,crop,point,frameAgeMs,bytes:Math.round(jpeg.length*.75)}}));
     }catch(e){await this.send({type:"cancel",id}).catch(()=>undefined);throw e;}
-    finally{if(this.state.mode === "scan")await this.stopCamera();this.working=false;}
+    finally{
+      // No full-size bitmap stays in memory between desktop reads.
+      if(this.options.desktop)this.ring.splice(0).forEach(f=>f.bitmap.close());
+      if(this.state.mode === "scan")await this.stopCamera();this.working=false;
+    }
   }
   async disconnect(){sessionStorage.removeItem(this.storageKey);await this.stop();}
   async stop(){
