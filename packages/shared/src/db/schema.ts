@@ -1971,6 +1971,8 @@ function migrateRemoteDuels(db: Database.Database) {
     last_seen_at integer not null,
     primary key (table_id,user_id)
   ) without rowid`);
+  // When the Activity last showed this table to a seated member (the room read, not the channel heartbeat): the table a remembered camera follows.
+  addColumnIfMissing(db, "remote_instance_members", "viewed_at", "integer");
   // A spectator slot, held by the viewer's room poll. No seat, no event, no idle clock. user_id has no foreign key: rows live for seconds.
   db.exec(`create table if not exists remote_spectators (
     table_id integer not null references remote_tables(id) on delete cascade,

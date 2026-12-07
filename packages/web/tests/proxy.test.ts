@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ auth: vi.fn(), middleware: vi.fn(), invoke: vi.fn() }));
 vi.mock("@clerk/nextjs/server", () => ({ clerkMiddleware: (handler: Function) => { state.middleware(); return (request: NextRequest) => { state.invoke(); return handler(state.auth, request); }; }, createRouteMatcher: (patterns: string[]) => (req: NextRequest) => patterns.some(p => new RegExp(`^${p}$`).test(req.nextUrl.pathname)) }));
 import proxy from "../proxy";
+import { setActivityRuntime, visionWorkerPaths } from "../src/lib/activity/runtime";
 import { signE2ESession } from "../src/lib/e2e-auth";
 const request = (path: string, method = "GET") => new NextRequest(`https://example.com${path}`, { method });
 beforeEach(() => { vi.stubEnv("E2E_AUTH", "0"); vi.stubEnv("DUEL_FX_LAB", "0"); state.auth.mockResolvedValue({ userId: null }); vi.clearAllMocks(); });
@@ -70,4 +71,34 @@ it("opens only the exact monitoring tunnel", async () => {
   for (const path of ["/monitoringx", "/monitoring/extra"]) {
     expect((await proxy(request(path, "POST"), {} as never))?.status).toBe(307);
   }
+});
+
+it("opens only the card reader's file reads to the Discord Activity", async () => {
+  vi.stubEnv("REMOTE_DUELS", "1");
+  vi.stubEnv("REMOTE_HYBRID_USER_IDS", undefined);
+  vi.stubEnv("DISCORD_ACTIVITY_CLIENT_ID", "123");
+  vi.stubEnv("DISCORD_ACTIVITY_CLIENT_SECRET", "secret");
+  setActivityRuntime({ publicOrigin: "https://example.com", navigate: () => {}, openExternal: () => {} });
+  const { workerUrl, runtimeBase } = visionWorkerPaths();
+  setActivityRuntime(null);
+  expect(visionWorkerPaths()).toEqual({});
+  const reads = ["/dev/vision-assets/yugioh-index.meta.json", "/dev/vision-assets/hybrid/catalog.json", workerUrl!, `${runtimeBase}ort.mjs`];
+  const status = async (path: string, method = "GET") => (await proxy(request(path, method), {} as never))?.status ?? 200;
+
+  vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "0");
+  for (const path of reads) expect(await status(path), path).not.toBe(200);
+
+  vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "1");
+  state.invoke.mockClear();
+  for (const path of reads) for (const method of ["GET", "HEAD"]) expect(await status(path, method), path).toBe(200);
+  expect(state.invoke).not.toHaveBeenCalled();
+  for (const path of ["/dev/vision-lab/assets/worker.js", "/dev/vision-assetsx/worker.js"]) expect(await status(path), path).not.toBe(200);
+  expect(await status(reads[0], "POST")).not.toBe(200);
+  // With a Hybrid allow list, hybrid/* needs the signed-in viewer again.
+  vi.stubEnv("REMOTE_HYBRID_USER_IDS", "17");
+  expect(await status("/dev/vision-assets/hybrid/catalog.json")).not.toBe(200);
+  expect(await status("/dev/vision-assets/hybrid")).not.toBe(200);
+
+  vi.stubEnv("REMOTE_DUELS", "0");
+  expect(await status(reads[0])).toBe(404);
 });

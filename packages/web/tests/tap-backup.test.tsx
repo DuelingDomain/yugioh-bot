@@ -1081,6 +1081,18 @@ describe('remote table Tap reads', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("answers a tap on an empty spot with a short note and no search popup", async () => {
+    const { area, post } = await setup(true);
+    read.mockResolvedValue({ reader: "vision", frames: 1, guesses: [], note: "", noCard: true });
+    fireEvent.click(area, { clientX: 640, clientY: 360 });
+    expect(await screen.findByText("No card found")).toBeInTheDocument();
+    expect(screen.queryByTestId("recognition-tray")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Reading card" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Search any card" })).toBeNull();
+    await waitFor(() => expect(screen.queryByText("No card found")).toBeNull(), { timeout: 3000 });
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("keeps a search result for a face-down tap private", async () => {
     const { area, post } = await setup(true);
     read.mockResolvedValue({ reader: "vision", frames: 1, guesses: [], note: "", faceDown: true });

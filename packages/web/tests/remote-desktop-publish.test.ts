@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const media = vi.hoisted(() => ({ publish: vi.fn(), unpublish: vi.fn(), frames: 0 }));
+vi.mock("livekit-client", () => ({
+  Room: class {
+    state = "connected"; on() { return this; } async connect() {} async disconnect() {}
+    localParticipant = { publishTrack: media.publish, unpublishTrack: media.unpublish, getTrackPublication: () => undefined, publishData: async () => undefined,
+      engine: { pcManager: { publisher: { pc: { connectionState: "connected" }, removeTrack: () => undefined } } } };
+  },
+  LocalVideoTrack: class {
+    isMuted = false; simulcastCodecs = new Map(); sender = { getStats: async () => new Map([["out", { type: "outbound-rtp", kind: "video", framesEncoded: media.frames }]]) };
+    constructor(public mediaStreamTrack: MediaStreamTrack) {} stop() {}
+  },
+  RoomEvent: new Proxy({}, { get: (_, key) => String(key) }), ConnectionState: { Connected: "connected" }, Track: { Source: { Camera: "camera" } },
+  VideoPreset: class {}, VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
+}));
+import { PhoneCamera } from "../src/lib/remote/phone-capture";
+
+const getUserMedia = vi.fn();
+let track: { contentHint: string; readyState: string; getSettings: () => object; stop: () => void };
+beforeEach(() => {
+  media.publish.mockReset().mockResolvedValue(undefined); media.unpublish.mockReset().mockResolvedValue(undefined); media.frames = 0;
+  track = { contentHint: "", readyState: "live", getSettings: () => ({ width: 1280, height: 720 }), stop: () => undefined };
+  getUserMedia.mockReset().mockResolvedValue({ getVideoTracks: () => [track], getTracks: () => [track] });
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [] } });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ url: "ws://local", token: "t", device: "d", userId: 1, seat: 0, guildId: "g", id: "p" })));
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear(); });
+
+async function start(desktop: boolean) {
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const camera = new PhoneCamera("t", { desktop });
+  await camera.connect("pair");
+  const periods = intervals.mock.calls.map(call => call[1]);
+  intervals.mockRestore();
+  camera.dispose();
+  return { periods, video: getUserMedia.mock.calls.at(-1)![0].video };
+}
+
+it("publishes the desktop webcam for low delay, with a VP8 fallback, and leaves the phone camera as it was", async () => {
+  const desktop = await start(true);
+  expect(desktop.video).toMatchObject({ width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 }, frameRate: { ideal: 30, max: 30 } });
+  expect(track.contentHint).toBe("motion");
+  expect(media.publish).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({
+    videoCodec: "h264", simulcast: false, videoEncoding: { maxBitrate: 1_800_000, maxFramerate: 30 }, degradationPreference: "maintain-framerate",
+  }));
+  expect(desktop.periods).not.toContain(200); // No background frame copies.
+
+  media.publish.mockReset().mockRejectedValueOnce(new Error("no H.264 encoder")).mockResolvedValue(undefined);
+  await start(true);
+  expect(media.publish.mock.calls.map(call => call[1].videoCodec)).toEqual(["h264", "vp8"]);
+
+  media.publish.mockReset().mockResolvedValue(undefined);
+  const phone = await start(false);
+  expect(phone.video).toMatchObject({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 15, max: 24 } });
+  expect(track.contentHint).toBe("detail");
+  expect(media.publish.mock.calls[0][1]).toMatchObject({ videoCodec: "vp8", videoEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }, degradationPreference: "maintain-resolution" });
+  expect(phone.periods).toContain(200);
+}, 15_000);
+
+it("publishes the desktop webcam again as VP8 when H.264 makes no frames", async () => {
+  vi.useFakeTimers();
+  const codecs = () => media.publish.mock.calls.map(call => call[1].videoCodec);
+  const camera = new PhoneCamera("t", { desktop: true });
+  await camera.connect("pair");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(codecs()).toEqual(["h264"]); // One empty check is not enough.
+  await vi.advanceTimersByTimeAsync(5000 + 1500);
+  expect(codecs()).toEqual(["h264", "vp8"]);
+  // A later publish does not try the broken encoder again.
+  await camera.setCamera("");
+  expect(codecs()).toEqual(["h264", "vp8", "vp8"]);
+  camera.dispose();
+
+  // An encoder that works stays on H.264.
+  media.publish.mockClear(); media.frames = 30; sessionStorage.clear();
+  const good = new PhoneCamera("t", { desktop: true });
+  await good.connect("pair");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(codecs()).toEqual(["h264"]);
+  good.dispose();
+
+  // Stopping the camera cancels the check.
+  media.publish.mockClear(); media.frames = 0; sessionStorage.clear();
+  const stopped = new PhoneCamera("t", { desktop: true });
+  await stopped.connect("pair");
+  await stopped.stop();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(codecs()).toEqual(["h264"]);
+  stopped.dispose();
+});
+
+it("reads a fresh desktop frame on each capture, and stays on VP8 after an H.264 publish throws", async () => {
+  const bitmaps: { width: number; height: number; close: ReturnType<typeof vi.fn> }[] = [];
+  const bitmap = () => ({ width: 1280, height: 720, close: vi.fn() });
+  vi.stubGlobal("createImageBitmap", vi.fn(async () => { const made = bitmap(); bitmaps.push(made); return made; }));
+  vi.spyOn(HTMLVideoElement.prototype, "videoWidth", "get").mockReturnValue(1280);
+  vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(4);
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage, getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) } as never);
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,AAAA");
+  media.publish.mockRejectedValueOnce(new Error("no H.264 encoder"));
+  const camera = new PhoneCamera("t", { desktop: true });
+  await camera.connect("pair");
+  const inside = camera as unknown as { ring: { bitmap: object; at: number }[]; capture(id: string, point: { x: number; y: number }): Promise<void> };
+
+  // A frame left in the ring is closed and never read; each click takes its own frame and keeps none.
+  const stale = bitmap();
+  inside.ring.push({ bitmap: stale, at: performance.now() });
+  for (let click = 0; click < 2; click++) {
+    drawImage.mockClear();
+    await inside.capture(`read-${click}`, { x: 0.5, y: 0.5 });
+    expect(bitmaps).toHaveLength(click + 1);
+    expect(drawImage.mock.calls.map(call => call[0])).toEqual([bitmaps[click], bitmaps[click]]);
+    expect(bitmaps[click].close).toHaveBeenCalledOnce();
+    expect(inside.ring).toHaveLength(0);
+  }
+  expect(stale.close).toHaveBeenCalledOnce();
+
+  await camera.setCamera("");
+  expect(media.publish.mock.calls.map(call => call[1].videoCodec)).toEqual(["h264", "vp8", "vp8"]);
+  camera.dispose();
+});

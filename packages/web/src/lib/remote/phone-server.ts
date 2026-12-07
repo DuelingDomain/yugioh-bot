@@ -256,13 +256,14 @@ export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slu
 /** A remembered PC counts as open while it asks; it asks every 3 s and writes at most every 10 s. Server time only. */
 const DEVICE_OPEN_MS = 20_000;
 const hasTable = (db: ReturnType<typeof database>, name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
-/** The player's seat on a live DuelCam table where they checked in from the Activity recently (they are in Discord now). */
+/** The player's seat on a live table (voice-channel, solo or code-joined) where they checked in from the Activity recently
+ *  (they are in Discord now). The table the Activity showed last wins; the voice channel's heartbeat alone does not. */
 function activitySeat(db: ReturnType<typeof database>, userId: number, guildId: string, now: number) {
   if (!hasTable(db, "remote_instance_members")) return undefined;
   return db.prepare(`SELECT t.slug AS slug FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
     JOIN remote_instance_members m ON m.table_id=t.id AND m.user_id=s.user_id
-    WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND t.discord_instance_id IS NOT NULL AND t.last_event_at>? AND m.last_seen_at>?
-    ORDER BY m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string } | undefined;
+    WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND t.last_event_at>? AND m.last_seen_at>?
+    ORDER BY COALESCE(m.viewed_at,0) DESC, m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string } | undefined;
 }
 /** Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera or a stopped camera. */
 const wantsWebcam = (db: ReturnType<typeof database>, slug: string, userId: number) =>
@@ -276,23 +277,35 @@ async function participantPresent(slug: string, identity: string) {
   }
 }
 /**
- * The open remembered companion asks every few seconds. It gets a desktop camera link only for a live DuelCam
- * (voice-channel) table where its user sits and checked in from the Activity recently, chose no other camera (no phone,
- * no QR on screen, not "No camera", not stopped), and the table is not idle. A website table is never claimed.
+ * The open remembered companion asks every few seconds. It gets a desktop camera link only for a live table where its user
+ * sits and checked in from the Activity recently, chose no other camera (no phone, no QR on screen, not "No camera", not
+ * stopped), and the table is not idle. A website table is never claimed.
+ * `liveToken`: the device token of the camera this companion shows now. It moves only to another table of the same player,
+ * and never gets a new link for the table it already shows.
  */
-export async function claimCameraDevice(credential: unknown): Promise<CameraClaim> {
+export async function claimCameraDevice(credential: unknown, liveToken?: unknown): Promise<CameraClaim> {
   const device = deviceFor(credential); const db = database(); const now = Date.now();
   if (now - device.last_seen_at > 10_000) db.prepare("UPDATE remote_camera_devices SET last_seen_at=?,expires_at=? WHERE id=?").run(now, now + CAMERA_DEVICE_TTL_MS, device.id);
+  const live = typeof liveToken === "string" ? verifyRemotePhoneToken("device", liveToken, secret()) : null;
+  if (liveToken !== undefined) {
+    // A camera of another player (a shared PC) stays where it is.
+    if (!live || live.userId !== device.user_id) return { state: "idle" };
+    // A camera started by a Discord link becomes this PC's own, so the PC can start it again when the player comes back.
+    db.prepare("UPDATE remote_phone_pairs SET device_id=? WHERE id=? AND user_id=? AND kind='desktop' AND device_id IS NULL AND revoked=0").run(device.id, live.id, device.user_id);
+  }
   const seat = activitySeat(db, device.user_id, device.guild_id, now);
   if (!seat) return { state: "idle" };
+  if (live?.slug === seat.slug) return { state: "connected", slug: seat.slug };
   if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
   const currentPair = () => db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(seat.slug, device.user_id, now) as Pair | undefined;
   const current = currentPair();
   if (current && current.device_id !== device.id) return { state: "busy", slug: seat.slug };
   // Connected only while its camera is in the room; a stale pair (window closed) is replaced.
-  // (30 s grace: a camera that just used its link is still joining the room.)
+  // (30 s grace: a camera that just used its link is still joining the room. No grace when this PC's camera is live on
+  // another table: it left this one, so only the room list counts and a quick switch back gets a new link at once.)
   if (current?.used_at) {
-    const present = now - current.used_at < 30_000 || await participantPresent(seat.slug, phoneIdentity(current.id));
+    const joining = !live && now - current.used_at < 30_000;
+    const present = joining || await participantPresent(seat.slug, phoneIdentity(current.id));
     // The player may have changed the camera while the SFU answered: the next poll decides on fresh rows.
     if (currentPair()?.id !== current.id || !wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
     if (present) return { state: "connected", slug: seat.slug };
@@ -303,7 +316,8 @@ export async function claimCameraDevice(credential: unknown): Promise<CameraClai
   try { room = createRemoteDuelService(getDb()).get(seat.slug, device.guild_id, device.user_id); } catch { return { state: "idle" }; }
   if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0) return { state: "idle" };
   if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
-  const pair = await issuePhone(room, device.user_id, { kind: "desktop", deviceId: device.id });
+  // The check-in behind `activitySeat` came from the Activity, so a solo or code-joined table gets the desktop link too.
+  const pair = await issuePhone(room, device.user_id, { kind: "desktop", deviceId: device.id, allowDesktop: true });
   return { state: "pair", slug: seat.slug, token: pair.token, expiresAt: pair.expiresAt };
 }
 /** The live camera pair behind a device token (the companion holds it after it connected). */
@@ -326,7 +340,7 @@ export async function stopCameraPair(deviceToken: unknown) {
   })();
   await cleanupPhones(p.slug);
 }
-/** Start camera on a remembered PC after Stop: clears "off" on the player's DuelCam table, then claims as usual. */
+/** Start camera on a remembered PC after Stop: clears "off" on the player's Activity table, then claims as usual. */
 export async function startCameraDevice(credential: unknown): Promise<CameraClaim> {
   const device = deviceFor(credential); const db = database();
   const seat = activitySeat(db, device.user_id, device.guild_id, Date.now());
@@ -369,10 +383,12 @@ export function listCameraDevices(userId: number) {
   const rows = database().prepare("SELECT id,label,created_at,last_seen_at FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY last_seen_at DESC").all(userId, now) as { id: string; label: string; created_at: number; last_seen_at: number }[];
   return rows.map(r => ({ id: r.id, label: r.label, createdAt: r.created_at, lastSeenAt: r.last_seen_at, open: now - r.last_seen_at < DEVICE_OPEN_MS }));
 }
-/** True when an open remembered PC will start the camera at this seat by itself (a DuelCam table, and the seat wants the webcam). */
+const checkedIn = (db: ReturnType<typeof database>, slug: string, userId: number) => hasTable(db, "remote_instance_members")
+  && !!db.prepare("SELECT 1 FROM remote_instance_members m JOIN remote_tables t ON t.id=m.table_id WHERE t.slug=? AND m.user_id=? AND m.last_seen_at>?").get(slug, userId, Date.now() - REMOTE_SPECTATOR_SLOT_MS);
+/** True when an open remembered PC will start the camera at this seat by itself (a DuelCam table or a recent Activity check-in, and the seat wants the webcam). */
 export function cameraAutoStart(room: RemoteRoom, userId: number) {
   const db = database();
-  return isDiscordTable(room.slug) && wantsWebcam(db, room.slug, userId) && listCameraDevices(userId).some(d => d.open);
+  return (isDiscordTable(room.slug) || checkedIn(db, room.slug, userId)) && wantsWebcam(db, room.slug, userId) && listCameraDevices(userId).some(d => d.open);
 }
 /** Forget one remembered PC (or all of them) for the signed-in player. Its camera links stop at once. */
 export async function revokeCameraDevices(userId: number, id?: string) {

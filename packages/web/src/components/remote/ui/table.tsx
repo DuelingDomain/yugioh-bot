@@ -2,7 +2,7 @@
 
 import {announceNotACard} from '@/lib/remote/set-card-diagnostics';
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
-import { remotePath } from "@/lib/activity/runtime";
+import { inActivity as inDiscordActivity, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -644,10 +644,11 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const tapOwnSeat = useTapToIdentify(mySeat);
   const zoneGrid = useZoneGrid();
   /** A bot, manual or Scan mode seat has no camera to read: its board twin is the only view of its cards, so it stays on at a 1v1 table. So does every board while a zone click is the next step (token, give control).
+   *  In the DuelCam Activity the virtual board is off by default on every seat, bots too: only the player's switch (or a zone click) shows it.
    *  A 3-way or 4-way table shows no virtual board, except my own seat with no webcam at all (there is nothing else to show) and a token or give target whose zones are not on the camera. A bot there shows the no-camera panel and its list of cards. */
   const noCamera = (seat: number) => !!room.seats.find(item => item.seat === seat)?.bot || hub.manual(seat) || hub.health(seat).label === "Scan mode";
   const zonesOnCamera = (seat: number) => (seat === mySeat ? !tapOwnSeat : !tapSeats.split(",").includes(String(seat))) && !!(zoneGrid.ownSeat === seat ? zoneGrid.calibration : hub.trackedCalibration?.(seat))?.orientation;
-  const needsBoard = (seat: number) => !multi ? (noCamera(seat) || tokens.placing || control.giving) : ((seat === mySeat && hub.manual(seat)) || ((tokens.placing || control.giving) && !zonesOnCamera(seat)));
+  const needsBoard = (seat: number) => !multi ? ((!inDiscordActivity() && noCamera(seat)) || tokens.placing || control.giving) : ((seat === mySeat && hub.manual(seat)) || ((tokens.placing || control.giving) && !zonesOnCamera(seat)));
   const seatFocus = useSeatFocus({ seatCount, mySeat, turnSeat: turnShown, nextSeat, turn: state.turn, seats: seatIds, hasCamera: seat => !noCamera(seat), eliminated: seat => !!state.seats[seat]?.eliminated, playing: seat => !!hub.sourceFor(seat) });
   const boardOff = (seat: number) => !needsBoard(seat) && seat !== mySeat && tapSeats.split(",").includes(String(seat));
   const flagFor = (seat: number, id: number) => hasDeck(room, seat) ? !deckIdsOf(room, seat).includes(id) : null;
@@ -1117,8 +1118,11 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     if (point?.local && result.noCard) {
       const memory = tapMemory(seat);
       if (memory) memory.forget(memory.spot(x, y));
-      reticle(seat, null, rid);
-      ask({ status: "empty", guesses: [], note: `No card here. Search for the card${sayItsName}.`, reader: "none" });
+      reticle(seat, null, rid); inFlight.current = null;
+      // An empty spot on the mat opens no search popup: only a small note that goes by itself.
+      if (ctx.current?.id === id) { delete ctx.current.cardRef; delete ctx.current.tapStarted; }
+      setTray(null); layers.close("tray");
+      toast("No card found", 2200);
       return;
     }
     const top = result.guesses[0];

@@ -113,7 +113,7 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect((await issue(json(`/api/remote/${next}/phone`, "POST", { kind: "desktop" }), ctx(next))).status).toBe(400);
 }, 20_000);
 
-it("a solo table gets a desktop link only for a Discord Activity request, and no remembered PC claims it", async () => {
+it("a solo table gets a desktop link only for a Discord Activity request, and no remembered PC claims it without an Activity check-in", async () => {
   const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
   const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
   const { POST: device } = await import("../app/api/remote/camera-device/route");
@@ -140,3 +140,52 @@ it("a solo table gets a desktop link only for a Discord Activity request, and no
   expect(await (await device(json("/api/remote/camera-device", "POST", { action: "claim", credential }))).json()).toEqual({ state: "idle" });
   expect(await (await listPcs(json(`/api/remote/camera-devices?slug=${slug}`, "GET"))).json()).toMatchObject({ devices: [{ open: true }], autoStart: false });
 });
+
+it("a remembered PC follows the Activity from a live voice table to a solo table and back, never to a website table", async () => {
+  const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const { GET: read } = await import("../app/api/remote/[slug]/route");
+  const { GET: listPcs } = await import("../app/api/remote/camera-devices/route");
+  const remote = createRemoteDuelService(state.db!);
+  state.source = "discord_activity";
+  const voice = activityTable("instance-1");
+  const redeem = async (slug: string, pair: string) => (await connect(json(`/api/remote/${slug}/phone/connect`, "POST", { pair }), ctx(slug))).json();
+  // The camera starts from a DuelCam link; the PC is remembered afterwards.
+  const camera = await redeem(voice, (await (await issue(json(`/api/remote/${voice}/phone`, "POST", { kind: "desktop" }), ctx(voice))).json()).token);
+  const { credential } = await (await device(json("/api/remote/camera-device", "POST", { action: "remember", device: camera.device, label: "PC" }))).json();
+  const claim = async (live?: string) => (await device(json("/api/remote/camera-device", "POST", { action: "claim", credential, ...(live ? { live } : {}) }))).json();
+  const autoStart = async (slug: string) => (await (await listPcs(json(`/api/remote/camera-devices?slug=${slug}`, "GET"))).json()).autoStart;
+  // A camera that is live on the player's table gets no new link, also while the SFU does not list it.
+  expect(await claim(camera.device)).toEqual({ state: "connected", slug: voice });
+
+  // More -> Solo demo: the Activity reads the solo room, and the live camera is offered that table.
+  const solo = remote.create({ guildId: GUILD, userId: 101, displayName: "Yugi", gameId: "ygo", seatCount: 2, solo: true }).slug;
+  expect((await read(json(`/api/remote/${solo}`, "GET"), ctx(solo))).status).toBe(200);
+  const offer = await claim(camera.device);
+  expect(offer).toMatchObject({ state: "pair", slug: solo });
+  expect(await autoStart(solo)).toBe(true);
+  // The channel heartbeat of the voice table does not pull the camera back.
+  remote.instancePresence(voice, GUILD, 101, Date.now() + 1000);
+  expect(await claim()).toMatchObject({ state: "pair", slug: solo });
+  const soloCamera = await redeem(solo, offer.token);
+  // Back to the voice table at once (inside the 30 s join grace of its old pair): that camera left the room, so a new link comes.
+  remote.seenFromActivity(voice, GUILD, 101, Date.now() + 2000);
+  expect(await claim(soloCamera.device)).toMatchObject({ state: "pair", slug: voice });
+  // A camera of another player never moves.
+  seedIdentity(state.db!, { guildId: GUILD, userId: 202, playerId: 2, name: "Kaiba" });
+  const other = remote.create({ guildId: GUILD, userId: 202, displayName: "Kaiba", gameId: "ygo", seatCount: 2, solo: true }).slug;
+  state.auth.mockResolvedValue({ user: { id: "202", name: "Kaiba" } });
+  const theirs = await redeem(other, (await (await issue(json(`/api/remote/${other}/phone`, "POST", { kind: "desktop" }), ctx(other))).json()).token);
+  expect(await claim(theirs.device)).toEqual({ state: "idle" });
+
+  // The website opens the solo table (the only table left): nothing to claim, and no promise of an automatic start.
+  state.db!.prepare("update remote_tables set status='ended' where slug=?").run(voice);
+  state.auth.mockResolvedValue({ user: { id: "101", name: "Yugi" } });
+  remote.seenFromActivity(solo, GUILD, 101, Date.now() + 3000);
+  state.source = "clerk";
+  expect((await read(json(`/api/remote/${solo}`, "GET"), ctx(solo))).status).toBe(200);
+  expect(state.db!.prepare("select count(*) as n from remote_instance_members m join remote_tables t on t.id=m.table_id where t.slug=?").get(solo)).toEqual({ n: 0 });
+  expect(await claim()).toEqual({ state: "idle" });
+  expect(await autoStart(solo)).toBe(false);
+}, 20_000);

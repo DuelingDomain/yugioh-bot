@@ -1,6 +1,6 @@
 /**
  * Browser side of "Remember this PC" for the DuelCam webcam companion. The credential is for the Remote camera only:
- * it can ask for a camera link to the owner's seated DuelCam table and forget itself. It never signs anybody in.
+ * it can ask for a camera link to the owner's seated Activity table and forget itself. It never signs anybody in.
  */
 const KEY = "dd-camera-device";
 const CAMERA_KEY = "dd-desktop-camera-id";
@@ -37,8 +37,9 @@ export async function rememberDevice(deviceToken: string) {
   const value = await call({ action: "remember", device: deviceToken, label: label() }) as { credential: string; id: string; label: string };
   const stored = { credential: value.credential, id: value.id, label: value.label }; store(stored); return stored;
 }
-export async function claimDevice(device: StoredDevice): Promise<Claim> {
-  try { return await call({ action: "claim", credential: device.credential }) as Claim; }
+/** `live`: the device token of the camera shown now (see claimCameraDevice). */
+export async function claimDevice(device: StoredDevice, live?: string): Promise<Claim> {
+  try { return await call({ action: "claim", credential: device.credential, ...(live ? { live } : {}) }) as Claim; }
   catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
 }
 export async function forgetDevice(device: StoredDevice) {

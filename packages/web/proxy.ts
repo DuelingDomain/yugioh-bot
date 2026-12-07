@@ -33,6 +33,18 @@ const ACTIVITY_API = ["/api/remote/", "/api/cards/"];
 /** Exact method + path pairs that also take the Bearer: saved decks, deck import (lobby deck step), the table list and instance routing. */
 const ACTIVITY_EXACT = new Set(["GET /api/remote", "POST /api/remote", "GET /api/decks", "POST /api/decks/import/preview", "POST /api/decks/import/bulk", "POST /api/discord/instance", "POST /api/discord/instance/table"]);
 /**
+ * The card reader's files, for the Activity: its Web Worker has no Clerk cookie and cannot carry the Bearer, so these reads are
+ * anonymous. Never /dev/vision-lab. The route still blocks diagnostics. With a Hybrid allow list the route needs the signed-in
+ * viewer for hybrid/*, so Clerk must run there.
+ */
+function isActivityVisionRead(request: NextRequest): boolean {
+  const path = request.nextUrl.pathname;
+  const hybrid = path === "/dev/vision-assets/hybrid" || path.startsWith("/dev/vision-assets/hybrid/");
+  // REMOTE_DUELS, as in the route: it serves the Activity (no session) only with Remote Duels on.
+  return (request.method === "GET" || request.method === "HEAD") && path.startsWith("/dev/vision-assets/") && process.env.REMOTE_DUELS === "1"
+    && (!hybrid || process.env.REMOTE_HYBRID_USER_IDS === undefined);
+}
+/**
  * DuelCam Discord Activity, only with DISCORD_ACTIVITY_ENABLED=1 (off: null, so every request goes on exactly as before).
  * The Activity shell, its sign-in exchange and a valid Activity Bearer on the Activity APIs skip Clerk. A Bearer anywhere
  * else, or an invalid one, is refused here, so a route behind Clerk never sees an Activity token.
@@ -51,7 +63,7 @@ function activityGate(request: NextRequest): Response | null {
   }
   if (request.method === "POST" && path === "/api/discord/token") return NextResponse.next();
   const bearer = activityBearer(request.headers.get("authorization"));
-  if (bearer === null) return null;
+  if (bearer === null) return isActivityVisionRead(request) ? NextResponse.next() : null;
   if ((ACTIVITY_API.some(prefix => path.startsWith(prefix)) || ACTIVITY_EXACT.has(`${request.method} ${path}`)) && verifyActivitySession(bearer)) return NextResponse.next();
   return NextResponse.json({ error: "unauthorized" }, { status: 401, headers: { "cache-control": "private, no-store" } });
 }

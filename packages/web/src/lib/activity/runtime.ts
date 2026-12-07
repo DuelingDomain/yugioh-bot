@@ -65,3 +65,11 @@ export function remoteSocketUrl(): string | undefined {
 export function cardImageBase(): "/api/cards" | "/discord/cards" {
   return runtime ? "/discord/cards" : "/api/cards";
 }
+
+/**
+ * The card reader's worker script and ONNX Runtime files. The website keeps the package defaults under /dev/vision-lab/assets.
+ * The Activity has no session there, so it loads the same files from /dev/vision-assets (one handler serves both paths).
+ */
+export function visionWorkerPaths(): { workerUrl?: string; runtimeBase?: string } {
+  return runtime ? { workerUrl: "/dev/vision-assets/worker.js?v=gpu-recovery-v1", runtimeBase: "/dev/vision-assets/ort/" } : {};
+}
