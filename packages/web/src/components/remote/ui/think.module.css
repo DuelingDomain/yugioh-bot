@@ -32,6 +32,13 @@
 .ok small{font:700 12px/1 var(--font-duel-ui,"Sofia Sans Semi Condensed",system-ui,sans-serif);letter-spacing:.3em;color:var(--ink2,#b9b0cc);text-transform:uppercase}
 .ok b{font:700 24px/1 var(--font-duel-display,Oxanium,sans-serif);letter-spacing:.14em;color:var(--gold-ink,#f5d98a);text-shadow:0 0 18px rgb(232 185 79/.5)}
 @keyframes okIn{0%{opacity:0;transform:translateX(-50%) scaleY(.3)}10%{opacity:1;transform:translateX(-50%)}80%{opacity:1}100%{opacity:0}}
+.okCenter{top:50%;transform:translate(-50%,-50%);align-items:center;gap:16px;padding:16px 32px 16px 22px;border:1px solid rgb(79 209 155/.55);border-radius:999px;background:linear-gradient(135deg,rgb(14 23 44/.96),rgb(8 13 26/.96));box-shadow:0 0 0 1px rgb(79 209 155/.2),0 18px 50px rgb(0 0 0/.7),0 0 36px rgb(79 209 155/.28);animation:okCenterIn 1.5s cubic-bezier(.2,.9,.25,1) both}
+.okMark{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:rgb(79 209 155/.18);border:2px solid #4fd19b;color:#4fd19b;flex:none;box-shadow:0 0 18px rgb(79 209 155/.35)}
+.okMark svg{width:24px;height:24px}
+.okText{display:flex;flex-direction:column;gap:2px}
+.okCenter small{letter-spacing:.22em;color:#b8bccd}
+.okCenter b{font-size:32px;letter-spacing:.1em;color:#eceaf4;text-shadow:0 0 18px rgb(79 209 155/.38)}
+@keyframes okCenterIn{0%{opacity:0;transform:translate(-50%,-50%) scale(.78)}12%{opacity:1;transform:translate(-50%,-50%) scale(1.03)}20%{transform:translate(-50%,-50%) scale(1)}82%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-54%) scale(.96)}}
 
 .row{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);z-index:70;display:flex;align-items:center;gap:10px;max-width:min(96vw,1100px);padding:8px 10px 8px 14px;border-radius:10px;border:1px solid var(--line2,#3a3052);background:rgb(11 7 22/.96);box-shadow:0 10px 30px rgb(0 0 0/.55);color:var(--ink,#f1ead9)}
 .rowHead{font:700 11px/1 var(--font-duel-ui,"Sofia Sans Semi Condensed",system-ui,sans-serif);letter-spacing:.14em;text-transform:uppercase;color:var(--gold-ink,#f6dc9a);white-space:nowrap}

@@ -30,23 +30,34 @@
 .settings button:disabled{opacity:.55;cursor:default}
 @media(pointer:coarse){.orientation .select button,.settings button{height:44px;min-height:44px}}
 
-/* Compact orientation (DuelCam Activity Settings): one segmented switch and Mirror on one row, the other sides folded away. Violet, no gold. */
-.compact{display:grid;gap:8px;color:var(--ink2,#b8bccd);font:600 13px/1.25 var(--font-duel-ui),system-ui,sans-serif}
-.compactRow{display:flex;align-items:stretch;gap:6px}
-.compactSeg{display:flex;flex:1 1 auto;min-width:0;gap:2px;padding:2px;border:1px solid var(--line2,rgb(148 163 214/.22));border-radius:9px;background:rgb(255 255 255/.02)}
+/* Compact orientation (DuelCam Activity): playmat words. A two-choice switch (big label + small note), then a Flip switch and the
+   folded Sideways mat. Green Room navy and violet, no gold. */
+.compact{display:grid;gap:10px;color:var(--ink2,#b8bccd);font:600 13px/1.25 var(--font-duel-ui),system-ui,sans-serif}
+.compactSeg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:3px;border:1px solid rgb(148 163 214/.22);border-radius:10px;background:rgb(4 7 15/.45)}
 .compact button{min-height:36px;padding:4px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink2,#b8bccd);cursor:pointer;font:inherit;text-align:center;line-height:1.2}
-.compactSeg button{flex:1 1 0;min-width:0;white-space:normal;text-wrap:balance}
-.compact button:hover:not(:disabled){color:var(--ink,#eceaf4);background:rgb(255 255 255/.04)}
-.compact button[aria-pressed=true]{border-color:rgb(143 122 255/.55);background:rgb(109 82 245/.22);color:#fff}
-.compact button:focus-visible,.compactMore>summary:focus-visible{outline:2px solid var(--vio2,#8f7aff);outline-offset:2px}
+.compactSeg button{display:grid;gap:2px;justify-items:center;align-content:center;min-width:0;min-height:48px;padding:6px 8px;white-space:normal;text-wrap:balance}
+.compactSeg b{font-weight:650;font-size:13px;color:inherit}
+.compactSeg small{font-weight:500;font-size:11px;color:#868ca3}
+.compact button:hover:not(:disabled){color:#eceaf4;background:rgb(255 255 255/.04)}
+.compact button[aria-pressed=true]{border-color:rgb(143 122 255/.6);background:rgb(109 82 245/.24);color:#fff;box-shadow:inset 0 1px 0 rgb(255 255 255/.06)}
+.compactSeg button[aria-pressed=true] small{color:#cbbfff}
+.compact button:focus-visible,.compactMore>summary:focus-visible{outline:2px solid #8f7aff;outline-offset:2px}
 .compact button:disabled{opacity:.5;cursor:default}
-.compactMirror{flex:none;border-color:var(--line2,rgb(148 163 214/.22))!important}
-.compactMirror[aria-pressed=true]{border-color:rgb(143 122 255/.55)!important}
-.compactMore>summary{display:inline-flex;align-items:center;gap:4px;list-style:none;cursor:pointer;font-size:12px;font-weight:600;color:var(--ink3,#868ca3)}
+.compactFoot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+/* Flip left / right: a small switch track before the words. */
+.compact .compactFlip{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:2px 6px 2px 2px;font-size:12.5px;font-weight:600}
+.compactFlip i{position:relative;flex:none;width:28px;height:16px;border-radius:999px;border:1px solid rgb(148 163 214/.3);background:rgb(4 7 15/.6);transition:background-color .15s,border-color .15s}
+.compactFlip i::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#868ca3;transition:transform .15s,background-color .15s}
+.compactFlip[aria-checked=true]{color:#fff}
+.compactFlip[aria-checked=true] i{border-color:transparent;background:#6d52f5}
+.compactFlip[aria-checked=true] i::after{transform:translateX(12px);background:#fff}
+.compactMore>summary{display:inline-flex;align-items:center;gap:5px;min-height:28px;list-style:none;cursor:pointer;font-size:12px;font-weight:600;color:#868ca3}
 .compactMore>summary::-webkit-details-marker{display:none}
 .compactMore>summary::before{content:"›";display:inline-block;transition:transform .15s}
 .compactMore[open]>summary::before{transform:rotate(90deg)}
-.compactMore>summary:hover{color:var(--ink,#eceaf4)}
+.compactMore>summary:hover{color:#eceaf4}
+.compactMore[open]{flex:1 0 100%}
 .compactMore>div{margin-top:6px}
-.compactMore>div button{border-color:var(--line2,rgb(148 163 214/.22));min-height:32px;padding:2px 12px;font-size:12px}
-@media(pointer:coarse){.compact button{min-height:44px}}
+.compactMore>div button{border-color:rgb(148 163 214/.22);min-height:32px;padding:2px 12px;font-size:12px}
+@media(pointer:coarse){.compact button,.compact .compactFlip{min-height:44px}}
+@media(prefers-reduced-motion:reduce){.compactFlip i,.compactFlip i::after,.compactMore>summary::before{transition:none}}

@@ -35,3 +35,13 @@
 .edge::before{width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%}
 .handle:focus-visible::before,.handle:hover::before{background:var(--duel-chain,#f3ca75)}
 .angle{position:absolute;z-index:5;margin:-62px 0 0 -26px;min-width:52px;padding:3px 8px;border-radius:6px;background:rgb(12 8 20/.92);border:1px solid var(--duel-chain,#f3ca75);color:var(--duel-ink,#f4eefc);font-size:13px;text-align:center;font-variant-numeric:tabular-nums;pointer-events:none}
+/* DuelCam Activity calibration: violet handles and turn knob, navy fills (no gold). */
+[data-activity] .surface:focus-visible{box-shadow:inset 0 0 0 2px #8f7aff}
+[data-activity] .knob::before,[data-activity] .handle::before{border-color:#8f7aff;background:rgb(8 13 26/.85)}
+[data-activity] .knob:hover::before,[data-activity] .handle:hover::before,[data-activity] .handle:focus-visible::before{background:#8f7aff}
+[data-activity] .knob:focus-visible::before{box-shadow:0 0 0 3px #cbbfff}
+[data-activity] .angle{border-color:#8f7aff;background:rgb(8 13 26/.92);color:#eceaf4}
+[data-activity] .toolbar{border-color:rgb(148 163 214/.18);background:rgb(4 7 15/.35)}
+[data-activity] .nudge button,[data-activity] .history button{border-color:rgb(148 163 214/.26);background:#121d36;color:#eceaf4}
+[data-activity] .nudge button:hover:not(:disabled),[data-activity] .history button:hover:not(:disabled){border-color:#8f7aff}
+[data-activity] .nudge button:focus-visible,[data-activity] .history button:focus-visible{outline-color:#8f7aff}

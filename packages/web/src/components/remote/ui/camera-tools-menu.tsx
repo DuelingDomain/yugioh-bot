@@ -4,6 +4,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FeedbackPreference } from "@/components/settings/vision-feedback-setting";
 import { useTapToIdentify, useZoneGrid, type FieldScanState } from "@/lib/remote/zone-grid";
+import { inActivity } from "@/lib/activity/runtime";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { rescanField } from "./rescan-field";
 import { useTapRescanState, useTapRescanAvailable } from "./tap-preread";
 import type { ScanAdvice } from "@/lib/remote/scan-advice";
@@ -48,7 +50,7 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
-  const hub = useVideoHub();
+  const hub = useVideoHub(), grid = useZoneGrid();
   useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(""), 4000); return () => clearTimeout(timer); }, [note]);
   // The menu hangs from the button's right edge and scrolls inside when the page is short.
   const place = useCallback(() => {
@@ -76,6 +78,7 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   const rescanLabel = rescanBusy ? "Rescanning…" : tapOwn && tapState === "ready" ? "Ready" : "Rescan";
   const who = you ? "my" : `${name}'s`;
   const seatLive = !!hub.sourceFor(seat);
+  const activityUi = !!useActivityTableSlot() || inActivity();
   return <>
     <div className={s.toolsBar}>
       {you ? <button type="button" className={`${s.toolsBtn} ${s.rescanBtn}`} data-testid={`rescan-${seat}`} aria-keyshortcuts="S Shift+R" aria-label="Rescan field" aria-busy={rescanBusy || undefined} disabled={!canScan}
@@ -83,6 +86,8 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
         onClick={() => { if (canScan) rescanField(seat); }}><Icon name="scan" /><span className={s.toolsLbl} data-testid={`rescan-label-${seat}`}>{rescanLabel}</span></button> : null}
       <button type="button" ref={trigger} className={s.toolsBtn} popoverTarget={id} aria-haspopup="menu" aria-expanded={open} aria-label={`Camera tools for ${name}`} data-testid={`camera-tools-${seat}`} data-warn={warn || need ? "" : undefined}>
         <Icon name="cam" /><span className={s.toolsLbl}>Camera</span></button>
+      {activityUi && you && !tapOwn && grid.ownSeat === seat && !!grid.calibrate && seatLive ? <button type="button" className={s.toolsBtn} data-testid={`adjust-zones-${seat}`} aria-label="Adjust playmat zones" title="Set up or adjust playmat zones" onClick={() => grid.calibrate?.()}>
+        <Icon name="grid" /><span className={s.toolsLbl}>Zones</span></button> : null}
     </div>
     <div id={id} ref={panel} popover="auto" role="menu" aria-label={`Camera tools for ${name}`} className={s.toolsMenu} onToggle={event => { setOpen(event.newState === "open"); if (event.newState === "open") place(); }}>
       {setup ? <MyCameraGroup setup={setup} close={close} /> : null}

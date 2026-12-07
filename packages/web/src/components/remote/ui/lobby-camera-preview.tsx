@@ -2,7 +2,7 @@
 
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
 import { inActivity, publicOrigin } from "@/lib/activity/runtime";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Camera, Check, ExternalLink, Keyboard, LoaderCircle, Maximize2, Mic, MonitorUp, RefreshCw, ScanLine, Smartphone, TriangleAlert } from "lucide-react";
 import useSWR from "swr";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
@@ -10,7 +10,7 @@ import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
 import { cx, SheetButton, SheetSegmented, sheetRoot } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
-import { loadFieldCalibrationRecord, saveFieldCalibration } from "@/lib/remote/use-field-watcher";
+import { DESKTOP_COMPANION_CAMERA_KEY, loadFieldCalibrationRecord, saveFieldCalibration } from "@/lib/remote/use-field-watcher";
 import { FieldOrientationControls } from "../field-orientation";
 import { LobbyZonesStep } from "./lobby-zones-step";
 import { LobbyZonesView } from "./lobby-zones-view";
@@ -92,7 +92,8 @@ async function calibrationCards(frame:HTMLCanvasElement){
   if(result.status!=='ready')throw new Error(result.note);
   return result.cards;
 }
-function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, remote = false, source: sourceName }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; room?:RemoteRoom; cameraKey?:string; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void; /** DuelCam stage badge: "Webcam" or "Phone". */ source?: string }) {
+function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect = false, onRead, remote = false, source: sourceName }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; room?:RemoteRoom; cameraKey?:string;
+  /** What films the mat: it sets the first guess of the player's side. The DuelCam webcam companion is a webcam. */ camKind?: "webcam" | "phone"; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void; /** DuelCam stage badge: "Webcam" or "Phone". */ source?: string }) {
   const hub = useVideoHub();
   // DuelCam green room: my own feed fills the stage; its small controls go to the dock.
   const green = !!useGreenroom() && !remote;
@@ -134,14 +135,17 @@ function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, rem
         <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
-      {autoDetect ? <PreviewGrid calibration={calibration} format={formatOf(room)} kind="phone" ratio={ratio}/> : null}
+      {autoDetect ? <PreviewGrid calibration={calibration} format={formatOf(room)} kind={camKind} ratio={ratio}/> : null}
       <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? ` · ${sourceName}` : ""}</span>
     </div>
     <DockSlot name="status"><p className={g.readNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note || "Click a card on the stage to test the reader."}</p></DockSlot>
-    {autoDetect ? <DockSlot name="advanced"><div className={g.advRow}><span className={ui.label}>Zones</span>
-      <FieldOrientationControls calibration={calibration} defaultSide={defaultSideFor("phone")} onChange={grid=>saveCalibration(grid)}/>
-      <SheetButton size="sm" onClick={()=>setCalibrating(true)}>Calibrate zones</SheetButton></div></DockSlot> : null}
-    {autoDetect && calibrating ? <FieldCalibrationControl defaultSide={defaultSideFor("phone")} video={video.current} format={formatOf(room)} initialCalibration={calibration} placed={phonePlaced} detectCalibrationCards={calibrationCards}
+    {/* One Playmat zones card in Settings: a status line and one button. Direction, fit and drag all live in the setup screen. */}
+    {autoDetect ? <DockSlot name="advanced"><section className={g.zones} aria-label="Playmat zones" data-testid="activity-playmat-zones" data-saved={phonePlaced || undefined}>
+      <div className={g.zonesHead}><span className={g.zonesTitle}>Playmat zones</span>
+        <span className={g.zonesState} role="status">{phonePlaced ? <><Check size={13} strokeWidth={2.2} aria-hidden /> Zones saved</> : "Using default layout"}</span></div>
+      <SheetButton kind="primary" size="sm" block className={g.zonesGo} onClick={()=>setCalibrating(true)} data-testid="activity-setup-zones">Set up playmat zones</SheetButton>
+    </section></DockSlot> : null}
+    {autoDetect && calibrating ? <FieldCalibrationControl activity={green} defaultSide={defaultSideFor(camKind)} video={video.current} format={formatOf(room)} initialCalibration={calibration} placed={phonePlaced} detectCalibrationCards={calibrationCards}
       onSave={grid=>{saveCalibration(grid,true);setCalibrating(false);}} onCancel={()=>setCalibrating(false)}/> : null}
   </div>;
   return <div className={s.feed} {...(remote ? { [SAFETY_SEAT_ATTR]: seat } : {})}>
@@ -152,13 +156,13 @@ function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, rem
         <video ref={video} className={s.video} autoPlay playsInline muted
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
-      {room&&autoDetect?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="phone" ratio={ratio}/>:null}
+      {room&&autoDetect?<PreviewGrid calibration={calibration} format={formatOf(room)} kind={camKind} ratio={ratio}/>:null}
       <span className={s.chip}><i aria-hidden /> {name} · {hub.health(seat).label}</span>
     </div>
     {remote ? <CameraSafetyControls seat={seat} name={name} /> : null}
-    {room&&autoDetect?<><FieldOrientationControls calibration={calibration} defaultSide={defaultSideFor("phone")} onChange={grid=>saveCalibration(grid)}/>
+    {room&&autoDetect?<><FieldOrientationControls calibration={calibration} defaultSide={defaultSideFor(camKind)} onChange={grid=>saveCalibration(grid)}/>
       <SheetButton size="sm" onClick={()=>setCalibrating(true)}>Calibrate phone zones</SheetButton>
-      {calibrating?<FieldCalibrationControl defaultSide={defaultSideFor("phone")} video={video.current} format={formatOf(room)} initialCalibration={calibration} placed={phonePlaced} detectCalibrationCards={calibrationCards}
+      {calibrating?<FieldCalibrationControl defaultSide={defaultSideFor(camKind)} video={video.current} format={formatOf(room)} initialCalibration={calibration} placed={phonePlaced} detectCalibrationCards={calibrationCards}
         onSave={grid=>{saveCalibration(grid,true);setCalibrating(false);}} onCancel={()=>setCalibrating(false)}/>:null}</>:null}
     <p className={ui.hint}>Click a face-up card to test the reader.</p>
     <p className={cx(ui.hint, s.readNote)} role="status" data-testid={`lobby-phone-read-${seat}`}>{note}</p>
@@ -462,7 +466,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
     let off = false; void cardReaderInstalled().then(installed => { if (!off) setSkipped(!installed); });
     return () => { off = true; };
   }, [source]);
-  const zones = live && autoDetect && !!pair && loadFieldCalibrationRecord(seatKeyOf(room), `phone:${pair.id}`).placed;
+  const zones = live && autoDetect && !!pair && loadFieldCalibrationRecord(seatKeyOf(room), DESKTOP_COMPANION_CAMERA_KEY).placed;
   useEffect(() => { onCheck?.({ camera: live, zones, cardCheck: live && read, cardSkipped: live && skipped }); }, [onCheck, live, zones, read, skipped]);
 
   async function forget() {
@@ -493,18 +497,18 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
   </p> : null;
 
   if (pair?.paired && green) return <div className={g.fill} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
-    {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${pair.id}`} autoDetect={autoDetect && pair.mode !== "scan"} source="Webcam" onRead={found => { if (found) setRead(true); }} />
+    {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={DESKTOP_COMPANION_CAMERA_KEY} camKind="webcam" autoDetect={autoDetect && pair.mode !== "scan"} source="Webcam" onRead={found => { if (found) setRead(true); }} />
       : <StageHero icon={<TriangleAlert size={26} strokeWidth={1.5} />} title="No video from your browser"><p>The camera page is closed or its camera stopped. Press Reconnect.</p></StageHero>}
     <DockSlot name="live">
       <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy} onClick={() => void openCompanion()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
       <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void stop()} data-testid="activity-stop-webcam">Stop</SheetButton>
     </DockSlot>
     {error ? <DockSlot name="status"><p className={s.err} role="alert">{error}</p></DockSlot> : null}
-    <DockSlot name="advanced"><p className={ui.hint}>Keep the camera window open. It can stay behind Discord.</p>{forgetRow}</DockSlot>
+    <DockSlot name="device"><p className={ui.hint}>Keep the camera window open. It can stay behind Discord.</p>{forgetRow}</DockSlot>
   </div>;
   if (pair?.paired) return <div className={s.stage} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
     <div className={s.viewCol}>
-      {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${pair.id}`} autoDetect={autoDetect && pair.mode !== "scan"} onRead={found => { if (found) setRead(true); }} />
+      {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={DESKTOP_COMPANION_CAMERA_KEY} camKind="webcam" autoDetect={autoDetect && pair.mode !== "scan"} onRead={found => { if (found) setRead(true); }} />
         : <div className={s.view} style={{ "--ar": "1.7778" } as React.CSSProperties}><div className={s.veil}><div className={s.veilBody}>
           <TriangleAlert size={20} strokeWidth={1.5} aria-hidden /><p className={s.lead}>No video from your browser</p>
           <p className={ui.hint}>The camera page is closed or its camera stopped.</p></div></div></div>}
@@ -544,7 +548,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         : <p>Point a camera at your play mat. Your webcam opens in your browser and shows here.</p>}
       {error ? <p className={s.err} role="alert">{error}</p> : null}
     </StageHero>
-    {forgetRow ? <DockSlot name="advanced">{forgetRow}</DockSlot> : null}
+    {forgetRow ? <DockSlot name="device">{forgetRow}</DockSlot> : null}
   </div>;
   return <div className={s.companion} data-testid="activity-webcam-panel" data-state={waiting ? "waiting" : rememberedOpen ? "remembered" : "start"}>
     <div className={s.companionIcon} aria-hidden>{waiting || rememberedOpen ? <LoaderCircle size={22} className={s.spin} /> : <Camera size={22} strokeWidth={1.5} />}</div>
@@ -741,7 +745,8 @@ export function TournamentCheck({ camera, zones, detection = "tap" }: { camera: 
 export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false, onSetup, greenroom = false }: { voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void; /** Reports the camera and card check state to the lobby checklist. */ onSetup?: (setup: LobbySetup) => void;
   /** DuelCam Activity: the camera fills a 16:9 stage with a control dock under it (the green room). */ greenroom?: boolean }) {
   const hub = useVideoHub();
-  const [slots, setSlots] = useState<GreenroomSlots>({ live: null, status: null, advanced: null });
+  const [slots, setSlots] = useState<GreenroomSlots>({ live: null, status: null, advanced: null, device: null });
+  const detectId = useId();
   const seat = room.mySeat;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -843,13 +848,18 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       : <div className={g.fill}><StageHero testId="lobby-manual-note" icon={<Keyboard size={26} strokeWidth={1.5} />} title="No field camera"
           actions={<SheetButton kind="secondary" disabled={busy || ended} onClick={() => void choose("webcam")} data-testid="activity-back-to-webcam"><Camera size={15} aria-hidden /> Use webcam</SheetButton>}>
           <p>You play by tapping and typing on the virtual field.</p></StageHero></div>;
-    const detection = mode !== "manual" && pairedPhone?.mode !== "scan" ? <div className={g.advRow} data-testid="lobby-detection-advanced">
-      <label className={ui.label}><input type="checkbox" checked={autoDetect} disabled={ended || fixedDetection} onChange={event => chooseDetection(event.target.checked)} /> Auto-detect cards</label>
-      {fixedDetection ? <p className={s.tcheckNote}>The organizer chose the starting detection mode.</p> : null}</div> : null;
+    // Settings: Auto-detect first; the Playmat zones card (the panel's slot) follows it while it is on.
+    const detection = mode !== "manual" && pairedPhone?.mode !== "scan" ? <div className={g.detect} data-testid="lobby-detection-advanced">
+      <div className={g.detectText}>
+        <label htmlFor={detectId} className={g.detectTitle}>Auto-detect cards</label>
+        <p id={`${detectId}-note`} className={g.detectNote}>Tracks cards automatically. Off = click any card to read it.</p>
+      </div>
+      <input id={detectId} type="checkbox" className={g.switch} aria-describedby={`${detectId}-note`} checked={autoDetect} disabled={ended || fixedDetection} onChange={event => chooseDetection(event.target.checked)} />
+      {fixedDetection ? <p className={cx(s.tcheckNote, g.detectFixed)}>The organizer chose the starting detection mode.</p> : null}</div> : null;
     return <div className={cx(sheetRoot, s.root, g.cam)} data-testid="lobby-camera-preview" data-mode={mode} data-greenroom="">
       <GreenroomContext.Provider value={slots}>
         <div className={g.stageBox}><div className={g.stage} data-mode={mode}>{panel}</div></div>
-        <CameraDock modes={modes} onSlots={setSlots} advanced={<>{detection}<div className={g.advRow}><RecognitionSetting /></div></>} />
+        <CameraDock modes={modes} onSlots={setSlots} detection={detection} device={<RecognitionSetting />} />
       </GreenroomContext.Provider>
       {error ? <p className={s.err} role="alert">{error}</p> : null}
       {tournament ? <TournamentCheck {...precheck} /> : null}

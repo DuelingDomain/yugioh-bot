@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { createFieldCalibration, createTwoCardCalibration, fieldMatPoint, hasExtraMonsterZones, onMat, shiftFieldCalibrationRows, swapFieldCalibrationRows, type DetectedQuad, type FieldCalibration, type FieldFormat, type FieldOrientation, type PlayerSide, type ZoneRect } from '@yugidraft/vision';
 import { banishedOf, defaultBanished, fieldGridCells, isPlacedCalibration, startGridCorners, withBanished } from '@/lib/remote/zone-grid';
 import { duelFontClasses } from '@/components/duel/fonts';
-import { FieldOrientationControls } from './field-orientation';
+import { FieldOrientationControls, FieldOrientationSettings } from './field-orientation';
 import { FitToMatControl } from './fit-to-mat';
 import { FieldMoveSurface, FieldTransformControls, useFieldTransform } from './field-transform';
 import { ZoneRowDiagram } from './ui/zone-row-diagram';
@@ -17,8 +17,10 @@ import g from './field-calibration.module.css';
  * Whole-field calibration: move the grid, make it bigger or smaller, wider or narrower, taller or shorter, flip it.
  * The zones keep their fixed shape (card-sized, as on the real mat). Only the Banished zone (a sideways cell) can be dragged on its own,
  * to where the player keeps it: beside the Graveyard, above it, or anywhere else on the mat.
+ * `activity` (DuelCam): the Green Room navy and violet screen "Set up playmat zones" with three cards (Auto-fit, Playmat direction,
+ * Adjust position) and the two-card setup folded away. The website keeps its numbered steps.
  */
-export function FieldCalibrationControl({video,format='normal',defaultSide='bottom',initialCalibration,placed=isPlacedCalibration(initialCalibration),detectCalibrationCards,large=false,onSave,onCancel}:{video:HTMLVideoElement|null;large?:boolean;format?:FieldFormat;initialCalibration?:FieldCalibration;defaultSide?:PlayerSide;placed?:boolean;detectCalibrationCards?:(frame:HTMLCanvasElement)=>Promise<DetectedQuad[]>;onSave(value:FieldCalibration):void;onCancel():void}) {
+export function FieldCalibrationControl({video,format='normal',defaultSide='bottom',initialCalibration,placed=isPlacedCalibration(initialCalibration),detectCalibrationCards,large=false,activity=false,onSave,onCancel}:{video:HTMLVideoElement|null;large?:boolean;format?:FieldFormat;initialCalibration?:FieldCalibration;defaultSide?:PlayerSide;placed?:boolean;detectCalibrationCards?:(frame:HTMLCanvasElement)=>Promise<DetectedQuad[]>;activity?:boolean;onSave(value:FieldCalibration):void;onCancel():void}) {
   const dialog=useRef<HTMLDivElement>(null),cancel=useRef(onCancel);
   const description=useId();
   const generation=useRef(0);
@@ -32,7 +34,8 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
   useEffect(()=>()=>{if(image.startsWith('blob:'))URL.revokeObjectURL(image);},[image]);
   /** Until a side is chosen the grid shows the guess for this camera, in the start layout: Spell & Trap row on top, Extra Monster row at the bottom. */
   const guess=useMemo<FieldOrientation>(()=>({playerSide:defaultSide,mirrored:false}),[defaultSide]);
-  const [orientation,setOrientation]=useState<FieldOrientation|undefined>(initialCalibration?.orientation);
+  // DuelCam starts on the guess for this camera, so Save works at once when the guess is right.
+  const [orientation,setOrientation]=useState<FieldOrientation|undefined>(()=>initialCalibration?.orientation??(activity?guess:undefined));
   const orientationRef=useRef(orientation);orientationRef.current=orientation;
   const tf=useFieldTransform(initialCalibration?.corners??startGridCorners(guess),undefined,video?.videoWidth&&video.videoHeight?video.videoWidth/video.videoHeight:16/9,()=>startGridCorners(orientationRef.current??guess)),[error,setError]=useState('');
   cancel.current=onCancel;
@@ -120,32 +123,70 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
   });
   const inset=label.px*.55*label.unit;
   const banishedShown=shown.find(item=>item.cell.zone==='BANISHED');
-  return createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.backdrop}`} onClick={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()}>
-    <div ref={dialog} className={`${s.calibration} ${g.dialog} ${large?g.large:''}`} data-large={large||undefined} role="dialog" aria-label="Calibrate field zones" aria-modal="true" aria-describedby={description} aria-busy={busy} tabIndex={-1}>
-      <h2 className={g.title}>Calibrate field zones</h2>
+  /** The DuelCam screen colours its main buttons violet; the website keeps the table's gold. */
+  const go=`${table.btn} ${table.go} ${g.primary}`;
+  const saveLabel=activity?'Save zones':'Save calibration';
+  const fit=<FitToMatControl video={video} auto={!placed} defaultSide={defaultSide} calibration={preview} disabled={locked} saveLabel={saveLabel} onBusy={setBusy} onCapture={frame=>{const request=generation.current;frame.toBlob(blob=>{if(blob&&request===generation.current)setImage(URL.createObjectURL(blob));},'image/jpeg',.75);setGridHeight(1000*frame.height/frame.width);}} onApply={grid=>{tf.rebase(grid.corners);setOrientation(grid.orientation);setCalibrationCards([]);setError('');}}/>;
+  const twoCardButton=<button type="button" className={`${go} ${g.wide}`} disabled={!image||busy} onClick={()=>void quickCalibration()}>{busy?'Finding both cards…':'Use cards in M1 and S5'}</button>;
+  const orientationChange=(grid:FieldCalibration)=>{if(grid.corners.some((corner,i)=>corner.x!==tf.corners[i].x||corner.y!==tf.corners[i].y))tf.rebase(grid.corners);setOrientation(grid.orientation);setCalibrationCards([]);};
+  const cardPrompts=<>
+    {calibrationCards.length?<p role="status" className={g.callout}>Tap the MONSTER in M1. The other card must be a SPELL/TRAP in S5.</p>:null}
+    {checking&&!calibrationCards.length?<div className={g.check} role="group" aria-label="Check zones" data-testid="calibration-check"><strong>Check zones</strong>
+      <p>M1 and S5 are lit on the picture. They should sit on your two cards. If the whole grid is one row off, shift it.</p>
+      {swapAsk?<div role="alert" data-testid="calibration-swap-ask" className={g.swap}><p>Did you swap the rows? The grid looks reflected, as if the monster is in the Spell &amp; Trap row and the spell or trap is in the Main Monster row.</p><div className={g.actions}><button type="button" className={table.btn} disabled={busy} onClick={swapRows}>Yes, swap the rows</button><button type="button" className={`${table.btn} ${table.q}`} onClick={()=>setSwapAsk(false)}>No, keep it</button></div></div>:null}
+      <div className={g.actions}><button type="button" className={table.btn} disabled={busy||!preview} onClick={()=>shiftRows(-1)}>Shift one row away from you</button><button type="button" className={table.btn} disabled={busy||!preview} onClick={()=>shiftRows(1)}>Shift one row toward you</button><button type="button" className={go} onClick={()=>{setChecking(false);setSwapAsk(false);}}>Looks right</button></div>
+    </div>:null}
+  </>;
+  const errorLine=error?<p role="alert" className={g.error}>{error}</p>:null;
+  /** DuelCam: three cards, no numbers. The two-card setup is folded away; its prompts show above the fold while it runs. */
+  const activityPanel=<div className={g.panel}>
+    <section className={g.card} aria-labelledby={`${description}-fit`}>
+      <h3 id={`${description}-fit`} className={g.cardTitle}>Auto-fit</h3>
+      {fit}
+    </section>
+    <section className={g.card} aria-labelledby={`${description}-side`}>
+      <h3 id={`${description}-side`} className={g.cardTitle}>Playmat direction</h3>
+      <FieldOrientationSettings compact defaultSide={defaultSide} calibration={preview} disabled={busy} onChange={orientationChange}/>
+    </section>
+    <section className={g.card} aria-labelledby={`${description}-adjust`} data-testid="banished-step">
+      <h3 id={`${description}-adjust`} className={g.cardTitle}>Adjust position</h3>
+      <FieldTransformControls tf={tf} disabled={locked} help={false}/>
+      <p id={description} className={g.cardNote}>Drag the grid, corners, or pink Banished box on the preview.</p>
+      {banish?<button type="button" className={`${table.btn} ${g.reset}`} disabled={locked} data-testid="banished-reset" onClick={()=>setBanish(undefined)}>Reset Banished</button>:null}
+    </section>
+    {cardPrompts}
+    {quick?<details className={g.twoCard} data-testid="calibration-two-card">
+      <summary>No printed zones? Use 2 cards</summary>
+      <div className={g.twoCardBody}>
+        <p>Put a MONSTER in M1 (monster row, far left) and a SPELL/TRAP in S5 (back row, far right). Clear the rest of the mat.</p>
+        <ZoneRowDiagram className={g.diagram}/>
+        {twoCardButton}
+      </div>
+    </details>:null}
+    {errorLine}
+  </div>;
+  return createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.backdrop}`} data-activity={activity?'':undefined} onClick={event=>event.stopPropagation()} onPointerDown={event=>event.stopPropagation()}>
+    <div ref={dialog} className={`${s.calibration} ${g.dialog} ${large?g.large:''}`} data-large={large||undefined} role="dialog" aria-label={activity?'Set up playmat zones':'Calibrate field zones'} aria-modal="true" aria-describedby={description} aria-busy={busy} tabIndex={-1}>
+      {activity?<header className={g.head}><h2 className={g.title}>Set up playmat zones</h2><p className={g.subtitle}>Saved across all your DuelCam tables.</p></header>
+        :<h2 className={g.title}>Calibrate field zones</h2>}
       <div className={g.body}>
-        <div className={g.panel}>
+        {activity?activityPanel:<div className={g.panel}>
           <section className={g.step}>
             <StepHead number={1} title="Fit automatically"/>
             <p className={g.line}>Let the app find the printed zones on your mat.</p>
-            <FitToMatControl video={video} auto={!placed} defaultSide={defaultSide} calibration={preview} disabled={locked} onBusy={setBusy} onCapture={frame=>{const request=generation.current;frame.toBlob(blob=>{if(blob&&request===generation.current)setImage(URL.createObjectURL(blob));},'image/jpeg',.75);setGridHeight(1000*frame.height/frame.width);}} onApply={grid=>{tf.rebase(grid.corners);setOrientation(grid.orientation);setCalibrationCards([]);setError('');}}/>
+            {fit}
           </section>
           {quick?<section className={g.step}>
             <StepHead number={2} title="Quick setup with two cards"/>
             <p className={g.line}>Put a MONSTER in M1 and a SPELL/TRAP in S5, then press the button.</p>
             <ZoneRowDiagram className={g.diagram}/>
-            <button type="button" className={`${table.btn} ${table.go} ${g.wide}`} disabled={!image||busy} onClick={()=>void quickCalibration()}>{busy?'Finding both cards…':'Use cards in M1 and S5'}</button>
+            {twoCardButton}
             <details className={g.help}><summary>How it works</summary>
               <p>From your seat, place a MONSTER upright in M1: in the Main Monster row (the row nearer the middle of the table), at the far left. Place a SPELL/TRAP upright in S5: in the Spell &amp; Trap row (the row nearest you), at the far right. Clear the rest of the mat. Keep both cards flat.</p>
               <p>Then tap the monster outline. The two different rows determine your side and mirroring.</p>
             </details>
           </section>:null}
-          {calibrationCards.length?<p role="status" className={g.callout}>Tap the MONSTER in M1. The other card must be a SPELL/TRAP in S5.</p>:null}
-          {checking&&!calibrationCards.length?<div className={g.check} role="group" aria-label="Check zones" data-testid="calibration-check"><strong>Check zones</strong>
-            <p>M1 and S5 are lit on the picture. They should sit on your two cards. If the whole grid is one row off, shift it.</p>
-            {swapAsk?<div role="alert" data-testid="calibration-swap-ask" className={g.swap}><p>Did you swap the rows? The grid looks reflected, as if the monster is in the Spell &amp; Trap row and the spell or trap is in the Main Monster row.</p><div className={g.actions}><button type="button" className={table.btn} disabled={busy} onClick={swapRows}>Yes, swap the rows</button><button type="button" className={`${table.btn} ${table.q}`} onClick={()=>setSwapAsk(false)}>No, keep it</button></div></div>:null}
-            <div className={g.actions}><button type="button" className={table.btn} disabled={busy||!preview} onClick={()=>shiftRows(-1)}>Shift one row away from you</button><button type="button" className={table.btn} disabled={busy||!preview} onClick={()=>shiftRows(1)}>Shift one row toward you</button><button type="button" className={`${table.btn} ${table.go}`} onClick={()=>{setChecking(false);setSwapAsk(false);}}>Looks right</button></div>
-          </div>:null}
+          {cardPrompts}
           <section className={g.step}>
             <StepHead number={settingNumber} title="Fine-tune"/>
             <div id={description}>
@@ -155,7 +196,7 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
                 <p>{hasExtraMonsterZones(format)?'Include the two Extra Monster Zones above your main monster row: EMZ left above M2, EMZ right above M4.':'Genesys uses five Main Monster Zones and no Extra Monster Zones.'}</p>
               </details>
             </div>
-            <FieldOrientationControls defaultSide={defaultSide} calibration={preview} confirmHint={false} disabled={busy} onChange={grid=>{if(grid.corners.some((corner,i)=>corner.x!==tf.corners[i].x||corner.y!==tf.corners[i].y))tf.rebase(grid.corners);setOrientation(grid.orientation);setCalibrationCards([]);}}/>
+            <FieldOrientationControls defaultSide={defaultSide} calibration={preview} confirmHint={false} disabled={busy} onChange={orientationChange}/>
             <p className={g.note} data-set={orientation?'':undefined}>{orientation?'Your side is set. Check that M1 and S5 match your physical mat.':'Choose your side before saving.'}</p>
             <FieldTransformControls tf={tf} disabled={locked}/>
           </section>
@@ -169,8 +210,8 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
               <p>The Banished zone lies sideways, like on the virtual board. Cards banished face-up or face-down, upright or sideways, are counted as Banished when they are inside it. Click the zone and use the arrow keys to move it in small steps. The rest of the grid stays where it is.</p>
             </details>
           </section>
-          {error?<p role="alert" className={g.error}>{error}</p>:null}
-        </div>
+          {errorLine}
+        </div>}
         <div className={g.stage}>
           {image?<div ref={imageBox} className={g.image} data-testid="field-calibration-image">
             <img src={image} alt="Your camera view with an adjustable field grid" draggable={false}/>
@@ -197,10 +238,10 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
           </div>:<p className={g.empty}>Start your camera before calibrating.</p>}
         </div>
       </div>
-      <footer className={g.foot}><span role="status" className={g.footNote}>Save once for this seat and camera on this device.</span>
+      <footer className={g.foot}>{activity?null:<span role="status" className={g.footNote}>Save once for this seat and camera on this device.</span>}
         <div className={g.footActions}>
-          <button type="button" className={`${table.btn} ${table.go}`} disabled={!image||busy||!orientation||!!calibrationCards.length} onClick={()=>{try{onSave(withBanished(createFieldCalibration(tf.corners,orientation),banish));}catch(e){setError((e as Error).message);}}}>Save calibration</button>
-          <button type="button" className={`${table.btn} ${table.q}`} onClick={onCancel}>Cancel calibration</button>
+          <button type="button" className={go} disabled={!image||busy||!orientation||!!calibrationCards.length} onClick={()=>{try{onSave(withBanished(createFieldCalibration(tf.corners,orientation),banish));}catch(e){setError((e as Error).message);}}}>{saveLabel}</button>
+          <button type="button" className={`${table.btn} ${table.q}`} onClick={onCancel}>{activity?'Cancel':'Cancel calibration'}</button>
         </div>
       </footer>
     </div>

@@ -209,8 +209,8 @@ export function FieldMoveSurface({tf,disabled=false}:{tf:FieldTransformState;dis
 
 const degrees=(value:number)=>`${value.toFixed(1)}°`;
 
-/** Move buttons (1%), quarter-turn buttons with the angle, Undo and Reset. Flip lives in the side controls next to it. */
-export function FieldTransformControls({tf,disabled=false}:{tf:FieldTransformState;disabled?:boolean}) {
+/** Move buttons (1%), quarter-turn buttons with the angle, Undo and Reset. Flip lives in the side controls next to it. `help=false` drops the Shortcuts note. */
+export function FieldTransformControls({tf,disabled=false,help=true}:{tf:FieldTransformState;disabled?:boolean;help?:boolean}) {
   return <div className={s.controls} data-testid="field-transform" onPointerDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()}>
     <div className={s.toolbar}>
       <div className={s.nudge} role="group" aria-label="Move the grid 1 percent">
@@ -231,8 +231,8 @@ export function FieldTransformControls({tf,disabled=false}:{tf:FieldTransformSta
         <button type="button" disabled={disabled} data-testid="field-reset" onClick={tf.reset}>Reset</button>
       </div>
     </div>
-    <details className={s.help}><summary>Shortcuts</summary>
+    {help?<details className={s.help}><summary>Shortcuts</summary>
       <p className={s.hint}>Drag the grid to move it, a corner or edge to resize it, the round handle to turn it. Arrow keys move 1%; [ and ] turn a degree; + and - resize. The zones keep their shape.</p>
-    </details>
+    </details>:null}
   </div>;
 }

@@ -91,3 +91,45 @@
   .actions button{flex:1 1 40%}
 }
 @media(pointer:coarse),(max-width:600px){.panel button,.foot button{min-height:44px}}
+
+/* ---------- DuelCam Activity: "Set up playmat zones" in Green Room navy and violet. Only under [data-activity]; the website keeps its look. ---------- */
+.head{display:grid;gap:3px;padding:16px 22px 12px;border-bottom:1px solid var(--line)}
+.head .title{padding:0;border:0;font-size:1.35em;font-weight:500;letter-spacing:0}
+.subtitle{margin:0;color:var(--ink3);font-size:.92em}
+.card{display:flex;flex-direction:column;gap:10px;padding:12px 14px 14px;border:1px solid var(--line);border-radius:10px;background:rgb(255 255 255/.022)}
+.cardTitle{margin:0;color:var(--ink);font-size:.8em;font-weight:650;letter-spacing:.06em;text-transform:uppercase}
+.panel .cardNote{color:var(--ink3);font-size:.9em;line-height:1.4}
+.reset{align-self:flex-start}
+.card [data-testid=fit-to-mat]{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.card [data-testid=fit-to-mat]>p{flex:1 0 100%;font-size:.92em;color:var(--ink3)}
+.card [data-testid=fit-to-mat]>p:empty{display:none}
+.twoCard{border:1px solid var(--line);border-radius:10px;background:rgb(255 255 255/.012)}
+.twoCard>summary{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 14px;list-style:none;cursor:pointer;color:var(--ink2);font-size:.95em;user-select:none;border-radius:10px}
+.twoCard>summary::-webkit-details-marker{display:none}
+.twoCard>summary::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
+.twoCard[open]>summary::before{transform:rotate(45deg)}
+.twoCard>summary:hover{color:var(--ink)}
+.twoCard>summary:focus-visible{outline:2px solid #8f7aff;outline-offset:2px}
+.twoCardBody{display:flex;flex-direction:column;gap:10px;padding:2px 14px 14px}
+.twoCardBody p{font-size:.92em}
+
+[data-activity] .dialog{font-size:14px}
+[data-activity] .primary.primary{background:#6d52f5;border-color:transparent;color:#fff;filter:none}
+[data-activity] .primary.primary:hover:not(:disabled){background:#7b62ff;border-color:transparent}
+[data-activity] .primary.primary:disabled{background:rgb(109 82 245/.28);border-color:transparent;color:rgb(255 255 255/.55)}
+[data-activity] .primary.primary:focus-visible{outline:2px solid #cbbfff;outline-offset:2px}
+[data-activity] .foot{background:rgb(4 7 15/.35);justify-content:flex-end}
+[data-activity] .callout{border-color:rgb(143 122 255/.55);background:rgb(109 82 245/.12);color:#eceaf4}
+[data-activity] .check{border-color:rgb(143 122 255/.45);background:rgb(109 82 245/.07)}
+[data-activity] .check strong{color:#cbbfff}
+[data-activity] .help>summary:focus-visible{outline-color:#8f7aff}
+/* The grid over the mat: lavender-white lines, violet lit cells. The Banished zone stays rose so it reads as its own handle. */
+[data-activity] .grid polygon{stroke:rgb(203 191 255/.82)}
+[data-activity] .grid text{fill:rgb(236 234 244/.8);stroke:rgb(4 7 15/.72)}
+[data-activity] .grid polygon[data-lit]{fill:rgb(143 122 255/.24);stroke:#cbbfff;stroke-width:2}
+[data-activity] .grid text[data-lit]{fill:#cbbfff}
+[data-activity] .banished:focus-visible{stroke:#fff}
+[data-activity] .cardChoice{border-color:#cbbfff;background:rgb(12 21 40/.94);color:#eceaf4}
+[data-activity] .cardChoice:hover{background:#1a2748}
+@media(max-width:900px){.head{padding:12px 16px 10px}}
+@media(prefers-reduced-motion:reduce){.twoCard>summary::before{transition:none}}
