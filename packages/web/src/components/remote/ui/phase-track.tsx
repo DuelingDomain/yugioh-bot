@@ -35,8 +35,9 @@ export function PhaseConfirm({ ask, onYes, onNo }: { ask: string; onYes: (id: st
  * One player's phase boxes, between the webcam and the virtual field. The turn player's track shows the current phase in gold and its boxes
  * can be clicked (by the turn player, or by anyone at a solo table). Every other track is quiet: it shows the same boxes, with no phase lit.
  * Only the turn seat's boxes carry the `phase-<id>` test ids, so each id exists once. Left, Right, Home and End move between the boxes.
+ * `shared`: the one track of the DuelCam bottom dock (the turn player's phases), instead of one track per seat.
  */
-export function PhaseTrack({ seat, name, turn, phase, canAct, onPick }: { seat: number; name: string; turn: boolean; phase: string; canAct: boolean; onPick: (id: string) => void }) {
+export function PhaseTrack({ seat, name, turn, phase, canAct, onPick, shared = false }: { seat: number; name: string; turn: boolean; phase: string; canAct: boolean; onPick: (id: string) => void; shared?: boolean }) {
   const at = turn ? phaseIndex(phase) : -1;
   const onKeys = (event: React.KeyboardEvent<HTMLOListElement>) => {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : event.key === "Home" ? -99 : event.key === "End" ? 99 : 0;
@@ -47,7 +48,7 @@ export function PhaseTrack({ seat, name, turn, phase, canAct, onPick }: { seat: 
     event.preventDefault(); buttons[to]?.focus();
   };
   const live = turn && canAct;
-  return <ol className={`${s.ptrack} ${turn ? s.pton : ""}`} aria-label={`${name}: phases`} data-testid={`phase-track-${seat}`} data-turn={turn || undefined} onKeyDown={onKeys}>
+  return <ol className={`${s.ptrack} ${turn ? s.pton : ""}${shared ? ` ${s.ptshared}` : ""}`} aria-label={shared ? (turn ? `Phases, ${name}'s turn` : "Phases") : `${name}: phases`} data-testid={shared ? "phase-track" : `phase-track-${seat}`} data-turn={turn || undefined} onKeyDown={onKeys}>
     {PHASES.map((p, i) => <li key={p.id}>
       <button type="button" className={`${s.pbox} ${i < at ? s.done : ""} ${i === at ? s.on : ""}`} aria-current={i === at ? "step" : undefined} data-phase={p.id} data-testid={turn ? `phase-${p.id}` : `phase-${seat}-${p.id}`}
         tabIndex={turn ? 0 : -1} aria-disabled={!live || undefined}

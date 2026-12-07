@@ -7,7 +7,7 @@ import { PHASES, PHASE_LONG, PHASE_SHORT, phaseIndex } from "./model";
 import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import s from "./remote-ui.module.css";
 import { remotePath } from "@/lib/activity/runtime";
-import { useActivityTableSlot } from "@/lib/activity/table-slot";
+import { useActivityTableSlot, type ActivityLeave } from "@/lib/activity/table-slot";
 
 /** How long the duel has run: m:ss, and h:mm:ss from one hour. */
 export function formatDuelTime(ms: number): string {
@@ -43,19 +43,26 @@ export function RecordingNotice({ recorded }: { recorded: boolean }) {
   return recorded ? <div className={s.recStrip}><span className={s.recPill} role="status" data-testid="recording-notice">{REMOTE_RECORDING_NOTICE}</span></div> : null;
 }
 
-export function TopBar({ crumb, tournament = null, chip, startedAt = null, endedAt = null, matchTimer, adminWatchers = [], health, healthOpen, cardOpen, logOpen, logDot, settingsOpen, onHealth, onCard, onLog, onSettings, webcamOnly, onView }: {
+export function TopBar({ crumb, tournament = null, chip, startedAt = null, endedAt = null, matchTimer, adminWatchers = [], health, healthOpen, cardOpen, logOpen, logDot, settingsOpen, onHealth, onCard, onLog, onSettings, webcamOnly, onView, trim = false, leave }: {
   crumb: string; /** When the duel started, in ms. Null before it starts. */ startedAt?: number | null; endedAt?: number | null; /** A tournament table: its name and page. The logo goes there too, so a phone has the way back. */ tournament?: { name: string; href: string } | null; chip: string; /** Names of the admins who watch now. The players see them as "Admin watching". */ adminWatchers?: string[];
   cardOpen: boolean; /** The drawer is open on its Log tab. */ logOpen: boolean; logDot: boolean; /** The drawer is open on its Settings tab. */ settingsOpen: boolean;
   matchTimer?: ReactNode;
   /** Worst feed state in one line; the chip opens the drawer's Info tab. */ health: { q: "good" | "warn" | "bad" | "off"; text: string }; healthOpen: boolean; onHealth: (el: HTMLElement) => void;
   onCard: (el: HTMLElement) => void; onLog: (el: HTMLElement) => void; /** Opens the drawer on its Settings tab, or closes it when it is already there. */ onSettings: (el: HTMLElement) => void;
   /** True when the virtual fields are hidden and the camera feeds take the space. */ webcamOnly: boolean; /** Absent on a 3-way or 4-way table: only the cameras show, so there is no board switch. */ onView?: (webcamOnly: boolean) => void;
+  /**
+   * DuelCam duel screen (Green Room Match): no logo link (a stray click must not leave a running duel), no "Remote Duel" crumb prefix,
+   * and the Feeds chip shrinks to its dot while every feed is good. The website never sets it.
+   */
+  trim?: boolean;
+  /** DuelCam: Surrender and Quit match for the More menu. */ leave?: ActivityLeave;
 }) {
   // DuelCam: Invite and More in the table bar. Null on the website.
   const activity = useActivityTableSlot();
-  return <header className={s.top}>
-    <a className={s.logo} href={tournament?.href ?? remotePath("/duels")} aria-label={tournament ? `Leave the table and return to ${tournament.name}` : "Leave the table and return to the Remote Duels lobby"}><span className={s.gem} /><b>Dueling Domain</b></a>
-    <span className={s.crumb}>{tournament ? <><a className={s.crumbLink} href={tournament.href} data-testid="table-tournament-link"><b>{tournament.name}</b></a> · </> : null}<b>Remote Duel</b> · {crumb}</span>
+  const quietHealth = trim && (health.q === "good" || health.q === "off");
+  return <header className={s.top} data-trim={trim || undefined}>
+    {trim ? null : <a className={s.logo} href={tournament?.href ?? remotePath("/duels")} aria-label={tournament ? `Leave the table and return to ${tournament.name}` : "Leave the table and return to the Remote Duels lobby"}><span className={s.gem} /><b>Dueling Domain</b></a>}
+    <span className={s.crumb}>{tournament ? <><a className={s.crumbLink} href={tournament.href} data-testid="table-tournament-link"><b>{tournament.name}</b></a> · </> : null}{trim ? null : <><b>Remote Duel</b> · </>}{crumb}</span>
     <span className={s.cchip}>{chip}</span>
     {matchTimer === undefined ? <DuelTimer startedAt={startedAt} endedAt={endedAt} /> : matchTimer}
     {adminWatchers.length ? <span className={s.adminBadge} role="status" data-testid="admin-watching-badge" title="An admin can see this table as a spectator. Hidden cards stay hidden.">Admin watching · {adminWatchers.join(", ")}</span> : null}
@@ -63,13 +70,13 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
     {onView ? <button type="button" className={`${s.tb} ${s.boardtog}`} aria-pressed={!webcamOnly} data-testid="view-board" aria-label={`Virtual board, beta: ${webcamOnly ? "off" : "on"}`} onClick={() => onView(!webcamOnly)}
       title={webcamOnly ? "Show the virtual board under each webcam, beta (W)" : "Hide the virtual board. The webcams get the space (W)"}>
       <Icon name="layers" /><span className={s.lbl}>Virtual board</span> <span className={s.vbeta}>Beta</span> <i className={s.swMini} aria-hidden="true" /><b className={`${s.boardst} ${s.srOnly}`}>{webcamOnly ? "OFF" : "ON"}</b></button> : null}
-    <button type="button" className={`${s.tb} ${s.tbStatus} ${health.q === "warn" ? s.warnc : health.q === "bad" ? s.badc : ""}`} aria-haspopup="dialog" aria-expanded={healthOpen} aria-label={`Feeds: ${health.text}`} title={health.text} data-layer-opener data-testid="health-chip" onClick={e => onHealth(e.currentTarget)}>
-      <span className={`${s.hdot} ${health.q === "warn" ? s.warn : health.q === "bad" ? s.bad : health.q === "off" ? s.off : ""}`} /><span>{health.text}</span></button>
+    <button type="button" className={`${s.tb} ${s.tbStatus} ${health.q === "warn" ? s.warnc : health.q === "bad" ? s.badc : ""}${quietHealth ? ` ${s.tbQuiet}` : ""}`} aria-haspopup="dialog" aria-expanded={healthOpen} aria-label={`Feeds: ${health.text}`} title={health.text} data-layer-opener data-testid="health-chip" onClick={e => onHealth(e.currentTarget)}>
+      <span className={`${s.hdot} ${health.q === "warn" ? s.warn : health.q === "bad" ? s.bad : health.q === "off" ? s.off : ""}`} /><span className={quietHealth ? s.srOnly : undefined}>{health.text}</span></button>
     <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={cardOpen} data-layer-opener data-testid="card-button" onClick={e => onCard(e.currentTarget)}>
       <Icon name="card" /><span className={s.lbl}>Card</span></button>
     <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={logOpen} aria-label="Log" title="Log: what happened at this table" data-layer-opener data-testid="log-button" onClick={e => onLog(e.currentTarget)}>
       <Icon name="log" /><span className={s.lbl}>Log</span><span className={`${s.nb} ${logDot ? s.on : ""}`} /></button>
-    {activity ? <activity.Actions variant="bar" /> : null}
+    {activity ? <activity.Actions variant="bar" leave={leave} /> : null}
     {/* The one Settings button: camera, voice, sound and display. The comma key opens it too. */}
     <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Settings" aria-keyshortcuts="," title="Settings (press ,)" data-layer-opener data-testid="settings-button" onClick={e => onSettings(e.currentTarget)}>
       <Icon name="gear" /><span className={s.lbl}>Settings</span></button>
