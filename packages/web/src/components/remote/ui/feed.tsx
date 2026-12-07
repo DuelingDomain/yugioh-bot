@@ -170,9 +170,17 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   const lastPointer=useRef("mouse");
   // A press on the camera that closes an open themed list only closes it: it starts no card read.
   // The window's capture phase runs before the list's own document listener closes it. A later press sets this again.
+  // Activity: a press on the camera while the card popup is open only closes the popup (left or right button), so it starts no read and opens no menu.
   const closingPress=useRef(false);
+  const closingContext=useRef(false);
   useEffect(()=>{
-    const onPress=(event:PointerEvent)=>{closingPress.current=isThemedListOpen()&&!!cam.current?.contains(event.target as Node);};
+    const onPress=(event:PointerEvent)=>{
+      const target=event.target as HTMLElement|null;
+      const onCam=!!target&&!!cam.current?.contains(target);
+      const closesOverlay=onCam&&!!document.querySelector('[data-activity][data-open-layer="card"],[data-activity][data-open-layer="log"],[data-activity][data-open-layer="insp"]')&&!target!.closest('[data-layer]');
+      closingPress.current=(isThemedListOpen()&&onCam)||closesOverlay;
+      closingContext.current=closesOverlay&&event.button===2;
+    };
     window.addEventListener("pointerdown",onPress,true);return()=>window.removeEventListener("pointerdown",onPress,true);
   },[]);
   // Webcam only: the name line that follows the pointer over a card.
@@ -622,6 +630,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       }}
       onPointerCancel={()=>{phonePointerHandled.current=false;}}
       onContextMenu={event => {
+        if (closingContext.current) { closingContext.current = false; closingPress.current = false; event.preventDefault(); return; }
         if (!onCardMenu || !source || event.shiftKey) return;
         const p = point(event.clientX, event.clientY); if (p) onCardMenu(seat, p, lastPointer.current === "mouse", { anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect() });
       }}

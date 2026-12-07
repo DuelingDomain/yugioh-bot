@@ -18,7 +18,7 @@ const inView = (p: { x: number; y: number }) => p.x > .01 && p.x < .99 && p.y > 
 /**
  * A skeleton playmat over one camera feed: thin outlines and small zone labels, drawn through the saved calibration.
  * It sits on the video's own box, so it follows every resize and every swap of the video with the field.
- * Shown by default (`visible`). While auto-detect waits for my zones, my own feed still draws a default grid with the calibrate controls.
+ * Shown by default (`visible`), also while auto-detect waits for my zones (a default grid). Off stays off.
  * Another seat draws only the grid its owner shared.
  * With the grid off, only the "Move into one zone" hint stays: it helps recognition.
  */
@@ -43,7 +43,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
   const cells = useMemo(() => fieldGridCells(gridFormat,calibration?.zoneSpacing,calibration?.zones), [gridFormat,calibration?.zoneSpacing,calibration?.zones]);
   // The guess for a seat with no saved side follows its camera: a webcam faces the player (flipped), a phone is held from the player's side.
   // Another seat used to get the phone guess always, so a webcam seat showed its zones turned the wrong way round.
-  const defaultSide = own ? grid.defaultSide : spectator ? defaultSideFor("webcam") : defaultSideFor(hub.phones.some(p => p.seat === seat && p.paired) ? "phone" : "webcam");
+  const defaultSide = own ? grid.defaultSide : spectator ? defaultSideFor("webcam") : defaultSideFor(hub.phones.some(p => p.seat === seat && p.paired && p.kind !== "desktop") ? "phone" : "webcam");
   const shown = displayCalibration(calibration, defaultSide);
   const projected = useMemo(() => byAreaDesc(cells).map(cell => ({ cell, ...projectCell(cell, shown) })), [cells, shown]);
   const tracks = own ? grid.tracks : [];
@@ -66,13 +66,12 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
     return [{ id: track.id, pair, x, y: top }];
   }).slice(0, 3), [tracks, calibrated, calibration, cells]);
 
-  const needsCalibration = own && !!grid.calibrationNeeded;
   if (!box && !spectator) return null;
   const frame: CSSProperties = spectator ? { left: 0, top: 0, width: "100%", height: "100%" } : { left: box!.left, top: box!.top, width: box!.width, height: box!.height };
   const straddle = hints.map(hint => <span key={hint.id} className={s.zghint} style={{ left: `${Math.min(88, Math.max(12, hint.x * 100))}%`, top: `${Math.max(4, hint.y * 100 - 3)}%` }}
     data-testid="zone-straddle" title={`Across ${hint.pair[0]} and ${hint.pair[1]}`}>Move into one zone</span>);
   // Another seat draws its grid only when its owner shared a calibration: a guessed grid would show zones that are not on their mat.
-  const drawn = own ? visible || needsCalibration : visible && !!calibration;
+  const drawn = own ? visible : visible && !!calibration;
   if (!drawn) return hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null;
   return <>
     <svg className={s.zgrid} style={frame} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="zone-grid" data-calibrated={calibrated} data-seat={seat}>

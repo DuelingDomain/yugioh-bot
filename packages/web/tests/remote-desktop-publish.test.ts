@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const media = vi.hoisted(() => ({ publish: vi.fn(), unpublish: vi.fn(), frames: 0 }));
+const media = vi.hoisted(() => ({ publish: vi.fn(), unpublish: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), events: {} as Record<string, () => void>, frames: 0 }));
 vi.mock("livekit-client", () => ({
   Room: class {
-    state = "connected"; on() { return this; } async connect() {} async disconnect() {}
+    state = "connected"; on(event: string, handler: () => void) { media.events[event] = handler; return this; }
+    async connect(url: string) { media.connect(url); this.state = "connected"; }
+    async disconnect(stopTracks?: boolean) { media.disconnect(stopTracks); this.state = "disconnected"; media.events.ConnectionStateChanged?.(); media.events.Disconnected?.(); }
     localParticipant = { publishTrack: media.publish, unpublishTrack: media.unpublish, getTrackPublication: () => undefined, publishData: async () => undefined,
       engine: { pcManager: { publisher: { pc: { connectionState: "connected" }, removeTrack: () => undefined } } } };
   },
@@ -122,5 +124,42 @@ it("reads a fresh desktop frame on each capture, and stays on VP8 after an H.264
 
   await camera.setCamera("");
   expect(media.publish.mock.calls.map(call => call[1].videoCodec)).toEqual(["h264", "vp8", "vp8"]);
+  camera.dispose();
+});
+
+it("moves a live camera to another table without a webcam restart or an automatic reconnect", async () => {
+  vi.useFakeTimers();
+  media.connect.mockClear(); media.disconnect.mockClear();
+  const stop = vi.spyOn(track, "stop");
+  const camera = new PhoneCamera("t", { desktop: true });
+  await camera.connect("pair");
+  const stream = camera.getSnapshot().stream;
+  const urls = () => vi.mocked(fetch).mock.calls.map(call => String(call[0]));
+
+  // A link the server refuses moves nothing: same room, same session, camera still on.
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: "Pairing expired" }, { status: 401 }));
+  expect(await camera.switchTable("u", "stale")).toBe(false);
+  expect(media.disconnect).not.toHaveBeenCalled();
+  expect(camera.getSnapshot()).toMatchObject({ stream, expired: false, busy: false, connection: "connected" });
+  expect(sessionStorage.getItem("remote-phone:t")).toBe("d");
+
+  expect(await camera.switchTable("u", "fresh")).toBe(true);
+  expect(urls().at(-1)).toBe("/api/remote/u/phone/connect");
+  // The same webcam track goes into the new room: no new capture, nothing stopped, and LiveKit is told to keep the tracks.
+  expect(getUserMedia).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
+  expect(media.disconnect.mock.calls).toEqual([[false]]);
+  expect(media.publish).toHaveBeenCalledTimes(2);
+  expect(media.publish.mock.calls[1][0]).toBe(media.publish.mock.calls[0][0]);
+  expect(camera.getSnapshot()).toMatchObject({ stream, connection: "connected", busy: false, error: "", expired: false });
+  expect([sessionStorage.getItem("remote-phone:t"), sessionStorage.getItem("remote-phone:u")]).toEqual([null, "d"]);
+  // The intended disconnect schedules no reconnect; renewal runs against the new table.
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(media.connect).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(urls().at(-1)).toBe("/api/remote/u/phone/connect");
+  // A later unexpected disconnect still reconnects.
+  await media.events.Disconnected();
+  expect(camera.getSnapshot().connection).toBe("Reconnecting…");
   camera.dispose();
 });

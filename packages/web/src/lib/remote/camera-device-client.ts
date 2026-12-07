@@ -42,6 +42,8 @@ export async function claimDevice(device: StoredDevice, live?: string): Promise<
   try { return await call({ action: "claim", credential: device.credential, ...(live ? { live } : {}) }) as Claim; }
   catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
 }
+/** The live camera asks for the table its player is on now, without "Remember this PC" (see followCameraPair). Stores nothing. */
+export async function followPair(liveToken: string): Promise<Claim> { return await call({ action: "follow", live: liveToken }) as Claim; }
 export async function forgetDevice(device: StoredDevice) {
   store(null);
   await call({ action: "forget", credential: device.credential }).catch(() => undefined);

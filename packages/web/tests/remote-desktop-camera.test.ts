@@ -189,3 +189,89 @@ it("a remembered PC follows the Activity from a live voice table to a solo table
   expect(await claim()).toEqual({ state: "idle" });
   expect(await autoStart(solo)).toBe(false);
 }, 20_000);
+
+it("a live camera follows its player between a voice table and a solo table without a remembered PC, and never hijacks another camera", async () => {
+  const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const { POST: create } = await import("../app/api/remote/route");
+  const { followCameraPair, setCameraMode, stopCameraPair } = await import("../src/lib/remote/phone-server");
+  const remote = createRemoteDuelService(state.db!);
+  state.source = "discord_activity";
+  const voice = activityTable("instance-1");
+  // A second player keeps the voice lobby: the host's own empty lobby ends when they make another table.
+  seedIdentity(state.db!, { guildId: GUILD, userId: 202, playerId: 2, name: "Kaiba" });
+  remote.join(voice, GUILD, 202, "Kaiba");
+  const redeem = async (slug: string, pair: string) => (await connect(json(`/api/remote/${slug}/phone/connect`, "POST", { pair }), ctx(slug))).json();
+  const link = async (slug: string, kind: "desktop" | "phone" = "desktop") => (await (await issue(json(`/api/remote/${slug}/phone`, "POST", { kind }), ctx(slug))).json()).token as string;
+  const follow = async (live: unknown) => { const response = await device(json("/api/remote/camera-device", "POST", { action: "follow", live })); return { status: response.status, body: await response.json() }; };
+  const camera = await redeem(voice, await link(voice));
+  expect((await follow(camera.device)).body).toEqual({ state: "connected", slug: voice });
+
+  // Solo from the Activity: the create call itself shows the new table to the open companion (no page read yet).
+  const made = await create(json("/api/remote", "POST", { gameId: "ygo", seatCount: 2, solo: true }));
+  expect(made.status).toBe(201);
+  const solo = (await made.json()).slug as string;
+  const offer = (await follow(camera.device)).body;
+  expect(offer).toMatchObject({ state: "pair", slug: solo });
+  expect((await follow(camera.device)).body).toEqual(offer); // The same unused link on the next poll.
+  const soloCamera = await redeem(solo, offer.token);
+  expect(soloCamera).toMatchObject({ kind: "desktop", seat: 0, userId: 101 });
+
+  // Back to the voice table at once: the old pair there has no camera in its room, so a new link comes (no join grace).
+  remote.seenFromActivity(voice, GUILD, 101, Date.now() + 2000);
+  const back = (await follow(soloCamera.device)).body;
+  expect(back).toMatchObject({ state: "pair", slug: voice });
+  const voiceCamera = await redeem(voice, back.token);
+  // A camera that is in the room there is not replaced.
+  state.participants = [`remote-phone-${voiceCamera.id}`];
+  expect((await follow(soloCamera.device)).body).toEqual({ state: "connected", slug: voice });
+  state.participants = [];
+  // No persistent credential comes from following.
+  expect(state.db!.prepare("select count(*) as n from remote_camera_devices").get()).toEqual({ n: 0 });
+
+  // The player is on the solo table again: phone, No camera, Stop and another remembered PC are all left alone.
+  remote.seenFromActivity(solo, GUILD, 101, Date.now() + 20_000);
+  const room = () => remote.get(solo, GUILD, 101);
+  await setCameraMode(room(), 101, "manual");
+  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
+  await setCameraMode(room(), 101, "off");
+  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
+  await setCameraMode(room(), 101, "webcam");
+  const phone = await link(solo, "phone");
+  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
+  // A phone pair stays even when the seat's mode says webcam.
+  await setCameraMode(room(), 101, "webcam");
+  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
+  const phoneDevice = (await redeem(solo, phone)).device;
+  // A phone camera cannot follow.
+  expect((await follow(phoneDevice)).status).toBe(401);
+  await link(solo);
+  state.db!.prepare("update remote_phone_pairs set device_id='another-pc' where slug=? and revoked=0").run(solo);
+  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
+
+  // Junk, no token and a revoked pair are refused.
+  expect((await follow("junk")).status).toBe(401);
+  expect((await follow(undefined)).status).toBe(401);
+  await stopCameraPair(voiceCamera.device);
+  await expect(followCameraPair(voiceCamera.device)).rejects.toMatchObject({ status: 401 });
+}, 20_000);
+
+it("a live camera is never moved to a website table", async () => {
+  const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
+  const { POST: create } = await import("../app/api/remote/route");
+  const { followCameraPair } = await import("../src/lib/remote/phone-server");
+  state.source = "discord_activity";
+  const voice = activityTable("instance-1");
+  const token = (await (await issue(json(`/api/remote/${voice}/phone`, "POST", { kind: "desktop" }), ctx(voice))).json()).token;
+  const camera = await (await connect(json(`/api/remote/${voice}/phone/connect`, "POST", { pair: token }), ctx(voice))).json();
+  state.db!.prepare("update remote_tables set status='active' where slug=?").run(voice);
+  // A website create leaves no Activity check-in.
+  state.source = "clerk";
+  const website = (await (await create(json("/api/remote", "POST", { gameId: "ygo", seatCount: 2, solo: true }))).json()).slug;
+  expect(state.db!.prepare("select count(*) as n from remote_instance_members m join remote_tables t on t.id=m.table_id where t.slug=?").get(website)).toEqual({ n: 0 });
+  expect(await followCameraPair(camera.device)).toEqual({ state: "connected", slug: voice });
+  state.db!.prepare("update remote_instance_members set last_seen_at=0").run();
+  expect(await followCameraPair(camera.device)).toEqual({ state: "idle" });
+});

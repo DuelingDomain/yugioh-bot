@@ -124,3 +124,10 @@
 .skel i:nth-child(2){width:80%}.skel i:nth-child(3){width:55%}
 @keyframes skel{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){.skel i{animation:none}}
+
+/* DuelCam Activity: Green Room navy, not the website purple. Only the Activity table sets data-activity. */
+:global([data-activity]) .turn>summary,:global([data-activity]) .find,:global([data-activity]) .findTop{background:#0d1629}
+:global([data-activity]) .row+.row,:global([data-activity]) .kv+.kv,:global([data-activity]) .pl+.pl,:global([data-activity]) .det,:global([data-activity]) .links a{border-top-color:rgb(148 163 214/.1)}
+:global([data-activity]) .det.first{border-top:0}
+:global([data-activity]) .note{background:rgb(109 82 245/.08)}
+:global([data-activity]) .hint .key:first-child{margin-left:0}
