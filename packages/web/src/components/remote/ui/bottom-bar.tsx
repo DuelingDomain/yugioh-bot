@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Icon } from "./icons";
 import { PHASE_LONG } from "./model";
-import { PhaseConfirm } from "./phase-track";
+import { PhaseConfirm, PhaseTrack } from "./phase-track";
 import type { Player } from "./chrome";
 import { UndoSection } from "./dock";
 import type { MicState } from "./use-voice";
@@ -19,8 +19,11 @@ export type BarVoice = {
 /**
  * The one bottom bar of the table. Left: whose turn it is and Undo. Centre: the Think and OK signals. Right: the mic with its voice popover, Back and Pass turn.
  * The phases are not here: each player has their own phase boxes between their camera and their virtual field.
+ *
+ * DuelCam (`activity`, Green Room Match): one floating dock. Left: Undo, History and the signals. Centre: ONE shared phase
+ * track (the turn player's) and whose turn it is. Right: Back and the violet Pass turn. Surrender and Quit match are in More (M).
  */
-export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, onSurrender, onQuit }: {
+export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, onSurrender, onQuit, activity }: {
   players: Player[]; turnSeat: number; turn: number; phase: string; canAct: boolean; nextSeat: number; passHot: boolean;
   /** The turn is mine (never true on a solo test table, where one person plays every seat). */ mine: boolean; turnIn: boolean;
   /** The phase before this one in this turn (`previousYgoPhase`), or null on the first phase. */ backTo: string | null;
@@ -28,6 +31,8 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
   onPass: () => void; /** The table measures this bar (--dockh on a phone). */ dockRef?: React.Ref<HTMLDivElement>; undo: ComponentProps<typeof UndoSection>; center?: ReactNode;
   /** Null when there is no mic control (a spectator, or voice is not available at this table). */ voice: BarVoice | null;
   /** Surrender and Quit match (the existing confirm flow, same gates). Each is undefined when the player may not use it. */ onSurrender?: (el: HTMLElement) => void; onQuit?: (el: HTMLElement) => void;
+  /** DuelCam: the shared phase track in the dock. `canPhase` gates its clicks; `onPhase` goes forward or asks before going back. */
+  activity?: { canPhase: boolean; onPhase: (id: string) => void };
 }) {
   const current = players.find(p => p.seat === turnSeat); const next = players.find(p => p.seat === nextSeat);
   const [open, setOpen] = useState(false);
@@ -51,14 +56,19 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
     return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
   }, [more]);
   const micLabel = voice ? (voice.muted ? "Unmute microphone" : "Mute microphone") : "";
-  return <div ref={dockRef} className={`${s.bar} ${mine ? s.mine : ""}`} data-testid="rail" data-mine={mine || undefined} role="group" aria-label="Turn, undo and voice">
-    <span className={s.sr} role="status" aria-live="polite" data-testid="rail-live">{mine ? "Your turn. " : ""}{current?.name ?? "Table"}&apos;s turn, turn {turn}, {PHASE_LONG[phase] ?? phase}.</span>
-    <div className={s.bturn}>
+  const turnBox = <div className={s.bturn}>
       <span className={s.pip} style={{ "--c": current?.color } as React.CSSProperties} />
       <div className={s.tn}>
         <span className={s.tcap}>{mine ? <span className={s.you} data-testid="your-turn">Your turn</span> : null}<span className={s.tm}>Turn {turn}</span></span>
         <b data-testid="turn-name">{current?.name ?? "Table"}&apos;s turn</b></div>
-    </div>
+    </div>;
+  return <div ref={dockRef} className={`${s.bar} ${mine ? s.mine : ""}`} data-activity={activity ? "" : undefined} data-testid="rail" data-mine={mine || undefined} role="group" aria-label="Turn, undo and voice">
+    <span className={s.sr} role="status" aria-live="polite" data-testid="rail-live">{mine ? "Your turn. " : ""}{current?.name ?? "Table"}&apos;s turn, turn {turn}, {PHASE_LONG[phase] ?? phase}.</span>
+    {activity ? null : turnBox}
+    {activity ? <div className={s.bphase} data-testid="dock-phases">
+      <PhaseTrack shared seat={turnSeat} name={current?.name ?? "Table"} turn={turnSeat >= 0} phase={phase} canAct={activity.canPhase} onPick={activity.onPhase} />
+      {turnBox}
+    </div> : null}
     <div ref={moreRef} className={s.bover} id="bar-more-panel" data-open={more || undefined} onClick={event => { if ((event.target as HTMLElement).closest("button:not(:disabled)")) setMore(false); }}>
     <UndoSection {...undo} />
     <div className={s.bsig}>{center}</div>

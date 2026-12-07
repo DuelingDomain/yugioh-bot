@@ -19,6 +19,10 @@
 .item:hover, .item:focus-visible { background: rgb(155 126 255 / 0.13); outline: none; }
 .item:disabled { color: #5f5c57; cursor: default; background: transparent; }
 .item svg { flex: none; color: #c3bba8; }
+/* Surrender and Quit match in the More menu of a running duel: quiet red, never a filled button. */
+.danger.danger { color: #ff8a80; }
+.danger.danger svg { color: #ff8a80; }
+.danger.danger:hover, .danger.danger:focus-visible { background: rgb(255 110 100 / 0.12); }
 .sep { height: 1px; margin: 4px 6px; background: rgb(181 153 99 / 0.16); }
 /* Privacy and Terms at the foot of the More menu: small and quiet, one row. */
 .legal { display: flex; align-items: center; gap: 2px; padding: 0 4px; color: #5f5c57; font-size: 12.5px; }

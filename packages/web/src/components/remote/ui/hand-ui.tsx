@@ -22,6 +22,8 @@ export type HandProps = {
   suggest?: { card: HandSuggestion; onAdd: (source: HandSource) => void; onReveal: () => void; onDismiss: () => void };
   /** Webcam only: only the open chip is an overlay on the feed. The revealed cards sit in the tray above life points. */
   overlay?: boolean;
+  /** DuelCam: with no revealed card, only the hand count (and the piles) show, never a "Revealed in hand: None" row. */
+  quietEmpty?: boolean;
   /** Webcam only: the revealed cards and the hand count, as a compact tray above life points (never over the feed). */
   tray?: boolean;
   /** Webcam only: small controls on the right of the label row (the pile counts). */
@@ -132,6 +134,12 @@ export function HandStrip({ seat, name, hand }: { seat: number; name: string; ha
       <span><b>{item.name}</b><small>{sourceText(item)}</small></span>
     </button>
   </li>;
+  // DuelCam, nothing revealed: one slim row with the hand count (and, in the tray, the GY / BAN piles). The open chip still shows.
+  if (hand.quietEmpty && !hand.cards.length) {
+    return <div className={hand.tray ? `${s.htray} ${s.hquiet}` : `${s.hstrip} ${s.hquiet}`} role="region" aria-label={`${name}: hand`} data-testid={`hand-strip-${seat}`} data-tray={hand.tray ? seat : undefined} data-empty="">
+      <div className={hand.tray ? s.htop : s.handrow}>{hand.tray || !chip ? null : <div className={s.handmain}>{chip}</div>}{hand.trail}<HandCount seat={seat} hand={hand} /></div>
+    </div>;
+  }
   if (hand.tray) {
     // Webcam only: one compact row right above life points. More cards than fit scroll in the row, so the tray never grows over the feed.
     return <div className={s.htray} role="region" aria-label={`${name}: revealed in hand`} data-testid={`hand-strip-${seat}`} data-tray={seat}>

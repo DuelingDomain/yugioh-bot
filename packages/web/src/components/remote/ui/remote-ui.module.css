@@ -2140,3 +2140,113 @@
 @media(max-width:900px){.cardPop .btext[data-long],.zmCard .btext[data-long]{max-height:none;overflow:visible;mask-image:none;animation:none}}
 /* DuelCam Activity on a phone: the bar also holds Invite and More, so the logo link (back to the website lobby) gives way. */
 @media (max-width:480px){:global(html[data-activity]) .top .logo{display:none}}
+
+/* ============ DuelCam Activity duel screen: Option C "Green Room Match" ============
+   Only the Activity table sets data-activity on .app; the website table never matches these rules.
+   Navy surfaces and violet actions, like the Activity green-room lobby. No gold on any button: the gold tokens map to violet, and Undo is neutral. */
+.app[data-activity]{
+  --ground:#070b15;--p0:#0e1629;--p1:#0e1629;--p2:#141f38;--p3:#1a2746;
+  --line:rgb(148 163 214/.12);--line2:rgb(148 163 214/.22);--line3:rgb(148 163 214/.34);
+  --pen:#8f7aff;--pen-ink:#cbbfff;--pen-deep:#6d52f5;
+  --gold:#8f7aff;--gold-ink:#cbbfff;--gold-soft:rgb(143 122 255/.14);
+  --vio:#6d52f5;--vio2:#8f7aff;--vio-line:rgb(143 122 255/.42);--em:#4fd19b;
+  --ink:#eceaf4;--ink2:#b8bccd;--ink3:#868ca3;
+  /* Discord's frame is small: everything reads a size larger than on the website at the same width. */
+  --u:clamp(1.08px,calc(100vw / 1500),1.34px);
+}
+.app[data-activity] :focus-visible{outline-color:var(--vio2)}
+.app[data-activity] .shell{background:radial-gradient(90% 70% at 50% 35%,#0d1528 0%,#070b15 70%)}
+.app[data-activity] .skip{background:var(--vio);color:#fff}
+
+/* Top bar: no logo, no crumb prefix, no board pill. A light title, then the chips and the tool buttons. */
+.app[data-activity] .top{gap:10px;padding:0 14px 0 18px;overflow:visible;background:transparent;border-bottom-color:var(--line)}
+.app[data-activity] .crumb{color:var(--ink);font-size:calc(17*var(--u));font-weight:300;letter-spacing:-.01em}
+.app[data-activity] .crumb b{color:var(--ink);font-weight:500}
+.app[data-activity] .crumbLink{color:var(--pen-ink)}
+.app[data-activity] .cchip{color:var(--ink2);border-color:var(--line2);letter-spacing:.08em}
+.app[data-activity] .dtimer{border:1px solid var(--line2);background:rgb(14 22 41/.7);box-shadow:none;height:32px}
+.app[data-activity] .dtimer svg{color:var(--ink3)}
+.app[data-activity] .tb{background:rgb(255 255 255/.02);border-color:var(--line2);color:var(--ink2);border-radius:8px}
+.app[data-activity] .tb:hover{border-color:var(--line3);color:var(--ink);background:rgb(255 255 255/.05)}
+.app[data-activity] .tb[aria-pressed=true],.app[data-activity] .tb[aria-expanded=true]{border-color:var(--vio-line);color:var(--pen-ink);background:var(--gold-soft)}
+.app[data-activity] .tb.tbStatus{background:transparent;border-color:transparent}
+.app[data-activity] .tb.tbQuiet{padding:0 8px}
+.app[data-activity] .adminBadge,.app[data-activity] .adminPill{border-color:var(--vio-line);background:var(--gold-soft);color:var(--pen-ink)}
+
+/* Seats: navy cards; the turn seat glows violet. */
+.app[data-activity] .seat{--tg:143 122 255;border-radius:12px;border-color:rgb(148 163 214/.16);background:linear-gradient(180deg,rgb(19 32 55/.55),rgb(10 17 32/.92));box-shadow:0 30px 70px -30px rgb(0 0 0/.9)}
+.app[data-activity] .seat.mine{--tg:143 122 255}
+.app[data-activity] .seat.turn{border-color:rgb(143 122 255/.7);box-shadow:0 0 0 1px rgb(143 122 255/.35),0 0 38px -6px rgb(109 82 245/.6),0 30px 70px -30px rgb(0 0 0/.9)}
+.app[data-activity] .seat.turn .holo{border-color:rgb(143 122 255/.55)}
+.app[data-activity] .seat .nm{font-size:calc(15*var(--u))}
+
+/* Scoreboard footer: a big LP readout, quick steps, compact Hand / GY / BAN pills. */
+@container seat (min-height:400px){.app[data-activity] .lpn{--lp-size:clamp(34px,min(5cqw,8cqh),54px)}}
+.app[data-activity] .lpbtn button{border-color:var(--line);border-radius:7px;background:rgb(4 7 14/.35);color:var(--ink3);font-size:calc(13*var(--u))}
+.app[data-activity] .lpbtn button.m:hover{border-color:rgb(255 120 110/.38);color:#ff8a80;background:rgb(255 110 100/.10)}
+.app[data-activity] .lpbtn button.p:hover{border-color:rgb(79 209 155/.4);color:var(--em);background:rgb(79 209 155/.12)}
+.app[data-activity] .wcpiles button{border-radius:999px;border-color:var(--line);background:rgb(4 7 14/.35);color:var(--ink3);height:24px;padding:0 9px;font-size:calc(11.5*var(--u))}
+.app[data-activity] .wcpiles button:hover,.app[data-activity] .wcpiles button:focus-visible{border-color:var(--line3);color:var(--ink)}
+.app[data-activity] .htop .wcpiles{margin-left:0}
+.app[data-activity] .hcount{font-size:calc(12.5*var(--u));color:var(--ink3)}
+.app[data-activity] .hcount b{color:var(--ink)}
+/* Nothing revealed: one slim row (Hand, and GY / BAN in the tray), not a two-row "Revealed in hand: None" strip. */
+.app[data-activity] .hquiet{height:auto;gap:0}
+.app[data-activity] .hquiet .htop,.app[data-activity] .hquiet .handrow{justify-content:flex-start;gap:8px;height:28px;border-bottom:0;padding:0}
+.app[data-activity] .hquiet .hcount{margin-left:auto}
+
+/* The virtual board (W or Settings): larger zones and labels inside Discord's frame. */
+.app[data-activity] .seat:not([data-wc]){--fmin:.32;--fmax:.56}
+.app[data-activity] .holo{border-color:rgb(143 122 255/.3)}
+
+/* Own camera off: "Turn camera on" opens the browser camera companion. Violet, never gold. */
+.app[data-activity] .btn.go,.app[data-activity] .camOnActivity{background:var(--vio);border-color:transparent;color:#fff}
+.app[data-activity] .btn.go:hover:not(:disabled),.app[data-activity] .camOnActivity:hover:not(:disabled){background:#7b62ff;filter:none}
+.app[data-activity] .btn.go:disabled,.app[data-activity] .camOnActivity:disabled{background:var(--p3);color:var(--ink3)}
+
+/* The floating dock. Left: Undo, History, Coin/Die, Think / OK / Hand. Centre: ONE phase track and whose turn. Right: Back, mic, Pass turn. */
+.app[data-activity]:has(.bar){--dock:72px}
+.app[data-activity] .bar{gap:10px;padding:0 8px;border:1px solid rgb(148 163 214/.2);border-radius:14px;background:rgb(10 17 32/.92);box-shadow:0 18px 50px -10px rgb(0 0 0/.8)}
+.app[data-activity] .bar.mine{border-color:var(--vio-line);background:linear-gradient(90deg,rgb(109 82 245/.10),transparent 40%,transparent 60%,rgb(109 82 245/.10)),rgb(10 17 32/.94);box-shadow:0 0 0 1px rgb(143 122 255/.25),0 0 34px -8px rgb(109 82 245/.55),0 18px 50px -10px rgb(0 0 0/.8)}
+.bar[data-activity] .bover>.undo{order:1}
+.bar[data-activity] .bover>.bsig{order:2;flex:0 1 auto;justify-content:flex-start}
+.bar[data-activity]>.bphase{order:3}
+.bar[data-activity] .bover>.bmenu{order:4}
+.bar[data-activity] .bover>.pback{order:5}
+.bar[data-activity]>.bvoice,.bar[data-activity]>.bvoff{order:6}
+.bar[data-activity]>.pass{order:7}
+.bphase{flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:center;gap:12px}
+.bphase>.bturn{flex:0 1 auto;padding-right:0;border-right:0;gap:8px;min-width:0}
+.bphase>.bturn .tn b{max-width:150px;font-size:calc(15*var(--u));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bphase .tcap .you{color:var(--pen-ink)}
+.ptrack.ptshared{order:0;flex:0 1 520px;min-width:180px;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:rgb(4 7 14/.45)}
+.ptshared .pbox{height:32px;border:0;border-radius:7px;background:none;color:var(--ink3);font-weight:500;font-size:calc(13*var(--u));letter-spacing:.02em;opacity:1}
+.ptshared .pbox.done{color:var(--ink2)}
+.ptshared .pbox:not([aria-disabled]):not(.on):hover{color:var(--ink);background:rgb(255 255 255/.05)}
+.ptshared .pbox.on{background:rgb(143 122 255/.14);color:var(--pen-ink);border:0;box-shadow:inset 0 0 0 1px var(--vio-line);font-weight:700}
+.bar[data-activity]:not(.mine) .ptshared .pbox.on{background:rgb(255 255 255/.06);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line3)}
+.app[data-activity] .bar .ubtn{border:1px solid var(--line2);background:rgb(255 255 255/.02);color:var(--ink2)}
+.app[data-activity] .bar .ubtn:hover:not(:disabled){border-color:var(--line3);background:rgb(255 255 255/.06);color:var(--ink)}
+.app[data-activity] .bar .ubtn:disabled{border-color:var(--line);color:var(--ink3)}
+.app[data-activity] .bar .hbtn{border-color:var(--line2);background:rgb(255 255 255/.02);color:var(--ink2)}
+.app[data-activity] .pback{color:var(--ink2);border-radius:10px;background:rgb(255 255 255/.02)}
+.app[data-activity] .pback:hover:not(:disabled){border-color:var(--line3);background:rgb(255 255 255/.05);color:var(--ink)}
+.app[data-activity] .pass{border:1px solid transparent;border-radius:10px;background:var(--vio);color:#fff;font-weight:600}
+.app[data-activity] .pass:hover:not(:disabled){background:#7b62ff;color:#fff}
+.app[data-activity] .pass:disabled{border:1px dashed var(--line2);background:none;color:var(--ink3)}
+.app[data-activity] .pass.hot{background:var(--vio);color:#fff;box-shadow:0 0 0 4px rgb(143 122 255/.2),0 0 26px rgb(109 82 245/.55)}
+.app[data-activity] .bmic.listen{border-color:var(--vio2);color:#fff;background:radial-gradient(circle at 35% 30%,#a596ff,var(--vio));box-shadow:0 0 0 4px rgb(143 122 255/.18),0 0 20px rgb(109 82 245/.45)}
+.app[data-activity] .bvbtn:hover,.app[data-activity] .bvbtn[aria-expanded=true]{border-color:var(--vio-line);color:var(--pen-ink)}
+@container ptrack (max-width:420px){.ptshared .pfull{display:none}.ptshared .pabbr{display:inline}}
+@media (min-width:901px) and (max-width:1280px){
+  .bphase>.bturn .tcap{display:none}
+  .bar[data-activity] .bover>.bsig .signals kbd{display:none}
+}
+@media (min-width:901px) and (max-width:1100px){.bphase>.bturn{display:none}}
+/* Phone: the shared track takes its own row over the bar's one row (turn, mic, "...", Pass). */
+@media (max-width:900px){
+  .bar[data-activity]{grid-template-areas:"track track track track" "turn voice more pass"}
+  .bar[data-activity]>.bphase{display:contents}
+  .bar[data-activity] .ptshared{grid-area:track;flex:none;width:100%}
+  .bar[data-activity] .bphase>.bturn{grid-area:turn}
+}

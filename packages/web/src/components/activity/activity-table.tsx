@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { Check, Copy, ExternalLink, FlaskConical, KeyRound, List, MoreHorizontal, Radio, UserPlus } from "lucide-react";
+import { Check, Copy, ExternalLink, Flag, FlaskConical, KeyRound, List, LogOut, MoreHorizontal, Radio, UserPlus } from "lucide-react";
 import type { RemoteRoom, RemoteVisibility, SeatCount } from "@yugidraft/shared/remote";
-import { ActivityTableSlotContext, type ActivityTableSlot } from "@/lib/activity/table-slot";
+import { ActivityTableSlotContext, type ActivityLeave, type ActivityTableSlot } from "@/lib/activity/table-slot";
 import { isTypingTarget } from "@/lib/typing-target";
 import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, cx } from "@/components/duel/sheet-ui";
@@ -51,7 +51,7 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
   const refresh = presence.mutate;
   const slot = useMemo<ActivityTableSlot>(() => ({
     voiceTable,
-    Actions: ({ variant }) => <ActivityActions variant={variant} slug={slug} voiceTable={voiceTable} session={session} />,
+    Actions: ({ variant, leave }) => <ActivityActions variant={variant} slug={slug} voiceTable={voiceTable} session={session} leave={leave} />,
     openInvite: () => session.openInvite(),
     setSeatCount: async (seatCount: SeatCount) => { await changeVoiceTable(slug, { seatCount }); },
     setVisibility: async (visibility: RemoteVisibility) => { await changeVoiceTable(slug, { visibility }); },
@@ -68,8 +68,9 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
 /**
  * Invite (Discord's dialog, I) and More (M): the website link for people outside Discord, join by code, solo demo, lists.
  * A table opened straight from the voice channel has no footer: the More menu carries the Privacy and Terms links.
+ * During a duel it also carries Surrender and Quit match (`leave`), which open the table's own confirm dialog.
  */
-export function ActivityActions({ variant, slug, voiceTable, session }: { variant: "sheet" | "bar"; slug: string; voiceTable: boolean; session: ActivitySession }) {
+export function ActivityActions({ variant, slug, voiceTable, session, leave }: { variant: "sheet" | "bar"; slug: string; voiceTable: boolean; session: ActivitySession; leave?: ActivityLeave }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState<"" | "done" | "manual">("");
@@ -77,6 +78,7 @@ export function ActivityActions({ variant, slug, voiceTable, session }: { varian
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const box = useRef<HTMLDivElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
   const link = new URL(`/duels/remote/${slug}`, session.publicOrigin).href;
   const invite = useCallback(() => { void session.openInvite().then(ok => { if (!ok) setProblem("Discord did not open the invite. Use the website link in More."); }); }, [session]);
 
@@ -108,7 +110,7 @@ export function ActivityActions({ variant, slug, voiceTable, session }: { varian
   return <div className={cx(a.row, variant === "bar" && a.bar)} ref={box}>
     {variant === "bar"
       ? <><button type="button" className={s.tb} onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</button>
-        <button type="button" className={cx(s.tb, a.barBtn)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</button></>
+        <button type="button" ref={moreButton} className={cx(s.tb, a.barBtn)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</button></>
       : <><SheetButton size="sm" onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</SheetButton>
         <SheetButton size="sm" className={a.barBtn} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</SheetButton></>}
     {open ? <div className={a.menu} role="menu" aria-label="More" data-testid="activity-menu">
@@ -124,6 +126,11 @@ export function ActivityActions({ variant, slug, voiceTable, session }: { varian
       <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void solo()} data-testid="activity-solo"><FlaskConical size={15} aria-hidden />Solo demo (you play every seat)</button>
       {voiceTable ? null : <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord")}><Radio size={15} aria-hidden />This voice channel&apos;s table</button>}
       <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord/remote")}><List size={15} aria-hidden />My tables and history</button>
+      {leave?.onSurrender || leave?.onQuit ? <><div className={a.sep} />
+        {leave.onSurrender ? <button type="button" role="menuitem" className={cx(a.item, a.danger)} data-testid="surrender-button"
+          onClick={event => { const opener = moreButton.current ?? event.currentTarget; setOpen(false); leave.onSurrender?.(opener); }}><Flag size={15} aria-hidden />Surrender</button> : null}
+        {leave.onQuit ? <button type="button" role="menuitem" className={cx(a.item, a.danger)} aria-label="Quit match" data-testid="quit-button"
+          onClick={event => { const opener = moreButton.current ?? event.currentTarget; setOpen(false); leave.onQuit?.(opener); }}><LogOut size={15} aria-hidden />Quit match</button> : null}</> : null}
       <div className={a.sep} />
       <div className={a.legal}>
         <button type="button" role="menuitem" className={a.legalItem} onClick={() => { setOpen(false); session.openExternal(PRIVACY_URL); }} data-testid="activity-privacy">Privacy</button>
