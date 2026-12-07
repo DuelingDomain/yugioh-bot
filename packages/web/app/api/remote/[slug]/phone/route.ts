@@ -9,7 +9,7 @@ async function handle(method:string, context:RemoteRouteContext, kind:PairKind =
     const { slug } = await context.params; const room = actor.remote.get(slug,actor.guildId,actor.userId);
     await cleanupPhones(slug);
     remoteAssert(room.status !== "ended", "Table has ended",409);
-    if(method === "POST") return remoteJson(await issuePhone(room,actor.userId,{kind}),201);
+    if(method === "POST") return remoteJson(await issuePhone(room,actor.userId,{kind,allowDesktop:actor.source === "discord_activity"}),201);
     if(method === "DELETE") { await removePhones(slug,actor.userId); return remoteJson({ok:true}); }
     return remoteJson({phones:phoneRoster(room),modes:cameraModes(room),setup:setupSteps(room)});
   } catch(e) { return remoteError(e); }
