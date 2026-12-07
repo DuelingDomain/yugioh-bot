@@ -9,6 +9,7 @@ const attempted=new WeakSet<HTMLVideoElement>();
 const fallback="We could not see your mat's zones clearly. Turn on the zone grid and place it on your mat.";
 interface Props {
   video:HTMLVideoElement|null; auto:boolean; defaultSide?:PlayerSide; disabled?:boolean; calibration?:FieldCalibration;
+  /** The name of the dialog's Save button, used in the notes. */ saveLabel?:string;
   onApply(grid:FieldCalibration):void; onBusy(value:boolean):void; onCapture(frame:HTMLCanvasElement):void;
 }
 /** One automatic attempt per camera element on first setup; subsequent fits are explicit. Pixels never leave this device. */
@@ -38,7 +39,8 @@ export function FitToMatControl(props:Props) {
       if(!calibration){setNote(`${result.flags.colWindowAmbiguous?'Show the whole mat width, including Deck and GY. ':''}${fallback}`);return;}
       lastApplied.current=calibration;latest.current.onCapture(canvas);latest.current.onApply(calibration);setFit(result);
       const preview=result.confidence==='low'?'Best-guess preview. Adjust the grid if needed.':'Preview fitted to printed zones.';
-      const confirm=result.flags.sideByPrior?'Your side is unsure. Check M1 and S5, use Flip if reversed, then Save calibration.':'Check the grid, then Save calibration to keep it.';
+      const save=latest.current.saveLabel??'Save calibration';
+      const confirm=result.flags.sideByPrior?`Your side is unsure. Check M1 and S5, use Flip if reversed, then ${save}.`:`Check the grid, then ${save} to keep it.`;
       setNote(`${preview} ${confirm}`);
     }catch{if(!controller.signal.aborted)setNote(fallback);}
     finally{
@@ -75,6 +77,6 @@ export function FitToMatControl(props:Props) {
   return <div data-testid="fit-to-mat" aria-busy={busy}>
     <button type="button" className={table.btn} disabled={props.disabled||busy||!props.video} onClick={()=>void run()}>{busy?'Fitting to mat…':'Fit to my mat'}</button>
     {!manuallyChanged&&fit?.flags.sideByPrior&&fit.flipped?<button type="button" className={table.btn} disabled={props.disabled||busy} aria-pressed={flipped} onClick={flip}>Flip</button>:null}
-    <p role="status" aria-live="polite">{manuallyChanged?'Grid adjusted. Save calibration to keep your changes.':note}</p>
+    <p role="status" aria-live="polite">{manuallyChanged?`Grid adjusted. ${props.saveLabel??'Save calibration'} to keep your changes.`:note}</p>
   </div>;
 }

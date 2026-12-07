@@ -19,8 +19,13 @@ export interface UseFieldWatcherOptions {
   playerId?:number;
   detectionDefault?:RemoteDetectionDefault;
 }
+/**
+ * Camera key of the DuelCam desktop webcam companion. Its pairing id is new at every table, but the webcam and the mat on
+ * the desk do not move, so its calibration is remembered per user (every seat, table and Discord server).
+ */
+export const DESKTOP_COMPANION_CAMERA_KEY="desktop-companion";
 export const fieldCalibrationKey=(seatKey:string,deviceKey?:string)=>`dd-field-watcher:v1:${seatKey}${deviceKey?`:device:${encodeURIComponent(deviceKey)}`:''}`;
-interface SavedRecord {enabled?:boolean;calibration?:FieldCalibration;cameraId?:string;cameraLabel?:string;placed?:boolean;captureSize?:CaptureSize}
+interface SavedRecord {enabled?:boolean;calibration?:FieldCalibration;cameraId?:string;cameraLabel?:string;placed?:boolean;captureSize?:CaptureSize;/** Desktop companion records only: the newest one wins across seats and servers. */savedAt?:number}
 const parseRecord=(raw:string|null):SavedRecord|undefined=>{
   if(!raw)return undefined;
   try{const value=JSON.parse(raw);return value&&typeof value==='object'&&!Array.isArray(value)?value:undefined;}catch{return undefined;}
@@ -42,19 +47,47 @@ function siblingSeatKeys(seatKey:string):string[] {
 function pickRecord(seatKey:string,deviceKey?:string,label?:string):SavedRecord|undefined {
   const exact=parseRecord(localStorage.getItem(fieldCalibrationKey(seatKey,deviceKey)));
   if(exact||!deviceKey)return exact;
-  // Phone pairings never inherit a webcam's geometry.
-  if(deviceKey.startsWith('phone:'))return undefined;
+  // Phone pairings and the desktop companion never inherit a webcam's geometry.
+  if(deviceKey.startsWith('phone:')||deviceKey===DESKTOP_COMPANION_CAMERA_KEY)return undefined;
   const last=parseRecord(localStorage.getItem(fieldCalibrationKey(seatKey)));
   if(!last||!last.cameraId||last.cameraId===deviceKey)return last;
-  if(String(last.cameraId).startsWith('phone:'))return undefined;
+  if(String(last.cameraId).startsWith('phone:')||last.cameraId===DESKTOP_COMPANION_CAMERA_KEY)return undefined;
   if(label&&last.cameraLabel===label)return last;
   // Another camera for the same seat: keep which side the player sits on, but not the other camera's corners.
   const orientation=last.calibration?.orientation;
   if(!orientation)return undefined;
   try{return {enabled:last.enabled,calibration:createFieldCalibration(defaultGridCalibration().corners,orientation),placed:false};}catch{return undefined;}
 }
+/** The desktop companion keys of this user in every guild. A seat with no user ("local") is never shared. */
+function userCompanionSeatKeys(seatKey:string):string[] {
+  const userId=/^[^:]+:([^:]+):\d+$/.exec(seatKey)?.[1];
+  if(!userId||userId==='local')return [];
+  const head=fieldCalibrationKey(''),tail=`:device:${DESKTOP_COMPANION_CAMERA_KEY}`,found:string[]=[];
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(!key?.startsWith(head)||!key.endsWith(tail))continue;
+    const other=key.slice(head.length,-tail.length);
+    if(/^[^:]+:([^:]+):\d+$/.exec(other)?.[1]===userId)found.push(other);
+  }
+  return found;
+}
+/**
+ * The newest companion record of this user, so a later change on another seat or server also replaces an older record here.
+ * Equal times keep this order: this seat, the other seats of this guild, the other guilds.
+ */
+function newestCompanionRecord(seatKey:string):SavedRecord|undefined {
+  let newest:SavedRecord|undefined;
+  for(const key of new Set([seatKey,...siblingSeatKeys(seatKey),...userCompanionSeatKeys(seatKey)])){
+    const record=pickRecord(key,DESKTOP_COMPANION_CAMERA_KEY);
+    if(record&&(!newest||(record.savedAt??0)>(newest.savedAt??0)))newest=record;
+  }
+  return newest;
+}
+/** Later than the record it replaces, also when two saves share one millisecond or the clock moved back. */
+const savedAfter=(before:SavedRecord)=>Math.max(Date.now(),(before.savedAt??0)+1);
 function readSaved(seatKey:string,deviceKey?:string,label?:string):SavedRecord {
   try {
+    if(deviceKey===DESKTOP_COMPANION_CAMERA_KEY)return newestCompanionRecord(seatKey)??{};
     let value=pickRecord(seatKey,deviceKey,label);
     if(!value)for(const other of siblingSeatKeys(seatKey)){value=pickRecord(other,deviceKey,label);if(value)break;}
     return value??{};
@@ -90,10 +123,11 @@ export function saveFieldCalibration(seatKey:string,grid:FieldCalibration,camera
     const confirmed=meta.placed===true||before.calibration?.layout===FIELD_ZONE_LAYOUT;
     // The Banished zone the player moved is kept with the grid; no other per-zone edit is saved.
     const calibration={...withBanished(createFieldCalibration(grid.corners,grid.orientation),banishedOf(grid)),...(confirmed?{}:{layout:undefined})};
-    const value={...before,calibration,cameraId,cameraLabel:meta.label??before.cameraLabel,placed,captureSize:meta.placed===true?meta.captureSize??before.captureSize:before.captureSize};
+    const value={...before,calibration,cameraId,cameraLabel:meta.label??before.cameraLabel,placed,captureSize:meta.placed===true?meta.captureSize??before.captureSize:before.captureSize,...(cameraId===DESKTOP_COMPANION_CAMERA_KEY?{savedAt:savedAfter(before)}:{})};
     localStorage.setItem(fieldCalibrationKey(seatKey,cameraId),JSON.stringify(value));
     // Retain the last-camera pointer for older clients and the lobby summary.
-    if(cameraId)localStorage.setItem(fieldCalibrationKey(seatKey),JSON.stringify(value));
+    // The companion stays apart from the website webcam fallback.
+    if(cameraId&&cameraId!==DESKTOP_COMPANION_CAMERA_KEY)localStorage.setItem(fieldCalibrationKey(seatKey),JSON.stringify(value));
   }catch{/* Memory-only fallback. */}
 }
 /** A snapshot without what changes on every tick (timings, noise in the debug numbers). Debug always re-renders. */
@@ -128,9 +162,9 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
     setGrid(record.calibration);setPlaced(record.placed);setAspectChanged(!!record.aspectChanged);
     setLoaded(storageKey);
   },[storageKey,options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize?.width,options.captureSize?.height,options.playerId,options.duelKey,options.detectionDefault]);
-  const save=useCallback((grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel);const value=JSON.stringify({...before,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize});localStorage.setItem(storageKey,value);
+  const save=useCallback((grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel);const value=JSON.stringify({...before,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize,...(options.deviceKey===DESKTOP_COMPANION_CAMERA_KEY?{savedAt:savedAfter(before)}:{})});localStorage.setItem(storageKey,value);
     // Same last-camera pointer the lobby writes, so a flip made at the table shows in the lobby and the reverse.
-    if(options.deviceKey&&!options.deviceKey.startsWith('phone:'))localStorage.setItem(fieldCalibrationKey(options.seatKey),value);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height]);
+    if(options.deviceKey&&!options.deviceKey.startsWith('phone:')&&options.deviceKey!==DESKTOP_COMPANION_CAMERA_KEY)localStorage.setItem(fieldCalibrationKey(options.seatKey),value);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height]);
   const setEnabled=useCallback((on:boolean,reason?:TapReason)=>{
     setOn(on);
     saveTableTapChoice(on?'keep':'switch',options.playerId,reason,options.detectionDefault,options.duelKey);

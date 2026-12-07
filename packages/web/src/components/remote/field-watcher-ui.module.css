@@ -47,9 +47,10 @@
 
 .chip[data-tone="off"]{border-color:var(--line2,#3a2f55);color:var(--ink3,#8d83a3)}
 .chip[data-tone="weak"]{border-color:rgb(240 178 79/.55);color:var(--warn,#f0b24f)}
-.chip[data-attention]{max-width:200px;border-color:var(--gold,#e8b94f);background:rgb(232 185 79/.16);color:var(--gold-ink,#f6dc9a);animation:attention 1.6s ease-in-out infinite}
+.chip[data-attention]{max-width:200px;border-color:var(--gold,#e8b94f);background:var(--gold-soft,rgb(232 185 79/.16));color:var(--gold-ink,#f6dc9a);animation:attention 1.6s ease-in-out infinite}
+:global([data-activity]) .chip[data-attention]{--attention-glow:rgb(143 122 255/.32)}
 button.chip{cursor:pointer;font-family:inherit}
-@keyframes attention{50%{box-shadow:0 0 0 3px rgb(232 185 79/.28)}}
+@keyframes attention{50%{box-shadow:0 0 0 3px var(--attention-glow,rgb(232 185 79/.28))}}
 @media (prefers-reduced-motion:reduce){.chip[data-attention]{animation:none}}
 
 /* Wrong card / Not a card / Later: one row of equal buttons. */
@@ -91,3 +92,14 @@ button.chip{cursor:pointer;font-family:inherit}
 @keyframes cueIn{from{opacity:0;transform:scale(.8)}}
 @media(pointer:coarse),(max-width:900px){.changedCue.changedCue{width:20px;height:20px;right:-9px;bottom:-9px}.changedCue svg{width:12px;height:12px}.changedCue::after{inset:-11px}}
 @media(prefers-reduced-motion:reduce){.zoneBadge,.changedCue{animation:none}}
+
+/* DuelCam Activity calibration (`data-activity` on the backdrop): Green Room navy and violet tokens, no gold or purple surfaces.
+   The gold tokens point at violet, so every rule that reads them (focus rings, badges, chips) follows. */
+.theme[data-activity]{
+  --p0:#080d1a;--p1:#0c1528;--p2:#121d36;--line:rgb(148 163 214/.16);--line2:rgb(148 163 214/.28);
+  --pen:#8f7aff;--gold:#8f7aff;--gold-ink:#cbbfff;--ink:#eceaf4;--ink2:#b8bccd;--ink3:#868ca3;
+  --duel-chain:#8f7aff;--duel-ink:#eceaf4;--duel-ink-2:#b8bccd;--duel-rule-hi:rgb(148 163 214/.3);--duel-panel-2:#121d36;
+}
+.backdrop[data-activity]{background:rgb(4 7 15/.84);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.backdrop[data-activity] .calibration{border:1px solid rgb(148 163 214/.22);background:linear-gradient(180deg,#0e172c,#080d1a);box-shadow:0 24px 70px rgb(0 0 0/.72)}
+.backdrop[data-activity] .corner{background:#8f7aff;color:#fff}

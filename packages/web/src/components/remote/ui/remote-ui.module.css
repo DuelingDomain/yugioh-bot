@@ -2270,3 +2270,21 @@
 .app[data-activity] .drawer.tdr{border-left-color:rgb(148 163 214/.18);box-shadow:-12px 0 40px rgb(0 0 0/.65)}
 .app[data-activity] .drawer.insp{border-right-color:rgb(148 163 214/.18);box-shadow:12px 0 40px rgb(0 0 0/.65)}
 .app[data-activity] .tdr .tabs [role=tab][aria-selected=true]{border-bottom-color:var(--vio2)}
+/* Activity pile viewer: fits inside Discord's frame (no sideways overflow), navy surface, and a roomy preview beside the list.
+   The root catches a press outside the dialog and closes it, so the press never reaches the camera (except while a card is dragged out). */
+.app[data-activity] .pileRoot:not([data-dragging=on]){pointer-events:auto}
+.app[data-activity] .pile{width:min(840px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 88px);height:auto;--ph:calc(100dvh - 88px);
+  background:linear-gradient(180deg,#0e172c,#080d1a);border-color:rgb(148 163 214/.22);box-shadow:0 24px 70px rgb(0 0 0/.7);overflow-x:hidden}
+.app[data-activity] .pileBody{display:grid;grid-template-columns:minmax(0,1fr) clamp(280px,44%,400px);min-width:0;overflow:hidden}
+.app[data-activity] .pileList{min-height:0}
+.app[data-activity] .pilePrev{display:flex;width:auto;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;overflow-wrap:break-word;--aw:96px}
+.app[data-activity] .pilePrev>*{min-width:0;max-width:100%}
+.app[data-activity] .pilePrev .btext{overflow:visible;overflow-wrap:break-word}
+.app[data-activity] .pilePrev [role=group]{flex-wrap:wrap}
+.app[data-activity] .pileTile[data-selected=on] .pileArt{box-shadow:0 0 0 2px var(--pen),0 0 16px rgb(143 122 255/.45),0 10px 22px rgb(0 0 0/.6)}
+.app[data-activity] .pileTile:hover .pileArt,.app[data-activity] .pileTile:focus-visible .pileArt{box-shadow:0 0 0 2px var(--pen),0 10px 22px rgb(0 0 0/.6)}
+@media (max-width:700px){.app[data-activity] .pile{left:12px;right:12px;width:auto;border-width:1px}}
+@media (max-width:620px){
+  .app[data-activity] .pileBody{grid-template-columns:minmax(0,1fr);overflow-y:auto}
+  .app[data-activity] .pilePrev{overflow:visible}
+}

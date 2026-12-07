@@ -43,6 +43,7 @@ import { RecentDepartures } from './recent-departures';
 import { COLORS, battleMath, leavePosition, pileEntryFace, cardCode, cellsFor, zoneLabel, isPile, sameObservedCard, tappedFieldCard, cardName, cellKeyOf, deckFlag, deckIdsOf, voiceCardNames, facingSeat, foundationZone, hasDeck, hasExtraZones, mirrorEmz, PHASES, PHASE_LONG, readCardOf, placedTwin, sg, type TwinCard, type ZoneKey } from "./model";
 import { findTwinGroups } from "./twins";
 import { PileViewer, type PileFanScan, type PileScan, type PileZone, type PublicPile } from "./pile-viewer";
+import { Tile, TileRow } from "./card-pop";
 import { NotifyDock } from "./notify-dock";
 import { RecognitionTray, type Pick, type TrayState } from "./recognition-tray";
 import { readableCards, toFeedCards } from "./quads";
@@ -2149,6 +2150,25 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     if (at) { setPopAt({ anchor: at, feed: null }); layers.open("card"); } else if (from === "board") layers.open("insp");
   };
   // ---- Graveyard and Banished piles ----
+  /** Activity pile preview: the common moves of the selected card, under its text. Details opens the full card popup. */
+  const pileCardActions = (seat: number, card: TwinCard) => {
+    const owner = live && (solo || seat === mySeat), id = cardCode(card), actor = solo ? seat : mySeat;
+    if (!owner && !id) return null;
+    const move = (zone: "graveyard" | "banished" | "hand" | "deck") => {
+      announceManualMove({ slug: room.slug, seat, ref: card.ref });
+      const face = pileEntryFace(card.zone, zone);
+      void act({ type: "twin.move", actorSeat: actor, seat, zone, cardRef: card.ref, ...(face !== undefined ? { faceUp: face } : {}), ...leavePosition(card, zone) });
+    };
+    const ordered = card.zone === "graveyard" || card.zone === "banished";
+    return <TileRow label="Card actions" testid="pile-activity-actions">
+      {owner && id && ordered ? <Tile inline tone="primary" icon="bolt" label="Activate" title="Activate this card's effect" onClick={() => void act({ type: "effect.activated", actorSeat: seat, source: { cardId: id, cardRef: card.ref } })} testid="pile-activate" /> : null}
+      {owner && card.zone === "graveyard" ? <Tile inline icon="ban" label="Banish" onClick={() => move("banished")} testid="pile-to-banished" /> : null}
+      {owner && card.zone === "banished" ? <Tile inline icon="grave" label="Graveyard" onClick={() => move("graveyard")} testid="pile-to-graveyard" /> : null}
+      {owner && card.zone !== "hand" ? <Tile inline icon="palm" label="Hand" onClick={() => move("hand")} testid="pile-to-hand" /> : null}
+      {owner && ordered ? <Tile inline icon="cardback" label="Deck" onClick={() => move("deck")} testid="pile-to-deck" /> : null}
+      {owner || id ? <Tile inline icon="dots" label="More…" title="All card details and actions" onClick={event => { const box = event.currentTarget.getBoundingClientRect(); openSubject(card, "pile", { left: box.left, top: box.top, right: box.right, bottom: box.bottom }); }} testid="pile-more" /> : null}
+    </TileRow>;
+  };
   const reviewingPile = useRef<PublicPile | null>(null);
   const reviewPile = useCallback((zone: PublicPile | null) => { reviewingPile.current = zone; }, []);
   // The viewer stays while its card popup is open. Any other layer, Esc or a press outside closes it.
@@ -2401,7 +2421,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         {mySeat >= 0 ? <RecentDepartures room={room} seat={mySeat} onAction={action => void act(action)} /> : null}
         <Banner banner={banner} />
         <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
-        <OkBanner hold={okHold} name={name} />
+        <OkBanner hold={okHold} name={name} activity={activityUi} />
         <RollOverlay hold={rollHold} name={name} />
         <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} game={remoteGameTimed(state)} />
         <svg className={s.arrow} aria-hidden="true">{arrow ? <><defs><marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f6dc9a" /></marker></defs>
@@ -2492,6 +2512,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     <HistoryPopover open={layers.layer === "hist"} items={history} style={{ right: 16, bottom: "calc(var(--dock) + 8px)" }} onUndo={id => { const entry = ownUndo.find(item => item.actionId === id); if (entry) { void doUndo(entry); if (!entry.reason) layers.close("hist"); } }} />
     {pile && state.seats[pile.seat] ? <PileViewer fieldHidden={boardHidden(pile.seat)} seat={pile.seat} name={name(pile.seat)} mine={live && (solo || pile.seat === mySeat)} twin={state.seats[pile.seat].twin} zone={pile.zone}
       onZone={zone => setPile({ seat: pile.seat, zone })} info={info} drag={fieldDrag(pile.seat)} onOpenCard={(card, anchor) => openSubject(card, "pile", anchor)} onClose={() => layers.close()}
+      activity={activityUi} renderCardActions={activityUi ? card => pileCardActions(pile.seat, card) : undefined}
       {...(live && (solo || pile.seat === mySeat) ? {
         deck: deckIdsOf(room, pile.seat),
         onAdd: (zone, card) => ctl.transaction((latest, post) => {

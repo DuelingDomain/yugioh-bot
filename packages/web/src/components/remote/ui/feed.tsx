@@ -177,7 +177,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     const onPress=(event:PointerEvent)=>{
       const target=event.target as HTMLElement|null;
       const onCam=!!target&&!!cam.current?.contains(target);
-      const closesOverlay=onCam&&!!document.querySelector('[data-activity][data-open-layer="card"],[data-activity][data-open-layer="log"],[data-activity][data-open-layer="insp"]')&&!target!.closest('[data-layer]');
+      const closesOverlay=onCam&&!!document.querySelector('[data-activity][data-open-layer="card"],[data-activity][data-open-layer="log"],[data-activity][data-open-layer="insp"],[data-activity][data-open-layer="pile"]')&&!target!.closest('[data-layer]');
       closingPress.current=(isThemedListOpen()&&onCam)||closesOverlay;
       closingContext.current=closesOverlay&&event.button===2;
     };

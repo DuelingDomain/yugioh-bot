@@ -27,6 +27,8 @@ type Orientation = ReturnType<typeof useOrientation>;
 const SIDES: PlayerSide[] = ['top','bottom','left','right'];
 const sideName = (side:PlayerSide) => side[0].toUpperCase()+side.slice(1);
 const stop = (event:{stopPropagation():void}) => event.stopPropagation();
+/** `playerSide` is the player's edge of the picture; the monster row is on the far side of the Spell & Trap row. */
+const SIDEWAYS_MONSTERS: Record<PlayerSide,string> = { top:'bottom', bottom:'top', left:'right', right:'left' };
 
 function SideButtons({ orientation:{orientation,set}, disabled }: { orientation:Orientation; disabled:boolean }) {
   return <>{SIDES.map(side=><button key={side} type="button" disabled={disabled} aria-pressed={orientation.playerSide===side} onClick={()=>set(side)}>{sideName(side)}</button>)}</>;
@@ -80,7 +82,8 @@ export function FieldOrientationSelect({ disabled=false, onPointerEnter, ...prop
 
 /**
  * Side and Mirror, in the table's camera Settings menu. They edit the same saved calibration as the dropdown on the camera.
- * `compact` (DuelCam Activity): one clear switch first, "Faces me (webcam)" or "From my view", with Mirror beside it; Left and Right fold under "More sides".
+ * `compact` (DuelCam Activity): playmat words, not camera words. "Monsters at bottom" (a webcam that faces you) or "Monsters at top"
+ * (overhead or phone), then "Flip left / right"; a sideways mat (Left or Right) folds under "Sideways mat".
  */
 export function FieldOrientationSettings({ disabled=false, compact=false, ...props }: OrientationProps&{ compact?:boolean }) {
   const value=useOrientation(props);
@@ -88,17 +91,22 @@ export function FieldOrientationSettings({ disabled=false, compact=false, ...pro
     const {orientation,set,mirror}=value;
     const sideways=orientation.playerSide==='left'||orientation.playerSide==='right';
     return <div className={s.compact} data-testid="camera-side-settings" data-compact="">
-      <div className={s.compactRow}>
-        <div role="group" aria-label="Where is the camera?" className={s.compactSeg}>
-          <button type="button" data-testid="settings-faces-me" disabled={disabled} aria-pressed={orientation.playerSide==='top'} onClick={()=>set('top')}>Faces me (webcam)</button>
-          <button type="button" data-testid="settings-my-view" disabled={disabled} aria-pressed={orientation.playerSide==='bottom'} onClick={()=>set('bottom')}>From my view</button>
-        </div>
-        <button type="button" className={s.compactMirror} data-testid="settings-mirror" disabled={disabled} aria-pressed={orientation.mirrored} title="Swap the player's left and right for mirrored video" onClick={mirror}>Mirror</button>
+      <div role="group" aria-label="Where are your monsters in the picture?" className={s.compactSeg}>
+        <button type="button" data-testid="settings-faces-me" disabled={disabled} aria-pressed={orientation.playerSide==='top'} onClick={()=>set('top')}>
+          <b>Monsters at bottom</b><small>Webcam facing you</small></button>
+        <button type="button" data-testid="settings-my-view" disabled={disabled} aria-pressed={orientation.playerSide==='bottom'} onClick={()=>set('bottom')}>
+          <b>Monsters at top</b><small>Overhead / phone</small></button>
       </div>
-      <details className={s.compactMore} open={sideways||undefined}>
-        <summary>More sides{sideways?`: ${sideName(orientation.playerSide)}`:''}</summary>
-        <div role="group" aria-label="Your side of the image" className={s.settingsRow}><SideButtons orientation={value} disabled={disabled} /></div>
-      </details>
+      <div className={s.compactFoot}>
+        <button type="button" role="switch" className={s.compactFlip} data-testid="settings-mirror" disabled={disabled} aria-checked={orientation.mirrored} title="Swap left and right, for a mirrored picture" onClick={mirror}>
+          <i aria-hidden="true" />Flip left / right</button>
+        <details className={s.compactMore} open={sideways||undefined}>
+          <summary>Sideways mat{sideways?`: monsters at ${SIDEWAYS_MONSTERS[orientation.playerSide]}`:''}</summary>
+          <div role="group" aria-label="Sideways mat: where are your monsters?" className={s.settingsRow}>
+            {(['right','left'] as const).map(side=><button key={side} type="button" disabled={disabled} aria-pressed={orientation.playerSide===side} onClick={()=>set(side)}>Monsters at {SIDEWAYS_MONSTERS[side]}</button>)}
+          </div>
+        </details>
+      </div>
     </div>;
   }
   return <div className={s.settings} data-testid="camera-side-settings">

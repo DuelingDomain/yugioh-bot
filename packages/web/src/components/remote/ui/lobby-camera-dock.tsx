@@ -13,7 +13,7 @@ import g from "./activity-greenroom.module.css";
  * send their small controls to the dock under it. Each slot is a DOM node in the dock; null on the website and while a
  * popover is closed, so the panels render those controls nowhere.
  */
-export type GreenroomSlots = { live: HTMLElement | null; status: HTMLElement | null; advanced: HTMLElement | null };
+export type GreenroomSlots = { live: HTMLElement | null; status: HTMLElement | null; advanced: HTMLElement | null; device: HTMLElement | null };
 export const GreenroomContext = createContext<GreenroomSlots | null>(null);
 /** True inside the DuelCam green room camera stage. */
 export const useGreenroom = () => useContext(GreenroomContext);
@@ -59,16 +59,18 @@ function DockPopover({ label, icon, testId, open, onOpen, onClose, children }: {
 }
 
 /**
- * The dock under the camera stage: the camera source switch, the live controls of the active panel, Mat tips and Advanced.
- * `advanced` is the part the lobby always shows in Advanced; the panels add theirs through the `advanced` slot.
+ * The dock under the camera stage: the camera source switch, the live controls of the active panel, Mat tips and Settings.
+ * Settings reads top to bottom: `detection` (the Auto-detect switch), then the panel's own `advanced` slot (Playmat zones),
+ * then "Reader & device settings", closed: `device` (the card reader) and the panel's `device` slot (camera window, remembered PCs).
  */
-export function CameraDock({ modes, advanced, onSlots }: { modes: ReactNode; advanced?: ReactNode; onSlots: (slots: GreenroomSlots) => void }) {
+export function CameraDock({ modes, detection, device, onSlots }: { modes: ReactNode; detection?: ReactNode; device?: ReactNode; onSlots: (slots: GreenroomSlots) => void }) {
   const [pop, setPop] = useState<"" | "tips" | "advanced">("");
   const [live, setLive] = useState<HTMLElement | null>(null);
   const [status, setStatus] = useState<HTMLElement | null>(null);
   const [adv, setAdv] = useState<HTMLElement | null>(null);
+  const [dev, setDev] = useState<HTMLElement | null>(null);
   const report = useRef(onSlots); report.current = onSlots;
-  useEffect(() => { report.current({ live, status, advanced: adv }); }, [live, status, adv]);
+  useEffect(() => { report.current({ live, status, advanced: adv, device: dev }); }, [live, status, adv, dev]);
   const close = useRef(() => setPop("")).current;
   return <div className={g.dock} data-testid="activity-camera-dock">
     <div className={g.dockModes}>{modes}</div>
@@ -78,10 +80,17 @@ export function CameraDock({ modes, advanced, onSlots }: { modes: ReactNode; adv
     <DockPopover label="Mat tips" icon={<Lightbulb size={16} strokeWidth={1.6} aria-hidden />} testId="activity-mat-tips" open={pop === "tips"} onOpen={() => setPop("tips")} onClose={close}>
       <ul className={g.tips}>{MAT_TIPS.map(tip => <li key={tip.text}>{tip.icon}<span>{tip.text}</span></li>)}</ul>
     </DockPopover>
-    <DockPopover label="Advanced" icon={<SlidersHorizontal size={16} strokeWidth={1.6} aria-hidden />} testId="activity-advanced" open={pop === "advanced"} onOpen={() => setPop("advanced")} onClose={close}>
+    <DockPopover label="Settings" icon={<SlidersHorizontal size={16} strokeWidth={1.6} aria-hidden />} testId="activity-advanced" open={pop === "advanced"} onOpen={() => setPop("advanced")} onClose={close}>
       <div className={g.advanced}>
-        {advanced}
+        {detection}
         <div className={g.advancedSlot} ref={setAdv} />
+        <details className={g.more} data-testid="activity-device-settings">
+          <summary>Reader &amp; device settings</summary>
+          <div className={g.moreBody}>
+            {device}
+            <div className={g.advancedSlot} ref={setDev} />
+          </div>
+        </details>
       </div>
     </DockPopover>
   </div>;

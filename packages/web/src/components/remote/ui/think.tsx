@@ -96,9 +96,13 @@ export function ThinkingCallout({ thinking, name, pointer }: { thinking: Readonl
   </div>;
 }
 
-/** A short "OK" with the player's name for about a second and a half. */
-export function OkBanner({ hold, name }: { hold: OkHold | null; name: (seat: number) => string }) {
+/** A short "OK" with the player's name for about a second and a half. In Activity, centred with a clear checkmark badge. */
+export function OkBanner({ hold, name, activity = false }: { hold: OkHold | null; name: (seat: number) => string; activity?: boolean }) {
   if (!hold) return null;
+  if (activity) return <div className={`${s.ok} ${s.okCenter}`} key={hold.eventId} role="status" data-testid="ok-banner">
+    <span className={s.okMark} aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5 10 17.5 19 7" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
+    <span className={s.okText}><small>{name(hold.seat)}</small><b>OK</b></span>
+  </div>;
   return <div className={s.ok} key={hold.eventId} role="status" data-testid="ok-banner"><small>{name(hold.seat)}</small><b>OK</b></div>;
 }
 

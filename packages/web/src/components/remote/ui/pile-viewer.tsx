@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { RemoteActionProposal } from "@yugidraft/shared/remote";
 import { cardArt, searchCards, useCardInfo, type CardInfo } from "./catalog";
@@ -35,7 +35,7 @@ export const pileCards = (twin: readonly TwinCard[], zone: PileZone): TwinCard[]
  * The owner sees the name of a face-down banished card; the others get a card back (the server never sends them the name).
  * The owner can drag a card from the pile to a zone of the field, or to the hand chip, with the same rules as the field.
  */
-export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, onZone, info, drag: dragProp, onOpenCard, onOrder, onLift, onName, onRemove, onClose, deck = [], onAdd, onScan, onFan, onReview, onApply }: {
+export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, onZone, info, drag: dragProp, onOpenCard, onOrder, onLift, onName, onRemove, onClose, deck = [], onAdd, onScan, onFan, onReview, onApply, activity = false, renderCardActions }: {
   /** The virtual field of this seat is hidden: only the hand is a drop target. */ fieldHidden?: boolean;
   seat: number; name: string; mine: boolean; twin: readonly TwinCard[]; zone: PileZone; onZone: (zone: PileZone) => void;
   info: (id: number | undefined) => CardInfo | undefined; drag?: FieldDrag;
@@ -52,6 +52,10 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
   onFan?: PileFanScan;
   onReview?: (zone: PublicPile | null) => void;
   onApply?: (zone: PublicPile, entries: PileEntry[], expectedRefs: string[]) => Promise<unknown>;
+  /** Discord Activity: a click on a tile selects it into the preview (no second popup), a press outside the dialog closes it, and the preview always shows. */
+  activity?: boolean;
+  /** Activity only: the card's actions, drawn under its text in the preview. */
+  renderCardActions?: (card: TwinCard) => ReactNode;
 }) {
   // Only Graveyard and Banished are ordered piles (newest first, a top card, drag back to play). Deck and Extra list what the table holds, nothing more.
   const ordered = zone === "graveyard" || zone === "banished";
@@ -69,12 +73,17 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<{ zone: PublicPile; mode: "add" | "review" } | null>(null);
   const editingHere = mine && editing?.zone === zone ? editing.mode : null;
-  const narrow = useNarrow();
+  const narrow = useNarrow() && !activity;
+  /** Activity: the tile clicked last. The preview stays on it while the pointer moves over other tiles. */
+  const [selectedRef, setSelectedRef] = useState<string | null>(null);
+  useEffect(() => {
+    if (selectedRef && !cards.some(card => card.ref === selectedRef)) setSelectedRef(null);
+  }, [selectedRef, cards]);
   const swallow = useRef(false);
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
   const at = Math.min(active, Math.max(0, cards.length - 1));
-  const previewCard = cards.find(card => card.ref === hot) ?? cards[at];
+  const previewCard = (activity ? cards.find(card => card.ref === selectedRef) : undefined) ?? cards.find(card => card.ref === hot) ?? cards[at];
   const shown = (card: TwinCard) => card.faceUp || mine;
   const previewCode = previewCard && shown(previewCard) ? cardCode(previewCard) : undefined;
   const previewArt = previewCard ? <BigArt id={previewCode ?? null} label={shown(previewCard) ? cardName(previewCard, info(previewCode)) : "Face-down card"} /> : null;
@@ -161,15 +170,16 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
     const next = event.key === "ArrowRight" ? i + 1 : event.key === "ArrowLeft" ? i - 1 : event.key === "ArrowDown" ? Math.min(i + columns, items.length - 1) : event.key === "ArrowUp" ? Math.max(i - columns, 0)
       : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : i;
     if (next === i || next < 0 || next >= items.length) return;
-    event.preventDefault(); setActive(next); setHot(null); items[next].focus();
+    event.preventDefault(); setActive(next); setHot(null); if (activity) setSelectedRef(cards[next]?.ref ?? null); items[next].focus();
   }
   const label = `${name}'s ${PILE_LABEL[zone]}`;
-  return <div className={s.pileRoot} data-layer-opener data-dragging={dragging ? "on" : undefined} data-testid="pile-root">
+  return <div className={s.pileRoot} data-layer-opener={activity ? undefined : ""} data-dragging={dragging ? "on" : undefined} data-testid="pile-root"
+    onPointerDown={activity ? event => { if (event.target === event.currentTarget) onClose(); } : undefined}>
     <div className={s.pile} role="dialog" aria-label={label} data-layer="pile" data-testid="pile-viewer" data-zone={zone} data-seat={seat}>
       <div className={s.pileHead}>
         <h2 className={s.pileTitle}>{name}<small>{mine ? "your pile" : "public pile"}</small></h2>
         <div className={s.seg} role="group" aria-label="Pile">
-          {((mine ? ["graveyard", "banished", "deck", "extra"] : ["graveyard", "banished"]) as PileZone[]).map(id => <button type="button" key={id} aria-pressed={zone === id} data-testid={`pile-tab-${id}`} onClick={() => { setActive(0); setHot(null); setSel(null); setEditing(null); onZone(id); }}>{PILE_LABEL[id]} <b>{counts[id]}</b></button>)}
+          {((mine ? ["graveyard", "banished", "deck", "extra"] : ["graveyard", "banished"]) as PileZone[]).map(id => <button type="button" key={id} aria-pressed={zone === id} data-testid={`pile-tab-${id}`} onClick={() => { setActive(0); setHot(null); setSel(null); setSelectedRef(null); setEditing(null); onZone(id); }}>{PILE_LABEL[id]} <b>{counts[id]}</b></button>)}
         </div>
         <button type="button" className={`${pop.tool} ${s.pileClose}`} aria-label="Close pile" title="Close" onClick={onClose} data-testid="pile-close"><Icon name="x" /></button>
       </div>
@@ -196,12 +206,14 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
             const code = cardCode(card); const open = shown(card); const known = open && !!code; const title = open ? cardName(card, info(code)) : "Face-down card";
             const down = !card.faceUp;
             return <li key={card.ref} className={s.pileItem}>
-              <button type="button" data-tile data-testid="pile-card" data-ref={card.ref} data-down={down ? "on" : undefined} data-selected={narrow && sel === card.ref ? "on" : undefined} className={`${s.pileTile} ${dnd?.can(card) ? s.drg : ""} ${dragging?.ref === card.ref ? s.dragSrc : ""}`}
+              <button type="button" data-tile data-testid="pile-card" data-ref={card.ref} data-down={down ? "on" : undefined} data-selected={(narrow && sel === card.ref) || (activity && selectedRef === card.ref) ? "on" : undefined} className={`${s.pileTile} ${dnd?.can(card) ? s.drg : ""} ${dragging?.ref === card.ref ? s.dragSrc : ""}`}
                 tabIndex={index === at ? 0 : -1} data-autofocus={index === at ? "" : undefined} aria-label={`${index + 1}. ${title}${down && open ? ", face-down" : ""}${ordered && index === 0 ? ", top of the pile" : ""}`}
                 onFocus={() => { setActive(index); setHot(card.ref); }} onMouseEnter={() => setHot(card.ref)} onMouseLeave={() => setHot(null)} onBlur={() => setHot(null)}
                 onPointerDown={event => begin(event, card)}
                 onClick={event => {
                   setActive(index);
+                  // Activity: the preview beside the list already shows the card and its actions, so a click selects it there.
+                  if (activity) { setSelectedRef(card.ref); return; }
                   // A tap on a narrow screen selects the tile first, so the row of Newer, Older and Remove shows; the next tap (or Enter) opens the card.
                   if (narrow && rowShown && event.detail > 0 && sel !== card.ref) { setSel(card.ref); return; }
                   openFrom(card, event.currentTarget);
@@ -220,6 +232,7 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
           {previewCard ? <>
             {previewCode ? <CardText id={previewCode} info={info(previewCode)} name={previewCard.name} fallbackName={`Card ${previewCode}`} art={previewArt} />
               : <div className={s.bhead}>{previewArt}<div className={s.bheadText}><h2 className={s.bname}>{shown(previewCard) ? cardName(previewCard, undefined) : "Face-down card"}</h2></div></div>}
+            {activity && renderCardActions ? renderCardActions(previewCard) : null}
             {!narrow ? cardRow : null}
             {!narrow && nameable ? <NameIt key={previewCard.ref} onName={(id, nm) => onName!(previewCard, id, nm)} onRemove={onRemove ? () => onRemove(previewCard) : undefined} /> : null}
           </> : null}
@@ -230,7 +243,7 @@ export function PileViewer({ fieldHidden = false, seat, name, mine, twin, zone, 
         {cardRow}
         {nameable ? <NameIt key={picked.ref} onName={(id, nm) => onName!(picked, id, nm)} onRemove={onRemove ? () => onRemove(picked) : undefined} /> : null}
       </div> : null}
-      {editingHere !== "review" ? <p className={s.pileHint}>{cards.length ? <>{ordered ? "Newest first. " : ""}<kbd>Arrows</kbd> move, <kbd>Enter</kbd> opens a card{canOrder ? (narrow ? ", tap a card, then Newer or Older changes the order; tap it again to open it" : ", Newer and Older change the order") : ""}{dnd ? `, drag a card to ${fieldHidden ? "the hand" : "the field or hand"} to bring it back` : ""}. <kbd>Esc</kbd> closes.</> : <><kbd>Esc</kbd> closes.</>}</p> : null}
+      {editingHere !== "review" ? <p className={s.pileHint}>{cards.length ? <>{ordered ? "Newest first. " : ""}<kbd>Arrows</kbd> move{activity ? ", click a card to view and act" : <>, <kbd>Enter</kbd> opens a card</>}{canOrder ? (narrow ? ", tap a card, then Newer or Older changes the order; tap it again to open it" : ", Newer and Older change the order") : ""}{dnd ? `, drag a card to ${fieldHidden ? "the hand" : "the field or hand"} to bring it back` : ""}. <kbd>Esc</kbd> closes.</> : <><kbd>Esc</kbd> closes.</>}</p> : null}
     </div>
     {dnd ? <div className={s.pileHand} data-hand-drop data-testid="pile-hand-drop" aria-hidden="true"><Icon name="hand" />Drop here: to hand</div> : null}
     {dragging && typeof document !== "undefined" ? createPortal(<DragGhost card={twin.find(card => card.ref === dragging.ref)} info={info} x={dragging.x} y={dragging.y} verdict={dragging.verdict} />, document.body) : null}

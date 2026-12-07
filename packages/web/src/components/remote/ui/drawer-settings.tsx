@@ -136,10 +136,13 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
   const zoneRows = auto ? <>
     <Row label="Show zone grid" keys="G" note={zonesOn ? "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
       <Switch on={zonesOn} onChange={setZonesOn} label="Show zone grid" testId="zone-grid-toggle" /></Row>
+    {/* DuelCam: Fit and Adjust opened the same screen, so one row opens it. */}
+    {inActivity ? <Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
+      <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Set up zones</button></Row> : <>
     <Row label="Fit to my mat" note={canZones ? "Fit the zone grid to your mat." : "Needs your camera video."}>
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-fit" onClick={calibrate}>Fit</button></Row>
     <Row label="Adjust zones" note="Move, resize or turn the grid.">
-      <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Adjust</button></Row>
+      <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Adjust</button></Row></>}
   </> : null;
   // DuelCam Activity: the everyday choices (detection mode, then the zone grid tools while Auto-detect is on) show at once.
   // Advanced keeps only the technical rows (model, GPU, Set card checks) and stays closed until the player opens it.
@@ -184,7 +187,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
     <Row label="Camera" note={browser.live ? "Your browser sends the table video. Keep its window open." : browser.pair ? (browser.pair.paired ? "Camera lost. Turn it on to open the camera page again." : "Waiting for your browser…") : "Off. Turn it on: the camera page opens in your browser."}>
       <Switch on={!!browser.pair} disabled={browser.busy} label="Camera" testId="camera-switch" onChange={on => void (on ? browser.open() : browser.stop())} />
     </Row>
-    {side && grid.setCalibration ? <Row label="Camera & grid" stack><FieldOrientationSettings compact calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+    {side && grid.setCalibration ? <Row label="Playmat direction" stack><FieldOrientationSettings compact calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
     <RememberedPcsRow />
   </>;
   return <>
@@ -194,7 +197,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
     </Row>
     {choose ? <Row label="Which camera"><ThemedSelect variant="menu" label="Which camera" hideLabel testId="camera-choice" value={hub.cameraId}
       choices={hub.devices.map(device => ({ value: device.deviceId, label: device.label || "Camera" }))} onChange={value => void hub.selectCamera(value)} /></Row> : null}
-    {side && grid.setCalibration ? <Row label={inActivity ? "Camera & grid" : "My side of the image"} stack><FieldOrientationSettings compact={inActivity} calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+    {side && grid.setCalibration ? <Row label={inActivity ? "Playmat direction" : "My side of the image"} stack><FieldOrientationSettings compact={inActivity} calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
     <RememberedPcsRow />
   </>;
 }
