@@ -1,0 +1,174 @@
+/* DuelCam Activity lobby, the "green room": a big 16:9 camera stage with a control dock under it, and a slim match panel.
+   Only the Activity uses this file. Colours, borders, radii and type come from the Match Sheet tokens (--duel-*) that
+   sheetRoot sets, and the buttons, chips, selects and segmented controls are the sheet's own components. */
+
+/* ---------- page and header ---------- */
+.page { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.title { flex: none; margin: 0; color: var(--duel-ink); font-size: clamp(20px, 1.5vw, 24px); font-weight: 300; line-height: 1.15; letter-spacing: -0.01em; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; }
+.note { color: var(--duel-ink-3); font-size: 12px; white-space: nowrap; }
+.headActions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.alert { margin: 0; }
+
+/* ---------- two columns: camera | match ---------- */
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.room { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(19 32 55 / 0.4), rgb(10 17 32 / 0.85)); }
+.panelBody { display: grid; gap: 12px; align-content: start; min-height: 0; padding: 14px; }
+
+/* ---------- camera stage ---------- */
+/* Doubled: the camera step also has the website camera step class (display: grid). */
+.cam.cam { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; }
+.stageBox { display: grid; place-items: center; min-width: 0; }
+.stage { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; container-type: size; border: 1px solid var(--duel-rule-lo); border-radius: 12px;
+  background: radial-gradient(80% 90% at 50% 40%, var(--duel-panel-3) 0%, var(--duel-ground) 72%); box-shadow: 0 30px 70px -30px rgb(0 0 0 / 0.9); }
+/* Each panel fills the stage. */
+.fill { position: absolute; inset: 0; display: grid; place-items: center; min-width: 0; }
+.feed { position: absolute; inset: 0; display: grid; place-items: center; }
+/* The feed keeps the camera's own shape, as large as the stage allows, so the zone grid and card clicks stay exact. */
+.view.view { --vh: auto; width: min(100cqw, calc(100cqh * var(--ar, 1.7778))); max-width: none; aspect-ratio: var(--ar, 1.7778); border: 0; border-radius: 0; background: var(--duel-ground); }
+.video.video { object-fit: contain; }
+/* A small pill in the top-left corner. It never covers the middle of the mat. */
+.liveBadge { position: absolute; left: 10px; top: 10px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
+  border: 1px solid var(--duel-rule-lo); border-radius: 999px; background: rgb(7 11 21 / 0.68); color: var(--duel-ink-2); font-size: 12px; letter-spacing: 0.03em; pointer-events: none; }
+.liveBadge i { width: 7px; height: 7px; border-radius: 50%; background: var(--duel-ok); }
+
+/* The centred view on an empty stage. */
+.hero { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; }
+.ghostMat { position: absolute; inset: 8% 10%; border: 1.5px dashed var(--duel-rule-lo); border-radius: 12px; pointer-events: none; }
+.ghostMat b { position: absolute; width: 22px; height: 22px; border: 2px solid var(--duel-pen); opacity: 0.55; }
+.ghostMat b:nth-child(1) { left: -2px; top: -2px; border-right: 0; border-bottom: 0; border-top-left-radius: 10px; }
+.ghostMat b:nth-child(2) { right: -2px; top: -2px; border-left: 0; border-bottom: 0; border-top-right-radius: 10px; }
+.ghostMat b:nth-child(3) { left: -2px; bottom: -2px; border-right: 0; border-top: 0; border-bottom-left-radius: 10px; }
+.ghostMat b:nth-child(4) { right: -2px; bottom: -2px; border-left: 0; border-top: 0; border-bottom-right-radius: 10px; }
+.heroCore { position: relative; display: grid; justify-items: center; gap: 10px; max-width: min(520px, 76cqw); text-align: center; }
+.heroIcon { display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid rgb(155 126 255 / 0.4); border-radius: 16px; background: var(--duel-pen-soft); color: var(--duel-pen-ink); }
+.heroTitle { margin: 0; color: var(--duel-ink); font-size: clamp(18px, 1.5vw, 22px); font-weight: 400; line-height: 1.2; }
+.heroText { display: grid; gap: 6px; }
+.heroText p { margin: 0; }
+.heroText b { color: var(--duel-ink-2); font-weight: 500; }
+/* A short stage (small desktop frames) drops the icon, so the text and buttons fit. */
+@container (max-height: 360px) { .heroIcon { display: none; } .ghostMat { display: none; } }
+.heroActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; }
+
+/* Phone pairing: the QR and its text side by side, centred on the stage. */
+.pairView { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 16px; }
+.pairText { display: grid; gap: 8px; max-width: 360px; min-width: 0; }
+.pairText p { margin: 0; }
+.pairText a { color: var(--duel-pen-ink); }
+
+/* Opponent cameras under the dock. The desktop frame makes them a compact strip (see below). */
+.others { min-width: 0; }
+.otherGrid { min-width: 0; }
+
+/* ---------- control dock ---------- */
+.dock { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; padding: 8px 10px;
+  border: 1px solid var(--duel-rule); border-radius: 12px; background: rgb(10 17 32 / 0.9); }
+.dockModes { flex: none; min-width: 0; }
+.dockLive { display: flex; align-items: center; gap: 6px; }
+.dockLive:empty, .dockStatus:empty { display: none; }
+.dockStatus { min-width: 0; flex: 1 1 160px; }
+.dockGrow { flex: 1 1 0; }
+.dockStatus ~ .dockGrow { display: none; }
+.dockStatus:empty ~ .dockGrow { display: block; }
+.readNote { display: flex; align-items: center; gap: 6px; margin: 0; overflow: hidden; color: var(--duel-ink-3); font-size: 12.5px; white-space: nowrap; text-overflow: ellipsis; }
+.dockButton { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; background: none;
+  color: var(--duel-ink-2); font-size: 13.5px; cursor: pointer; white-space: nowrap; transition: color 0.15s, background-color 0.15s, border-color 0.15s; }
+.dockButton:hover { color: var(--duel-ink); background: rgb(239 231 213 / 0.05); }
+.dockButton[aria-expanded="true"] { color: var(--duel-pen-ink); border-color: rgb(155 126 255 / 0.45); background: var(--duel-pen-soft); }
+.dockButton:focus-visible { outline: 2px solid var(--duel-ink); outline-offset: 2px; }
+.popWrap { position: relative; }
+.pop { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 40; display: grid; gap: 10px; width: min(340px, 86vw); max-height: min(60dvh, 520px); overflow-y: auto; padding: 14px;
+  border: 1px solid var(--duel-rule); border-radius: 12px; background: #0c1528; box-shadow: 0 24px 60px rgb(0 0 0 / 0.7); }
+.popHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.popTitle { margin: 0; color: var(--duel-ink); font-size: 15px; font-weight: 450; }
+.popClose { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--duel-ink-3); cursor: pointer; }
+.popClose:hover { color: var(--duel-ink); background: var(--duel-panel-3); }
+.tips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.tips li { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--duel-rule-lo); border-radius: 8px; background: var(--duel-panel); color: var(--duel-ink-2); font-size: 13px; line-height: 1.35; }
+.tips svg { color: var(--duel-pen-ink); }
+.advanced { display: grid; gap: 12px; }
+.advancedSlot { display: grid; gap: 12px; }
+.advancedSlot:empty { display: none; }
+.advancedSlot p { margin: 0; }
+.advancedSlot a { color: var(--duel-pen-ink); }
+.advRow { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--duel-rule-lo); }
+.advRow > label { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--duel-ink); }
+
+/* ---------- match panel ---------- */
+.seatSwitch { display: grid; gap: 6px; }
+.seats { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.seat { display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--duel-rule-lo); border-radius: 10px; background: rgb(4 7 14 / 0.4); }
+.seat[data-ready="true"] { border-color: rgb(134 207 161 / 0.32); }
+.seat[data-mine="true"] { border-color: rgb(155 126 255 / 0.42); background: rgb(155 126 255 / 0.05); }
+.seatOpen { border-style: dashed; background: none; }
+.seatRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.avatar.avatar { width: 34px; height: 34px; font-size: 15px; }
+.seatText { display: grid; gap: 1px; min-width: 0; }
+.seatName { overflow: hidden; color: var(--duel-ink); font-size: 14.5px; font-weight: 450; white-space: nowrap; text-overflow: ellipsis; }
+.seatOpen .seatName { color: var(--duel-ink-3); font-weight: 400; }
+.seatMeta { overflow: hidden; color: var(--duel-ink-3); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.seatState { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.status.status { height: 24px; padding: 0 9px 0 7px; font-size: 12px; gap: 5px; }
+.deckToggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 10px; border: 1px solid var(--duel-rule-lo); border-radius: 7px; background: rgb(4 7 14 / 0.35);
+  color: var(--duel-ink-2); font-size: 13px; text-align: left; cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+.deckToggle:hover { border-color: var(--duel-rule); color: var(--duel-ink); }
+.deckToggle:focus-visible { outline: 2px solid var(--duel-ink); outline-offset: 2px; }
+.deckToggle[data-issues] { border-color: rgb(228 90 77 / 0.45); }
+.deckToggle > svg:first-child { flex: none; color: var(--duel-ink-3); }
+.deckLabel { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.deckLabel b { color: var(--duel-ink); font-weight: 450; }
+.deckWarn { flex: none; color: var(--duel-loss-ink); }
+.deckAction { display: inline-flex; flex: none; align-items: center; gap: 2px; color: var(--duel-pen-ink); }
+.deckBody { display: grid; gap: 8px; min-width: 0; }
+.deckBody p { margin: 0; }
+.deckBody textarea { min-height: 76px; height: 76px; }
+.rulesBar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--duel-rule-lo); border-radius: 10px; background: rgb(4 7 14 / 0.4);
+  color: var(--duel-ink-3); font-size: 13px; text-align: left; cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+.rulesBar:hover { border-color: var(--duel-rule); color: var(--duel-ink-2); }
+.rulesBar:focus-visible { outline: 2px solid var(--duel-ink); outline-offset: 2px; }
+.rulesBar > svg { flex: none; }
+.rulesText { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rulesText b { color: var(--duel-ink); font-weight: 450; }
+/* Ready and Start sit at the bottom of the panel. */
+.cta.cta { margin-top: auto; padding: 12px 14px 14px; border: 0; border-top: 1px solid var(--duel-rule-lo); border-radius: 0 0 12px 12px; background: rgb(10 17 32 / 0.6); gap: 8px; }
+
+/* ---------- Match rules dialog ---------- */
+.scrim { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: flex-end; background: rgb(3 5 12 / 0.55); }
+.sheet { display: flex; flex-direction: column; width: min(440px, 100%); height: 100%; border-left: 1px solid var(--duel-rule); background: #0c1528; box-shadow: -24px 0 60px rgb(0 0 0 / 0.6); }
+.sheetHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid var(--duel-rule-lo); }
+.sheetBody { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 18px; }
+.rulesForm.rulesForm { padding: 0; border: 0; background: none; }
+
+/* ---------- desktop frames (1000 px wide and 560 px tall and up): the page is the frame, nothing scrolls ---------- */
+@media (min-width: 1000px) and (min-height: 560px) {
+  .page { height: 100dvh; overflow: hidden; }
+  .grid { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1fr) clamp(310px, 30%, 400px); grid-template-rows: minmax(0, 1fr); gap: clamp(14px, 1.4vw, 22px); }
+  /* The stage takes the largest 16:9 box that fits above the dock. */
+  .stageBox { flex: 1; min-height: 240px; container-type: size; }
+  /* Opponent cameras: a short strip under the dock, so the stage keeps its room and Hide and Report stay in view. */
+  .others { flex: none; max-height: 26%; min-height: 0; overflow-y: auto; padding-top: 8px; scrollbar-width: thin; scrollbar-color: var(--duel-rule) transparent; }
+  .others.others * { --vh: 14vh; }
+  .otherGrid.otherGrid { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; gap: 10px; overflow-x: auto; }
+  .stage { width: min(100cqw, calc(100cqh * 16 / 9)); }
+  .panelBody { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--duel-rule) transparent; }
+}
+
+/* ---------- small frames: one column, Ready and Start in a bar at the bottom ---------- */
+@media (max-width: 999px), (max-height: 559px) {
+  .page { overflow-x: hidden; }
+  .cta.cta { position: sticky; bottom: 0; z-index: 6; border-radius: 0; background: #0c1528; box-shadow: 0 -10px 24px rgb(4 7 14 / 0.65); }
+  .tips { grid-template-columns: minmax(0, 1fr); }
+  .pop { position: fixed; left: 12px; right: 12px; bottom: 12px; width: auto; }
+  /* An empty stage (start, waiting, phone code, no camera) grows with its text; a live feed keeps 16:9. */
+  .stage:not(:has(.feed)) { aspect-ratio: auto; min-height: 240px; container-type: normal; }
+  .stage:not(:has(.feed)) .fill, .stage:not(:has(.feed)) .hero { position: relative; inset: auto; }
+  .stage:not(:has(.feed)) .hero { padding: 28px 16px; }
+}
+@media (max-width: 640px) {
+  .note { display: none; }
+  .pairView { flex-direction: column; gap: 10px; }
+  .heroIcon { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .dockButton, .deckToggle, .rulesBar { transition: none; } }

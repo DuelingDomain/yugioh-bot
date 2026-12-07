@@ -52,6 +52,7 @@ export function ActivityTable({ slug }: { slug: string }) {
   const slot = useMemo<ActivityTableSlot>(() => ({
     voiceTable,
     Actions: ({ variant }) => <ActivityActions variant={variant} slug={slug} voiceTable={voiceTable} session={session} />,
+    openInvite: () => session.openInvite(),
     setSeatCount: async (seatCount: SeatCount) => { await changeVoiceTable(slug, { seatCount }); },
     setVisibility: async (visibility: RemoteVisibility) => { await changeVoiceTable(slug, { visibility }); },
     rememberWatching: (on: boolean) => { setWantsToWatch(session.instanceId, on); void refresh(); },

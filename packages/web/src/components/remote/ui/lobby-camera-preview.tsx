@@ -32,6 +32,8 @@ import { tableAutoDetect, saveTapChoice } from "@/lib/remote/tap-offer";
 import type { LobbySetup } from "./lobby-checklist";
 import s from "./lobby-camera-preview.module.css";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
+import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
+import g from "./activity-greenroom.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
@@ -90,8 +92,10 @@ async function calibrationCards(frame:HTMLCanvasElement){
   if(result.status!=='ready')throw new Error(result.note);
   return result.cards;
 }
-function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, remote = false }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; room?:RemoteRoom; cameraKey?:string; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void }) {
+function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, remote = false, source: sourceName }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; room?:RemoteRoom; cameraKey?:string; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void; /** DuelCam stage badge: "Webcam" or "Phone". */ source?: string }) {
   const hub = useVideoHub();
+  // DuelCam green room: my own feed fills the stage; its small controls go to the dock.
+  const green = !!useGreenroom() && !remote;
   const safety = useCameraSafety();
   const veiled = remote && !!safety?.hidden(seat);
   const source = veiled ? null : hub.sourceFor(seat);
@@ -122,6 +126,24 @@ function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, rem
   }
   if (veiled) return <div className={s.feed} {...{ [SAFETY_SEAT_ATTR]: seat }}><div className={s.view} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}><HiddenFeed seat={seat} name={name} /></div><CameraSafetyControls seat={seat} name={name} /></div>;
   if (!source) return null;
+  if (green && room) return <div className={g.feed}>
+    <div className={cx(s.view, g.view)} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}>
+      <button type="button" className={s.feedButton} disabled={reading} aria-label={`Test card reader on ${name}'s camera`} data-testid={`lobby-phone-feed-${seat}`}
+        onPointerDown={event => { if (event.button === 0 && event.isPrimary) void read(event.clientX, event.clientY); }}
+        onClick={event => { if (event.detail === 0) void read(); }}>
+        <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted
+          onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
+      </button>
+      {autoDetect ? <PreviewGrid calibration={calibration} format={formatOf(room)} kind="phone" ratio={ratio}/> : null}
+      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? ` · ${sourceName}` : ""}</span>
+    </div>
+    <DockSlot name="status"><p className={g.readNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note || "Click a card on the stage to test the reader."}</p></DockSlot>
+    {autoDetect ? <DockSlot name="advanced"><div className={g.advRow}><span className={ui.label}>Zones</span>
+      <FieldOrientationControls calibration={calibration} defaultSide={defaultSideFor("phone")} onChange={grid=>saveCalibration(grid)}/>
+      <SheetButton size="sm" onClick={()=>setCalibrating(true)}>Calibrate zones</SheetButton></div></DockSlot> : null}
+    {autoDetect && calibrating ? <FieldCalibrationControl defaultSide={defaultSideFor("phone")} video={video.current} format={formatOf(room)} initialCalibration={calibration} placed={phonePlaced} detectCalibrationCards={calibrationCards}
+      onSave={grid=>{saveCalibration(grid,true);setCalibrating(false);}} onCancel={()=>setCalibrating(false)}/> : null}
+  </div>;
   return <div className={s.feed} {...(remote ? { [SAFETY_SEAT_ATTR]: seat } : {})}>
     <div className={s.view} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}>
       <button type="button" className={s.feedButton} disabled={reading} aria-label={`Test card reader on ${name}'s camera`} data-testid={`lobby-phone-feed-${seat}`}
@@ -147,6 +169,8 @@ function SeatFeed({ seat, name, room, cameraKey, autoDetect = false, onRead, rem
 function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }: { room: RemoteRoom; voiceRecognition: boolean; autoDetect:boolean; onCheck?: (check: WebcamCheck) => void; /** Switch this seat to the phone / browser camera page. */ onUsePhone?: () => void }) {
   // With no player talk and no voice commands nothing here needs a mic: no test row and no permission check, so the browser never asks.
   const micTest = voiceRecognition || (REMOTE_TABLE_TALK && !room.solo);
+  // DuelCam green room (Discord allows the camera in the frame): the preview fills the stage, the settings sit in Advanced.
+  const green = !!useGreenroom();
   const video = useRef<HTMLVideoElement>(null);
   const meter = useRef<HTMLSpanElement>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -311,9 +335,19 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
     return () => { off = true; window.clearTimeout(timer); };
   }, [live, calibrating]);
 
+  const problemTitle = problem ? problem.kind === "denied" ? "Camera blocked" : problem.kind === "none" ? "No camera found" : problem.kind === "busy" ? "Camera busy" : "Camera unavailable" : "";
+  if (problem && green) return <div className={g.fill} role="alert" data-testid="lobby-cam-problem">
+    <StageHero icon={<TriangleAlert size={26} strokeWidth={1.5} />} title={problemTitle}
+      actions={<>
+        <SheetButton kind="primary" onClick={() => void start(readSavedCamera())} data-testid="lobby-cam-retry"><RefreshCw size={15} aria-hidden /> Try again</SheetButton>
+        {inActivity() && onUsePhone ? <SheetButton kind="secondary" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={15} aria-hidden /> Use phone or browser camera</SheetButton> : null}
+      </>}>
+      <p>{inActivity() && problem.kind !== "busy" ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser." : problem.message}</p>
+    </StageHero>
+  </div>;
   if (problem) return <div className={s.problem} role="alert" data-testid="lobby-cam-problem">
     <TriangleAlert size={20} strokeWidth={1.5} aria-hidden />
-    <div><p className={s.problemTitle}>{problem.kind === "denied" ? "Camera blocked" : problem.kind === "none" ? "No camera found" : problem.kind === "busy" ? "Camera busy" : "Camera unavailable"}</p>
+    <div><p className={s.problemTitle}>{problemTitle}</p>
       {/* Discord can block the camera in its Activity frame: the companion camera page (phone QR, or this computer's browser) works around it. */}
       <p className={ui.hint}>{inActivity() && problem.kind !== "busy" ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser on this computer." : problem.message}</p></div>
     <SheetButton kind="primary" size="sm" onClick={() => void start(readSavedCamera())} data-testid="lobby-cam-retry"><RefreshCw size={14} aria-hidden /> Try again</SheetButton>
@@ -328,11 +362,9 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
   const micLine = !micWanted ? "Not tested yet." : mic === "heard" ? "Hearing you" : mic === "on" ? "Say something. The bar should move." : mic === "off" ? "Microphone blocked or missing. Voice needs it." : "Starting the microphone…";
   const ratio = size.w / size.h;
 
-  return <div className={s.stage}>
-    <div className={s.viewCol}>
-      <div className={s.view} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties} data-found={check === "found" || undefined}
+  const view = <div className={cx(s.view, green && g.view)} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties} data-found={check === "found" || undefined}
         data-expandable={live || undefined} onClick={live ? () => setChecking(true) : undefined}>
-        <video ref={attach} className={s.video} autoPlay muted playsInline data-testid="lobby-cam-video"
+        <video ref={attach} className={cx(s.video, green && g.video)} autoPlay muted playsInline data-testid="lobby-cam-video"
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setSize({ w: el.videoWidth, h: el.videoHeight }); }} />
         {live&&autoDetect&&(calibrated||layoutChanged)?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="webcam" guess={!calibrated} ratio={ratio}/>:null}
         {outlines.length ? <svg className={s.outlines} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
@@ -346,11 +378,14 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
           </div>
         </div> : null}
         {live ? <button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button> : null}
-        {live ? <span className={s.chip}><i aria-hidden /> Live · {size.w}×{size.h}</span> : null}
-        {live && autoDetect && (calibrated || layoutChanged) ? <span className={cx(s.chip, s.zoneChip, calibrated && s.zoneChipOn)} data-testid="lobby-cam-zone-chip" aria-hidden>{calibrated ? <><Check size={12} strokeWidth={2.2} aria-hidden /> Zones calibrated</> : layoutChanged ? "Zones: check them" : "Zones: not calibrated"}</span> : null}
-      </div>
-    </div>
-    <div className={s.controls}>
+        {live ? green ? <span className={g.liveBadge} title={`${size.w}×${size.h}`}><i aria-hidden />Live · Webcam</span> : <span className={s.chip}><i aria-hidden /> Live · {size.w}×{size.h}</span> : null}
+        {live && autoDetect && (calibrated || layoutChanged) && !green ? <span className={cx(s.chip, s.zoneChip, calibrated && s.zoneChipOn)} data-testid="lobby-cam-zone-chip" aria-hidden>{calibrated ? <><Check size={12} strokeWidth={2.2} aria-hidden /> Zones calibrated</> : layoutChanged ? "Zones: check them" : "Zones: not calibrated"}</span> : null}
+      </div>;
+  const checkRow = <div className={s.row}>
+        <span className={cx(ui.label, s.rowLabel)}><ScanLine size={13} strokeWidth={1.6} aria-hidden /> Card check</span>
+        <p className={cx(s.check, check === "found" && s.checkOn)} role="status" data-testid="lobby-cam-check" data-state={check}>{checkLine}</p>
+      </div>;
+  const controls = <>
       {devices.length > 1 ? <SheetSelect label="Camera" placeholder="Choose camera" value={cameraId} compact disabled={starting}
         choices={devices.map((device, i) => ({ value: device.deviceId, label: device.label || `Camera ${i + 1}` }))}
         onChange={id => { saveCamera(id); void start(id); }} /> : null}
@@ -365,20 +400,29 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
         <p className={ui.hint} role="status" data-testid="lobby-cam-mic">{micLine}</p>
         {!micWanted ? <SheetButton size="sm" onClick={() => setMicWanted(true)} data-testid="lobby-cam-mic-start">Test microphone</SheetButton> : null}
       </div> : null}
-      <div className={s.row}>
-        <span className={cx(ui.label, s.rowLabel)}><ScanLine size={13} strokeWidth={1.6} aria-hidden /> Card check</span>
-        <p className={cx(s.check, check === "found" && s.checkOn)} role="status" data-testid="lobby-cam-check" data-state={check}>{checkLine}</p>
-      </div>
-      <div className={s.row}><RecognitionSetting /></div>
+      {green ? null : checkRow}
+      {green ? null : <div className={s.row}><RecognitionSetting /></div>}
       <CameraLockControl lock={cameraLock} />
       {autoDetect&&aspectChanged?<p className={ui.hint} role="status">Camera shape changed. Check the zones.</p>:null}
       {debugAllowed&&debugEnabled&&cameraLock.debug?<p className={ui.hint} data-testid="lobby-camera-debug">{cameraLock.debug}</p>:null}
-    </div>
+    </>;
+  const overlays = <>
     {autoDetect && calibrating ? <FieldCalibrationControl defaultSide={defaultSideFor("webcam")} large video={video.current} format={formatOf(room)} placed={placed} initialCalibration={calibration} detectCalibrationCards={calibrationCards}
       onSave={(grid: FieldCalibration) => { saveCalibration(grid, true); setCalibrating(false); setChecking(true); }} onCancel={() => setCalibrating(false)} /> : null}
     {checking && (!autoDetect || !calibrating) ? <LobbyZonesView autoDetect={autoDetect} stream={stream.current} ratio={ratio} format={formatOf(room)} calibration={calibration} calibrated={calibrated} changed={layoutChanged} onConfirm={() => { if (calibration) saveCalibration(calibration, true); }}
       restoreFocus={() => expandButton.current} onChange={grid => saveCalibration(grid)}
       onRedo={() => { setChecking(false); setCalibrating(true); }} onClose={() => setChecking(false)} /> : null}
+  </>;
+  if (green) return <div className={g.feed} data-testid="lobby-webcam-stage">
+    {view}
+    <DockSlot name="status"><p className={cx(g.readNote, check === "found" && s.checkOn)} role="status" data-testid="lobby-cam-check" data-state={check}>{checkLine}</p></DockSlot>
+    <DockSlot name="advanced"><div className={s.controls}>{controls}</div></DockSlot>
+    {overlays}
+  </div>;
+  return <div className={s.stage}>
+    <div className={s.viewCol}>{view}</div>
+    <div className={s.controls}>{controls}</div>
+    {overlays}
   </div>;
 }
 
@@ -392,6 +436,7 @@ const typingIn = (target: EventTarget | null) => target instanceof HTMLElement &
  */
 function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: RemoteRoom; autoDetect: boolean; onCheck?: (check: WebcamCheck) => void; onUsePhone: () => void }) {
   const hub = useVideoHub();
+  const green = !!useGreenroom();
   const seat = room.mySeat;
   const companion = useCompanionCamera(room);
   const { pair, source, live, opened, setOpened } = companion;
@@ -426,11 +471,13 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
     catch (e) { setError(e instanceof Error ? e.message : "Could not forget the PCs"); }
     finally { setBusy(false); }
   }
-  // Hotkeys: W opens the webcam page, P switches to the phone. Not while typing.
-  const keys = useRef({ openCompanion, onUsePhone, busy, connected: !!pair?.paired }); keys.current = { openCompanion, onUsePhone, busy, connected: !!pair?.paired };
+  // Hotkeys: W opens the webcam page, P switches to the phone. Not while typing, with a dialog open or after the table ends.
+  const keys = useRef({ openCompanion, onUsePhone, busy, connected: !!pair?.paired, ended: room.status === "ended" }); keys.current = { openCompanion, onUsePhone, busy, connected: !!pair?.paired, ended: room.status === "ended" };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || typingIn(event.target) || keys.current.busy) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || typingIn(event.target) || keys.current.busy || keys.current.ended) return;
+      // Not behind an open dialog (Mat tips, Advanced, Match rules, Close table).
+      if (document.querySelector('[role="alertdialog"],[role="dialog"]')) return;
       const key = event.key.toLowerCase();
       if (key === "w" && !keys.current.connected) { event.preventDefault(); void keys.current.openCompanion(); }
       else if (key === "p") { event.preventDefault(); keys.current.onUsePhone(); }
@@ -445,6 +492,16 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
     <button type="button" className={s.textButton} disabled={busy} onClick={() => void forget()} data-testid="activity-forget-pcs">Forget</button>
   </p> : null;
 
+  if (pair?.paired && green) return <div className={g.fill} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
+    {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${pair.id}`} autoDetect={autoDetect && pair.mode !== "scan"} source="Webcam" onRead={found => { if (found) setRead(true); }} />
+      : <StageHero icon={<TriangleAlert size={26} strokeWidth={1.5} />} title="No video from your browser"><p>The camera page is closed or its camera stopped. Press Reconnect.</p></StageHero>}
+    <DockSlot name="live">
+      <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy} onClick={() => void openCompanion()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
+      <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void stop()} data-testid="activity-stop-webcam">Stop</SheetButton>
+    </DockSlot>
+    {error ? <DockSlot name="status"><p className={s.err} role="alert">{error}</p></DockSlot> : null}
+    <DockSlot name="advanced"><p className={ui.hint}>Keep the camera window open. It can stay behind Discord.</p>{forgetRow}</DockSlot>
+  </div>;
   if (pair?.paired) return <div className={s.stage} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
     <div className={s.viewCol}>
       {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${pair.id}`} autoDetect={autoDetect && pair.mode !== "scan"} onRead={found => { if (found) setRead(true); }} />
@@ -469,6 +526,26 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
 
   const waiting = !!pair || !!opened;
   const seconds = opened ? Math.max(0, Math.ceil((opened.expiresAt - now) / 1000)) : 0;
+  if (green) return <div className={g.fill}>
+    <StageHero testId="activity-webcam-panel" state={waiting ? "waiting" : rememberedOpen ? "remembered" : "start"}
+      icon={waiting || rememberedOpen ? <LoaderCircle size={26} className={s.spin} /> : <Camera size={26} strokeWidth={1.5} />}
+      title={waiting ? "Waiting for your browser…" : rememberedOpen ? "Your remembered PC is starting the camera…" : "Show your field"}
+      actions={<>
+        <SheetButton kind={waiting || rememberedOpen ? "secondary" : "primary"} disabled={busy || room.status === "ended"} onClick={() => void openCompanion()} data-testid="activity-use-webcam">
+          <ExternalLink size={15} aria-hidden /> {waiting ? "Open again" : "Use webcam"} <kbd className={s.kbd}>W</kbd>
+        </SheetButton>
+        <SheetButton kind="secondary" disabled={busy || room.status === "ended"} onClick={onUsePhone} data-testid="activity-use-phone"><Smartphone size={15} aria-hidden /> Use phone <kbd className={s.kbd}>P</kbd></SheetButton>
+      </>}>
+      {waiting ? <>
+        <p>The camera page opens outside Discord. Click Start camera there, and allow the camera if your browser asks.</p>
+        <p>Tip: in Discord&apos;s link window, tick <b>Trust this domain</b> to skip that window next time.</p>
+        {opened ? <p aria-hidden>{seconds > 0 ? `The link works for ${seconds} s.` : "The link expired. Open it again."}</p> : null}
+      </> : rememberedOpen ? <p>Its camera window is open. The video shows here in a few seconds.</p>
+        : <p>Point a camera at your play mat. Your webcam opens in your browser and shows here.</p>}
+      {error ? <p className={s.err} role="alert">{error}</p> : null}
+    </StageHero>
+    {forgetRow ? <DockSlot name="advanced">{forgetRow}</DockSlot> : null}
+  </div>;
   return <div className={s.companion} data-testid="activity-webcam-panel" data-state={waiting ? "waiting" : rememberedOpen ? "remembered" : "start"}>
     <div className={s.companionIcon} aria-hidden>{waiting || rememberedOpen ? <LoaderCircle size={22} className={s.spin} /> : <Camera size={22} strokeWidth={1.5} />}</div>
     <div className={s.phoneText}>
@@ -499,6 +576,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
 /** Phone: the pairing QR (compact) and, once paired, the phone's feed. */
 function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { room: RemoteRoom; /** A code the mode switch already made. */ initialPair?: { code: string; token: string; expiresAt: number } | null; autoDetect:boolean; onUnpaired: () => void; onRead?: (found: boolean) => void }) {
   const hub = useVideoHub();
+  const green = !!useGreenroom();
   const seat = room.mySeat;
   const phone = hub.phones.find(item => item.seat === seat);
   const [pair, setPair] = useState<{ code: string; token: string; expiresAt: number } | null>(initialPair ?? null);
@@ -540,6 +618,18 @@ function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { roo
   const expired = !!pair && seconds === 0;
   useEffect(() => { if (expired) setCodeNote("Code expired. Get a new one."); }, [expired]);
 
+  if (phone?.paired && !pair && green) {
+    const me = room.seats.find(item => item.seat === seat);
+    return <div className={g.fill} data-testid="activity-phone-stage">
+      {hub.sourceFor(seat) ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${phone.id}`} autoDetect={autoDetect&&phone.mode!=="scan"} source="Phone" onRead={onRead} />
+        : <StageHero icon={<LoaderCircle size={26} className={s.spin} />} title="Waiting for the phone video…"><p>Keep the camera page open on your phone.</p></StageHero>}
+      <DockSlot name="live">
+        <SheetButton size="sm" disabled={busy} onClick={() => void issue()} data-testid="pair-phone">Replace phone</SheetButton>
+        <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void unpair()} data-testid="lobby-phone-unpair">Unpair</SheetButton>
+      </DockSlot>
+      {error ? <DockSlot name="status"><p className={s.err} role="alert">{error}</p></DockSlot> : null}
+    </div>;
+  }
   if (phone?.paired && !pair) {
     const me = room.seats.find(item => item.seat === seat);
     return <div className={s.stage}>
@@ -562,6 +652,30 @@ function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { roo
     </div>;
   }
 
+  if (green) return <div className={cx(g.fill, g.pairView)} data-testid="activity-phone-stage">
+    <div className={s.qrBox} data-testid="lobby-phone-qr-box">
+      {qr ? <img src={qr} alt="QR code to connect your phone camera" width={148} height={148} data-testid="phone-qr" />
+        : <span className={s.qrEmpty}>{failed ? "QR failed" : busy ? <LoaderCircle size={20} className={s.spin} aria-hidden /> : "No code"}</span>}
+    </div>
+    <div className={g.pairText}>
+      <h3 className={g.heroTitle}>Scan with your phone</h3>
+      <p className={ui.hint}>Your phone becomes the field camera. Keep this table open here for card recognition.</p>
+      {pair ? <>
+        <p className={s.code} data-testid="phone-pair-code">{pair.code}</p>
+        <p className={ui.hint} aria-hidden>{expired ? "Code expired. Get a new one." : `One use · expires in ${seconds} s`}</p>
+      </> : null}
+      <p className={ui.srOnly} role="status">{codeNote}</p>
+      {phone && !pair ? <p className={ui.hint}>A phone is linked to this seat but not connected. Get a new code to pair it.</p> : null}
+      <div className={s.actions}>
+        <SheetButton size="sm" kind={pair && !expired ? "secondary" : "primary"} disabled={busy} onClick={() => void issue()} data-testid="pair-phone">{pair ? "New code" : "Show QR code"}</SheetButton>
+        {pair && !busy ? <a className={s.linkButton} href={url} target="_blank" rel="noreferrer" data-testid="phone-pair-url">Open camera link</a> : null}
+        {phone?.paired ? <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => setPair(null)}>Keep current phone</SheetButton>
+          : phone ? <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void unpair()}>Cancel pairing</SheetButton> : null}
+      </div>
+      {error ? <p className={s.err} role="alert">{error}</p> : null}
+    </div>
+    {pair ? <DockSlot name="advanced"><p className={ui.hint} data-testid="activity-browser-camera">Cannot scan the code? Open the <a href={`/duels/remote/${room.slug}/cam`} target="_blank" rel="noreferrer">phone camera page</a> and type the code. To use this computer&apos;s webcam, press Open camera link: the camera page opens in your browser, outside Discord.</p></DockSlot> : null}
+  </div>;
   return <div className={s.phoneWait}>
     <div className={s.qrBox} data-testid="lobby-phone-qr-box">
       {qr ? <img src={qr} alt="QR code to connect your phone camera" width={148} height={148} data-testid="phone-qr" />
@@ -590,14 +704,14 @@ function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { roo
 }
 
 /** Table video of the other seats, so each player sees the opponents' cameras and can test the card reader on them. */
-function OtherSeats({ room }: { room: RemoteRoom }) {
+function OtherSeats({ room, greenroom = false }: { room: RemoteRoom; /** DuelCam green room: a compact strip under the dock. */ greenroom?: boolean }) {
   const hub = useVideoHub();
   const safety = useCameraSafety();
   const others = room.seats.filter(item => item.seat !== room.mySeat && item.userId != null && (hub.sourceFor(item.seat) || safety?.hidden(item.seat)));
   if (!others.length) return null;
-  return <div className={s.others} data-testid="lobby-table-video">
+  return <div className={cx(s.others, greenroom && g.others)} data-testid="lobby-table-video">
     <p className={ui.label}>Other seats</p>
-    <div className={s.otherGrid}>{others.map(item => <SeatFeed key={item.seat} seat={item.seat} name={item.displayName} remote />)}</div>
+    <div className={cx(s.otherGrid, greenroom && g.otherGrid)}>{others.map(item => <SeatFeed key={item.seat} seat={item.seat} name={item.displayName} remote />)}</div>
   </div>;
 }
 
@@ -624,8 +738,10 @@ export function TournamentCheck({ camera, zones, detection = "tap" }: { camera: 
   </ul>;
 }
 
-export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false, onSetup }: { voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void; /** Reports the camera and card check state to the lobby checklist. */ onSetup?: (setup: LobbySetup) => void }) {
+export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false, onSetup, greenroom = false }: { voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void; /** Reports the camera and card check state to the lobby checklist. */ onSetup?: (setup: LobbySetup) => void;
+  /** DuelCam Activity: the camera fills a 16:9 stage with a control dock under it (the green room). */ greenroom?: boolean }) {
   const hub = useVideoHub();
+  const [slots, setSlots] = useState<GreenroomSlots>({ live: null, status: null, advanced: null });
   const seat = room.mySeat;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -717,6 +833,29 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       : mode === "phone" ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && (phoneRead || phoneSkipped), cardSkipped: phoneOn && phoneSkipped && !phoneRead }
       : { kind: "manual", camera: true, cardCheck: true });
   }, [onSetup, mode, webcamOn, webcamRead, webcamSkipped, phoneOn, phoneRead, phoneSkipped]);
+
+  const modes = <SheetSegmented label="Camera source" hideLabel value={mode} disabled={busy || ended}
+    choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} />;
+  if (greenroom) {
+    const panel = mode === "webcam" && companion ? <CompanionPanel room={room} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
+      : mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
+      : mode === "phone" ? <PhonePanel room={room} initialPair={issued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
+      : <div className={g.fill}><StageHero testId="lobby-manual-note" icon={<Keyboard size={26} strokeWidth={1.5} />} title="No field camera"
+          actions={<SheetButton kind="secondary" disabled={busy || ended} onClick={() => void choose("webcam")} data-testid="activity-back-to-webcam"><Camera size={15} aria-hidden /> Use webcam</SheetButton>}>
+          <p>You play by tapping and typing on the virtual field.</p></StageHero></div>;
+    const detection = mode !== "manual" && pairedPhone?.mode !== "scan" ? <div className={g.advRow} data-testid="lobby-detection-advanced">
+      <label className={ui.label}><input type="checkbox" checked={autoDetect} disabled={ended || fixedDetection} onChange={event => chooseDetection(event.target.checked)} /> Auto-detect cards</label>
+      {fixedDetection ? <p className={s.tcheckNote}>The organizer chose the starting detection mode.</p> : null}</div> : null;
+    return <div className={cx(sheetRoot, s.root, g.cam)} data-testid="lobby-camera-preview" data-mode={mode} data-greenroom="">
+      <GreenroomContext.Provider value={slots}>
+        <div className={g.stageBox}><div className={g.stage} data-mode={mode}>{panel}</div></div>
+        <CameraDock modes={modes} onSlots={setSlots} advanced={<>{detection}<div className={g.advRow}><RecognitionSetting /></div></>} />
+      </GreenroomContext.Provider>
+      {error ? <p className={s.err} role="alert">{error}</p> : null}
+      {tournament ? <TournamentCheck {...precheck} /> : null}
+      <OtherSeats room={room} greenroom />
+    </div>;
+  }
 
   return <div className={cx(sheetRoot, s.root)} data-testid="lobby-camera-preview" data-mode={mode}>
     <SheetSegmented label="Camera source" hideLabel value={mode} disabled={busy || ended} full

@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { RemoteRoom } from "@yugidraft/shared/remote";
+import type { RoomController } from "../src/components/remote/ui/use-remote-room";
+
+// The lobby renders without a camera, a server or a video hub: one saved deck, no phone, the webcam companion not started.
+vi.mock("swr", () => ({ default: () => ({ data: { decks: [{ id: 7, name: "Blue-Eyes" }] }, mutate: vi.fn() }) }));
+vi.mock("../src/components/remote/ui/video-hub", () => ({
+  useVideoHub: () => ({ rosterReady: true, manual: () => false, phones: [], sourceFor: () => null, health: () => ({ label: "" }), refreshPhones: vi.fn(), clearPhoneScan: vi.fn(), receivePhone: vi.fn() }),
+}));
+const companionOpen = vi.hoisted(() => vi.fn());
+vi.mock("../src/components/remote/ui/companion-camera", () => ({
+  companionCameraMode: () => true,
+  useCompanionCamera: () => ({ pair: undefined, source: null, live: false, busy: false, error: "", opened: null, setOpened: vi.fn(), open: companionOpen, stop: vi.fn() }),
+}));
+vi.mock("../src/components/remote/ui/recognizer", () => ({ cardReaderInstalled: async () => false, detectCards: vi.fn(), prewarmRecognizer: vi.fn() }));
+
+import { RemoteLobbyRoom } from "../src/components/remote/ui/lobby";
+import { ActivityTableSlotContext, type ActivityTableSlot } from "../src/lib/activity/table-slot";
+
+beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 }))); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const room = {
+  slug: "green-room", mySeat: 0, createdBy: 16, solo: false, seatCount: 2, status: "lobby", visibility: "public", bestOf: 3,
+  state: { match: { bestOf: 3 }, deckChecks: { format: { id: "normal" } } },
+  seats: [{ seat: 0, userId: 16, bot: false, displayName: "Host", ready: false }],
+} as unknown as RemoteRoom;
+const ctl = { operation: vi.fn(async () => true), busy: false, realtime: "Connected" } as unknown as RoomController;
+const slot: ActivityTableSlot = {
+  voiceTable: true, Actions: () => <div data-testid="activity-actions" />, openInvite: vi.fn(async () => true),
+  setSeatCount: vi.fn(async () => undefined), setVisibility: vi.fn(async () => undefined), rememberWatching: vi.fn(),
+};
+const activityLobby = () => render(<ActivityTableSlotContext.Provider value={slot}><RemoteLobbyRoom room={room} ctl={ctl} /></ActivityTableSlotContext.Provider>);
+
+it("renders the DuelCam green room with the deck and the rules collapsed", async () => {
+  activityLobby();
+  await act(async () => undefined);
+  expect(screen.getByTestId("remote-lobby-room")).toHaveAttribute("data-greenroom");
+  expect(screen.queryByTestId("lobby-checklist")).toBeNull();
+  expect(screen.getByTestId("activity-video-note")).toHaveTextContent("Video is not recorded.");
+  expect(screen.queryByText(/kept with no time limit/)).toBeNull();
+  expect(screen.queryByText(/The table keeps a copy of the deck/)).toBeNull();
+  // The camera stage starts on the webcam hero, with the dock under it.
+  expect(screen.getByTestId("activity-webcam-panel")).toHaveAttribute("data-state", "start");
+  expect(screen.getByTestId("activity-use-webcam")).toBeVisible();
+  expect(screen.getByTestId("activity-use-phone")).toBeVisible();
+  expect(screen.getByTestId("activity-camera-dock")).toBeVisible();
+  // The open seat invites through Discord.
+  fireEvent.click(screen.getByTestId("activity-seat-invite-1"));
+  expect(slot.openInvite).toHaveBeenCalledTimes(1);
+
+  // Deck: one row, collapsed. It opens the saved deck picker and the deck list step.
+  expect(screen.queryByTestId("deck-0")).toBeNull();
+  expect(screen.queryByTestId("deck-list-step")).toBeNull();
+  const deck = screen.getByTestId("activity-deck-toggle");
+  expect(deck).toHaveTextContent("Deck: No deck");
+  expect(deck).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(deck);
+  expect(deck).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByTestId("deck-0")).toBeInTheDocument();
+  expect(screen.getByTestId("deck-list-step")).toBeInTheDocument();
+
+  // Rules: a one-line summary that opens the Match rules dialog.
+  expect(screen.queryByTestId("room-best-of")).toBeNull();
+  const rules = screen.getByTestId("activity-rules-toggle");
+  expect(rules).toHaveTextContent("Match rules · Public · Bo3");
+  fireEvent.click(rules);
+  const dialog = screen.getByTestId("activity-rules-dialog");
+  expect(within(dialog).getByTestId("room-best-of")).toBeInTheDocument();
+  expect(within(dialog).getByTestId("room-match-time")).toBeInTheDocument();
+  expect(within(dialog).getByTestId("apply-rules")).toBeInTheDocument();
+  expect(within(dialog).getByRole("radiogroup", { name: "Who may watch" })).toBeInTheDocument();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByTestId("activity-rules-dialog")).toBeNull();
+
+  // Ready and Start stay at the bottom of the panel; a host alone has no Leave seat.
+  expect(screen.getByTestId("ready")).toBeVisible();
+  expect(screen.getByTestId("start")).toBeDisabled();
+  expect(screen.queryByTestId("leave-seat")).toBeNull();
+});
+
+it("opens a seated deck with problems at once", async () => {
+  const issues = { ...room, seats: [{ ...room.seats[0], deck: { savedDeckId: 7, name: "Blue-Eyes", deck: { main: [1, 2], extra: [], side: [] }, validation: { issues: [{ message: "Too few cards." }] } } }] } as unknown as RemoteRoom;
+  render(<ActivityTableSlotContext.Provider value={slot}><RemoteLobbyRoom room={issues} ctl={ctl} /></ActivityTableSlotContext.Provider>);
+  await act(async () => undefined);
+  expect(screen.getByTestId("activity-deck-toggle")).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Too few cards.")).toBeVisible();
+  expect(screen.getByTestId("ready")).toBeDisabled();
+});
+
+it("opens and closes the dock's Mat tips and Advanced popovers", async () => {
+  activityLobby();
+  await act(async () => undefined);
+  const tips = screen.getByTestId("activity-mat-tips");
+  fireEvent.click(tips);
+  expect(screen.getByTestId("activity-mat-tips-pop")).toHaveTextContent("Point at your play mat, not your face");
+  expect(tips).toHaveAttribute("aria-expanded", "true");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByTestId("activity-mat-tips-pop")).toBeNull();
+
+  fireEvent.click(screen.getByTestId("activity-advanced"));
+  const advanced = screen.getByTestId("activity-advanced-pop");
+  expect(within(advanced).getByText("Auto-detect cards")).toBeInTheDocument();
+  // Only one popover at a time.
+  fireEvent.click(screen.getByTestId("activity-mat-tips"));
+  expect(screen.queryByTestId("activity-advanced-pop")).toBeNull();
+  expect(screen.getByTestId("activity-mat-tips-pop")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close Mat tips" }));
+  expect(screen.queryByTestId("activity-mat-tips-pop")).toBeNull();
+  const text = screen.getByTestId("remote-lobby-room").textContent ?? "";
+  expect(text).not.toMatch(/workaround|bypass|unlock/i);
+});
+
+it("keeps Advanced open while a pick is made in a themed select list on the body", async () => {
+  activityLobby();
+  await act(async () => undefined);
+  fireEvent.click(screen.getByTestId("activity-advanced"));
+  expect(screen.getByTestId("activity-advanced-pop")).toBeInTheDocument();
+  // ThemedSelect portals its list to the body, outside the popover.
+  const layer = document.createElement("div");
+  layer.setAttribute("data-themed-select-layer", "");
+  const option = document.createElement("button");
+  layer.appendChild(option); document.body.appendChild(layer);
+  fireEvent.pointerDown(option);
+  expect(screen.getByTestId("activity-advanced-pop")).toBeInTheDocument();
+  layer.remove();
+  // A real outside click still closes it.
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByTestId("activity-advanced-pop")).toBeNull();
+});
+
+it("ignores the W and P hotkeys while a dialog or dock popover is open", async () => {
+  companionOpen.mockClear();
+  activityLobby();
+  await act(async () => undefined);
+  const fetchMock = vi.mocked(fetch);
+  const phoneCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/phone")).length;
+  const press = async (key: string) => { await act(async () => { fireEvent.keyDown(document.body, { key }); }); };
+
+  fireEvent.click(screen.getByTestId("activity-rules-toggle"));
+  expect(screen.getByTestId("activity-rules-dialog")).toBeInTheDocument();
+  await press("w"); await press("p");
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByTestId("activity-rules-dialog")).toBeNull();
+
+  for (const id of ["activity-mat-tips", "activity-advanced"]) {
+    fireEvent.click(screen.getByTestId(id));
+    expect(screen.getByTestId(`${id}-pop`)).toBeInTheDocument();
+    await press("w"); await press("p");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId(`${id}-pop`)).toBeNull();
+  }
+  expect(companionOpen).not.toHaveBeenCalled();
+  expect(phoneCalls()).toBe(0);
+
+  // With nothing open the hotkeys work.
+  await press("w");
+  expect(companionOpen).toHaveBeenCalledTimes(1);
+  await press("p");
+  expect(phoneCalls()).toBe(1);
+});
+
+it("keeps the website lobby unchanged", async () => {
+  render(<RemoteLobbyRoom room={room} ctl={ctl} />);
+  await act(async () => undefined);
+  expect(screen.getByTestId("remote-lobby-room")).not.toHaveAttribute("data-greenroom");
+  expect(screen.getByTestId("lobby-checklist")).toBeInTheDocument();
+  expect(screen.getByText("Remote match history and board-state replays are kept with no time limit by default. Video is not recorded.")).toBeVisible();
+  expect(screen.getByTestId("deck-list-step")).toBeInTheDocument();
+  expect(screen.getByTestId("apply-rules")).toBeInTheDocument();
+  expect(screen.queryByTestId("activity-deck-toggle")).toBeNull();
+  expect(screen.queryByTestId("activity-camera-dock")).toBeNull();
+});

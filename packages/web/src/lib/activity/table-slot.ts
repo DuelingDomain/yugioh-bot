@@ -12,6 +12,8 @@ export type ActivityTableSlot = {
   /** Invite (Discord's invite dialog) and the More menu, as a sheet button row (lobby) or table bar buttons. */
   Actions: ComponentType<{ variant: "sheet" | "bar" }>;
   /** The host of the voice-channel lobby changes the seats or who may watch. Rejects with a plain message. */
+  /** Opens Discord's invite dialog (the open seat's Invite). Resolves false when Discord did not open it. */
+  openInvite?: () => Promise<boolean>;
   setSeatCount: (seatCount: SeatCount) => Promise<void>;
   setVisibility: (visibility: RemoteVisibility) => Promise<void>;
   /** The person left their seat on purpose (true) or took one (false): a DuelCam open after leaving lets them watch, not sit. */

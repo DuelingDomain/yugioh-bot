@@ -83,64 +83,7 @@
 .tourneyChip { color: #c9b8ff; text-decoration: none; border-color: rgb(155 126 255 / 0.5); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tourneyChip:hover, .tourneyChip:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 
-/* ---------- DuelCam Activity ----------
-   The website keeps the layout above. The camera column wrapper is invisible there (display: contents). */
+/* The website keeps the camera column wrapper invisible (display: contents). The DuelCam Activity has its own layout
+   (activity-greenroom.module.css). */
 .mainCol { display: contents; }
 .retention { margin: 0; }
-.activityPage .retention { margin: -4px 0 12px; font-size: 12.5px; }
-/* One header row: a smaller title, chips under it, Invite and More at the right. */
-.activityPage h1 { font-size: clamp(22px, 1.6vw, 28px); line-height: 1.15; }
-.activityPage > * > header { margin-bottom: 12px; }
-.activityPage .mainCol { grid-area: camera; display: grid; gap: 16px; align-content: start; min-width: 0; }
-.activityPage .mainCol > * { grid-area: auto; }
-.activityPage .mainCol > :first-child { margin-bottom: 0; }
-
-/* Big and medium frames (1280x720 and up): the page is the frame. Three columns fill the height under the header:
-   Get ready and camera | seats and decks | Ready, Start and rules. Each column scrolls by itself, so camera, seats
-   and Ready are on screen at once and the page itself never scrolls. */
-@media (min-width: 1100px) and (min-height: 560px) {
-  .activityPage { position: relative; display: flex; flex-direction: column; height: 100dvh; min-height: 0; padding-bottom: 16px; overflow: hidden; }
-  .activityPage > * { display: flex; flex: 1; flex-direction: column; min-height: 0; max-width: 1760px; }
-  .activityPage .layout[data-activity],
-  .activityPage .layout[data-activity][data-camera-first] {
-    flex: 1; min-height: 0;
-    grid-template-columns: minmax(0, 1fr) clamp(290px, 22vw, 400px) clamp(300px, 21vw, 380px);
-    grid-template-areas: "camera seats side"; grid-template-rows: minmax(0, 1fr);
-    align-items: stretch; gap: clamp(14px, 1.4vw, 24px);
-  }
-  .activityPage .layout[data-activity] > * {
-    position: relative; top: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-    scrollbar-width: thin; scrollbar-color: rgb(181 153 99 / 0.3) transparent;
-  }
-  .activityPage .seatsPanel { align-self: start; max-height: 100%; }
-  .activityPage .seatsPanel ul { grid-template-columns: minmax(0, 1fr); }
-  .activityPage .side { position: static; align-content: start; }
-  /* Ready and Start stay at the top of their column while the rules scroll under them. */
-  .activityPage .actions { position: sticky; top: 0; z-index: 2; background: #0c1528; }
-}
-
-/* Small frames (800x600, phones, short windows): one column. Ready, Start and Leave seat come right after the camera
-   and seats, before the rules, and stay in a bar at the bottom of the frame while the page scrolls. */
-@media (max-width: 1099px), (max-height: 559px) {
-  .activityPage .layout[data-activity],
-  .activityPage .layout[data-activity][data-camera-first] {
-    grid-template-columns: minmax(0, 1fr); grid-template-areas: "camera" "seats" "actions" "rules"; grid-template-rows: none;
-  }
-  .activityPage .side { display: contents; }
-  .activityPage .rulesPanel { grid-area: rules; }
-  .activityPage .actions {
-    grid-area: actions; position: sticky; bottom: 0; z-index: 5; margin-inline: -4px;
-    background: #0c1528; box-shadow: 0 -10px 24px rgb(4 7 14 / 0.65);
-  }
-  .activityPage .actions { gap: 6px 10px; padding: 10px 12px; }
-  .activityPage .actions .leaveZone { margin-top: 0; padding-top: 8px; }
-  .activityPage .actions .startHint { font-size: 12.5px; }
-}
-/* Above phone width the bar is one row: Ready and Start, then Leave seat at the right; the hint goes under them. */
-@media (min-width: 481px) and (max-width: 1099px), (min-width: 481px) and (max-height: 559px) {
-  .activityPage .actions { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-  .activityPage .actions .startHint { grid-column: 1 / -1; grid-row: 2; }
-  .activityPage .actions .leaveZone { grid-column: 2; grid-row: 1; padding: 0 0 0 10px; border-top: 0; border-left: 1px solid var(--duel-rule-lo); }
-}
-/* The deck list box starts short in the Activity (it grows by drag), so the other seats stay in view. */
-.activityPage .seatsPanel textarea { min-height: 76px; height: 76px; }
