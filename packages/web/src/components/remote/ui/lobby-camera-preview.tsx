@@ -15,6 +15,7 @@ import { FieldOrientationControls } from "../field-orientation";
 import { LobbyZonesStep } from "./lobby-zones-step";
 import { LobbyZonesView } from "./lobby-zones-view";
 import { PreviewGrid } from "./lobby-preview-grid";
+import { MatOverlayControls } from "./mat-overlay-controls";
 import { useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
 import { defaultSideFor } from "@/lib/remote/zone-grid";
 import { FieldCalibrationControl } from "../field-calibration";
@@ -135,7 +136,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
         <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
-      {autoDetect ? <PreviewGrid calibration={calibration} format={formatOf(room)} kind={camKind} ratio={ratio}/> : null}
+      {autoDetect ? <PreviewGrid calibration={calibration} format={formatOf(room)} kind={camKind} ratio={ratio} activity={green}/> : null}
       <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? ` · ${sourceName}` : ""}</span>
     </div>
     <DockSlot name="status"><p className={g.readNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note || "Click a card on the stage to test the reader."}</p></DockSlot>
@@ -144,6 +145,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
       <div className={g.zonesHead}><span className={g.zonesTitle}>Playmat zones</span>
         <span className={g.zonesState} role="status">{phonePlaced ? <><Check size={13} strokeWidth={2.2} aria-hidden /> Zones saved</> : "Using default layout"}</span></div>
       <SheetButton kind="primary" size="sm" block className={g.zonesGo} onClick={()=>setCalibrating(true)} data-testid="activity-setup-zones">Set up playmat zones</SheetButton>
+      <MatOverlayControls compact />
     </section></DockSlot> : null}
     {autoDetect && calibrating ? <FieldCalibrationControl activity={green} defaultSide={defaultSideFor(camKind)} video={video.current} format={formatOf(room)} initialCalibration={calibration} placed={phonePlaced} detectCalibrationCards={calibrationCards}
       onSave={grid=>{saveCalibration(grid,true);setCalibrating(false);}} onCancel={()=>setCalibrating(false)}/> : null}
@@ -370,7 +372,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
         data-expandable={live || undefined} onClick={live ? () => setChecking(true) : undefined}>
         <video ref={attach} className={cx(s.video, green && g.video)} autoPlay muted playsInline data-testid="lobby-cam-video"
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setSize({ w: el.videoWidth, h: el.videoHeight }); }} />
-        {live&&autoDetect&&(calibrated||layoutChanged)?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="webcam" guess={!calibrated} ratio={ratio}/>:null}
+        {live&&autoDetect&&(calibrated||layoutChanged)?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="webcam" guess={!calibrated} ratio={ratio} activity={green}/>:null}
         {outlines.length ? <svg className={s.outlines} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
           {outlines.map((quad, i) => <polygon key={i} points={quad.map(p => `${p.x},${p.y}`).join(" ")} />)}
         </svg> : null}

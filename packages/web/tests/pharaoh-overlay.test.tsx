@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+const hub = vi.hoisted(() => ({ phones: [] as { seat: number; paired: boolean; kind: "phone" | "desktop" }[], trackedCalibration: undefined as unknown }));
+vi.mock("../src/components/remote/ui/video-hub", () => ({ useVideoHub: () => hub }));
+
+import { createFieldCalibration, type FieldCalibration } from "@yugidraft/vision";
+import { MatOverlayControls } from "../src/components/remote/ui/mat-overlay-controls";
+import { PharaohOverlaySvg, type PharaohCell } from "../src/components/remote/ui/pharaoh-overlay";
+import { ZoneGridOverlay } from "../src/components/remote/ui/zone-grid";
+import { byAreaDesc, clearZoneGrid, fieldGridCells, projectCell, publishZoneGrid } from "../src/lib/remote/zone-grid";
+import { resetMatOverlayPrefsForTest } from "../src/lib/remote/mat-overlay-skins";
+import { setActivityRuntime } from "../src/lib/activity/runtime";
+
+afterEach(() => { cleanup(); act(clearZoneGrid); setActivityRuntime(null); localStorage.clear(); resetMatOverlayPrefsForTest(); });
+
+const CORNERS = [{ x: .1, y: .15 }, { x: .9, y: .12 }, { x: .95, y: .9 }, { x: .05, y: .85 }];
+const projectedFor = (grid: FieldCalibration): PharaohCell[] => byAreaDesc(fieldGridCells("normal", grid)).map(cell => ({ cell, ...projectCell(cell, grid) }));
+const noNaN = (root: ParentNode) => {
+  for (const el of root.querySelectorAll("path, polygon")) {
+    expect(el.getAttribute("d") ?? "").not.toMatch(/NaN|Infinity/);
+    expect(el.getAttribute("points") ?? "").not.toMatch(/NaN|Infinity/);
+  }
+};
+
+it("MatOverlayControls: opacity, corner glyphs and locked skins", () => {
+  render(<MatOverlayControls />);
+  const slider = screen.getByTestId("mat-overlay-opacity");
+  fireEvent.change(slider, { target: { value: "50" } });
+  expect(screen.getByTestId("mat-overlay-opacity-value")).toHaveTextContent("50%");
+  expect(JSON.parse(localStorage.getItem("dd-mat-overlay-opacity:v1")!)).toBe(0.5);
+  expect(screen.getByLabelText("Overlay opacity")).toBe(slider);
+
+  const glyphs = screen.getByTestId("mat-corner-glyphs");
+  expect(glyphs).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(glyphs);
+  expect(glyphs).toHaveAttribute("aria-checked", "false");
+  expect(JSON.parse(localStorage.getItem("dd-mat-corner-glyphs:v1")!)).toBe(false);
+
+  for (const id of ["shadow-tablet", "millennium-filigree"]) {
+    const button = screen.getByTestId(`mat-overlay-skin-${id}`);
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Coming soon");
+    fireEvent.click(button);
+  }
+  expect(screen.getByTestId("mat-overlay-skin-solid-vision")).toHaveAttribute("aria-pressed", "true");
+  expect(localStorage.getItem("dd-mat-overlay-skin:v1")).toBeNull();
+  expect(screen.getByTestId("mat-overlay-controls").textContent).not.toMatch(/workaround|bypass|unlock/i);
+});
+
+it("PharaohOverlaySvg: zones, glyph layer, state flags, every mat turn and bad corners without NaN", () => {
+  for (const playerSide of ["top", "bottom", "left", "right"] as const) {
+    const grid = createFieldCalibration(CORNERS, { playerSide, mirrored: false });
+    const projected = projectedFor(grid);
+    const props = { projected, matCorners: grid.corners, skin: "solid-vision" as const, opacity: .85, units: 1000 };
+    const view = render(<PharaohOverlaySvg {...props} cornerGlyphs glow={{ M1: 1 }} occupied={new Set(["M2"])} />);
+    const { container } = view;
+    expect(container.querySelectorAll("polygon[data-zone]").length).toBe(projected.length);
+    expect(screen.getByTestId("mat-corner-glyphs-layer")).toBeInTheDocument();
+    expect(container.querySelector('polygon[data-zone="M1"]')!.closest("g")).toHaveAttribute("data-glow");
+    expect(container.querySelector('polygon[data-zone="M2"]')!.closest("g")).toHaveAttribute("data-occupied");
+    noNaN(container);
+    view.rerender(<PharaohOverlaySvg {...props} cornerGlyphs={false} />);
+    expect(screen.queryByTestId("mat-corner-glyphs-layer")).toBeNull();
+    view.unmount();
+  }
+
+  const zero = { x: 0, y: 0 };
+  const bad: PharaohCell[] = [
+    { cell: { zone: "M1", label: "M1", w: 0, h: 0 }, corners: [zero, zero, zero, zero], center: zero },
+    { cell: { zone: "M2", label: "M2", w: .1, h: .1 }, corners: [], center: zero },
+    { cell: { zone: "M3", label: "M3", w: .1, h: .1 }, corners: [zero, { x: NaN, y: 0 }, zero, zero], center: zero },
+  ];
+  const { container } = render(<PharaohOverlaySvg projected={bad} matCorners={[zero, zero]} skin="solid-vision" opacity={.85} cornerGlyphs units={1000} />);
+  expect(screen.queryByTestId("mat-corner-glyphs-layer")).toBeNull();
+  expect(container.querySelector('polygon[data-zone="M2"]')).toBeNull();
+  expect(container.querySelector('polygon[data-zone="M3"]')).toBeNull();
+  noNaN(container);
+});
+
+it("ZoneGridOverlay: plain grid on the website, Pharaoh HUD inside the Activity", () => {
+  const box = { left: 0, top: 0, width: 640, height: 360 };
+  publishZoneGrid({ ownSeat: 0, format: "normal", calibrationNeeded: false, tracks: [] });
+  const web = render(<ZoneGridOverlay seat={0} box={box} />);
+  const plain = screen.getByTestId("zone-grid");
+  expect(plain).not.toHaveAttribute("data-pharaoh");
+  expect(plain.querySelector("polygon[data-zone]")).not.toBeNull();
+  web.unmount();
+
+  setActivityRuntime({ publicOrigin: "https://example.test", navigate: () => undefined, openExternal: () => undefined });
+  const { container } = render(<ZoneGridOverlay seat={0} box={box} />);
+  const hud = screen.getByTestId("zone-grid");
+  expect(hud).toHaveAttribute("data-pharaoh");
+  expect(hud).toHaveAttribute("data-calibrated");
+  expect(hud).toHaveAttribute("data-seat", "0");
+  expect(hud.querySelector("polygon[data-zone]")).not.toBeNull();
+  noNaN(container);
+});

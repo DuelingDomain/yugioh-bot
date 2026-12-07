@@ -8,6 +8,10 @@ import { FieldOrientationSelect } from "../field-orientation";
 import { useVideoHub } from "./video-hub";
 import { useRecognitionBackend } from "./recognition-backend";
 import { useSendHealth } from "@/lib/remote/send-health-store";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
+import { inActivity } from "@/lib/activity/runtime";
+import { useMatCornerGlyphs, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
+import { PharaohOverlaySvg } from "./pharaoh-overlay";
 import type { FieldCalibration, FieldFormat, FieldTrack } from "@yugidraft/vision";
 import s from "./remote-ui.module.css";
 
@@ -47,6 +51,10 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
   const shown = displayCalibration(calibration, defaultSide);
   const projected = useMemo(() => byAreaDesc(cells).map(cell => ({ cell, ...projectCell(cell, shown) })), [cells, shown]);
   const tracks = own ? grid.tracks : [];
+  // DuelCam Activity: the skinned playmat overlay. The website keeps its plain grid.
+  const activity = (!!useActivityTableSlot() || inActivity()) && !spectator;
+  const skin = useMatOverlaySkin(), overlayOpacity = useMatOverlayOpacity(), cornerGlyphs = useMatCornerGlyphs();
+  const occupied = useMemo(() => new Set(tracks.map(track => track.zone)), [tracks]);
 
   // The zone where a card was just detected glows for a moment.
   const seen = useRef(new Map<string, string>()); const [glow, setGlow] = useState<Record<string, number>>({});
@@ -73,6 +81,15 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
   // Another seat draws its grid only when its owner shared a calibration: a guessed grid would show zones that are not on their mat.
   const drawn = own ? visible : visible && !!calibration;
   if (!drawn) return hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null;
+  if (activity) return <>
+    <PharaohOverlaySvg projected={projected} matCorners={shown.corners} skin={skin} opacity={overlayOpacity} cornerGlyphs={cornerGlyphs}
+      glow={glow} occupied={occupied} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
+      svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
+    {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}
+    {own&&box&&grid.setCalibration?<div className={s.zgcontrols} style={{left:box.left+5,top:box.top+33,padding:3,maxWidth:Math.max(0,box.width-10)}}>
+      <FieldOrientationSelect calibration={calibration} defaultSide={defaultSide} onChange={grid.setCalibration} onPointerEnter={onControlsEnter}/>
+    </div>:null}
+  </>;
   return <>
     <svg className={s.zgrid} style={frame} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="zone-grid" data-calibrated={calibrated} data-seat={seat}>
       {projected.map(({ cell, corners }) => <polygon key={cell.zone} data-zone={cell.zone} data-glow={!!glow[cell.zone]} data-open={openZones?.includes(cell.zone) || undefined} className={s.zgcell}

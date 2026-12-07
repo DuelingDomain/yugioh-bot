@@ -1,0 +1,166 @@
+import { useSyncExternalStore } from "react";
+
+/**
+ * Browser-local presentation preferences for the playmat overlay: skin, opacity and corner glyphs.
+ * Never sent to a server. A skin with `state: "locked"` is listed but cannot be selected.
+ */
+export type MatOverlaySkinId = "solid-vision" | "shadow-tablet" | "millennium-filigree";
+
+export interface MatOverlaySkin {
+  id: MatOverlaySkinId;
+  label: string;
+  note: string;
+  state: "available" | "locked";
+}
+
+export const MAT_OVERLAY_SKINS: readonly MatOverlaySkin[] = [
+  { id: "solid-vision", label: "Solid Vision HUD", note: "Holographic corner reticles, EMZ chevrons, and alignment glyphs", state: "available" },
+  { id: "shadow-tablet", label: "Shadow Tablet", note: "Obsidian-amethyst frames with antique gold ticks · future reward", state: "locked" },
+  { id: "millennium-filigree", label: "Millennium Filigree", note: "Brushed gold hairlines and lapis EMZ geometry · future reward", state: "locked" },
+];
+
+export const DEFAULT_MAT_OVERLAY_SKIN: MatOverlaySkinId = "solid-vision";
+
+export const MAT_OVERLAY_SKIN_KEY = "dd-mat-overlay-skin:v1";
+export const MAT_OVERLAY_OPACITY_KEY = "dd-mat-overlay-opacity:v1";
+export const MAT_CORNER_GLYPHS_KEY = "dd-mat-corner-glyphs:v1";
+
+export const MAT_OVERLAY_OPACITY_MIN = 0.3;
+export const MAT_OVERLAY_OPACITY_MAX = 1.0;
+export const DEFAULT_MAT_OVERLAY_OPACITY = 0.85;
+
+export function isMatOverlaySkin(value: unknown): value is MatOverlaySkinId {
+  return typeof value === "string" && MAT_OVERLAY_SKINS.some((skin) => skin.id === value);
+}
+
+export function isMatOverlaySkinAvailable(id: MatOverlaySkinId): boolean {
+  return MAT_OVERLAY_SKINS.find((skin) => skin.id === id)?.state === "available";
+}
+
+/** A value that is unknown or locked falls back to the default. */
+export function normalizeMatOverlaySkin(value: unknown): MatOverlaySkinId {
+  return isMatOverlaySkin(value) && isMatOverlaySkinAvailable(value) ? value : DEFAULT_MAT_OVERLAY_SKIN;
+}
+
+export function clampMatOverlayOpacity(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_MAT_OVERLAY_OPACITY;
+  const clamped = Math.min(MAT_OVERLAY_OPACITY_MAX, Math.max(MAT_OVERLAY_OPACITY_MIN, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+function normalizeCornerGlyphs(value: unknown): boolean {
+  return typeof value === "boolean" ? value : true;
+}
+
+/**
+ * One cached value per key for the whole page, so the Settings control and the overlay agree at once.
+ * The server snapshot stays at the default for hydration; the first client read follows the saved value.
+ */
+function createPref<T>(key: string, fallback: T, normalize: (value: unknown) => T) {
+  let current = fallback;
+  let loaded = false;
+  // True when the last write failed: the cache then holds the only copy of the viewer's choice.
+  let unsaved = false;
+  const listeners = new Set<() => void>();
+
+  function load(): T {
+    try {
+      const raw = window.localStorage.getItem(key);
+      return raw == null ? fallback : normalize(JSON.parse(raw));
+    } catch { return fallback; }
+  }
+
+  function get(): T {
+    if (!loaded && typeof window !== "undefined") {
+      loaded = true;
+      current = load();
+    }
+    return current;
+  }
+
+  function emit(): void {
+    for (const listener of listeners) listener();
+  }
+
+  // A `null` key means that another tab cleared all of storage.
+  function onStorage(event: StorageEvent): void {
+    if (event.key !== null && event.key !== key) return;
+    current = load();
+    loaded = true;
+    unsaved = false;
+    emit();
+  }
+
+  function subscribe(listener: () => void): () => void {
+    if (listeners.size === 0) {
+      window.addEventListener("storage", onStorage);
+      // Another tab can write while nothing listens here, so read storage again.
+      if (!unsaved) loaded = false;
+    }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+    };
+  }
+
+  function set(value: unknown): void {
+    current = normalize(value);
+    loaded = true;
+    try {
+      window.localStorage.setItem(key, JSON.stringify(current));
+      unsaved = false;
+    } catch {
+      // The preference still works for this tab when storage is unavailable.
+      unsaved = true;
+    }
+    emit();
+  }
+
+  function reset(): void {
+    current = fallback;
+    loaded = false;
+    unsaved = false;
+  }
+
+  function usePref(): T {
+    return useSyncExternalStore(subscribe, get, () => fallback);
+  }
+
+  return { set, reset, usePref };
+}
+
+const skinPref = createPref<MatOverlaySkinId>(MAT_OVERLAY_SKIN_KEY, DEFAULT_MAT_OVERLAY_SKIN, normalizeMatOverlaySkin);
+const opacityPref = createPref<number>(MAT_OVERLAY_OPACITY_KEY, DEFAULT_MAT_OVERLAY_OPACITY, clampMatOverlayOpacity);
+const cornerGlyphsPref = createPref<boolean>(MAT_CORNER_GLYPHS_KEY, true, normalizeCornerGlyphs);
+
+export function useMatOverlaySkin(): MatOverlaySkinId {
+  return skinPref.usePref();
+}
+
+export function setMatOverlaySkin(value: MatOverlaySkinId): void {
+  skinPref.set(value);
+}
+
+export function useMatOverlayOpacity(): number {
+  return opacityPref.usePref();
+}
+
+export function setMatOverlayOpacity(value: number): void {
+  opacityPref.set(value);
+}
+
+export function useMatCornerGlyphs(): boolean {
+  return cornerGlyphsPref.usePref();
+}
+
+export function setMatCornerGlyphs(on: boolean): void {
+  cornerGlyphsPref.set(on);
+}
+
+/** Drops the cached values so the next read comes from storage. Storage itself is not changed. */
+export function resetMatOverlayPrefsForTest(): void {
+  skinPref.reset();
+  opacityPref.reset();
+  cornerGlyphsPref.reset();
+}
