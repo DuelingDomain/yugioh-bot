@@ -72,10 +72,13 @@ export async function removePhones(slug:string,userId:number) {
   database().prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(slug,userId);
   await cleanupPhones(slug);
 }
-export async function issuePhone(room: RemoteRoom, userId: number, options: { kind?: PairKind; deviceId?: string } = {}) {
+/** A DuelCam (voice-channel) table. A solo test table or a website table joined by code has no Discord instance. */
+const isDiscordTable = (slug: string) => !!database().prepare("SELECT 1 FROM remote_tables WHERE slug=? AND discord_instance_id IS NOT NULL").get(slug);
+/** `allowDesktop`: the request itself comes from the Discord Activity, so a desktop link is fine on any table the player sits at. */
+export async function issuePhone(room: RemoteRoom, userId: number, options: { kind?: PairKind; deviceId?: string; allowDesktop?: boolean } = {}) {
   phoneConfig();
   const kind = options.kind ?? "phone";
-  if (kind === "desktop") remoteAssert(!!database().prepare("SELECT 1 FROM remote_tables WHERE slug=? AND discord_instance_id IS NOT NULL").get(room.slug), "The browser camera link is for DuelCam tables in Discord", 400, "DESKTOP_CAMERA_DISCORD_ONLY");
+  if (kind === "desktop") remoteAssert(options.allowDesktop === true || isDiscordTable(room.slug), "The browser camera link is for DuelCam tables in Discord", 400, "DESKTOP_CAMERA_DISCORD_ONLY");
   const now = Date.now(); const db = database();
   db.prepare("DELETE FROM remote_phone_pairs WHERE device_expires_at<? AND cleanup_pending=0").run(now-20*60_000);
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -366,10 +369,10 @@ export function listCameraDevices(userId: number) {
   const rows = database().prepare("SELECT id,label,created_at,last_seen_at FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY last_seen_at DESC").all(userId, now) as { id: string; label: string; created_at: number; last_seen_at: number }[];
   return rows.map(r => ({ id: r.id, label: r.label, createdAt: r.created_at, lastSeenAt: r.last_seen_at, open: now - r.last_seen_at < DEVICE_OPEN_MS }));
 }
-/** True when an open remembered PC will start the camera at this seat by itself (the seat wants the webcam). */
+/** True when an open remembered PC will start the camera at this seat by itself (a DuelCam table, and the seat wants the webcam). */
 export function cameraAutoStart(room: RemoteRoom, userId: number) {
   const db = database();
-  return wantsWebcam(db, room.slug, userId) && listCameraDevices(userId).some(d => d.open);
+  return isDiscordTable(room.slug) && wantsWebcam(db, room.slug, userId) && listCameraDevices(userId).some(d => d.open);
 }
 /** Forget one remembered PC (or all of them) for the signed-in player. Its camera links stop at once. */
 export async function revokeCameraDevices(userId: number, id?: string) {

@@ -4,9 +4,13 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[] }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], source: "clerk" as "clerk" | "discord_activity" }));
 vi.mock("@/lib/session-identity", async () => {
-  const { sessionFixture } = await import("./fixtures/session"); return sessionFixture(state.auth);
+  const { sessionFixture } = await import("./fixtures/session"); const base = sessionFixture(state.auth);
+  return { resolveSessionIdentity: async () => {
+    const result = await base.resolveSessionIdentity();
+    return result.ok ? { ...result, identity: { ...result.identity, source: state.source } } : result;
+  } };
 });
 vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unused/bot.sqlite" }));
 // No SFU here: room making and participant removal are no-ops.
@@ -16,7 +20,7 @@ vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof impo
 
 const GUILD = "cam-guild";
 beforeEach(() => {
-  vi.resetModules(); state.auth.mockReset(); state.participants = [];
+  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.source = "clerk";
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
   for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
@@ -108,3 +112,31 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect((await device(json("/api/remote/camera-device", "POST", { action: "claim", credential }))).status).toBe(404);
   expect((await issue(json(`/api/remote/${next}/phone`, "POST", { kind: "desktop" }), ctx(next))).status).toBe(400);
 }, 20_000);
+
+it("a solo table gets a desktop link only for a Discord Activity request, and no remembered PC claims it", async () => {
+  const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const { GET: listPcs } = await import("../app/api/remote/camera-devices/route");
+  const slug = createRemoteDuelService(state.db!).create({ guildId: GUILD, userId: 101, displayName: "Yugi", gameId: "ygo", seatCount: 2, solo: true }).slug;
+  const desktop = () => issue(json(`/api/remote/${slug}/phone`, "POST", { kind: "desktop" }), ctx(slug));
+
+  // Website session: no browser camera link without a Discord instance.
+  const refused = await desktop();
+  expect(refused.status).toBe(400);
+  expect((await refused.json()).code).toBe("DESKTOP_CAMERA_DISCORD_ONLY");
+
+  // The same table from inside the Activity: the link is made and connects.
+  state.source = "discord_activity";
+  const issued = await desktop();
+  expect(issued.status).toBe(201);
+  const joined = await connect(json(`/api/remote/${slug}/phone/connect`, "POST", { pair: (await issued.json()).token }), ctx(slug));
+  expect(joined.status).toBe(200);
+  const camera = await joined.json();
+  expect(camera).toMatchObject({ kind: "desktop", seat: 0, userId: 101 });
+
+  // A remembered PC does not claim this table, so DuelCam does not promise an automatic start.
+  const { credential } = await (await device(json("/api/remote/camera-device", "POST", { action: "remember", device: camera.device, label: "PC" }))).json();
+  expect(await (await device(json("/api/remote/camera-device", "POST", { action: "claim", credential }))).json()).toEqual({ state: "idle" });
+  expect(await (await listPcs(json(`/api/remote/camera-devices?slug=${slug}`, "GET"))).json()).toMatchObject({ devices: [{ open: true }], autoStart: false });
+});
