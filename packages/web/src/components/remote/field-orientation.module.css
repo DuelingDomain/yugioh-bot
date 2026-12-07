@@ -29,3 +29,24 @@
 .settings button:focus-visible{outline:2px solid var(--gold,#e8b94f);outline-offset:2px}
 .settings button:disabled{opacity:.55;cursor:default}
 @media(pointer:coarse){.orientation .select button,.settings button{height:44px;min-height:44px}}
+
+/* Compact orientation (DuelCam Activity Settings): one segmented switch and Mirror on one row, the other sides folded away. Violet, no gold. */
+.compact{display:grid;gap:8px;color:var(--ink2,#b8bccd);font:600 13px/1.25 var(--font-duel-ui),system-ui,sans-serif}
+.compactRow{display:flex;align-items:stretch;gap:6px}
+.compactSeg{display:flex;flex:1 1 auto;min-width:0;gap:2px;padding:2px;border:1px solid var(--line2,rgb(148 163 214/.22));border-radius:9px;background:rgb(255 255 255/.02)}
+.compact button{min-height:36px;padding:4px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink2,#b8bccd);cursor:pointer;font:inherit;text-align:center;line-height:1.2}
+.compactSeg button{flex:1 1 0;min-width:0;white-space:normal;text-wrap:balance}
+.compact button:hover:not(:disabled){color:var(--ink,#eceaf4);background:rgb(255 255 255/.04)}
+.compact button[aria-pressed=true]{border-color:rgb(143 122 255/.55);background:rgb(109 82 245/.22);color:#fff}
+.compact button:focus-visible,.compactMore>summary:focus-visible{outline:2px solid var(--vio2,#8f7aff);outline-offset:2px}
+.compact button:disabled{opacity:.5;cursor:default}
+.compactMirror{flex:none;border-color:var(--line2,rgb(148 163 214/.22))!important}
+.compactMirror[aria-pressed=true]{border-color:rgb(143 122 255/.55)!important}
+.compactMore>summary{display:inline-flex;align-items:center;gap:4px;list-style:none;cursor:pointer;font-size:12px;font-weight:600;color:var(--ink3,#868ca3)}
+.compactMore>summary::-webkit-details-marker{display:none}
+.compactMore>summary::before{content:"›";display:inline-block;transition:transform .15s}
+.compactMore[open]>summary::before{transform:rotate(90deg)}
+.compactMore>summary:hover{color:var(--ink,#eceaf4)}
+.compactMore>div{margin-top:6px}
+.compactMore>div button{border-color:var(--line2,rgb(148 163 214/.22));min-height:32px;padding:2px 12px;font-size:12px}
+@media(pointer:coarse){.compact button{min-height:44px}}

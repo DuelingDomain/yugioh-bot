@@ -18,8 +18,10 @@ export const isPushedLayer = (id: LayerId | null) => !!id && pushed(document.que
  * Focus goes into the layer when it opens, Tab stays inside, Esc closes, a press outside closes
  * (a press on a camera feed keeps a card popup open, because that click starts the next read), and focus returns to whatever opened it.
  * `keepEscape` says a pick or a prompt on the table owns Escape while a pushed drawer is open.
+ * `dismissCardOnFeed` (Activity): a press on a camera feed also closes a card popup, so the player can click away anywhere.
  */
-export function useLayers(keepEscape?: () => boolean) {
+export function useLayers(keepEscape?: () => boolean, options?: { dismissCardOnFeed?: boolean }) {
+  const dismissCardOnFeed = !!options?.dismissCardOnFeed;
   const [layer, setLayer] = useState<LayerId | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const layerRef = useRef<LayerId | null>(null); layerRef.current = layer;
@@ -70,17 +72,18 @@ export function useLayers(keepEscape?: () => boolean) {
       const target = event.target as HTMLElement | null; if (!target) return;
       const id = layerRef.current;
       // A press on a camera feed starts a new read, which replaces the popup. Anywhere else outside closes it.
-      if ((id === "tray" || id === "card") && target.closest("[data-remote-seat]")) return;
+      if ((id === "tray" || (id === "card" && !dismissCardOnFeed)) && target.closest("[data-remote-seat]")) return;
       // A drawer that pushes the table stays open while the player works on the table.
       if (id && pushed(document.querySelector<HTMLElement>(`[data-layer="${id}"]`))) return;
       // A modal layer closes only through its own button.
       if (document.querySelector(`[data-layer="${id}"][data-modal="true"]`)) return;
-      if (target.closest(`[data-layer="${id}"]`) || (opener.current && opener.current.contains(target)) || target.closest("[data-layer-opener]")) return;
+      const dismissCard = id === "card" && dismissCardOnFeed && !!target.closest("[data-remote-seat]");
+      if (target.closest(`[data-layer="${id}"]`) || (!dismissCard && opener.current && opener.current.contains(target)) || target.closest("[data-layer-opener]")) return;
       setLayer(null); opener.current = null;
     }
     document.addEventListener("keydown", key, true); document.addEventListener("pointerdown", down, true);
     return () => { cancelAnimationFrame(frame); document.removeEventListener("keydown", key, true); document.removeEventListener("pointerdown", down, true); };
-  }, [layer, close]);
+  }, [layer, close, dismissCardOnFeed]);
 
   return { layer, open, close, toggle };
 }

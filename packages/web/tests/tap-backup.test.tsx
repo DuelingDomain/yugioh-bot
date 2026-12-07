@@ -22,7 +22,7 @@ import { RemoteTableScreen } from '../src/components/remote/ui/table';
 import { loadCards } from '../src/components/remote/ui/catalog';
 import { Feed } from '../src/components/remote/ui/feed';
 import * as videoHub from '../src/components/remote/ui/video-hub';
-import { clearZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference } from '../src/lib/remote/zone-grid';
+import { clearZoneGrid, currentZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference } from '../src/lib/remote/zone-grid';
 import { createFieldCalibration, fieldZoneCells } from '@yugidraft/vision';
 import { useTokens } from '../src/components/remote/ui/token-ui';
 import { useLayers } from '../src/components/remote/ui/use-layers';
@@ -636,8 +636,8 @@ describe('remote table Tap reads', () => {
   const setDetection = () => undefined;
   let departureClock = 0;
 
-  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false, viewer = false } :
-    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean } = {}) {
+  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false, viewer = false, watcherProps, phones } :
+    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean; watcherProps?: { suppressTapDepartures: boolean }; phones?: ReturnType<typeof videoHub.useVideoHub>['phones'] } = {}) {
     vi.restoreAllMocks();
     let room = tapRoom();
     if (previous) room = applyTap(room, previous);
@@ -686,7 +686,7 @@ describe('remote table Tap reads', () => {
     }));
     const { result } = renderHookHub();
     const ownSource = { ...source, local: true };
-    const feedHub = { ...result, read, peek, cameraOn: departures, sourceFor: (seat: number) => seat === 0 ? (viewer ? source : ownSource) as never : null };
+    const feedHub = { ...result, read, peek, cameraOn: departures, ...(phones ? { phones } : {}), sourceFor: (seat: number) => seat === 0 ? (viewer ? source : ownSource) as never : null };
     vi.spyOn(videoHub, 'useVideoHub').mockReturnValue(feedHub);
     vi.spyOn(videoHub, 'VideoHubProvider').mockImplementation(({ children }) => <>{children}</>);
     vi.spyOn(remoteRoom, 'useRemoteRoom').mockImplementation(() => useSyncExternalStore(listener => {
@@ -694,6 +694,10 @@ describe('remote table Tap reads', () => {
       return () => { listeners.delete(listener); };
     }, () => ctl));
     if (!departures) vi.spyOn(watcher, 'AutoFieldWatcher').mockReturnValue(<></>);
+    if (watcherProps) {
+      const Real = watcher.AutoFieldWatcher;
+      vi.spyOn(watcher, 'AutoFieldWatcher').mockImplementation(props => <Real {...props} {...watcherProps} />);
+    }
     vi.spyOn(scanReview, 'PhoneScanReview').mockReturnValue(<></>);
     if (!preread) vi.spyOn(tapPreread, 'watchTapFeed').mockReturnValue({
       hit: () => undefined, stop: () => undefined,
@@ -714,7 +718,7 @@ describe('remote table Tap reads', () => {
     if (preread && !departures) await waitFor(() => expect(peek).toHaveBeenCalled(), { timeout: 2500 });
     return { area, drawImage, post, peek, unmount: view.unmount, takePaper: () => { paper = 'mat'; }, swapPaper: () => { paper = 'replacement'; },
       returnPaper: () => { paper = 'front'; }, flipPaper: () => { paper = 'back'; }, coverWithHand: () => { paper = 'hand'; },
-      freezeVideo: () => { frozenAt = video.currentTime; }, turnOffCamera: () => {
+      freezeVideo: () => { frozenAt = video.currentTime; }, rerender: () => { ctl = { ...ctl }; for (const listener of listeners) listener(); }, turnOffCamera: () => {
         feedHub.cameraOn = false;
         ctl = { ...ctl };
         for (const listener of listeners) listener();
@@ -939,6 +943,33 @@ describe('remote table Tap reads', () => {
       expect.objectContaining({ ref: first.state.seats[0].twin[0].ref, cardId: oldField.id, zone: "graveyard" }),
       expect.objectContaining({ cardId: newField.id, zone: "field" }),
     ]);
+  });
+
+  it('drops and blocks quiet Tap departure lines while suppressed (virtual board off), and a desktop webcam faces me', async () => {
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','performance']});
+    departureClock += 20_000;
+    vi.advanceTimersByTime(departureClock);
+    const watcherProps = { suppressTapDepartures: false };
+    const { area, takePaper, returnPaper, rerender } = await setup(true, { preread: true, departures: true, watcherProps,
+      phones: [{ id: 'pc', seat: 0, userId: 1, paired: true, mode: 'video', kind: 'desktop' }] });
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const quietLine = () => screen.queryByRole('group', {name:/left — choose where it went/});
+    await advance(1800);
+    expect(currentZoneGrid().defaultSide).toBe('top');
+    fireEvent.click(area, {clientX:640, clientY:360});
+    await advance(20);
+    takePaper();
+    await advance(800);
+    expect(quietLine()).not.toBeNull();
+    watcherProps.suppressTapDepartures = true;
+    act(rerender);
+    await advance(20);
+    expect(quietLine()).toBeNull();
+    returnPaper();
+    await advance(1800);
+    takePaper();
+    await advance(1800);
+    expect(quietLine()).toBeNull();
   });
 
   it.each(['clear mat', 'hidden tab', 'camera off'] as const)('shows a quiet Tap departure line with no countdown and no default (%s)', async scenario => {

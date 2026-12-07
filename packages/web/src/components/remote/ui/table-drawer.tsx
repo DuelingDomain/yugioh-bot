@@ -36,6 +36,8 @@ export type TableDrawerProps = {
     /** The feedback prompt that asks players once about the training set. */ extra?: ReactNode;
   };
   settings: ReactNode; adminPanel: ReactNode;
+  /** A sticky drawer pushes the table on a wide screen and stays open while the player works on it (website). False: it slides over the table and closes on Esc or an outside press (Activity). */
+  sticky?: boolean;
 };
 
 /** A picture of the card, or a short label in the same box for a phase or an LP change. */
@@ -144,12 +146,12 @@ function InfoTab({ p }: { p: TableDrawerProps["info"] }) {
  * From 1100 px it pushes the table (the `data-drawer` flag on the app), below that it covers it, and on a phone it is a full sheet.
  * Only the open tab is mounted, so a control never exists twice.
  */
-export function TableDrawer({ open, tab, onTab, onClose, admin, log, info, settings, adminPanel }: TableDrawerProps) {
+export function TableDrawer({ open, tab, onTab, onClose, admin, log, info, settings, adminPanel, sticky = true }: TableDrawerProps) {
   const tabs = admin ? [...TABS, { id: "admin" as const, label: "Admin" }] : TABS;
   const shown = tab === "admin" && !admin ? "log" : tab;
   useEffect(() => { if (tab === "admin" && !admin) onTab("log"); }, [tab, admin, onTab]);
   const body = shown === "log" ? <LogTab p={log} /> : shown === "settings" ? settings : shown === "admin" ? adminPanel : <InfoTab p={info} />;
-  return <aside className={`${s.drawer} ${s.logd} ${s.tdr} ${open ? s.open : ""}`} data-layer="log" data-sticky="true" role="dialog" aria-label="Table drawer" aria-modal="false" aria-hidden={!open} data-testid="log-drawer" data-tab={shown} inert={!open}>
+  return <aside className={`${s.drawer} ${s.logd} ${s.tdr} ${open ? s.open : ""}`} data-layer="log" data-sticky={sticky ? "true" : undefined} role="dialog" aria-label="Table drawer" aria-modal="false" aria-hidden={!open} data-testid="log-drawer" data-tab={shown} inert={!open}>
     <div className={s.tabs} role="tablist" aria-label="Table drawer">
       {tabs.map(item => <button type="button" key={item.id} role="tab" id={`drawer-tab-${item.id}`} aria-selected={shown === item.id} aria-controls="drawer-panel" data-testid={`drawer-tab-${item.id}`} onClick={() => onTab(item.id)}>{item.label}</button>)}
       <button type="button" className={`${s.ibtn} ${s.tabx}`} aria-label="Close drawer" data-testid="drawer-close" onClick={onClose}><Icon name="x" /></button>

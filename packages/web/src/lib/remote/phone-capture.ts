@@ -35,6 +35,8 @@ export class PhoneCamera {
   private h264Broken=false;
   private exchanges=new Set<AbortController>();
   private activeScan?:string;
+  /** `switchTable` leaves one room for the next on purpose: no reconnect, and the page keeps showing the live camera. */
+  private switching=false;
   private scanDeadline?:ReturnType<typeof setTimeout>;
   private ring:{bitmap:ImageBitmap;at:number}[]=[];
   private ringTimer?:ReturnType<typeof setInterval>;
@@ -71,9 +73,9 @@ export class PhoneCamera {
     });
     this.room.on(RoomEvent.ParticipantConnected,()=>void this.status());
     this.room.on(RoomEvent.ParticipantDisconnected,p=>{if(this.owner(p)){this.cancelScan();this.patch({ownerReady:false,note:"Desktop disconnected. Open the table there to resume scanning."});}});
-    this.room.on(RoomEvent.ConnectionStateChanged,connection=>{this.patch({connection});if(connection === ConnectionState.Connected)void this.status();});
+    this.room.on(RoomEvent.ConnectionStateChanged,connection=>{if(this.switching)return;this.patch({connection});if(connection === ConnectionState.Connected)void this.status();});
     this.room.on(RoomEvent.Disconnected,()=>{
-      if(!this.closed && this.credentials){this.patch({connection:"Reconnecting…",ownerReady:false});this.retry=setTimeout(()=>void this.reconnect(),2000);}
+      if(!this.switching && !this.closed && this.credentials){this.patch({connection:"Reconnecting…",ownerReady:false});this.retry=setTimeout(()=>void this.reconnect(),2000);}
     });
     window.addEventListener("online",this.online);document.addEventListener("visibilitychange",this.visible);
   }
@@ -106,11 +108,70 @@ export class PhoneCamera {
       if(this.state.mode==="video"){await this.startCamera();this.valid(gen);await this.publish();}
       await this.status();
       this.valid(gen);await this.acquireWake();this.valid(gen);if(!this.options.desktop)void this.batteryHint();
-      if(this.renewal)clearInterval(this.renewal);
-      this.renewal=setInterval(()=>void this.exchange({device:this.credentials?.device}).then(()=>this.status()).catch(e=>{if((e as Error).name!=="AbortError")this.patch({error:e.message});}),20_000);
+      this.startRenewal();
       this.patch({connection:this.room.state});
     }catch(e){if(gen===this.sessionGeneration&&!this.closed)this.patch({error:e instanceof Error?e.message:"Could not connect",problem:cameraProblemOf(e)});}
     finally{this.working=false;this.patch({busy:false});}
+  }
+  private startRenewal(){
+    if(this.renewal)clearInterval(this.renewal);
+    this.renewal=setInterval(()=>void this.exchange({device:this.credentials?.device}).then(()=>this.status()).catch(e=>{if((e as Error).name!=="AbortError")this.patch({error:e.message});}),20_000);
+  }
+  /**
+   * Moves the live camera to another table of the same player. The webcam keeps running (no new getUserMedia, no black
+   * preview); only the room changes. False: nothing moved (busy, stopped, or the new link did not work) and the camera stays
+   * where it is. True: the camera belongs to the new table now; if its room is not joined yet, it keeps trying.
+   */
+  async switchTable(nextSlug:string,pair:string):Promise<boolean>{
+    if(this.working || this.closed || !this.credentials)return false;
+    const gen=++this.sessionGeneration;this.working=true;this.switching=true;
+    const current=()=>!this.closed && gen===this.sessionGeneration;
+    try{
+      this.cancelScan();this.patch({busy:true});
+      if(this.renewal)clearInterval(this.renewal);if(this.retry)clearTimeout(this.retry);
+      for(const abort of this.exchanges)abort.abort();this.exchanges.clear();
+      // The new link first: the old room and its session stay untouched until the server accepts it.
+      const abort=new AbortController();this.exchanges.add(abort);
+      let c:Credentials;
+      try{
+        const response=await fetch(`/api/remote/${encodeURIComponent(nextSlug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pair}),cache:"no-store",signal:abort.signal});
+        if(!response.ok)return false;
+        c=await response.json() as Credentials;
+      }catch{return false;}
+      finally{this.exchanges.delete(abort);}
+      if(!current())return false;
+      sessionStorage.removeItem(this.storageKey);
+      this.slug=nextSlug;this.storageKey=`remote-phone:${nextSlug}`;this.credentials=c;
+      sessionStorage.setItem(this.storageKey,c.device);sessionStorage.setItem(`${this.storageKey}:mode`,this.state.mode);
+      this.patch({ownerReady:false,error:"",problem:"",expired:false,note:""});
+      try{
+        this.stopEncoderWatch?.();this.stopEncoderWatch=undefined;
+        await this.queued(async()=>{
+          const camera=this.camera,participant=this.room.localParticipant;
+          if(camera && participant.getTrackPublication(Track.Source.Camera))await participant.unpublishTrack(camera,false).catch(()=>undefined);
+        });
+        this.valid(gen);
+        // `false`: LiveKit stops the local tracks on disconnect by default.
+        await this.room.disconnect(false);this.valid(gen);
+        await this.room.connect(c.url,c.token,{autoSubscribe:false});this.valid(gen);
+        // `startCamera` does nothing while the track is live.
+        if(this.state.mode==="video"){await this.startCamera();this.valid(gen);await this.publish();}
+        await this.status();
+      }catch{
+        // Half way into the new room (or disposed while connecting): leave it; a live switch retries below.
+        await this.room.disconnect(this.closed).catch(()=>undefined);
+      }
+      return current();
+    }finally{
+      this.switching=false;this.working=false;
+      if(current() && this.credentials){
+        this.startRenewal();
+        const joined=this.room.state===ConnectionState.Connected;
+        if(!joined)this.retry=setTimeout(()=>void this.reconnect(),2000);
+        this.patch({connection:joined?this.room.state:"Reconnecting…"});
+      }
+      this.patch({busy:false});
+    }
   }
   private async reconnect(){
     if(this.closed || this.working || !this.credentials || this.room.state===ConnectionState.Connected)return;

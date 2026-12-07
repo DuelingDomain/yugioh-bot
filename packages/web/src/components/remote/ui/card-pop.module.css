@@ -98,3 +98,23 @@
 .stack .kbd{position:static;margin-left:auto}
 .stack .primary.wide,.stack .cnt,.stack .wide{grid-column:1/-1}
 .stack .cnt{justify-content:space-between;padding:0 4px 0 12px}
+
+/* DuelCam Activity: a compact popup, so the player reads the card and still sees the mat. Only the Activity table sets data-activity. */
+:global([data-activity]) .tools{right:10px;top:10px;gap:6px}
+:global([data-activity]) .tool{width:32px;height:32px}
+:global([data-activity]) .tool svg{width:16px;height:16px}
+:global([data-activity]) .head{gap:6px;padding-right:76px}
+:global([data-activity]) .where{font-size:calc(12*var(--u))}
+:global([data-activity]) .split{--cpArt:112px;--cpArtH:163px;gap:12px}
+:global([data-activity]) .block{gap:6px}
+:global([data-activity]) .grid{gap:6px}
+:global([data-activity]) .tile{min-height:44px;padding:6px;gap:2px;font-size:calc(12.5*var(--u))}
+:global([data-activity]) .tile svg{width:18px;height:18px}
+:global([data-activity]) .primary{font-size:calc(13*var(--u))}
+:global([data-activity]) .slot{min-height:44px}
+:global([data-activity]) .cnt{padding:4px 4px 4px 12px}
+:global([data-activity]) .stepper button{width:36px;height:36px}
+:global([data-activity]) .pick select{min-height:36px}
+:global([data-activity]) .tip{display:none}
+@media(pointer:coarse){:global([data-activity]) .tool{width:40px;height:40px}}
+@media(max-width:900px){:global([data-activity]) .head{padding-right:84px}}

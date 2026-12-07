@@ -109,9 +109,11 @@ const destinations=FIELD_LEAVE_DESTINATIONS;
 const handFirst=[...destinations.filter(d=>d.zone==='hand'),...destinations.filter(d=>d.zone!=='hand')];
 const LATE_PILE_MS=REMOTE_UNREAD_PILE_MS;
 /** Owner evidence, table mutations and UI remain isolated from the feed reader. */
-export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock,reviewingPile,onOpenPile,compactDepartures}:{
+export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock,reviewingPile,onOpenPile,compactDepartures,suppressTapDepartures=false}:{
   room:RemoteRoom;transaction:RoomTransaction;diagnosticsAllowed?:boolean;dock?:HTMLElement|null;
   reviewingPile?:RefObject<PublicPile|null>;onOpenPile?(zone:PublicPile):void;compactDepartures?:boolean;
+  /** Virtual board off (click-to-recognize only): glare or a hand shadow must not raise a "card left" line. */
+  suppressTapDepartures?:boolean;
 }) {
   const hub=useVideoHub(),seat=room.mySeat,source=hub.sourceFor(seat);
   const phone=hub.phones.find(p=>p.seat===seat&&p.paired);
@@ -1676,11 +1678,17 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const gridSuspect=!!watch.snapshot.gridShift?.suspect;
   useEffect(()=>{if(gridSuspect&&!shiftHinted.current){shiftHinted.current=true;setShiftHint(true);}},[gridSuspect]);
   const departureScope=`${room.slug}:${room.state.match.games.length}`;
+  const suppressTapDeparturesRef=useRef(suppressTapDepartures);suppressTapDeparturesRef.current=suppressTapDepartures;
+  useEffect(()=>{
+    if(!suppressTapDepartures)return;
+    for(const item of [...fieldDepartures.items.values()])if(item.quiet)cancelDepartureRef(item.ref);
+  },[suppressTapDepartures,fieldDepartures.items]);
   useEffect(()=>onTapFieldDeparture(event=>{
     if(event.scope!==departureScope||event.seat!==seat||!live('tap'))return;
     const card=current.current.room.state.seats[seat].twin.find(c=>c.ref===event.ref);
     if(!card)return;
     if(event.present){if(card.zone!=='departing')cancelDepartureRef(card.ref);return;}
+    if(suppressTapDeparturesRef.current)return;
     if(card.identityConfirmed&&!event.clearMatSince)return;
     // Tap mode: a quiet line the player answers or dismisses. No countdown, no automatic destination, so the camera writes nothing here.
     if(publicField(card.zone))fieldDepartures.add(card,event.at,null,event.clearMatSince,undefined,true);
@@ -2195,11 +2203,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const gridFormat=room.format?.id??room.state.deckChecks.format.id;
   const gridKey=watch.snapshot.tracks.filter(t=>t.visible&&!t.removed).map(t=>`${t.id}:${t.zone}:${t.card.quad.map(p=>`${p.x.toFixed(3)},${p.y.toFixed(3)}`).join(';')}`).join('|');
   useEffect(()=>{
-    publishZoneGrid({ownSeat:seat,format:gridFormat,defaultSide:defaultSideFor(phone?'phone':'webcam'),...(watch.enabled?{calibration:watch.calibration,placed:watch.placed,calibrationNeeded:watch.calibrationNeeded,setCalibration:updateCalibration,calibrate:()=>{if(host?.querySelector('video')?.videoWidth)setCalibrating(true);}}:{}),
+    publishZoneGrid({ownSeat:seat,format:gridFormat,defaultSide:defaultSideFor(phone&&phone.kind!=='desktop'?'phone':'webcam'),...(watch.enabled?{calibration:watch.calibration,placed:watch.placed,calibrationNeeded:watch.calibrationNeeded,setCalibration:updateCalibration,calibrate:()=>{if(host?.querySelector('video')?.videoWidth)setCalibrating(true);}}:{}),
       tracks:(watch.enabled?watch.snapshot.tracks:[]).filter(t=>t.visible&&!t.removed).map(t=>({id:t.id,zone:t.zone,quad:t.card.quad}))});
     // The key stands for the visible cards without republishing on every sample.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[seat,gridFormat,phone,watch.enabled,watch.calibration,watch.placed,watch.calibrationNeeded,updateCalibration,gridKey,host,watch.snapshot.tracks.length]);
+  },[seat,gridFormat,phone,phone?.kind,watch.enabled,watch.calibration,watch.placed,watch.calibrationNeeded,updateCalibration,gridKey,host,watch.snapshot.tracks.length]);
   useEffect(()=>clearZoneGrid,[]);
   // Zone rules (docs/remote-duels/zone-rules.md). Only HARD rules move a card the
   // camera placed: a Field Spell goes to the Field Zone, a Link Monster to the
@@ -2895,6 +2903,6 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       </span>:heldPick?<span data-testid="held-pick">Which card did you hold up?
         {heldPick.options.map(o=><button type="button" key={o.cardId} disabled={pending} data-testid="held-pick-card" onClick={()=>{const pick=heldPick;setHeldPick(null);void queueHuman('held-pick',act=>commitHeld(act,o.cardId,o.name,`${pick.id}-pick`,performance.now(),`${pick.id}-pick`));}}>{o.name}</button>)}
         <button type="button" data-testid="held-pick-none" onClick={()=>setHeldPick(null)}>Not an activation</button></span>:tapOffer?<span data-testid="tap-identify-offer">{tournament?'This computer is slow for live tracking. Switch to tap-to-identify? Your opponent will see the switch.':'This computer is slow for live tracking. Switch to tap-to-identify?'}<button type="button" onClick={()=>answerTapOffer('switch')}>Switch</button><button type="button" onClick={()=>answerTapOffer('keep')}>Keep</button></span>:videoOfferShowing?<span data-testid="video-fps-offer">Your computer is struggling with video. Switch to 15 fps to reduce lag?<button type="button" onClick={()=>answerVideoOffer(15)}>Switch</button><button type="button" onClick={()=>answerVideoOffer(30)}>Keep</button></span>:lightHintShowing?<span data-testid="low-light-hint">Camera is slow — add light or turn off auto exposure<button type="button" onClick={()=>setLightHint(false)}>Dismiss</button></span>:softHintShowing?<span data-testid="soft-camera-hint">Camera is out of focus — tap to focus or move closer<button type="button" onClick={()=>setSoftDismissed(true)}>Dismiss</button></span>:undefined}/>
-    {watch.enabled&&calibrating?<FieldCalibrationControl defaultSide={defaultSideFor(phone?'phone':'webcam')} video={video} initialCalibration={watch.calibration} placed={watch.placed} format={room.format?.id??room.state.deckChecks.format.id} detectCalibrationCards={async frame=>{const result=await detectCards(await createImageBitmap(frame));if(result.status!=='ready')throw new Error(result.note);return result.cards;}} onSave={grid=>{updateCalibration(grid,true);setCalibrating(false);}} onCancel={()=>{if(watch.calibrationNeeded&&!watch.calibration?.orientation)setDetection(false);setCalibrating(false);}}/>:null}
+    {watch.enabled&&calibrating?<FieldCalibrationControl defaultSide={defaultSideFor(phone&&phone.kind!=='desktop'?'phone':'webcam')} video={video} initialCalibration={watch.calibration} placed={watch.placed} format={room.format?.id??room.state.deckChecks.format.id} detectCalibrationCards={async frame=>{const result=await detectCards(await createImageBitmap(frame));if(result.status!=='ready')throw new Error(result.note);return result.cards;}} onSave={grid=>{updateCalibration(grid,true);setCalibrating(false);}} onCancel={()=>{if(watch.calibrationNeeded&&!watch.calibration?.orientation)setDetection(false);setCalibrating(false);}}/>:null}
   </>;
 }

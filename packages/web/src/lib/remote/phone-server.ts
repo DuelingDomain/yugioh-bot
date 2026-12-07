@@ -253,7 +253,7 @@ export async function rememberCameraDevice(deviceToken: unknown, label: unknown)
   return { credential: `${CAMERA_DEVICE_PREFIX}${id}.${key}`, id, label: name, expiresAt: now + CAMERA_DEVICE_TTL_MS };
 }
 export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
-/** A remembered PC counts as open while it asks; it asks every 3 s and writes at most every 10 s. Server time only. */
+/** A remembered PC counts as open while it asks; it asks every 1.5 to 3 s and writes at most every 10 s. Server time only. */
 const DEVICE_OPEN_MS = 20_000;
 const hasTable = (db: ReturnType<typeof database>, name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
 /** The player's seat on a live table (voice-channel, solo or code-joined) where they checked in from the Activity recently
@@ -297,28 +297,55 @@ export async function claimCameraDevice(credential: unknown, liveToken?: unknown
   if (!seat) return { state: "idle" };
   if (live?.slug === seat.slug) return { state: "connected", slug: seat.slug };
   if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
-  const currentPair = () => db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(seat.slug, device.user_id, now) as Pair | undefined;
+  // 30 s grace: a camera that just used its link is still joining the room. No grace when this PC's camera is live on
+  // another table: it left this one, so only the room list counts and a quick switch back gets a new link at once.
+  return offerSeatCamera(db, { slug: seat.slug, userId: device.user_id, guildId: device.guild_id, now, deviceId: device.id,
+    taken: current => current.device_id !== device.id, joinGraceMs: live ? 0 : 30_000 });
+}
+/**
+ * The camera of one seat that wants the webcam: "connected" while a camera is there, the unused link, or a new desktop link.
+ * `taken`: this pair belongs to another camera, which is never replaced.
+ */
+async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: string; userId: number; guildId: string; now: number;
+  deviceId?: string; taken: (current: Pair) => boolean; joinGraceMs: number }): Promise<CameraClaim> {
+  const { slug, userId, guildId, now } = target;
+  const currentPair = () => db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(slug, userId, now) as Pair | undefined;
   const current = currentPair();
-  if (current && current.device_id !== device.id) return { state: "busy", slug: seat.slug };
+  if (current && target.taken(current)) return { state: "busy", slug };
   // Connected only while its camera is in the room; a stale pair (window closed) is replaced.
-  // (30 s grace: a camera that just used its link is still joining the room. No grace when this PC's camera is live on
-  // another table: it left this one, so only the room list counts and a quick switch back gets a new link at once.)
   if (current?.used_at) {
-    const joining = !live && now - current.used_at < 30_000;
-    const present = joining || await participantPresent(seat.slug, phoneIdentity(current.id));
+    const joining = now - current.used_at < target.joinGraceMs;
+    const present = joining || await participantPresent(slug, phoneIdentity(current.id));
     // The player may have changed the camera while the SFU answered: the next poll decides on fresh rows.
-    if (currentPair()?.id !== current.id || !wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
-    if (present) return { state: "connected", slug: seat.slug };
+    if (currentPair()?.id !== current.id || !wantsWebcam(db, slug, userId)) return { state: "busy", slug };
+    if (present) return { state: "connected", slug };
   }
   // Two windows with one credential get the same unused link while it is valid (the token is a pure signature of the row).
-  if (current && !current.used_at && current.expires_at > now) return { state: "pair", slug: seat.slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
+  if (current && !current.used_at && current.expires_at > now) return { state: "pair", slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
   let room: RemoteRoom;
-  try { room = createRemoteDuelService(getDb()).get(seat.slug, device.guild_id, device.user_id); } catch { return { state: "idle" }; }
+  try { room = createRemoteDuelService(getDb()).get(slug, guildId, userId); } catch { return { state: "idle" }; }
   if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0) return { state: "idle" };
-  if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
+  if (!wantsWebcam(db, slug, userId)) return { state: "busy", slug };
   // The check-in behind `activitySeat` came from the Activity, so a solo or code-joined table gets the desktop link too.
-  const pair = await issuePhone(room, device.user_id, { kind: "desktop", deviceId: device.id, allowDesktop: true });
-  return { state: "pair", slug: seat.slug, token: pair.token, expiresAt: pair.expiresAt };
+  const pair = await issuePhone(room, userId, { kind: "desktop", deviceId: target.deviceId, allowDesktop: true });
+  return { state: "pair", slug, token: pair.token, expiresAt: pair.expiresAt };
+}
+/**
+ * The open companion tab follows its player to another table, also without "Remember this PC". Its only proof is the device
+ * token of the camera it shows now (a live, unrevoked desktop pair), and the answer is at most one single-use desktop link for
+ * the same player: no credential is made or stored. It never claims a website table (no Activity check-in), never replaces a
+ * phone or another remembered PC, and never overrides phone, No camera or a stopped camera.
+ */
+export async function followCameraPair(liveToken: unknown): Promise<CameraClaim> {
+  const p = livePair(liveToken); const db = database(); const now = Date.now();
+  if (p.kind !== "desktop" || !isRemoteDuelAccount(db, p.user_id, "discord_activity")) { invalid(); throw new Error("unreachable"); }
+  const seat = activitySeat(db, p.user_id, p.guild_id, now);
+  if (!seat) return { state: "idle" };
+  if (seat.slug === p.slug) return { state: "connected", slug: seat.slug };
+  if (!wantsWebcam(db, seat.slug, p.user_id)) return { state: "busy", slug: seat.slug };
+  // No join grace: this tab is live on another table, so a pair here counts only while its camera is in the room.
+  return offerSeatCamera(db, { slug: seat.slug, userId: p.user_id, guildId: p.guild_id, now, deviceId: p.device_id ?? undefined,
+    taken: current => current.kind !== "desktop" || (!!current.device_id && current.device_id !== p.device_id), joinGraceMs: 0 });
 }
 /** The live camera pair behind a device token (the companion holds it after it connected). */
 function livePair(deviceToken: unknown): Pair {
@@ -360,7 +387,7 @@ export function previewPair(slug: string, token: unknown, credential?: unknown) 
   if (credential !== undefined && cameraDevicesEnabled()) { try { trusted = deviceFor(credential).user_id === p.user_id; } catch { trusted = false; } }
   return { table: p.slug, seat: p.seat, name: room.seats.find(s => s.seat === p.seat)?.displayName ?? "A player", kind: p.kind ?? "phone", trusted };
 }
-/** Per-IP ceiling for the credential endpoint: one open companion asks about 100 times in 5 minutes. */
+/** Per-IP ceiling for the credential endpoint: one open companion asks about 100 times in 5 minutes while it waits, 200 while its camera is live. */
 export function limitCameraDeviceAttempts(request: Request) {
   const db = database(); const now = Date.now();
   const bucket = hash(`camera-device:${request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "direct"}`);

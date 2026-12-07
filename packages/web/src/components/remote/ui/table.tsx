@@ -198,11 +198,11 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const companion = useCompanionCamera(room);
   // A pick or a prompt (chip, attack target, E row) owns Escape even while the pushed drawer is open.
   const escapeBusy = useRef(false);
-  const layers = useLayers(() => escapeBusy.current);
+  const layers = useLayers(() => escapeBusy.current, { dismissCardOnFeed: activityUi });
   // On a wide screen the table drawer pushes the table aside and does not block it (keys, hand search, the E row).
   const [wideScreen, setWideScreen] = useState(false);
   useEffect(() => { const query = window.matchMedia?.("(min-width: 1100px)"); if (!query) return; const sync = () => setWideScreen(query.matches); sync(); query.addEventListener("change", sync); return () => query.removeEventListener("change", sync); }, []);
-  const tableBlocked = !!layers.layer && !(layers.layer === "log" && wideScreen);
+  const tableBlocked = !!layers.layer && !(layers.layer === "log" && wideScreen && !activityUi);
   const state = room.state; const mySeat = room.mySeat; const solo = room.solo;
   const playerId = room.seats.find(seat => seat.seat === mySeat)?.userId ?? undefined;
   const boardKey = `dd-remote-webcam-only:v1:${playerId ?? "local"}`;
@@ -2382,7 +2382,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       <RecordingNotice recorded={!!room.recordingEnabled && !inActivity && room.status !== "ended"} />
       <div className={s.departureSlot}>
         <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={room} transaction={ctl.transaction} reviewingPile={reviewingPile}
-          compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)}
+          compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)} suppressTapDepartures={activityUi && webcamOnly}
           onOpenPile={zone => { cancelRead(); setPile({seat:mySeat, zone}); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin===true && feedbackPref.collectionEnabled} />
       </div>
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
@@ -2456,7 +2456,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     {/* Loads the saved feedback choice when the table mounts (the admin capture switch needs it before any drawer opens) and shows the first-time consent as a small card, not in the drawer. */}
     {!solo ? <div className={s.consentCard} data-testid="feedback-consent"><VisionFeedbackSetting promptOnly loadOnly onChange={onFeedbackPref} /></div> : null}
     <IdleBanner closesAt={room.status === "active" && room.idleWarningAt !== null ? room.lastEventAt + REMOTE_IDLE_CLOSE_MS : null} now={serverNow()} onStay={() => void remoteApi(`/${room.slug}/activity`, {}).catch(() => {})} />
-    <TableDrawer open={layers.layer === "log"} tab={drawerTab} onTab={setDrawerTab} onClose={() => layers.close("log")} admin={showAdmin}
+    <TableDrawer open={layers.layer === "log"} sticky={!activityUi} tab={drawerTab} onTab={setDrawerTab} onClose={() => layers.close("log")} admin={showAdmin}
       log={{ turns: logTurns, voiceFilter: voiceRecognition, color: seat => COLORS[seat] ?? "var(--ink)", onCard: previewLogCard, onAddToDeck: (seat, id) => void addToDeck(seat, id), adding: false,
         undo: { label: undoText, enabled: canUndo, reason: newestUndo?.reason, onUndo: () => void doUndo() } }}
       info={{ format: formatLabel, game: match.bestOf > 1 ? `Game ${match.games.length + 1} of ${match.bestOf}` : "Single game", time: <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} />, startingLp,

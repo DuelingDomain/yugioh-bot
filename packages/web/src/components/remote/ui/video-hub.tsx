@@ -12,6 +12,7 @@ import type { RescanReply, RescanResult } from "@/lib/remote/video-protocol";
 import type { CameraTraffic } from "@/lib/remote/video-stats";
 import { cardInfo, loadCards } from "./catalog";
 import { FIELD_CAMERA_CONSTRAINTS, readSavedCamera, savedCameraIfPresent } from "./camera-choice";
+import { companionCameraMode } from "./companion-camera";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
 import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
@@ -142,7 +143,11 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const rosterReady = roster.data !== undefined || !!roster.error;
   const phones = roster.data?.phones ?? [];
   const phoneWanted = phones.some(p => p.seat === room.mySeat);
-  const localOnly = solo && !phoneWanted;
+  // In the Activity without a camera permission, the camera of a solo table comes through table video (the browser companion).
+  const companion = companionCameraMode();
+  const localOnly = solo && !phoneWanted && !companion;
+  // A solo table reads my own field tracks from this browser's cache, which needs a local camera; with the companion they come from table video.
+  const localOwn = solo && !companion;
   const [phoneScan,setPhoneScan] = useState<PhoneScan|null>(null);
   const manual = useCallback((seat:number) => roster.data?.modes.some(m => m.seat===seat && m.mode==="manual") ?? false,[roster.data]);
   const roomRef = useRef(room); roomRef.current = room;
@@ -176,12 +181,12 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     localTracks.current.receive(mySeat,message);
     void controller?.publishFieldTracks(message).catch(error=>controller.fail(error));
   },[controller,mySeat]);
-  const trackedAt=useCallback((seat:number,x:number,y:number)=>solo&&seat===mySeat?(localRef.current?localTracks.current.hit(seat,x,y):undefined):controller?.trackedAt(seat,x,y),[controller,mySeat,solo]);
-  const trackedCalibration=useCallback((seat:number)=>solo&&seat===mySeat?localTracks.current.calibration(seat):controller?.trackedCalibration(seat),[controller,mySeat,solo]);
-  const tapMode=useCallback((seat:number)=>solo&&seat===mySeat?localTracks.current.tap(seat):controller?.trackedTap(seat)??false,[controller,mySeat,solo]);
-  const trackedCards=useCallback((seat:number)=>solo&&seat===mySeat?(localRef.current?localTracks.current.snapshot(seat):[]):controller?.trackedCards(seat)??[],[controller,mySeat,solo]);
-  const trackedBacks=useCallback((seat:number)=>solo&&seat===mySeat?(localRef.current?localTracks.current.backs(seat):emptyBacks):controller?.trackedBacks(seat)??emptyBacks,[controller,mySeat,solo]);
-  const subscribeFieldBacks=useCallback((listener:()=>void)=>solo?localTracks.current.subscribe(listener):controller?.subscribeFieldTracks(listener)??(()=>undefined),[controller,solo]);
+  const trackedAt=useCallback((seat:number,x:number,y:number)=>localOwn&&seat===mySeat?(localRef.current?localTracks.current.hit(seat,x,y):undefined):controller?.trackedAt(seat,x,y),[controller,mySeat,localOwn]);
+  const trackedCalibration=useCallback((seat:number)=>localOwn&&seat===mySeat?localTracks.current.calibration(seat):controller?.trackedCalibration(seat),[controller,mySeat,localOwn]);
+  const tapMode=useCallback((seat:number)=>localOwn&&seat===mySeat?localTracks.current.tap(seat):controller?.trackedTap(seat)??false,[controller,mySeat,localOwn]);
+  const trackedCards=useCallback((seat:number)=>localOwn&&seat===mySeat?(localRef.current?localTracks.current.snapshot(seat):[]):controller?.trackedCards(seat)??[],[controller,mySeat,localOwn]);
+  const trackedBacks=useCallback((seat:number)=>localOwn&&seat===mySeat?(localRef.current?localTracks.current.backs(seat):emptyBacks):controller?.trackedBacks(seat)??emptyBacks,[controller,mySeat,localOwn]);
+  const subscribeFieldBacks=useCallback((listener:()=>void)=>localOwn?localTracks.current.subscribe(listener):controller?.subscribeFieldTracks(listener)??(()=>undefined),[controller,localOwn]);
   useEffect(()=>()=>{localTracks.current.clear();},[room.slug,mySeat]);
 
   useEffect(() => {
@@ -225,9 +230,10 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   useEffect(() => { controller?.phone.setRoster(JSON.parse(rosterKey),JSON.parse(members)); },[controller,rosterKey,members]);
   useEffect(() => {
     // A seat with a phone, or with no camera, still joins table video receive-only to see the other seats.
-    if(controller && (phoneWanted || manual(mySeat) || phones.some(p=>p.paired)) && controller.getSnapshot().connection===ConnectionState.Disconnected)
+    // A solo table with a companion camera joins at once, so a camera that moves here shows as soon as it publishes.
+    if(controller && (phoneWanted || manual(mySeat) || phones.some(p=>p.paired) || (solo && companionCameraMode())) && controller.getSnapshot().connection===ConnectionState.Disconnected)
       void controller.connect("",false);
-  },[controller,phoneWanted,rosterKey,manual,mySeat]);
+  },[controller,phoneWanted,rosterKey,manual,mySeat,solo]);
   useEffect(() => { if(phoneScan && !phones.some(p=>p.id===phoneScan.pairId))setPhoneScan(null); },[rosterKey,phoneScan]);
   useEffect(() => () => { ++localEpoch.current; const media = localRef.current; localRef.current = null; if (media) void Promise.all(media.getVideoTracks().map(releaseCameraLock)).then(() => media.getTracks().forEach(t => t.stop())); disposeRecognizer(); }, []);
 

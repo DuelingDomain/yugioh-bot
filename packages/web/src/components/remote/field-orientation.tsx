@@ -78,9 +78,29 @@ export function FieldOrientationSelect({ disabled=false, onPointerEnter, ...prop
   </div>;
 }
 
-/** Side and Mirror, in the table's camera Settings menu. They edit the same saved calibration as the dropdown on the camera. */
-export function FieldOrientationSettings({ disabled=false, ...props }: OrientationProps) {
+/**
+ * Side and Mirror, in the table's camera Settings menu. They edit the same saved calibration as the dropdown on the camera.
+ * `compact` (DuelCam Activity): one clear switch first, "Faces me (webcam)" or "From my view", with Mirror beside it; Left and Right fold under "More sides".
+ */
+export function FieldOrientationSettings({ disabled=false, compact=false, ...props }: OrientationProps&{ compact?:boolean }) {
   const value=useOrientation(props);
+  if (compact) {
+    const {orientation,set,mirror}=value;
+    const sideways=orientation.playerSide==='left'||orientation.playerSide==='right';
+    return <div className={s.compact} data-testid="camera-side-settings" data-compact="">
+      <div className={s.compactRow}>
+        <div role="group" aria-label="Where is the camera?" className={s.compactSeg}>
+          <button type="button" data-testid="settings-faces-me" disabled={disabled} aria-pressed={orientation.playerSide==='top'} onClick={()=>set('top')}>Faces me (webcam)</button>
+          <button type="button" data-testid="settings-my-view" disabled={disabled} aria-pressed={orientation.playerSide==='bottom'} onClick={()=>set('bottom')}>From my view</button>
+        </div>
+        <button type="button" className={s.compactMirror} data-testid="settings-mirror" disabled={disabled} aria-pressed={orientation.mirrored} title="Swap the player's left and right for mirrored video" onClick={mirror}>Mirror</button>
+      </div>
+      <details className={s.compactMore} open={sideways||undefined}>
+        <summary>More sides{sideways?`: ${sideName(orientation.playerSide)}`:''}</summary>
+        <div role="group" aria-label="Your side of the image" className={s.settingsRow}><SideButtons orientation={value} disabled={disabled} /></div>
+      </details>
+    </div>;
+  }
   return <div className={s.settings} data-testid="camera-side-settings">
     <div role="group" aria-label="Your side of the image"><span>Your side of the image</span><div className={s.settingsRow}><SideButtons orientation={value} disabled={disabled} /></div></div>
     <div className={s.settingsRow}><MirrorButton orientation={value} disabled={disabled} /></div>

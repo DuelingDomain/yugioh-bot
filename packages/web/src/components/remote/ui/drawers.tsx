@@ -71,8 +71,9 @@ export function LogDrawer({ voiceFilter = true, open, entries, seats, rules, onC
 }
 
 /** Left drawer with the big card view. Hover on a card shows it; a click pins it. */
-export function InspectorDrawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
-  return <aside className={`${s.drawer} ${s.insp} ${open ? s.open : ""}`} data-layer="insp" role="dialog" aria-label="Card inspector" aria-modal="false" aria-hidden={!open} data-testid="inspector" inert={!open}>
+/** `sticky` keeps the drawer open while the player works on the table. The website inspector was never sticky, so the default stays off; the Activity passes false (an overlay). */
+export function InspectorDrawer({ open, onClose, children, sticky = false }: { open: boolean; onClose: () => void; children: ReactNode; sticky?: boolean }) {
+  return <aside className={`${s.drawer} ${s.insp} ${open ? s.open : ""}`} data-layer="insp" data-sticky={sticky ? "true" : undefined} role="dialog" aria-label="Card inspector" aria-modal="false" aria-hidden={!open} data-testid="inspector" inert={!open}>
     <div className={s.dh}><h2>Card</h2><span className={s.sp} /><button type="button" className={s.ibtn} aria-label="Close card inspector" onClick={onClose}><Icon name="x" /></button></div>
     <div className={s.db}>{children}</div>
   </aside>;

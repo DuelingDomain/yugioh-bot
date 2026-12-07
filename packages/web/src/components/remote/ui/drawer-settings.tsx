@@ -115,6 +115,7 @@ const closeOnPhone = (onClose?: () => void) => { if (onClose && typeof window !=
  * and, only while Auto-detect is on, the zone grid options and the Set card checks.
  */
 function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: boolean; onClose?: () => void }) {
+  const inActivity = !!useActivityTableSlot();
   const detection = useCardDetection(), grid = useZoneGrid();
   const watcherError = useFieldWatcherError();
   const auto = !!detection?.autoDetect;
@@ -128,24 +129,40 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
   const opponentAuto = useOpponentAuto(room);
   const canZones = grid.ownSeat !== null && hasCamera && !!grid.calibrate;
   const calibrate = () => { grid.calibrate?.(); closeOnPhone(onClose); };
+  const detectionRow = detection ? <Row label="Card detection" note={auto ? "Auto-detect is on." : "Auto-detect watches the field by itself."}>
+    <ThemedSelect variant="menu" label="Card detection" hideLabel testId="card-detection" value={auto ? "auto" : "tap"}
+      choices={[{ value: "tap", label: "Tap to identify" }, { value: "auto", label: "Auto-detect" }]} onChange={value => detection.set(value === "auto")} />
+  </Row> : null;
+  const zoneRows = auto ? <>
+    <Row label="Show zone grid" keys="G" note={zonesOn ? "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
+      <Switch on={zonesOn} onChange={setZonesOn} label="Show zone grid" testId="zone-grid-toggle" /></Row>
+    <Row label="Fit to my mat" note={canZones ? "Fit the zone grid to your mat." : "Needs your camera video."}>
+      <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-fit" onClick={calibrate}>Fit</button></Row>
+    <Row label="Adjust zones" note="Move, resize or turn the grid.">
+      <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Adjust</button></Row>
+  </> : null;
+  // DuelCam Activity: the everyday choices (detection mode, then the zone grid tools while Auto-detect is on) show at once.
+  // Advanced keeps only the technical rows (model, GPU, Set card checks) and stays closed until the player opens it.
+  if (inActivity) return <Group id="detection" title="Detection">
+    {detectionRow ?? <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />}
+    {zoneRows}
+    {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
+      <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
+    <details className={d.det} data-testid="drawer-detection-advanced">
+      <summary><Icon name="chev" />Advanced</summary>
+      <RecognitionRows phone={phone} />
+      {auto ? <SetChecks /> : null}
+    </details>
+    {watcherError ? <Hint role="status">{watcherError}</Hint> : null}
+  </Group>;
   return <Group id="detection" title="Detection">
     <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />
     {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
       <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
     <details className={d.det} open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)} data-testid="drawer-detection-advanced">
       <summary><Icon name="chev" />Advanced</summary>
-      {detection ? <Row label="Card detection" note={auto ? "Auto-detect is on." : "Auto-detect watches the field by itself."}>
-        <ThemedSelect variant="menu" label="Card detection" hideLabel testId="card-detection" value={auto ? "auto" : "tap"}
-          choices={[{ value: "tap", label: "Tap to identify" }, { value: "auto", label: "Auto-detect" }]} onChange={value => detection.set(value === "auto")} />
-      </Row> : null}
-      {auto ? <>
-        <Row label="Show zone grid" keys="G" note={zonesOn ? "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
-          <Switch on={zonesOn} onChange={setZonesOn} label="Show zone grid" testId="zone-grid-toggle" /></Row>
-        <Row label="Fit to my mat" note={canZones ? "Fit the zone grid to your mat." : "Needs your camera video."}>
-          <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-fit" onClick={calibrate}>Fit</button></Row>
-        <Row label="Adjust zones" note="Move, resize or turn the grid.">
-          <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Adjust</button></Row>
-      </> : null}
+      {detectionRow}
+      {zoneRows}
       <RecognitionRows phone={phone} />
       {auto ? <SetChecks /> : null}
     </details>
@@ -159,6 +176,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
   const phone = hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop");
   const choose = hub.cameraOn && hub.devices.length > 1, side = !!grid.setCalibration && hasCamera;
+  const inActivity = !!useActivityTableSlot();
   // DuelCam Activity: the switch opens or stops the browser companion; the in-frame camera is blocked by Discord.
   const [companion] = useState(companionCameraMode);
   const browser = useCompanionCamera(room);
@@ -166,7 +184,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
     <Row label="Camera" note={browser.live ? "Your browser sends the table video. Keep its window open." : browser.pair ? (browser.pair.paired ? "Camera lost. Turn it on to open the camera page again." : "Waiting for your browser…") : "Off. Turn it on: the camera page opens in your browser."}>
       <Switch on={!!browser.pair} disabled={browser.busy} label="Camera" testId="camera-switch" onChange={on => void (on ? browser.open() : browser.stop())} />
     </Row>
-    {side && grid.setCalibration ? <Row label="My side of the image" stack><FieldOrientationSettings calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+    {side && grid.setCalibration ? <Row label="Camera & grid" stack><FieldOrientationSettings compact calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
     <RememberedPcsRow />
   </>;
   return <>
@@ -176,7 +194,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
     </Row>
     {choose ? <Row label="Which camera"><ThemedSelect variant="menu" label="Which camera" hideLabel testId="camera-choice" value={hub.cameraId}
       choices={hub.devices.map(device => ({ value: device.deviceId, label: device.label || "Camera" }))} onChange={value => void hub.selectCamera(value)} /></Row> : null}
-    {side && grid.setCalibration ? <Row label="My side of the image" stack><FieldOrientationSettings calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
+    {side && grid.setCalibration ? <Row label={inActivity ? "Camera & grid" : "My side of the image"} stack><FieldOrientationSettings compact={inActivity} calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
     <RememberedPcsRow />
   </>;
 }
@@ -266,7 +284,10 @@ const SECTION_LABELS: Record<string, string> = { camera: "Camera", board: "Board
 export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump, onJumped, onClose }: DrawerSettingsProps) {
   const hub = useVideoHub();
   const hoverFreeze = useHoverFreeze();
-  const phone = hub.phones.some(item => item.seat === room.mySeat);
+  const phone = hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop");
+  const inActivity = !!useActivityTableSlot();
+  // DuelCam Activity: the browser companion sends the video, so the in-frame camera lock has nothing to lock.
+  const [companion] = useState(companionCameraMode);
   const playing = room.mySeat >= 0;
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState<string[]>([]);
@@ -306,21 +327,22 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
   const go = (id: string) => { setQuery(""); requestAnimationFrame(() => body.current?.querySelector<HTMLElement>(`[data-sec="${id}"]`)?.scrollIntoView({ block: "start" })); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (jump) { go(jump.id); onJumped?.(); } }, [jump]);
+  // DuelCam Activity: no search bar or jump chips. The page is short, so it opens straight on the controls.
   return <>
-    <div className={d.find} ref={find} data-testid="settings-find">
+    {!inActivity ? <div className={d.find} ref={find} data-testid="settings-find">
       <div className={d.findTop} ref={top}>
         <input type="search" className={d.search} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search settings" aria-label="Search settings" data-testid="settings-search" />
       </div>
       <nav className={d.chips} aria-label="Settings sections">
         {ids.map(id => <button key={id} type="button" className={d.chip} data-testid={`settings-jump-${id}`} onClick={() => go(id)}>{SECTION_LABELS[id] ?? id}</button>)}
       </nav>
-    </div>
+    </div> : null}
     <div ref={body}>
       <Group id="camera" title="Camera">
         {playing ? <CameraRows room={room} setup={setup} /> : null}
         <Row label="Camera source" stack testId="camera-source"><PhonePairing room={room} /></Row>
         <VideoRateRow />
-        {hub.cameraLock ? <CameraLockRow lock={hub.cameraLock} /> : null}
+        {!companion && hub.cameraLock ? <CameraLockRow lock={hub.cameraLock} /> : null}
       </Group>
       {board ? <Group id="board" title="Board">
         <Row label={<>Virtual board <span className={d.beta}>BETA</span></>} keys="W" note="Shows or hides the virtual board under both webcams. The board keeps running. Remembered for you." testId="board-row">
@@ -329,9 +351,10 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
       <DetectionSection room={room} phone={phone} onClose={onClose} />
       <Group id="cards" title="Cards">
         <Row label="Freeze while hovering a card" note="Freezes the frame when the pointer rests on a camera."><Switch on={hoverFreeze} onChange={writeHoverFreeze} label="Freeze while hovering a card" testId="hover-freeze" /></Row>
+        {inActivity ? <Hint><kbd className={d.key}>S</kbd> Rescan · <kbd className={d.key}>R</kbd> Read board · <kbd className={d.key}>F</kbd> Freeze picture</Hint> : <>
         <Row label="Rescan field" keys="S" keys2="Shift+R" note="The Rescan button on your webcam. Clears what was read and reads the mat again." />
         <Row label="Read board" keys="R" note="From the Camera menu on your webcam. Freezes the picture, then reads every card." />
-        <Row label="Freeze picture" keys="F" note="From the Camera menu on any webcam." />
+        <Row label="Freeze picture" keys="F" note="From the Camera menu on any webcam." /></>}
       </Group>
       {matchTimeControl ? <Group id="timer" title="Match timer" testId="drawer-match-time">{matchTimeControl}</Group> : null}
       {voice ? <Group id="voice" title="Voice">

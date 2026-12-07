@@ -27,9 +27,13 @@ export async function POST(request: Request) {
     const bestOf = remoteBestOfSchema.optional().safeParse(body.bestOf);
     remoteAssert(bestOf.success, "Match bestOf must be 1 or 3");
     // A new room ends this host's own empty lobbies (same as an online table), so a setup left with Back never stacks up.
+    // A solo test table started from DuelCam keeps the player's voice-channel lobby alive (and its live camera link unrevoked so the companion hops over).
+    const keepLobbies = actor.source === "discord_activity" && body.solo === true;
     let replaced: string[] = [];
-    const room = actor.remote.create({ replaceEmptyLobbies: slugs => { replaced = slugs; }, maxLiveRooms: remoteMaxLiveRooms(), guildId: actor.guildId, userId: actor.userId, displayName: actor.displayName,
+    const room = actor.remote.create({ ...(keepLobbies ? {} : { replaceEmptyLobbies: slugs => { replaced = slugs; } }), maxLiveRooms: remoteMaxLiveRooms(), guildId: actor.guildId, userId: actor.userId, displayName: actor.displayName,
       gameId: body.gameId, seatCount: remoteSeatCount(body.seatCount), bestOf: bestOf.data, solo: body.solo as boolean | undefined, format: body.format, rules: body.rules, showCardsSetFromDeck: body.showCardsSetFromDeck as boolean | undefined, revealedHand: body.revealedHand as RemoteRevealedHand | undefined, firstPlayer: body.firstPlayer as RemoteFirstPlayerMode | undefined, visibility: body.visibility as RemoteVisibility | undefined, matchTimeMinutes: body.matchTimeMinutes });
+    // The open webcam companion finds a new Activity table at once, before the page reads it the first time.
+    if (actor.source === "discord_activity") actor.remote.seenFromActivity(room.slug, actor.guildId, actor.userId);
     await Promise.all([room.slug, ...replaced].map(slug => notifyRemoteChange(slug, actor.guildId)));
     return remoteJson(remoteRoomForViewer(room, actor.userId), 201);
   } catch (error) { return remoteError(error); }
