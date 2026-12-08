@@ -9,6 +9,7 @@ import { DICE_TIMELINE, DICE_TIMELINE_REDUCED, dicePlan, landsAt, type DiceTimel
 import { useDiceSkin } from "@/components/duel/dice-skins";
 import { ROLL_SPIN_MS, activeRoll, rollWord, type RollHold } from "./roll-model";
 import { Icon } from "./icons";
+import { HEADS_COIN_SRC, TAILS_COIN_SRC } from "./pharaoh-coin-faces";
 import { Row } from "./zone-actions";
 import r from "./remote-ui.module.css";
 import s from "./coin-die.module.css";
@@ -50,15 +51,42 @@ function RollDie({ hold, reduced }: { hold: RollHold; reduced: boolean }) {
   </div>;
 }
 
-/** A two-sided disc in brand purple and gold. The spin runs from the roll time, so a late screen shows the landed side. */
-function RollCoin({ hold, spent }: { hold: RollHold; spent: number }) {
+/** The milled edge: 17 thin gold slices across the coin's thickness, lighter in the middle so the rim looks round when it turns edge-on. */
+const COIN_SLICES = Array.from({ length: 17 }, (_, i) => {
+  const k = i / 16;
+  return { z: `calc(var(--t) * ${(k - 0.5).toFixed(4)})`, l: `${(40 + 13 * Math.sin(Math.PI * k)).toFixed(2)}%` };
+});
+/** When the coin touches the table in the 1.2 s toss: the ring, flash and sparks start here. */
+const COIN_LAND_MS = Math.round(ROLL_SPIN_MS * 0.72);
+const COIN_SPARKS = Array.from({ length: 12 }, (_, i) => {
+  const angle = (i / 12) * Math.PI * 2 + 0.13 * (i % 3);
+  const reach = 0.45 + 0.3 * ((i * 7) % 5) / 4;
+  return { dx: `calc(var(--d) * ${(Math.cos(angle) * reach).toFixed(3)})`, dy: `calc(var(--d) * ${(Math.sin(angle) * reach * 0.35 - 0.12).toFixed(3)})`, gold: i % 3 === 0 };
+});
+
+/**
+ * The Imperial Millennium Mint coin: a 3D gold coin with a milled edge that tumbles end over end (rotateX) and lands on the result. Heads (1) rests at 0deg,
+ * Tails (2) rests at 180deg, and the Tails face is turned 180deg on X, so the Sorcerer and the TAILS ribbon are upright when Tails wins.
+ * The toss runs from the roll time (a negative delay), so all screens show the same moment; a late screen or reduced motion shows the coin at rest.
+ */
+export function RollCoin({ hold, spent, reduced }: { hold: RollHold; spent: number; reduced: boolean }) {
   const delay = -spent;
-  const end = hold.result === 2 ? 180 : 0;
-  return <div className={s.coinBox}>
-    <div className={s.coinTilt}>
-      <div className={s.coin3d} style={{ "--end": `${end}deg`, "--turns": `${1800 + end}deg`, animationDelay: `${delay}ms` } as CSSProperties}>
-        <span className={`${s.face} ${s.heads}`}>H</span>
-        <span className={`${s.face} ${s.tails}`}>T</span>
+  const tails = hold.result === 2;
+  const end = tails ? 180 : 0;
+  const motion = reduced || spent >= ROLL_SPIN_MS ? "rest" : "toss";
+  return <div className={s.coinBox} data-testid="roll-coin" data-face={tails ? "tails" : "heads"} data-motion={motion} data-axis="x" aria-hidden="true"
+    style={{ "--end": `${end}deg`, "--spent": `${delay}ms`, "--land": `${COIN_LAND_MS}ms` } as CSSProperties}>
+    <div className={s.coinShadow}><i /><b /></div>
+    {motion === "toss" ? <div className={s.coinImpact} data-testid="roll-coin-impact">
+      <span className={s.coinFlash} />
+      <span className={s.coinRing} data-ring="a" /><span className={s.coinRing} data-ring="b" /><span className={s.coinRing} data-ring="c" />
+      {COIN_SPARKS.map((spark, i) => <span key={i} className={s.coinSpark} style={{ "--dx": spark.dx, "--dy": spark.dy, ...(spark.gold ? { "--sc": "#f0c45a" } : {}) } as CSSProperties} />)}
+    </div> : null}
+    <div className={s.coinAir} style={motion === "toss" ? { animationDelay: `${delay}ms` } : undefined}>
+      <div className={s.coinSpin} data-testid="roll-coin-spin" style={motion === "toss" ? { animationDelay: `${delay}ms` } : undefined}>
+        {COIN_SLICES.map((slice, i) => <div key={i} className={s.coinSlice} data-testid="roll-coin-edge" style={{ "--z": slice.z, "--l": slice.l } as CSSProperties} />)}
+        <div className={`${s.coinFace} ${s.coinHeads}`} data-testid="roll-coin-heads"><img src={HEADS_COIN_SRC} alt="" draggable={false} /></div>
+        <div className={`${s.coinFace} ${s.coinTails}`} data-testid="roll-coin-tails"><img src={TAILS_COIN_SRC} alt="" draggable={false} /></div>
       </div>
     </div>
   </div>;
@@ -82,7 +110,7 @@ function RollView({ hold, name, floating }: { hold: RollHold; name: (seat: numbe
   return <div className={s.overlay} role="status" aria-label={`${name(hold.seat)}: ${word}`} style={{ "--spent": `${-spent}ms` } as CSSProperties}
     data-testid="roll-overlay" data-floating={floating || undefined} data-kind={hold.kind} data-seat={hold.seat} data-result={hold.result} data-spun={spent >= ROLL_SPIN_MS ? "true" : "false"}>
     <div className={s.stage}>
-      {hold.kind === "coin" ? <RollCoin hold={hold} spent={spent} /> : <RollDie hold={hold} reduced={reduced} />}
+      {hold.kind === "coin" ? <RollCoin hold={hold} spent={spent} reduced={reduced} /> : <RollDie hold={hold} reduced={reduced} />}
       <p className={s.result} data-testid="roll-result"><small>{name(hold.seat)} &middot; {hold.kind === "coin" ? "Coin flip" : "Die roll"}</small><b>{word}</b></p>
     </div>
   </div>;
