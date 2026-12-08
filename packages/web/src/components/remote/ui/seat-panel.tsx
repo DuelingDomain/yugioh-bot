@@ -14,7 +14,7 @@ import { cardArt, type CardInfo } from "./catalog";
 import type { Health } from "./video-hub";
 import { PILE_LABEL, pileCards, type PublicPile } from "./pile-viewer";
 import { NotifyDock } from "./notify-dock";
-import { HandStrip, type HandProps } from "./hand-ui";
+import { HandStrip, quietGive, type HandProps } from "./hand-ui";
 import { TapBoardNote } from "./tap-mode-banner";
 import { SeatSplitter, clampSplit, readSplit, writeSplit, type SplitBox } from "./seat-splitter";
 import { modeLabel, modeShort, type TournamentMode } from "@/lib/remote/tournament-detection";
@@ -250,6 +250,9 @@ export function SeatPanel(p: SeatPanelProps) {
           <div className={`${s.lpbar} ${low ? s.low : ""}`}><i style={{ width: `${width}%` }} /></div>
           <div className={s.lpbtn}>
             {LP_STEPS.map(step => <button type="button" key={step.delta} className={step.kind} disabled={!p.canLp} aria-label={label(step.delta)} onClick={() => p.onLp(step.delta)}>{sg(step.delta)}</button>)}
+            {/* DuelCam with no hand row: Give card ends the LP buttons, so no extra row and both LP bars line up. */}
+            {p.activity && p.hand?.give && quietGive(p.hand, compact) ? <button type="button" className={s.lpgive} aria-pressed={p.hand.give.active} data-testid={`give-open-${p.seat}`} onClick={p.hand.give.onGive}
+              title="Give a card from your hand to an opponent's field (a Kaiju, Lava Golem). It shows there as your proxy.">Give card</button> : null}
           </div>
         </div>
       </div>

@@ -105,6 +105,11 @@ export function HandCount({ seat, hand: { count, onCount, give } }: { seat: numb
   </span>;
 }
 
+/** DuelCam: true when HandStrip shows no row (nothing revealed, no chip in the row), so Give card goes in the LP row. */
+export function quietGive(hand: HandProps, tray: boolean): boolean {
+  return !!hand.give && !hand.cards.length && (tray || !(hand.search || hand.suggest));
+}
+
 /** "Revealed in hand": mini arts of the cards everybody knows are in this hand, and the hand count. */
 export function HandStrip({ seat, name, hand }: { seat: number; name: string; hand: HandProps }) {
   const fresh = useFresh(hand.cards);
@@ -136,13 +141,8 @@ export function HandStrip({ seat, name, hand }: { seat: number; name: string; ha
   </li>;
   // DuelCam, nothing revealed: no strip at all, so the seat ends with its LP. An open chip (not in the tray: there the chip is on the feed) or an active Give card keeps one slim row.
   if (hand.quietEmpty && !hand.cards.length) {
-    if (!hand.give?.active && (hand.tray || !chip)) {
-      // Only Give card stays (my seat, live, with an opponent): it is the one way to give a card from my hand.
-      return hand.give ? <div className={`${s.hstrip} ${s.hquiet}`} role="region" aria-label={`${name}: hand`} data-testid={`hand-strip-${seat}`} data-empty="">
-        <div className={s.handrow}><span className={s.hcount}><button type="button" className={s.hgive} aria-pressed={false} data-testid={`give-open-${seat}`} onClick={hand.give.onGive}
-          title="Give a card from your hand to an opponent's field (a Kaiju, Lava Golem). It shows there as your proxy.">Give card</button></span></div>
-      </div> : null;
-    }
+    // No strip, even with Give card: the seat panel puts Give card in the LP row (see quietGive), so both seats keep the same height.
+    if (hand.tray || !chip) return null;
     return <div className={hand.tray ? `${s.htray} ${s.hquiet}` : `${s.hstrip} ${s.hquiet}`} role="region" aria-label={`${name}: hand`} data-testid={`hand-strip-${seat}`} data-tray={hand.tray ? seat : undefined} data-empty="">
       <div className={hand.tray ? s.htop : s.handrow}>{hand.tray || !chip ? null : <div className={s.handmain}>{chip}</div>}{hand.trail}<HandCount seat={seat} hand={hand} /></div>
     </div>;

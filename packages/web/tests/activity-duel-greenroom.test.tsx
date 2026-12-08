@@ -141,9 +141,15 @@ it("shows no hand strip and no pile counts in DuelCam while nothing is revealed"
     expect(screen.queryByTestId(`hand-count-${seat}`)).toBeNull();
     expect(screen.queryByTestId(`wc-piles-${seat}`)).toBeNull();
   }
-  // The opponent's seat ends with its LP. My seat keeps only Give card (the one way to give a card from my hand).
+  // Both seats end with their LP (no hand row), so the two LP bars line up. Give card moves into my LP row.
+  expect(screen.queryByTestId("hand-strip-0")).toBeNull();
   expect(screen.queryByTestId("hand-strip-1")).toBeNull();
-  expect(screen.getByTestId("hand-strip-0")).toHaveTextContent(/^Give card$/);
+  const give = screen.getByTestId("give-open-0");
+  expect(screen.getByTestId("lp-0")).toContainElement(give);
+  expect(screen.queryByTestId("give-open-1")).toBeNull();
+  expect(give).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(give);
+  expect(screen.getByText("Give a card to an opponent")).toBeInTheDocument();
   expect(screen.queryByText("None")).toBeNull();
 });
 
