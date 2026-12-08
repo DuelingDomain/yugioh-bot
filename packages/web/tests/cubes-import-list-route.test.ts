@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrate } from "@yugidraft/shared/db";
+import { resetCardFetchBackoff } from "@yugidraft/shared/services";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const { auth, getDb } = vi.hoisted(() => ({ auth: vi.fn(), getDb: vi.fn() }));
@@ -13,16 +14,39 @@ vi.mock("@/lib/session-identity", async () => {
 });
 vi.mock("@/lib/db", () => ({ getDb }));
 
+import { POST as createCubePost } from "../app/api/cubes/route";
+import { POST as mutateCubePost } from "../app/api/cubes/[id]/cards/route";
+
 let db: Database.Database;
 let engineDirectory: string;
 let upstream: Mock<typeof globalThis.fetch>;
+let seedSnapshot: Buffer | undefined;
+function getSeedSnapshot(): Buffer {
+  if (!seedSnapshot) {
+    const template = new Database(":memory:");
+    try {
+      migrate(template);
+      seedFixtureUsers(template, ["owner", "stranger", "other"]);
+      const insert = template.prepare(`insert into card_catalog (ygoprodeck_id,name,type,frame_type,image_url,image_url_small,card_sets_json,cached_at)
+        values (?,?,?,?, 'i','i','[]','t')`);
+      insert.run(1, "Dark Hole", "Spell Card", "spell");
+      insert.run(2, "Shooting Star Dragon", "Synchro Monster", "synchro");
+      insert.run(3, "Artifact Moralltach", "Effect Monster", "effect");
+      template.prepare("insert into cubes (guild_id,name,created_by_user_id) values ('guild-1','Existing',?)").run(fixtureUserId("owner"));
+      seedSnapshot = template.serialize();
+    } finally {
+      template.close();
+    }
+  }
+  return seedSnapshot;
+}
 const json = (body: unknown) => new Request("http://x", { method: "POST", body: JSON.stringify(body) });
-const create = async (body: object) => (await import("../app/api/cubes/route")).POST(json(body));
-const mutate = async (body: object, id = "1") => (await import("../app/api/cubes/[id]/cards/route")).POST(json(body), { params: Promise.resolve({ id }) });
+const create = async (body: object) => createCubePost(json(body));
+const mutate = async (body: object, id = "1") => mutateCubePost(json(body), { params: Promise.resolve({ id }) });
 const rows = () => db.prepare("select catalog_card_id id, pool, max_copies copies from cube_cards order by 1").all();
 
 beforeEach(() => {
-  vi.resetModules();
+  resetCardFetchBackoff();
   // An empty temporary directory makes the default engine map deterministic.
   engineDirectory = mkdtempSync(join(tmpdir(), "list-import-empty-engine-"));
   vi.stubEnv("DUEL_DATA_DIR", engineDirectory);
@@ -30,13 +54,7 @@ beforeEach(() => {
   auth.mockResolvedValue({ user: { id: String(fixtureUserId("owner")), discordUserId: fixtureDiscordId("owner"), name: "Owner" } });
   upstream = vi.fn(async () => Response.json({ error: "No card matching your query was found" }, { status: 400 }));
   vi.stubGlobal("fetch", upstream);
-  db = new Database(":memory:"); migrate(db); seedFixtureUsers(db, ["owner", "stranger", "other"]); getDb.mockReturnValue(db);
-  const insert = db.prepare(`insert into card_catalog (ygoprodeck_id,name,type,frame_type,image_url,image_url_small,card_sets_json,cached_at)
-    values (?,?,?,?, 'i','i','[]','t')`);
-  insert.run(1, "Dark Hole", "Spell Card", "spell");
-  insert.run(2, "Shooting Star Dragon", "Synchro Monster", "synchro");
-  insert.run(3, "Artifact Moralltach", "Effect Monster", "effect");
-  db.prepare("insert into cubes (guild_id,name,created_by_user_id) values ('guild-1','Existing',?)").run(fixtureUserId("owner"));
+  db = new Database(getSeedSnapshot()); getDb.mockReturnValue(db);
 });
 afterEach(() => { db.close(); rmSync(engineDirectory, { recursive: true, force: true }); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 

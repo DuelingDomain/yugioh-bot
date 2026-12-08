@@ -111,6 +111,11 @@ export function isCardFetchError(error: unknown): error is CardFetchError {
   return error instanceof CardFetchError || (error instanceof Error && error.message.startsWith("Could not reach the card database"));
 }
 
+/** Clear upstream rate-limit backoff entries between isolated test cases. */
+export function resetCardFetchBackoff(): void {
+  backoff.clear();
+}
+
 type ResponseStatus = Pick<Response, "ok"> & Partial<Pick<Response, "status" | "headers">>;
 
 /** No retry inside a user action. Fail fast during an upstream rate-limit cooldown. */
