@@ -1,11 +1,18 @@
 import { useRecordingObservability } from "../../shared/tests/helpers/recording-observability.mjs";
 import { fixtureUserId, fixtureDiscordId, seedFixtureUsers } from "./fixtures/identity";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import Database from "better-sqlite3";
+import { migrate } from "@yugidraft/shared/db";
+import { defaultDuelSettings } from "@yugidraft/shared/duels";
+import { listOpenFromAppIssues, resetGithubIssueCache } from "@/lib/bug-report-github";
+import { resetPrecheckLimit } from "@/lib/bug-reports/precheck";
+import { POST as bugReportsPost } from "../app/api/bug-reports/route";
+import { getDb } from "../src/lib/db";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
-const auth = vi.fn();
+const { auth, callDuelHost } = vi.hoisted(() => ({ auth: vi.fn(), callDuelHost: vi.fn() }));
 const tempDirs: string[] = [];
 let github: Mock<(url: string, init?: RequestInit) => Promise<Response>>;
 vi.mock("@/lib/session-identity", async () => {
@@ -14,7 +21,6 @@ vi.mock("@/lib/session-identity", async () => {
 });
 vi.mock("@/lib/notify", () => ({ announcer: { announce: vi.fn() }, broadcaster: {} }));
 // The duel host's public view of the duel: only audience "all" lines, as the host reads them from the spectator view.
-const callDuelHost = vi.fn();
 vi.mock("@/lib/duel-host", () => ({ callDuelHost }));
 const PUBLIC_LOG = ["Turn 3 — Player 2", "Player 1 Normal Summons a face-down monster", "Player 2 drew 1 card(s)"];
 const hostAnswer = () => ({
@@ -27,27 +33,36 @@ const DISCORD_ID = "810293847561029384";
 const TOKEN = "github_pat_SECRET_TOKEN_VALUE";
 const HAND = ["Dark Magician", "Blue-Eyes White Dragon", "Exodia the Forbidden One"];
 
+let seedSnapshot: Buffer | undefined;
+function getSeedSnapshot(): Buffer {
+  if (!seedSnapshot) {
+    const db = new Database(":memory:");
+    try {
+      migrate(db);
+      seedFixtureUsers(db, FIXTURE_KEYS);
+      db.prepare("insert into players (id, guild_id, user_id, discord_user_id, display_name) values (1, ?, ?, ?, 'Seraphina Quill')").run(GUILD, fixtureUserId(DISCORD_ID), fixtureDiscordId(DISCORD_ID));
+      db.prepare("insert into duels (guild_id, web_slug, name, organizer_player_id, mode, status, format) values (?, 'duel-a', 'T', 1, 'normal', 'active', 'ffa3')").run(GUILD);
+      // An invite-only duel of the same guild that the reporter (player 1) has no seat, grant or organizer role in.
+      db.prepare(`insert into players (id, guild_id, user_id, discord_user_id, display_name) values (3, ?, ${fixtureUserId("other-owner")}, '${fixtureDiscordId("other-owner")}', 'Other Owner')`).run(GUILD);
+      db.prepare("insert into duels (guild_id, web_slug, name, organizer_player_id, mode, status, format, settings_json) values (?, 'duel-private', 'T', 3, 'normal', 'active', 'ffa3', ?)")
+        .run(GUILD, JSON.stringify({ ...defaultDuelSettings("normal"), visibility: "private" }));
+      db.prepare(`insert into players (id, guild_id, user_id, discord_user_id, display_name) values (2, 'guild-2', ${fixtureUserId("x")}, '${fixtureDiscordId("x")}', 'X')`).run();
+      db.prepare("insert into duels (guild_id, web_slug, name, organizer_player_id, mode, status) values ('guild-2', 'duel-other', 'T', 2, 'normal', 'active')").run();
+      seedSnapshot = db.serialize();
+    } finally {
+      db.close();
+    }
+  }
+  return seedSnapshot;
+}
+
 async function seed() {
   const dir = mkdtempSync(join(tmpdir(), "yugioh-bug-reports-"));
   tempDirs.push(dir);
   process.env.DATABASE_PATH = join(dir, "test.sqlite");
   process.env.DISCORD_GUILD_ID = GUILD;
   process.env.WEB_URL = "https://duel.example.com/";
-  const Database = (await import("better-sqlite3")).default;
-  const { migrate } = await import("@yugidraft/shared/db");
-  const db = new Database(process.env.DATABASE_PATH);
-  migrate(db);
-  seedFixtureUsers(db, FIXTURE_KEYS);
-  db.prepare("insert into players (id, guild_id, user_id, discord_user_id, display_name) values (1, ?, ?, ?, 'Seraphina Quill')").run(GUILD, fixtureUserId(DISCORD_ID), fixtureDiscordId(DISCORD_ID));
-  db.prepare("insert into duels (guild_id, web_slug, name, organizer_player_id, mode, status, format) values (?, 'duel-a', 'T', 1, 'normal', 'active', 'ffa3')").run(GUILD);
-  // An invite-only duel of the same guild that the reporter (player 1) has no seat, grant or organizer role in.
-  db.prepare(`insert into players (id, guild_id, user_id, discord_user_id, display_name) values (3, ?, ${fixtureUserId("other-owner")}, '${fixtureDiscordId("other-owner")}', 'Other Owner')`).run(GUILD);
-  const { defaultDuelSettings } = await import("@yugidraft/shared/duels");
-  db.prepare("insert into duels (guild_id, web_slug, name, organizer_player_id, mode, status, format, settings_json) values (?, 'duel-private', 'T', 3, 'normal', 'active', 'ffa3', ?)")
-    .run(GUILD, JSON.stringify({ ...defaultDuelSettings("normal"), visibility: "private" }));
-  db.prepare(`insert into players (id, guild_id, user_id, discord_user_id, display_name) values (2, 'guild-2', ${fixtureUserId("x")}, '${fixtureDiscordId("x")}', 'X')`).run();
-  db.prepare("insert into duels (guild_id, web_slug, name, organizer_player_id, mode, status) values ('guild-2', 'duel-other', 'T', 2, 'normal', 'active')").run();
-  db.close();
+  writeFileSync(process.env.DATABASE_PATH, getSeedSnapshot(), { flag: "wx" });
 }
 
 /** What GitHub answers to "create issue": the labels are part of it. */
@@ -75,17 +90,18 @@ const post = (payload: unknown) =>
   new Request("http://x/api/bug-reports", { method: "POST", body: typeof payload === "string" ? payload : JSON.stringify(payload) });
 
 async function route() {
-  return (await import("../app/api/bug-reports/route")).POST;
+  return bugReportsPost;
 }
 async function rows() {
-  const { getDb } = await import("../src/lib/db");
   return getDb().prepare("select * from bug_reports order by id").all() as Array<Record<string, any>>;
 }
 const githubCalls = () => github.mock.calls.map(([url, init]) => ({ url: String(url), init: init as RequestInit, payload: JSON.parse(String((init as RequestInit).body)) }));
 
 describe("POST /api/bug-reports", () => {
   beforeEach(async () => {
-    vi.resetModules(); await recording.install();
+    resetGithubIssueCache();
+    resetPrecheckLimit();
+    await recording.install();
     auth.mockReset();
     auth.mockResolvedValue({ user: { id: String(fixtureUserId(DISCORD_ID)), discordUserId: fixtureDiscordId(DISCORD_ID), name: "Seraphina Quill" } });
     callDuelHost.mockReset();
@@ -413,7 +429,7 @@ describe("POST /api/bug-reports", () => {
     const first = (await route())(post(body()));
     await vi.waitFor(() => expect(callDuelHost).toHaveBeenCalledTimes(1));
     vi.resetModules();
-    const second = (await route())(post(body()));
+    const second = (await import("../app/api/bug-reports/route")).POST(post(body()));
     await vi.waitFor(() => expect(callDuelHost).toHaveBeenCalledTimes(2));
     finishCapture({ ok: true, data: { board: { log: [] }, log: [] } });
     expect((await Promise.all([first, second])).map(response => response.status)).toEqual([200, 200]);
@@ -588,7 +604,6 @@ describe("POST /api/bug-reports", () => {
     const lists = () => github.mock.calls.filter(([url, init]) => String(url).includes("/issues?state=open") && !init?.method).length;
     github.mockImplementation(async (url: string, init?: RequestInit) =>
       init?.method === "POST" ? Response.json(created(77), { status: 201 }) : Response.json([]));
-    const { listOpenFromAppIssues } = await import("../src/lib/bug-report-github");
     await listOpenFromAppIssues();
     await listOpenFromAppIssues();
     expect(lists()).toBe(1);
@@ -695,7 +710,9 @@ describe("POST /api/bug-reports with duplicateOf", () => {
   }
 
   beforeEach(async () => {
-    vi.resetModules(); await recording.install();
+    resetGithubIssueCache();
+    resetPrecheckLimit();
+    await recording.install();
     auth.mockReset();
     auth.mockResolvedValue({ user: { id: String(fixtureUserId(DISCORD_ID)), discordUserId: fixtureDiscordId(DISCORD_ID), name: "Seraphina Quill" } });
     callDuelHost.mockReset();

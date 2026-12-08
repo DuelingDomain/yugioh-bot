@@ -44,6 +44,15 @@ describe("round 3 bridge rules on the pinned catalog", () => {
   }, 120_000); // Reindex the complete capability catalog before checking both formats.
 
   it("deduplicates shared Y-side lines and same-sentence mention twins", () => {
+    const separateCapabilities = data.capabilities.map(row => {
+      if (row.id !== 21082832) return row;
+      const copy = structuredClone(row);
+      copy.card.text = copy.card.text.replace('any "Chaos" or "Black Luster Soldier" Ritual Monster.',
+        'any "Chaos" Ritual Monster. This card can be used to Ritual Summon any "Black Luster Soldier" Ritual Monster.')
+        .replaceAll('"Chaos" or "Black Luster Soldier" Ritual Monster you Ritual Summon', 'Ritual Monster you Ritual Summon');
+      return copy;
+    });
+    const separate = new BridgeEngine({ ...data, capabilities: separateCapabilities });
     for (const format of ["advanced", "genesys"] as const) {
       const eyes = engine.between("Black Luster Soldier", "Blue-Eyes", format)!;
       const chaos = engine.between("Black Luster Soldier", "Chaos", format)!;
@@ -59,12 +68,6 @@ describe("round 3 bridge rules on the pinned catalog", () => {
       expect(engine.distinctTargets(rituals, 4).map(row => row.target)).toEqual(["Black Luster Soldier"]);
       expect(engine.distinctTargets(rituals, 25)).toHaveLength(2);
 
-      const capabilities = structuredClone(data.capabilities);
-      const chaosForm = capabilities.find(row => row.id === 21082832)!;
-      chaosForm.card.text = chaosForm.card.text.replace('any "Chaos" or "Black Luster Soldier" Ritual Monster.',
-        'any "Chaos" Ritual Monster. This card can be used to Ritual Summon any "Black Luster Soldier" Ritual Monster.')
-        .replaceAll('"Chaos" or "Black Luster Soldier" Ritual Monster you Ritual Summon', 'Ritual Monster you Ritual Summon');
-      const separate = new BridgeEngine({ ...data, capabilities });
       const separateRituals = ["Chaos", "Black Luster Soldier"].map(target => separate.between("Blue-Eyes", target, format)!);
       expect(separate.distinctTargets(separateRituals, 4)).toHaveLength(2);
     }
