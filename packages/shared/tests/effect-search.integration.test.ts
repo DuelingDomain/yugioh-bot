@@ -27,7 +27,8 @@ async function listen(server: Server): Promise<string> {
 }
 
 // Real pinned artifact rather than invented effect fixtures.
-const lines = () => gunzipSync(readFileSync(new URL("../data/effects/tags.jsonl.gz", import.meta.url))).toString("utf8").trim().split("\n");
+let cachedLines: string[] | undefined;
+const lines = () => (cachedLines ??= gunzipSync(readFileSync(new URL("../data/effects/tags.jsonl.gz", import.meta.url))).toString("utf8").trim().split("\n"));
 const printed: Record<string, Partial<Card>> = {
   "Ash Blossom & Joyous Spring": { monsterType: "Zombie", attribute: "FIRE", level: 3, subtypes: ["effect", "tuner"] },
   "Effect Veiler": { monsterType: "Spellcaster", attribute: "LIGHT", level: 1, subtypes: ["effect", "tuner"] },

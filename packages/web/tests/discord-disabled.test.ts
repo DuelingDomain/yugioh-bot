@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -54,8 +54,25 @@ function expectAnnounces(enabled: boolean, kinds: string[]) {
   expect(fetch).not.toHaveBeenCalled();
 }
 
+let seedSnapshot: Buffer | undefined;
+function getSeedSnapshot(): Buffer {
+  if (!seedSnapshot) {
+    const template = new Database(":memory:");
+    try {
+      migrate(template);
+      seedFixtureUsers(template, ["owner", "a", "b"]);
+      const player = template.prepare("insert into players (guild_id, user_id, discord_user_id, display_name) values ('g1', ?, ?, ?)");
+      player.run(fixtureUserId("a"), fixtureDiscordId("a"), "Alice");
+      player.run(fixtureUserId("b"), fixtureDiscordId("b"), "Bob");
+      seedSnapshot = template.serialize();
+    } finally {
+      template.close();
+    }
+  }
+  return seedSnapshot;
+}
+
 beforeEach(() => {
-  vi.resetModules();
   vi.stubEnv("THEME_DRAFTS", "1");
   vi.clearAllMocks();
   dir = mkdtempSync(join(tmpdir(), "discord-off-"));
@@ -70,12 +87,10 @@ beforeEach(() => {
   vi.stubEnv("WS_INTERNAL_URL", "http://ws:4002");
   vi.stubEnv("WS_INTERNAL_SECRET", "ws-secret");
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
+  writeFileSync(process.env.DATABASE_PATH!, getSeedSnapshot(), { flag: "wx" });
   db = new Database(process.env.DATABASE_PATH!);
-  migrate(db);
-  seedFixtureUsers(db, ["owner", "a", "b"]);
-  const player = db.prepare("insert into players (guild_id, user_id, discord_user_id, display_name) values ('g1', ?, ?, ?)");
-  a = Number(player.run(fixtureUserId("a"), fixtureDiscordId("a"), "Alice").lastInsertRowid);
-  b = Number(player.run(fixtureUserId("b"), fixtureDiscordId("b"), "Bob").lastInsertRowid);
+  a = (db.prepare("select id from players where display_name = 'Alice'").get() as { id: number }).id;
+  b = (db.prepare("select id from players where display_name = 'Bob'").get() as { id: number }).id;
   signIn();
 });
 afterEach(() => {
@@ -92,6 +107,7 @@ describe.each([undefined, "0", "true", "1"])("Discord flag %s", flag => {
   beforeEach(() => vi.stubEnv("DISCORD_BOT_ENABLED", flag));
 
   it("does not construct a bot transport while off, but keeps WS transport", async () => {
+    vi.resetModules();
     const { announcer, broadcaster } = await vi.importActual<typeof import("@/lib/notify")>("@/lib/notify");
     expect(transport.mock.calls.map(([options]) => options.url)).toEqual(enabled ? ["http://ws:4002", "http://bot:4001"] : ["http://ws:4002"]);
     const result = await announcer.announce({ kind: "tournament-completed", tournamentId: 1 });
