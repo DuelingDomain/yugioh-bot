@@ -100,7 +100,8 @@ export function changedLayers(files, event, options = {}) {
     core: uniqueEngine.some(coreInput), golden: uniqueEngine.some(file => goldenInput.test(file)),
     docs_only: relevant.length === 0,
     tests_only: runtime.length > 0 && runtime.every(testPath),
-    checks_only: relevant.length > 0 && direct.every(file => ciWiring.test(file) || file === "docs/engine/core-pins.md"),
+    checks_only: relevant.length > 0 && hubs.length === 0 && direct.length > 0 &&
+      direct.every(file => ciWiring.test(file) || file === "docs/engine/core-pins.md"),
     full: false, routes, smoke, typecheck,
     engine_diff: uniqueEngine.length > 0 && !uniqueEngine.some(coreInput) && uniqueEngine.every(engineGraphInput) ? uniqueEngine : [],
   };

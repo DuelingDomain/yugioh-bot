@@ -26,5 +26,6 @@ mkdir -p "$data_dir/card-images" "$data_dir/duel-engine" "$data_dir/duel-reports
 mkdir -p -m 700 "$data_dir/ops-reports"
 for path in "$data_dir"/bot.sqlite* "$data_dir/card-images" "$data_dir/duel-engine" "$data_dir/duel-reports" "$data_dir/ops-reports"; do
   [ -e "$path" ] || continue
-  chown -h -R -P 1000:1000 "$path"
+  # Only touch entries not already owned by 1000:1000 so large caches (e.g. card-images) stay fast.
+  find "$path" \( ! -user 1000 -o ! -group 1000 \) -exec chown -h 1000:1000 {} +
 done

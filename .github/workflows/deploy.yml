@@ -94,15 +94,15 @@ jobs:
               await core.summary.addRaw(`Superseded by ${sha}: ${reason}.\n`).write();
               core.setOutput('skip', 'true');
             };
-            const tests = await github.paginate('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
+            const { data: testPage } = await github.request('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
               owner, repo, workflow_id: 'test.yml', branch: 'main', event: 'push', status: 'success', per_page: 100
             });
-            const passed = tests.find(run => newer.has(run.head_sha));
+            const passed = testPage.workflow_runs.find(run => newer.has(run.head_sha));
             if (passed) { await superseded(passed.head_sha, 'passed push Test'); return; }
-            const queued = await github.paginate('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
+            const { data: deployPage } = await github.request('GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs', {
               owner, repo, workflow_id: 'deploy.yml', branch: 'main', event: 'workflow_run', per_page: 100
             });
-            for (const run of queued) {
+            for (const run of deployPage.workflow_runs) {
               if (run.id === context.runId || !['queued', 'pending', 'waiting', 'requested'].includes(run.status)) continue;
               // workflow_run head_sha can describe the workflow revision. Use the trigger SHA in run-name.
               const match = /^Deploy ([0-9a-f]{40}) \(Test success\)$/.exec(run.display_title || '');
@@ -674,24 +674,38 @@ jobs:
                   }
           json.dump(config, sys.stdout)
              ' > "$runtime_compose"
+             # Restore checkout and :latest tags if any pre-cutover check aborts after git reset/promote.
+             restore_pre_cutover() {
+               prev_commit=$(cat "$release_dir/checkout-commit" 2>/dev/null || true)
+               if [ -n "$prev_commit" ]; then
+                 git reset --hard "$prev_commit" >/dev/null 2>&1 || true
+               fi
+               for svc in $deploy_services; do
+                 if docker image inspect "yugioh-bot-$svc:prev" >/dev/null 2>&1; then
+                   docker tag "yugioh-bot-$svc:prev" "yugioh-bot-$svc:latest" >/dev/null 2>&1 || true
+                 fi
+               done
+             }
              # Re-read the generated model before any service stops. Never print private values.
              resolved_compose=$(mktemp /tmp/yugidraft-resolved-compose.XXXXXX.json)
              if ! docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot config --format json > "$resolved_compose" 2>/dev/null; then
+               restore_pre_cutover
                echo "Deploy stopped: runtime Compose configuration cannot be resolved." >&2
                exit 1
              fi
-             python3 - "$runtime_compose" "$resolved_compose" <<'PY'
+             python3 - "$runtime_compose" "$resolved_compose" <<'PY' || { restore_pre_cutover; exit 1; }
           import json,sys
           with open(sys.argv[1]) as before, open(sys.argv[2]) as after:
               if json.load(before) != json.load(after):
                   sys.exit("Deploy stopped: runtime Compose configuration changed after re-read; no service was stopped.")
           PY
              # Refuse a missing local worker image before stopping production.
-             docker image inspect yugioh-bot-worker:latest >/dev/null
+             docker image inspect yugioh-bot-worker:latest >/dev/null || { restore_pre_cutover; exit 1; }
              # Recheck after the pulls and promotion, immediately before any production service is stopped.
-             # A game may have started since the first check. Refusal leaves production running.
+             # A game may have started since the first check. Refusal restores checkout/:latest and leaves production running.
              echo "Deploy phase: final gameplay guard"
              if ! check_prod_activity; then
+               restore_pre_cutover
                echo "Do not run compose up. Run Deploy again." >&2
                exit 1
              fi

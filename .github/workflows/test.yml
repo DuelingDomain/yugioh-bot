@@ -111,7 +111,7 @@ jobs:
       ws_files: ${{ steps.selection.outputs.ws_files || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.ws_files) || '' }}
       worker_files: ${{ steps.selection.outputs.worker_files || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.worker_files) || '' }}
       vision_files: ${{ steps.selection.outputs.vision_files || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.vision_files) || '' }}
-      web_shards: ${{ steps.selection.outputs.web_shards || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.web_shards) || '[1,2,3]' }}
+      web_shards: ${{ steps.selection.outputs.web_shards || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.web_shards) || '[1,2,3,4,5]' }}
       shared_shards: ${{ steps.selection.outputs.shared_shards || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.shared_shards) || '["1/2","2/2"]' }}
       duel_unit_shards: ${{ steps.selection.outputs.duel_unit_shards || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.duel_unit_shards) || '["1/2","2/2"]' }}
       engine_files: ${{ steps.selection.outputs.engine_files }}
@@ -148,17 +148,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: prlimit --core=0 -- node scripts/ci/check-admin-spectate-compose.mjs
 
-      - name: Restore dependencies for test selection
-        if: steps.diff.outputs.scan == 'true'
-        uses: ./.github/actions/setup-ci-node
-
-      - name: Select affected test files
-        id: selection
-        if: steps.diff.outputs.scan == 'true'
-        env:
-          BASELINE: ${{ steps.baseline.outputs.base }}
-        run: node scripts/ci/select-pr-test-files.mjs
-
       - name: Verify merged PR Test results
         id: trust
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full_suite
@@ -167,14 +156,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASELINE: ${{ steps.baseline.outputs.base }}
           DIFF_HASH: ${{ steps.diff.outputs.diff_hash }}
-          ENGINE_SELECTED: ${{ steps.selection.outputs.engine || steps.diff.outputs.engine }}
+          ENGINE_SELECTED: ${{ steps.diff.outputs.engine }}
         run: node scripts/ci/trusted-pr-gate.mjs
 
       - name: Resolve identical PR test proof
         id: proof
         if: >-
           (github.event_name == 'push' && !inputs.full_suite && steps.trust.outcome == 'success' && steps.trust.outputs.trusted == 'true' &&
-          (steps.selection.outputs.engine || steps.diff.outputs.engine) == 'false') ||
+          steps.diff.outputs.engine == 'false') ||
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -182,6 +171,17 @@ jobs:
           BASELINE: ${{ steps.baseline.outputs.base }}
           DIFF_HASH: ${{ steps.diff.outputs.diff_hash }}
         run: node scripts/ci/reuse-pr-result.mjs
+
+      - name: Restore dependencies for test selection
+        if: steps.diff.outputs.scan == 'true' && steps.proof.outputs.reused != 'true'
+        uses: ./.github/actions/setup-ci-node
+
+      - name: Select affected test files
+        id: selection
+        if: steps.diff.outputs.scan == 'true' && steps.proof.outputs.reused != 'true'
+        env:
+          BASELINE: ${{ steps.baseline.outputs.base }}
+        run: node scripts/ci/select-pr-test-files.mjs
 
       - name: Resolve new-card smoke PR
         if: ${{ !cancelled() }}
@@ -610,8 +610,21 @@ jobs:
         run: npx turbo run build --cache-dir=.turbo/cache --filter=@yugidraft/shared
       - name: Generate Next route types
         run: npm exec --workspace=packages/web -- next typegen
+      - name: Restore web TypeScript incremental cache
+        id: web-tsbuildinfo
+        uses: actions/cache/restore@v4
+        with:
+          path: packages/web/tsconfig.tsbuildinfo
+          key: web-tsbuildinfo-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/web/tsconfig.json') }}-${{ github.sha }}
+          restore-keys: web-tsbuildinfo-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/web/tsconfig.json') }}-
       - name: Typecheck web
         run: npm run typecheck --workspace=packages/web
+      - name: Save web TypeScript incremental cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.web-tsbuildinfo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: packages/web/tsconfig.tsbuildinfo
+          key: ${{ steps.web-tsbuildinfo.outputs.cache-primary-key }}
       - name: Restore Next.js build cache
         id: next-cache
         uses: actions/cache/restore@v4
@@ -623,6 +636,7 @@ jobs:
         env:
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
           NEXT_BUILD_FS_CACHE: "1"
+          SKIP_NEXT_TYPECHECK: "1"
         run: bash scripts/ci/build-web.sh
       - name: Save Next.js build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.next-cache.outputs.cache-hit != 'true'
@@ -1279,25 +1293,49 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
         run: node scripts/ci/image-inputs.mjs
+      - name: Compare with the latest successful main image
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS_HASH: ${{ steps.inputs.outputs.hash }}
+        shell: bash
+        run: |
+          if main_commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha') &&
+             [[ "$main_commit" =~ ^[0-9a-f]{40}$ ]] &&
+             main_image=$(docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE:$main_commit" 2>/dev/null) &&
+             python3 -c '
+          import json, sys
+          image = json.load(sys.stdin)
+          labels = image.get("config", {}).get("Labels", {})
+          sys.exit(not (image.get("os") == "linux" and image.get("architecture") == "arm64"
+                        and labels.get("org.opencontainers.image.revision") == sys.argv[1]
+                        and labels.get("dev.duelingdomain.inputs") == sys.argv[2]))
+          ' "$main_commit" "$INPUTS_HASH" <<< "$main_image"; then
+            echo "The latest successful main web image already has these inputs."
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Log in to GHCR
+        if: steps.compare.outputs.build == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Download pinned voice inputs for web
-        if: needs.production-voice-assets.outputs.enabled == 'true'
+        if: steps.compare.outputs.build == 'true' && needs.production-voice-assets.outputs.enabled == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.production-voice-assets.outputs.artifact }}
           path: ${{ runner.temp }}/voice-inputs
       - name: Unpack voice image inputs
-        if: needs.production-voice-assets.outputs.enabled == 'true'
+        if: steps.compare.outputs.build == 'true' && needs.production-voice-assets.outputs.enabled == 'true'
         run: |
           mkdir -p data/voice-assets
           tar -C data/voice-assets -xzf "$RUNNER_TEMP/voice-inputs/voice-assets.tar.gz"
-      # Always builds: the tag is overwritten, so a broken earlier push of this PR is never reused.
+      # Always builds when inputs differ from main: the tag is overwritten, so a broken earlier push of this PR is never reused.
       - name: Build production image
+        if: steps.compare.outputs.build == 'true'
         uses: ./.github/actions/build-production-image
         with:
           service: web
@@ -1323,6 +1361,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
     timeout-minutes: 45
     env:
       DEPLOY_COMMIT: ${{ github.sha }}
@@ -1348,18 +1387,53 @@ jobs:
           IMAGE_SERVICE: bot
           IMAGE_SALT_EXTRA: target:bot
         run: node scripts/ci/image-inputs.mjs
+      - name: Compare with the latest successful main images
+        id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WS_HASH: ${{ steps.ws.outputs.hash }}
+          WORKER_HASH: ${{ steps.worker.outputs.hash }}
+          BOT_HASH: ${{ steps.bot.outputs.hash }}
+        shell: bash
+        run: |
+          main_commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha' 2>/dev/null || true)
+          any_build=false
+          check_service() {
+            local svc=$1 hash=$2
+            if [[ "$main_commit" =~ ^[0-9a-f]{40}$ ]] &&
+               main_image=$(docker buildx imagetools inspect --format '{{json .Image}}' "ghcr.io/duelingdomain/yugioh-bot-$svc:$main_commit" 2>/dev/null) &&
+               python3 -c '
+          import json, sys
+          image = json.load(sys.stdin)
+          labels = image.get("config", {}).get("Labels", {})
+          sys.exit(not (image.get("os") == "linux" and image.get("architecture") == "arm64"
+                        and labels.get("org.opencontainers.image.revision") == sys.argv[1]
+                        and labels.get("dev.duelingdomain.inputs") == sys.argv[2]))
+          ' "$main_commit" "$hash" <<< "$main_image"; then
+              echo "The latest successful main $svc image already has these inputs."
+            else
+              echo "${svc}=true" >> "$GITHUB_OUTPUT"
+              any_build=true
+            fi
+          }
+          check_service ws "$WS_HASH"
+          check_service worker "$WORKER_HASH"
+          check_service bot "$BOT_HASH"
+          echo "any=$any_build" >> "$GITHUB_OUTPUT"
       - name: Set up shared Docker Buildx
         id: builder
+        if: steps.compare.outputs.any == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
         id: login
+        if: steps.compare.outputs.any == 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Prebuild ws
-        if: ${{ !cancelled() && steps.login.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.compare.outputs.ws == 'true' && steps.login.outcome == 'success' }}
         uses: ./.github/actions/build-production-image
         env:
           IMAGE: ghcr.io/duelingdomain/yugioh-bot-ws
@@ -1372,7 +1446,7 @@ jobs:
           publish-artifacts: 'false'
           write-caches: 'false'
       - name: Prebuild worker
-        if: ${{ !cancelled() && steps.login.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.compare.outputs.worker == 'true' && steps.login.outcome == 'success' }}
         uses: ./.github/actions/build-production-image
         env:
           IMAGE: ghcr.io/duelingdomain/yugioh-bot-worker
@@ -1385,7 +1459,7 @@ jobs:
           publish-artifacts: 'false'
           write-caches: 'false'
       - name: Prebuild bot
-        if: ${{ !cancelled() && steps.login.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.compare.outputs.bot == 'true' && steps.login.outcome == 'success' }}
         uses: ./.github/actions/build-production-image
         env:
           IMAGE: ghcr.io/duelingdomain/yugioh-bot-bot
@@ -1475,6 +1549,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      actions: read
     env:
       DEPLOY_COMMIT: ${{ github.sha }}
       IMAGE: ghcr.io/duelingdomain/yugioh-bot-duel

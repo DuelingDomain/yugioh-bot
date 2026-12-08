@@ -320,9 +320,10 @@ test('PR image prebuild is non-blocking, same-repo only and skipped for docs and
   const build = job.steps.find(step => step.name === 'Build production image');
   assert.equal(build.with.service, 'web');
   assert.equal(build.with['publish-artifacts'], 'false');
-  // PR builds never touch the shared main caches, and always overwrite their own inputs tag.
+  // PR builds never touch the shared main caches, skip only when main already built identical inputs,
+  // and otherwise overwrite their own inputs tag.
   assert.equal(build.with['write-caches'], 'false');
-  assert.equal(build.if, undefined);
+  assert.equal(build.if, "steps.compare.outputs.build == 'true'");
   assert.equal(job.steps.some(step => step.id === 'existing'), false);
   assert.equal(job.steps.find(step => step.id === 'inputs').env.IMAGE_SALT_EXTRA, 'target:web');
   assert.doesNotMatch(JSON.stringify(job), /VM_|ssh|deploy-production/);
@@ -487,7 +488,7 @@ test('selected engine jobs retain the Table row partitions and use the shared fi
   assert.equal(jobs['engine-shards'].strategy.matrix.include, '${{ fromJSON(needs.changes.outputs.engine_matrix) }}');
   assert.equal(jobs.changes.outputs.engine_files, '${{ steps.selection.outputs.engine_files }}');
   const selector = jobs.changes.steps.find(step => step.id === 'selection');
-  assert.equal(selector.if, "steps.diff.outputs.scan == 'true'");
+  assert.equal(selector.if, "steps.diff.outputs.scan == 'true' && steps.proof.outputs.reused != 'true'");
   assert.equal(selector.env.BASELINE, '${{ steps.baseline.outputs.base }}');
 });
 
@@ -498,7 +499,7 @@ test('identical tree proofs still cover trusted non-engine pushes and require pr
   }
   const proof = steps.find(step => step.id === 'proof');
   assert.match(proof.if, /steps\.trust\.outputs\.trusted == 'true'/);
-  assert.match(proof.if, /\(steps\.selection\.outputs\.engine \|\| steps\.diff\.outputs\.engine\) == 'false'/);
+  assert.match(proof.if, /steps\.diff\.outputs\.engine == 'false'/);
   assert.match(steps.find(step => step.id === 'wrapper').if, /steps\.proof\.outputs\.reused != 'true'/);
   const upload = jobs['ci-result'].steps.find(step => step.name === 'Upload tested tree proof');
   assert.match(upload.with.name, /^pr-tested-tree-/);

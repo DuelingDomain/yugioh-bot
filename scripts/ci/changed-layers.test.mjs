@@ -377,3 +377,11 @@ test("type-only effects script edits typecheck the effects project without runni
   assert.equal(output.effect_smoke, "");
   assert.equal(output.engine, false);
 });
+
+test("hub-only runtime edits are never checks_only and voice/vision-index inputs trigger prod_build", () => {
+  const hub = classify(["packages/duel-server/src/log-lines.ts"], "pull_request");
+  assert.equal(hub.checks_only, false);
+  for (const file of ["scripts/voice/assemble.mts", ".github/workflows/prepare-voice-assets.yml", "packages/vision/index-manifest.json"]) {
+    assert.equal(classify([file], "pull_request").prod_build, true, file);
+  }
+});

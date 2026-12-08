@@ -4,7 +4,7 @@ import { balanceFiles } from "./test-shards.mjs";
 // File timings are summed across workers. On four-CPU GitHub runners the
 // shared suite uses four workers, while duel leaves one CPU for child workers.
 const suites = {
-  shared: { timingsFile: "shared", target: 260, maxShards: 4 },
+  shared: { timingsFile: "shared", target: 130, maxShards: 4 },
   duel_unit: { timingsFile: "duel-unit", target: 205, maxShards: 5 },
 };
 

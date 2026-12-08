@@ -30,7 +30,7 @@ test("rejects omitted, duplicated and unexpected report files", () => {
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 test("web matrix covers the data shards and the full or PR-selected shard list", () => {
-  assert.equal(WEB_FULL_SHARDS, 3);
+  assert.equal(WEB_FULL_SHARDS, 5);
   const { jobs } = parse(readFileSync(join(root, ".github/workflows/test.yml"), "utf8"));
   const { shard } = jobs["unit-web"].strategy.matrix;
   const indices = size => Array.from({ length: size }, (_, index) => index + 1);

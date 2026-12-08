@@ -120,6 +120,31 @@ for (const event of ["push", "full_suite", "schedule", "workflow_dispatch"]) {
   });
 }
 
+test("rerunning a post-deploy job on an older release cannot regress the resolved baseline", () => {
+  const older = {
+    ...deployRun, id: 10, display_title: `Deploy ${base} (Test success)`,
+    created_at: "2026-11-22T12:00:00Z", updated_at: "2026-11-22T15:00:00Z",
+  };
+  const newer = {
+    ...deployRun, id: 11, display_title: `Deploy ${workflowRevision} (Test success)`,
+    created_at: "2026-11-22T13:00:00Z", updated_at: "2026-11-22T13:05:00Z",
+  };
+  const replies = new Map([
+    ["actions/workflows/deploy.yml/runs?branch=main&per_page=20", { workflow_runs: [older, newer] }],
+    ["actions/runs/11/attempts/1/jobs?per_page=100", {
+      jobs: [{ name: "Deploy to Production VM", steps: [{ name: "Deploy over SSH", conclusion: "success", completed_at: "2026-11-22T13:04:00Z" }] }],
+    }],
+    ["actions/runs/10/attempts/1/jobs?per_page=100", {
+      jobs: [{ name: "Deploy to Production VM", steps: [{ name: "Deploy over SSH", conclusion: "success", completed_at: "2026-11-22T12:04:00Z" }] }],
+    }],
+    [`compare/${workflowRevision}...${head}?per_page=1`, { status: "ahead" }],
+  ]);
+  const fetched = [];
+  const resolved = resolveTestedMainBase(path => replies.get(path), head, sha => fetched.push(sha));
+  assert.equal(resolved, workflowRevision);
+  assert.deepEqual(fetched, [workflowRevision]);
+});
+
 test("the Test workflow resolves a deployed baseline and preserves both proofs", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/test.yml", import.meta.url), "utf8");
   assert.match(workflow, /node scripts\/ci\/tested-main-base\.mjs/);

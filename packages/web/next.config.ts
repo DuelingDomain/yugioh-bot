@@ -30,6 +30,7 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@yugidraft/shared", "@yugidraft/vision"],
   serverExternalPackages: ["better-sqlite3", "sharp"],
   images: { unoptimized: true },
+  ...(process.env.SKIP_NEXT_TYPECHECK === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
   // Cross-origin isolation for the card reader's threaded WASM. Keep Clerk's OAuth popups and YouTube embeds on all other pages unaffected.
   // The lab and its worker use require-corp. Remote tables use credentialless so Clerk avatars, scripts and any other
   // cross-origin image without a CORP header still load (they are fetched without cookies).

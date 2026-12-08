@@ -21,12 +21,21 @@ export function deployedCommit(run, jobs, artifacts = []) {
   return matches.length === 1 ? matches[0] : manualTitle.exec(run.display_title)?.[1] ?? "";
 }
 
+function deployOrderKey(run, jobs) {
+  const deploy = jobs?.find(job => job.name === "Deploy to Production VM");
+  const ssh = deploy?.steps?.find(step => step.name === "Deploy over SSH" && step.conclusion === "success");
+  return ssh?.completed_at ?? run.created_at ?? run.updated_at ?? "";
+}
+
 export function resolveTestedMainBase(api, head, fetchBase) {
   const { workflow_runs: runs } = api("actions/workflows/deploy.yml/runs?branch=main&per_page=20");
   // The VM step can be healthy while the serialized workflow is still
   // retaining images or reporting the release.
+  // Order by creation/SSH completion rather than updated_at so re-running a failed
+  // post-deploy job (e.g. IndexNow/Sentry) on an older release cannot regress BASELINE.
   const possible = runs.filter(run => ["completed", "in_progress"].includes(run.status));
-  for (const run of possible.sort((a, b) => b.updated_at.localeCompare(a.updated_at))) {
+  const candidates = [];
+  for (const run of possible.sort((a, b) => (b.created_at ?? b.updated_at ?? "").localeCompare(a.created_at ?? a.updated_at ?? ""))) {
     const path = `actions/runs/${run.id}`;
     const { jobs } = api(`${path}/attempts/${run.run_attempt}/jobs?per_page=100`);
     let base = deployedCommit(run, jobs);
@@ -34,6 +43,12 @@ export function resolveTestedMainBase(api, head, fetchBase) {
     if (!base && run.event === "workflow_dispatch") {
       base = deployedCommit(run, jobs, api(`${path}/artifacts?per_page=100`).artifacts);
     }
+    candidates.push({ run, base, order: deployOrderKey(run, jobs) });
+    // Stop early when runs have no SSH step completed_at override ambiguity.
+    if (!run.created_at && !jobs.some(j => j.steps?.some(s => s.completed_at))) break;
+  }
+  candidates.sort((a, b) => b.order.localeCompare(a.order));
+  for (const { base } of candidates) {
     // If a deployment succeeded but its ref cannot be recovered, an older
     // release may be the wrong base (for example, after a manual rollback).
     if (!base || base === head) return "";
