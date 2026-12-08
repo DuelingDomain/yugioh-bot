@@ -138,10 +138,12 @@ it("toggles my playmat zones from my DuelCam seat header in Tap mode, with G too
 it("shows no hand strip and no pile counts in DuelCam while nothing is revealed", () => {
   duel({ activity: true });
   for (const seat of [0, 1]) {
-    expect(screen.queryByTestId(`hand-strip-${seat}`)).toBeNull();
     expect(screen.queryByTestId(`hand-count-${seat}`)).toBeNull();
     expect(screen.queryByTestId(`wc-piles-${seat}`)).toBeNull();
   }
+  // The opponent's seat ends with its LP. My seat keeps only Give card (the one way to give a card from my hand).
+  expect(screen.queryByTestId("hand-strip-1")).toBeNull();
+  expect(screen.getByTestId("hand-strip-0")).toHaveTextContent(/^Give card$/);
   expect(screen.queryByText("None")).toBeNull();
 });
 
@@ -165,6 +167,9 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(within(safety).getByTestId("camera-hide-1")).toHaveAttribute("aria-keyshortcuts", "X");
   expect(within(safety).getByTestId("camera-report-1")).toBeInTheDocument();
   expect(theirs.querySelector("[data-safety-row]")).toBeNull();
+  // Hide in the header still hides the camera.
+  fireEvent.click(within(safety).getByTestId("camera-hide-1"));
+  expect(within(safety).getByTestId("camera-hide-1")).toHaveAttribute("aria-pressed", "true");
   expect(mine.textContent).not.toMatch(/workaround|bypass|unlock/i);
 });
 

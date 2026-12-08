@@ -658,8 +658,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const zoneGrid = useZoneGrid();
   // DuelCam: the Zones switch in the top bar (same preference as G and "Show zone grid").
   const [zonesOn] = useGridPreference(playerId, true);
-  // DuelCam, my own seat: the mat switches sit in my seat header (SeatControls), not in the top bar.
-  const ownControls = activityUi && mySeat >= 0;
+  // DuelCam 1v1 or solo, my own seat: the mat switches sit in my seat header (SeatControls), not in the top bar. A 3-way or 4-way table keeps Zones in the top bar (my seat can be a small tile).
+  const ownControls = activityUi && mySeat >= 0 && !multi;
   // DuelCam: Auto-detect on (the seat pill or Settings) also shows the virtual board and turns my zones on. Only a change from off to on does this, never a restored setting.
   const autoDetect = useCardDetection()?.autoDetect;
   const autoWas = useRef(autoDetect);

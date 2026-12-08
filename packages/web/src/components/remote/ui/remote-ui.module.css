@@ -2344,6 +2344,8 @@
 .app[data-activity] .sh .nm{flex:0 1 auto;min-width:56px}
 @container seat (max-width:900px){.app[data-activity] .sctl .slbl{display:none}.app[data-activity] .spill{padding:0 8px}.app[data-activity] .sh .tag.you{display:none}}
 @container seat (max-width:620px){.app[data-activity] .sh .vtog{padding:0 7px;font-size:calc(11*var(--u))}.app[data-activity] .sh .micI{display:none}}
+/* At 900 px and less the seat is no size container (container:none), so the same rules follow the screen width. */
+@media (max-width:900px){.app[data-activity] .sctl .slbl{display:none}.app[data-activity] .spill{padding:0 8px}.app[data-activity] .sh .tag.you{display:none}.app[data-activity] .sh .vtog{padding:0 7px;font-size:calc(11*var(--u))}.app[data-activity] .sh .micI{display:none}}
 /* A revealed card in the tray: the full two-line chip, never cut at the top. */
 .app[data-activity] .seat[data-wc] .htlist{height:auto;min-height:36px;align-items:center}
 .app[data-activity] .seat[data-wc] .hcard{height:auto;min-height:34px;padding:3px 8px 3px 3px}
