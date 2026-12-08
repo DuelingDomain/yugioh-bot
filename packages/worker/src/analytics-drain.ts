@@ -34,7 +34,7 @@ export async function drainProductEvents(db: Database.Database, options: {
   const failed = (rows: ProductEventRow[]) => {
     db.transaction(() => {
       for (const row of rows) retry.run(Date.now() + 10_000 * 2 ** row.attempts, row.id);
-    })();
+    }).immediate();
     log("warn", "[analytics] delivery deferred", { eventCount: rows.length });
   };
   async function request(url: string, init: RequestInit): Promise<Response> {
@@ -60,7 +60,7 @@ export async function drainProductEvents(db: Database.Database, options: {
           },
         })) }),
       });
-      db.transaction(() => { for (const row of events) markSent.run(Date.now(), row.id); })();
+      db.transaction(() => { for (const row of events) markSent.run(Date.now(), row.id); }).immediate();
     } catch { failed(events); }
   }
 

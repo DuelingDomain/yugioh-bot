@@ -14,7 +14,7 @@ export function createImageCacheCleanup({ imageCacheDir }: { imageCacheDir: stri
     }
     const result: Array<{ path: string; size: number; mtimeMs: number }> = [];
     for (const entry of entries) {
-      if (!entry.isFile()) continue;
+      if (!entry.isFile() || entry.name.endsWith(".tmp")) continue;
       const path = join(imageCacheDir, entry.name);
       try {
         const info = await stat(path);

@@ -598,12 +598,16 @@ export function createDuelHost(options: {
   }
   // A capture and its journal boundary are saved together, before the next command can run.
   const reportCaptures = new Map<string, { board: DuelEngineView; moment: Record<string, unknown> }>();
-  function rememberReportCapture(slug: string, guildId: string, board: DuelEngineView) {
-    const state = service.privateState(slug, guildId);
+  const selectJournalBounds = options.db.prepare<[number], { count: number; maxSeq: number }>(
+    "select count(*) as count, coalesce(max(seq), 0) as maxSeq from duel_commands where duel_id = ?",
+  );
+  function rememberReportCapture(slug: string, guildId: string, board: DuelEngineView, cachedState?: ReturnType<typeof service.privateState>) {
+    const state = cachedState ?? service.privateState(slug, guildId, { includeCommands: false, includeDecks: false });
     if (!state.seed || !state.bundleVersion || isReplayFork(state.session)) return;
+    const bounds = selectJournalBounds.get(state.session.id) ?? { count: 0, maxSeq: 0 };
     reportCaptures.set(slug, { board, moment: {
-      duelId: state.session.id, journalCount: state.commands.length,
-      journalSeq: state.commands.at(-1)?.storedSeq ?? 0, revision: board.revision,
+      duelId: state.session.id, journalCount: bounds.count,
+      journalSeq: bounds.maxSeq, revision: board.revision,
       bundleVersion: state.bundleVersion, engineIdentity: state.setup?.engineIdentity ?? null,
       ruleVersion: state.setup?.engineIdentity?.hostRuleVersion ?? null,
       masterRule: state.session.masterRule, result: board.result,
@@ -641,14 +645,25 @@ export function createDuelHost(options: {
     return admitted.size === proposed.size && [...admitted].every(([code, count]) => proposed.get(code) === count);
   }
 
+  const currentGenesysRevision = options.db.prepare<[], { revision: string | null }>(
+    "select revision from genesys_points_meta where id = 1",
+  );
+  const currentCatalogSignature = options.db.prepare<[], { total: number; nonNull: number }>(
+    "select count(*) as total, count(genesys_points) as nonNull from card_catalog",
+  );
   const currentGenesysPoints = options.db.prepare<[], { code: number; points: number | null }>(`
     select c.ygoprodeck_id as code,
       case when c.genesys_revision = m.revision then c.genesys_points else null end as points
     from card_catalog c left join genesys_points_meta m on m.id = 1
   `);
+  let cachedGenesysPoints: { key: string; map: Map<number, number | null> } | undefined;
   async function genesysAdmissionPoints(settings?: Pick<DuelSettings, "genesys">): Promise<InspectDeckOptions["genesysPoints"]> {
     if (settings && !settings.genesys) return undefined;
-    // Read each admission afresh: a new sync must invalidate stale per-card revisions immediately.
+    // Key cache by genesys revision + catalog counts so any sync or catalog mutation invalidates immediately.
+    const rev = currentGenesysRevision.get()?.revision ?? "";
+    const sig = currentCatalogSignature.get();
+    const cacheKey = `${rev}:${sig?.total ?? 0}:${sig?.nonNull ?? 0}`;
+    if (cachedGenesysPoints?.key === cacheKey) return cachedGenesysPoints.map;
     const rows = currentGenesysPoints.all();
     const points = new Map(rows.map(row => [row.code, row.points]));
     const bridged = new Map<number, number | null>();
@@ -672,6 +687,7 @@ export function createDuelHost(options: {
       }
     }
     for (const [code, value] of bridged) points.set(code, value);
+    cachedGenesysPoints = { key: cacheKey, map: points };
     return points;
   }
 
@@ -1132,7 +1148,7 @@ export function createDuelHost(options: {
     // The answer stays in client format. Stamp every accepted live answer, including bots and forks;
     // old unmarked commands in the same journal must retain their original sort encoding on recovery.
     command = { ...command, sortOrderVersion: 1 };
-    const state = service.privateState(slug, guildId);
+    const state = service.privateState(slug, guildId, { includeCommands: false, includeDecks: false });
     if (isReplayFork(state.session)) {
       service.recordCommand(slug, guildId, seat, note ? ({ ...command, note } as DuelCommand) : command, null);
       return;
@@ -1173,7 +1189,7 @@ export function createDuelHost(options: {
       });
       persistEliminatedSeats(slug, guildId, state, after);
     }).immediate();
-    rememberReportCapture(slug, guildId, after);
+    rememberReportCapture(slug, guildId, after, state);
     if (entry) entry.fxReadyAt = presentationEndsAt;
   }
 

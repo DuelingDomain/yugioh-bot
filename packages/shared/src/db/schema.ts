@@ -1382,6 +1382,7 @@ export function migrate(db: Database.Database) {
       event_uuid text not null
     );
     create index if not exists product_events_unsent_idx on product_events(id) where sent_at is null;
+    create index if not exists product_events_sent_at_idx on product_events(sent_at) where sent_at is not null;
   `);
 
   // Public, email-only signups are independent of Discord players and guilds.

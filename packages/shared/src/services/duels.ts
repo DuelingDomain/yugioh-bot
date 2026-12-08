@@ -238,7 +238,7 @@ export interface DuelService {
   room(slug: string, guildId: string, playerId: number, options?: { includeStoredBoard?: boolean; allowKickedHistory?: boolean }): DuelRoom;
   /** Private inspection projection without reading or parsing the move journal. */
   privateSnapshot(slug: string, guildId: string): Pick<DuelPrivateState, "session" | "decks" | "clock">;
-  privateState(slug: string, guildId: string): DuelPrivateState;
+  privateState(slug: string, guildId: string, options?: { includeCommands?: boolean; includeDecks?: boolean }): DuelPrivateState;
   /**
    * Marks a seated player ready with the deck already in the seat (a
    * tournament game preloads the registered deck). CONTRACT: implemented by
@@ -1886,19 +1886,23 @@ export function createDuelService(db: Database.Database, options: { rollDie?: ()
       };
     },
 
-    privateState(slug, guildId) {
+    privateState(slug, guildId, options) {
       const row = loadDuelRow(slug, guildId);
-      const seats = seatRows(row.id);
+      const includeDecks = options?.includeDecks !== false;
+      const includeCommands = options?.includeCommands !== false;
+      const seats = includeDecks ? seatRows(row.id) : [];
       return {
         session: mapSession(row),
-        decks: seats.map((seat) => parseDeck(seat.deck_json) ?? emptyDeck()),
+        decks: includeDecks ? seats.map((seat) => parseDeck(seat.deck_json) ?? emptyDeck()) : [],
         seed: parseSeed(row.seed_json),
         bundleVersion: row.bundle_version,
-        commands: selectCommands.all(row.id).map((entry) => ({
-          storedSeq: entry.seq,
-          seat: entry.seat,
-          command: JSON.parse(entry.command_json) as DuelCommand,
-        })),
+        commands: includeCommands
+          ? selectCommands.all(row.id).map((entry) => ({
+            storedSeq: entry.seq,
+            seat: entry.seat,
+            command: JSON.parse(entry.command_json) as DuelCommand,
+          }))
+          : [],
         clock: isReplayFork(row) ? null : rowClock(row),
         setup: parseSetup(row.setup_json, row.kind, rowFormat(row)),
       };
