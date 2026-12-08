@@ -99,7 +99,7 @@ import { confirmTapFieldPresence, noteFieldPileArrival, pendingFieldDeparture, p
 import { isTournamentTable, stateMode, seatBoardOff } from "@/lib/remote/tournament-detection";
 import {manualFieldZoneWarning,projectFieldZone,tokenInCell,becomesTrapMonster,equipSourceOnField,fieldZoneCheck,isFieldSpell} from '@/lib/remote/field-legality';
 import {fieldCenter,fieldOrientation,fieldZoneAt,fieldZoneLocation,isCovered,mapFieldZone,onMat,publicPileOutlines,type FieldFormat,type FieldZone} from '@yugidraft/vision';
-import {resolveWebcamOnly,useZoneGrid,useTapToIdentify,tapToIdentifyNow,currentZoneGrid,setFieldDeveloper,useFieldWatcherError,readGridPref,writeGridPref} from '@/lib/remote/zone-grid';
+import {resolveWebcamOnly,useZoneGrid,useTapToIdentify,tapToIdentifyNow,currentZoneGrid,setFieldDeveloper,useFieldWatcherError,readGridPref,writeGridPref,useGridPreference} from '@/lib/remote/zone-grid';
 import {distinctFieldQuads,fieldReadingPlaceholder,rememberFieldObservation} from '@/lib/remote/field-proposals';
 import {SUMMON_WINDOW_MS} from '@/lib/remote/field-summons';
 import { useCardMenu } from "./card-menu";
@@ -643,7 +643,9 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const setWebcamOnly = useCallback((next: boolean) => {
     setChoice(next);
     try { localStorage.setItem(boardKey, next ? "1" : "0"); localStorage.removeItem(SEAT_BOARD_KEY); } catch { /* storage blocked: not remembered */ }
-  }, [boardKey]);
+    // DuelCam: turning the virtual field on also turns the playmat zones on, on my webcam.
+    if (activityUi && next === false) writeGridPref(true, true, playerId);
+  }, [boardKey, activityUi, playerId]);
   /** The board of this seat is hidden by the table (Webcam only). Webcam only leaves the board of a seat that needs it (no camera, a zone click). */
   const seatWebcam = (seat: number) => webcamOnly && !needsBoard(seat);
   // Other players in Tap mode show their camera and card list. The owner can open their board to move cards manually.
@@ -651,6 +653,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const tapSeats = useSyncExternalStore(subscribeTap, () => room.seats.filter(item => item.seat !== room.mySeat && seatBoardOff({ stateMode: stateMode(room.state, item.seat), tracksTap: hub.tapMode(item.seat), visionTap: hub.peerVision(item.seat)?.detect === "tap" })).map(item => item.seat).join(","), () => "");
   const tapOwnSeat = useTapToIdentify(mySeat);
   const zoneGrid = useZoneGrid();
+  // DuelCam: the Zones switch in the top bar (same preference as G and "Show zone grid").
+  const [zonesOn] = useGridPreference(playerId, true);
   /** A bot, manual or Scan mode seat has no camera to read: its board twin is the only view of its cards, so it stays on at a 1v1 table. So does every board while a zone click is the next step (token, give control).
    *  In the DuelCam Activity the virtual board is off by default on every seat, bots too: only the player's switch (or a zone click) shows it.
    *  A 3-way or 4-way table shows no virtual board, except my own seat with no webcam at all (there is nothing else to show) and a token or give target whose zones are not on the camera. A bot there shows the no-camera panel and its list of cards. */
@@ -1762,7 +1766,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       // S scans the field like the button beside the board. A confirm prompt or a modal dialog keeps the key (open popups set the layer above).
       if ((event.key === "s" || event.key === "S") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (rescanField(mySeat)) event.preventDefault(); return; }
       // G shows or hides the zone grid on my own webcam (the same switch as "Show zone grid" in the camera "..." menu). Without my camera it does nothing.
-      if ((event.key === "g" || event.key === "G") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !modal) { if (currentZoneGrid().ownSeat !== null && !tapToIdentifyNow(mySeat)) { event.preventDefault(); writeGridPref(true, !readGridPref(true, playerId), playerId); } return; }
+      if ((event.key === "g" || event.key === "G") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !modal) { if (currentZoneGrid().ownSeat !== null && (activityUi || !tapToIdentifyNow(mySeat))) { event.preventDefault(); writeGridPref(true, !readGridPref(true, playerId), playerId); } return; }
       // W switches between Both and Webcam only (the focused element keeps Enter and Space).
       if ((event.key === "w" || event.key === "W") && !event.repeat) { event.preventDefault(); L.toggleView(); return; }
       // Enter confirms the chip only when nothing else took the key: a focused field cell, feed or button handles Enter itself.
@@ -2392,7 +2396,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     <div className={s.shell}>
       <TopBar crumb={`Table ${room.slug.slice(0, 8)}`} startedAt={room.startedAt} endedAt={room.endedAt} tournament={tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : null} chip={`${formatLabel} · ${solo ? "Solo test" : `${seatCount} players`}${room.spectatorCount ? ` · ${room.spectatorCount} watching` : ""}`} adminWatchers={(room.adminWatchers ?? []).map(watcher => watcher.name)} cardOpen={layers.layer === "insp"} logOpen={layers.layer === "log" && drawerTab === "log"} logDot={unread} settingsOpen={layers.layer === "log" && drawerTab === "settings"} onSettings={el => toggleDrawerTab("settings", el)} health={{ q: worstQ, text: healthSummary }} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
         onCard={el => layers.toggle("insp", el)} onLog={el => toggleDrawerTab("log", el)}
-        webcamOnly={webcamOnly} onView={multi || activityUi ? undefined : setWebcamOnly} trim={activityUi}
+        webcamOnly={webcamOnly} onView={multi ? undefined : setWebcamOnly} trim={activityUi}
+        zones={activityUi && zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: () => writeGridPref(true, !zonesOn, playerId) } : undefined}
         leave={inActivity ? { onSurrender: canSurrender ? el => openLeave("game", el) : undefined, onQuit: canQuit ? el => openLeave("match", el) : undefined } : undefined}
         matchTimer={match.clock?.minutes || setTimer ? <span className={s.topTimers}>
           {!match.clock?.minutes || match.clock.offAt !== undefined ? <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} /> : null}

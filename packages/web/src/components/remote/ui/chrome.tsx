@@ -43,7 +43,7 @@ export function RecordingNotice({ recorded }: { recorded: boolean }) {
   return recorded ? <div className={s.recStrip}><span className={s.recPill} role="status" data-testid="recording-notice">{REMOTE_RECORDING_NOTICE}</span></div> : null;
 }
 
-export function TopBar({ crumb, tournament = null, chip, startedAt = null, endedAt = null, matchTimer, adminWatchers = [], health, healthOpen, cardOpen, logOpen, logDot, settingsOpen, onHealth, onCard, onLog, onSettings, webcamOnly, onView, trim = false, leave }: {
+export function TopBar({ crumb, tournament = null, chip, startedAt = null, endedAt = null, matchTimer, adminWatchers = [], health, healthOpen, cardOpen, logOpen, logDot, settingsOpen, onHealth, onCard, onLog, onSettings, webcamOnly, onView, zones, trim = false, leave }: {
   crumb: string; /** When the duel started, in ms. Null before it starts. */ startedAt?: number | null; endedAt?: number | null; /** A tournament table: its name and page. The logo goes there too, so a phone has the way back. */ tournament?: { name: string; href: string } | null; chip: string; /** Names of the admins who watch now. The players see them as "Admin watching". */ adminWatchers?: string[];
   cardOpen: boolean; /** The drawer is open on its Log tab. */ logOpen: boolean; logDot: boolean; /** The drawer is open on its Settings tab. */ settingsOpen: boolean;
   matchTimer?: ReactNode;
@@ -56,6 +56,7 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
    */
   trim?: boolean;
   /** DuelCam: Surrender and Quit match for the More menu. */ leave?: ActivityLeave;
+  /** DuelCam: the playmat zones on my webcam (G). Absent on the website and when I have no seat. */ zones?: { on: boolean; onToggle: () => void };
 }) {
   // DuelCam: Invite and More in the table bar. Null on the website.
   const activity = useActivityTableSlot();
@@ -67,7 +68,14 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
     {matchTimer === undefined ? <DuelTimer startedAt={startedAt} endedAt={endedAt} /> : matchTimer}
     {adminWatchers.length ? <span className={s.adminBadge} role="status" data-testid="admin-watching-badge" title="An admin can see this table as a spectator. Hidden cards stay hidden.">Admin watching · {adminWatchers.join(", ")}</span> : null}
     <span className={s.sp} />
-    {onView ? <button type="button" className={`${s.tb} ${s.boardtog}`} aria-pressed={!webcamOnly} data-testid="view-board" aria-label={`Virtual board, beta: ${webcamOnly ? "off" : "on"}`} onClick={() => onView(!webcamOnly)}
+    {/* DuelCam: two compact Green Room switches, Field and Zones. The website keeps its Virtual board button. */}
+    {trim && onView ? <button type="button" className={`${s.tb} ${s.gtog}`} aria-pressed={!webcamOnly} data-testid="view-board" aria-label="Virtual field" aria-keyshortcuts="W" onClick={() => onView(!webcamOnly)}
+      title={webcamOnly ? "Show virtual field (W)" : "Hide virtual field (W)"}>
+      <Icon name="layers" /><span className={s.lbl}>Field</span><i className={s.gdot} aria-hidden="true" /></button> : null}
+    {trim && zones ? <button type="button" className={`${s.tb} ${s.gtog}`} aria-pressed={zones.on} data-testid="top-zones-toggle" aria-label="Playmat zones" aria-keyshortcuts="G" onClick={zones.onToggle}
+      title={zones.on ? "Hide playmat zones (G)" : "Show playmat zones (G)"}>
+      <Icon name="grid" /><span className={s.lbl}>Zones</span><i className={s.gdot} aria-hidden="true" /></button> : null}
+    {!trim && onView ? <button type="button" className={`${s.tb} ${s.boardtog}`} aria-pressed={!webcamOnly} data-testid="view-board" aria-label={`Virtual board, beta: ${webcamOnly ? "off" : "on"}`} onClick={() => onView(!webcamOnly)}
       title={webcamOnly ? "Show the virtual board under each webcam, beta (W)" : "Hide the virtual board. The webcams get the space (W)"}>
       <Icon name="layers" /><span className={s.lbl}>Virtual board</span> <span className={s.vbeta}>Beta</span> <i className={s.swMini} aria-hidden="true" /><b className={`${s.boardst} ${s.srOnly}`}>{webcamOnly ? "OFF" : "ON"}</b></button> : null}
     <button type="button" className={`${s.tb} ${s.tbStatus} ${health.q === "warn" ? s.warnc : health.q === "bad" ? s.badc : ""}${quietHealth ? ` ${s.tbQuiet}` : ""}`} aria-haspopup="dialog" aria-expanded={healthOpen} aria-label={`Feeds: ${health.text}`} title={health.text} data-layer-opener data-testid="health-chip" onClick={e => onHealth(e.currentTarget)}>

@@ -23,6 +23,9 @@ import { usePrefersReducedMotion } from "@/lib/motion";
 import s from "./remote-ui.module.css";
 import type { SeatFocus } from "./seat-focus";
 
+/** DuelCam default webcam share of a seat with the virtual field on (the field takes the rest). */
+export const ACTIVITY_SPLIT = 0.64;
+
 export const LP_STEPS: { delta: number; kind: string }[] = [
   { delta: -1000, kind: `${s.m} ${s.x}` }, { delta: -500, kind: s.m }, { delta: -100, kind: s.m }, { delta: 100, kind: s.p }, { delta: 500, kind: `${s.p} ${s.x}` },
 ];
@@ -112,7 +115,10 @@ export function SeatPanel(p: SeatPanelProps) {
   const compact = !!p.webcamOnly || !!p.boardOff;
   const fieldView = fieldViewPref && !compact;
   // The webcam / board seam: only where a webcam sits over a board (not Webcam only, not a focus seat of a 3-way or 4-way table).
-  const splitOn = !compact && !p.focus; const splitShown = splitOn && split !== null ? clampSplit(split, splitBox ?? undefined) : null;
+  const splitOn = !compact && !p.focus;
+  // DuelCam: with the virtual field on, the webcam is the main view (64 % of the seat) and the field sits compact under it, until the player drags the seam.
+  const splitShown = splitOn && split !== null ? clampSplit(split, splitBox ?? undefined)
+    : splitOn && p.activity && !fieldView ? clampSplit(ACTIVITY_SPLIT, splitBox ?? undefined) : null;
   const scan = useFieldScan(p.seat), missingPiles = useMissingPiles(p.seat), advice = useScanAdvice(p.seat);
   // The Scan button goes in Tap to identify; its space stays, so the camera does not move.
   // Webcam only, while this seat can be attacked: the list of its monsters is on the feed, because a feed without a camera or outlines cannot be clicked.

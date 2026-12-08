@@ -91,6 +91,33 @@ describe("Activity PileViewer, FieldCalibrationControl, and OkBanner", () => {
     }
   });
 
+  it("draws the skinned playmat overlay in the DuelCam calibration preview, and the plain grid on the website", () => {
+    const fakeVideo = { videoWidth: 1280, videoHeight: 720, readyState: 0, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as HTMLVideoElement;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,abc");
+    try {
+      const { unmount } = render(<FieldCalibrationControl activity video={fakeVideo} onSave={() => undefined} onCancel={() => undefined} />);
+      const grid = screen.getByRole("img", { name: "Field grid viewed from your seat" });
+      expect(grid).toHaveAttribute("data-pharaoh");
+      expect(grid).toHaveAttribute("data-skin", "solid-vision");
+      expect(grid).not.toHaveAttribute("aria-hidden");
+      expect(grid.querySelector('polygon[data-zone="M1"]')).not.toBeNull();
+      expect(screen.getByTestId("banished-handle")).toBeInTheDocument();
+      expect(screen.getByTestId("field-move")).toBeInTheDocument();
+      const dialog = screen.getByRole("dialog", { name: "Set up playmat zones" });
+      expect(dialog.textContent).not.toMatch(/workaround|bypass|unlock/i);
+      unmount();
+
+      render(<FieldCalibrationControl video={fakeVideo} onSave={() => undefined} onCancel={() => undefined} />);
+      const plain = screen.getByRole("img", { name: "Field grid viewed from your seat" });
+      expect(plain).not.toHaveAttribute("data-pharaoh");
+      expect(plain.querySelector('polygon[data-zone="M1"]')).not.toBeNull();
+      expect(screen.getByTestId("banished-handle")).toBeInTheDocument();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("renders centered OkBanner with checkmark badge in Activity mode", () => {
     render(<OkBanner activity hold={{ eventId: "e1", seat: 0, until: 1500 }} name={() => "Incursion"} />);
     const banner = screen.getByTestId("ok-banner");
