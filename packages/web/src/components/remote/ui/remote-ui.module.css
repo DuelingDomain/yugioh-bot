@@ -2322,3 +2322,34 @@
 .readToastBtn:hover,.readToastX:hover{background:rgb(255 255 255/.09);color:var(--ink)}
 .readToastBtn:focus-visible,.readToastX:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.readToast{animation:none}}
+
+/* DuelCam, my seat header: Auto-detect, Board, Zones, GPU / CPU and Settings, right above my camera. Navy and violet, no gold. */
+.sctl{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0}
+.spill{display:inline-flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 10px 0 9px;border-radius:999px;border:1px solid var(--line2);background:rgb(14 22 41/.7);color:var(--ink3);white-space:nowrap;cursor:pointer;font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
+.spill svg{width:14px;height:14px;flex:none}
+.spill:hover{border-color:var(--line3);color:var(--ink);background:rgb(26 39 70/.85)}
+.spill:focus-visible{outline:2px solid var(--vio2);outline-offset:1px}
+.spill[aria-pressed=true]{border-color:var(--vio-line);background:rgb(109 82 245/.18);color:var(--pen-ink)}
+.spill[aria-pressed=true]:hover{background:rgb(109 82 245/.26)}
+.spill[aria-pressed=true] .gdot{background:var(--vio2);box-shadow:0 0 6px rgb(143 122 255/.8)}
+.spill.sgear{padding:0;width:26px;justify-content:center}
+.spill .sms{color:var(--ink3);font-weight:600}
+.edot{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:var(--em);box-shadow:0 0 6px rgb(79 209 155/.7)}
+.spill[data-engine=cpu] .edot{background:var(--pen-ink);box-shadow:0 0 6px rgb(210 199 255/.55)}
+/* Enlarge field / Camera view: the same navy pill in DuelCam. */
+.app[data-activity] .sh .vtog{height:26px;padding:0 10px;border-radius:999px;border-color:var(--line2);background:rgb(14 22 41/.7);color:var(--ink3);font-size:calc(12*var(--u))}
+.app[data-activity] .sh .vtog:hover{border-color:var(--line3);color:var(--ink);background:rgb(26 39 70/.85)}
+.app[data-activity] .sh .vtog:focus-visible{outline-color:var(--vio2)}
+/* The name keeps room on a narrow Discord frame; the pills drop their words first (names stay in aria-label and title). */
+.app[data-activity] .sh .nm{flex:0 1 auto;min-width:56px}
+@container seat (max-width:900px){.app[data-activity] .sctl .slbl{display:none}.app[data-activity] .spill:not(.sgear){padding:0 8px}.app[data-activity] .sh .tag.you{display:none}}
+@container seat (max-width:620px){.app[data-activity] .sh .vtog{padding:0 7px;font-size:calc(11*var(--u))}.app[data-activity] .sh .micI{display:none}}
+/* At 900 px and less the seat is no size container (container:none), so the same rules follow the screen width. */
+@media (max-width:900px){.app[data-activity] .sctl .slbl{display:none}.app[data-activity] .spill:not(.sgear){padding:0 8px}.app[data-activity] .sh .tag.you{display:none}.app[data-activity] .sh .vtog{padding:0 7px;font-size:calc(11*var(--u))}.app[data-activity] .sh .micI{display:none}}
+/* A revealed card in the tray: the full two-line chip, never cut at the top. */
+.app[data-activity] .seat[data-wc] .htlist{height:auto;min-height:36px;align-items:center}
+.app[data-activity] .seat[data-wc] .hcard{height:auto;min-height:34px;padding:3px 8px 3px 3px}
+/* DuelCam with nothing revealed: Give card sits at the end of the LP buttons, so both seats keep the same height and their LP bars line up. */
+.lpbtn:has(>.lpgive){grid-template-columns:repeat(5,minmax(0,1fr)) auto}
+.app[data-activity] .seat .lpbtn button.lpgive{flex:none;width:auto;padding:0 10px;font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;color:var(--ink2);white-space:nowrap}
+.app[data-activity] .seat .lpbtn button.lpgive:hover,.app[data-activity] .seat .lpbtn button.lpgive[aria-pressed=true]{border-color:var(--gold);color:var(--gold-ink)}

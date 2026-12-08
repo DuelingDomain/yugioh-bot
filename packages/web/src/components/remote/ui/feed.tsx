@@ -100,7 +100,7 @@ function FirstRunHint({ camRef }: { camRef: { current: HTMLElement | null } }) {
   return <div className={s.firstHint} role="status" data-testid="first-run-hint"><span><span className={s.hintClick}>Click a card to see it and act</span><span className={s.hintTap}>Tap a card to see it and act</span></span><button type="button" onClick={dismiss} aria-label="Dismiss hint" data-testid="first-run-hint-close">Got it</button></div>;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls, tapBanner = true }: {
+export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls, safetyRow = true, tapBanner = true }: {
   seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
@@ -112,6 +112,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   tapMiss?: { x: number; y: number } | null;
   /** False in DuelCam: no "Auto-detect off" strip under my own camera (tapping to read is the normal way there). */ tapBanner?: boolean;
   /** Another person's camera: the Hide and Report row under it (it shows before the video arrives too). */ safetyControls?: boolean;
+  /** False: the Hide and Report row is elsewhere (the DuelCam seat header). Hide and the X key still work on this feed. */ safetyRow?: boolean;
   /** The "Search card" link on the no-card note: opens the popup for a manual search at that point. */
   onSearch: (seat: number, start: FeedStart) => void;
   onSelect: (seat: number, hit: FeedHit) => void; onAdd: (mark: FeedMark) => void;
@@ -708,5 +709,5 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     </div> : null}
     <div className={s.sr} aria-live="polite" role="status">{say}</div>
     {extra}
-  </div>{!you && safetyControls ? <CameraSafetyControls seat={seat} name={name} /> : null}{you && source && tapBanner ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
+  </div>{!you && safetyControls && safetyRow ? <CameraSafetyControls seat={seat} name={name} /> : null}{you && source && tapBanner ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
 }

@@ -76,14 +76,15 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.getAllByRole("list", { name: /phases/i })).toHaveLength(1);
   expect(screen.queryByTestId("phase-track-0")).toBeNull();
   expect(screen.queryByTestId("phase-track-1")).toBeNull();
-  // No logo link out of a running duel, no "Remote Duel" crumb. The compact Field switch and W both switch the board.
+  // No logo link out of a running duel, no "Remote Duel" crumb. The Board pill in my seat header and W both switch the board.
   expect(screen.queryByRole("link", { name: /Leave the table/ })).toBeNull();
   expect(screen.queryByText("Remote Duel")).toBeNull();
   expect(within(dock).queryByRole("button", { name: "My field" })).toBeNull();
   const field = screen.getByTestId("view-board");
+  expect(screen.getByTestId("seat-0").querySelector("header")).toContainElement(field);
   expect(field).toHaveAttribute("aria-pressed", "false");
-  expect(field).toHaveAttribute("title", "Show virtual field (W)");
-  expect(field).toHaveTextContent("Field");
+  expect(field).toHaveAttribute("title", "Show virtual board (W)");
+  expect(field).toHaveTextContent("Board");
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
   fireEvent.keyDown(document.body, { key: "w" });
@@ -91,7 +92,7 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(field).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(field);
   expect(seat).toHaveAttribute("data-wc");
-  expect(field).toHaveAttribute("title", "Show virtual field (W)");
+  expect(field).toHaveAttribute("title", "Show virtual board (W)");
 });
 
 it("turns my playmat zones on with the DuelCam virtual field and opens the field webcam-first (64 %)", () => {
@@ -110,12 +111,13 @@ it("turns my playmat zones on with the DuelCam virtual field and opens the field
   expect(seat).not.toHaveAttribute("data-split");
 });
 
-it("toggles my playmat zones from the DuelCam top bar in Tap mode, with G too", () => {
+it("toggles my playmat zones from my DuelCam seat header in Tap mode, with G too", () => {
   duel({ activity: true, source: true });
   expect(screen.queryByTestId("top-zones-toggle")).toBeNull();
   const calibration = createFieldCalibration([{ x: .1, y: .15 }, { x: .9, y: .12 }, { x: .95, y: .9 }, { x: .05, y: .85 }], { playerSide: "bottom", mirrored: false });
   act(() => publishZoneGrid({ ownSeat: 0, format: "normal", calibration, placed: true, tracks: [], calibrate: vi.fn(), setCalibration: vi.fn() }));
   const zones = screen.getByTestId("top-zones-toggle");
+  expect(screen.getByTestId("seat-0").querySelector("header")).toContainElement(zones);
   expect(zones).toHaveAttribute("aria-pressed", "true");
   expect(zones).toHaveAttribute("title", "Hide playmat zones (G)");
   fireEvent.click(zones);
@@ -128,19 +130,53 @@ it("toggles my playmat zones from the DuelCam top bar in Tap mode, with G too", 
   const bar = zones.closest("header")!;
   expect(bar.textContent).not.toMatch(/workaround|bypass|unlock/i);
   const css = readFileSync(join(__dirname, "../src/components/remote/ui/remote-ui.module.css"), "utf8");
-  const rules = css.split("\n").filter(line => /\.(gtog|gdot)\b/.test(line));
+  const rules = css.split("\n").filter(line => /\.(gtog|gdot|sctl|spill|edot|vtog)\b/.test(line) && (!/\.vtog\b/.test(line) || line.includes("data-activity")));
   expect(rules.length).toBeGreaterThan(0);
   for (const rule of rules) expect(rule).not.toMatch(/gold|232 185 79|#e8b94f|#f3ca75/i);
 });
 
-it("hides 'Revealed in hand: None' in DuelCam while nothing is revealed", () => {
+it("shows no hand strip and no pile counts in DuelCam while nothing is revealed", () => {
   duel({ activity: true });
   for (const seat of [0, 1]) {
-    const strip = screen.getByTestId(`hand-strip-${seat}`);
-    expect(strip).toHaveAttribute("data-empty");
-    expect(within(strip).queryByText("None")).toBeNull();
-    expect(within(strip).queryByText(/Revealed/)).toBeNull();
+    expect(screen.queryByTestId(`hand-count-${seat}`)).toBeNull();
+    expect(screen.queryByTestId(`wc-piles-${seat}`)).toBeNull();
   }
+  // Both seats end with their LP (no hand row), so the two LP bars line up. Give card moves into my LP row.
+  expect(screen.queryByTestId("hand-strip-0")).toBeNull();
+  expect(screen.queryByTestId("hand-strip-1")).toBeNull();
+  const give = screen.getByTestId("give-open-0");
+  expect(screen.getByTestId("lp-0")).toContainElement(give);
+  expect(screen.queryByTestId("give-open-1")).toBeNull();
+  expect(give).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(give);
+  expect(screen.getByText("Give a card to an opponent")).toBeInTheDocument();
+  expect(screen.queryByText("None")).toBeNull();
+});
+
+it("puts my mat switches in my DuelCam seat header and the opponent's Hide and Report in theirs", () => {
+  duel({ activity: true, source: true });
+  const mine = screen.getByTestId("seat-0").querySelector("header")!;
+  const auto = within(mine).getByTestId("seat-auto-detect");
+  expect(auto).toHaveAttribute("aria-pressed", "false");
+  expect(within(mine).getByTestId("seat-gpu-cpu")).toBeInTheDocument();
+  expect(within(mine).getByTestId("seat-settings")).toBeInTheDocument();
+  // Auto-detect on also shows the virtual board and turns my zones on.
+  act(() => writeGridPref(true, false, 1));
+  fireEvent.click(auto);
+  expect(screen.getByTestId("view-board")).toHaveAttribute("aria-pressed", "true");
+  expect(readGridPref(true, 1)).toBe(true);
+  fireEvent.click(within(mine).getByTestId("seat-settings"));
+  expect(screen.getByTestId("remote-table")).toHaveAttribute("data-open-layer", "log");
+  // The opponent's Hide and Report: in their header, no row under their camera.
+  const theirs = screen.getByTestId("seat-1");
+  const safety = within(theirs.querySelector("header")!).getByTestId("camera-safety-1");
+  expect(within(safety).getByTestId("camera-hide-1")).toHaveAttribute("aria-keyshortcuts", "X");
+  expect(within(safety).getByTestId("camera-report-1")).toBeInTheDocument();
+  expect(theirs.querySelector("[data-safety-row]")).toBeNull();
+  // Hide in the header still hides the camera.
+  fireEvent.click(within(safety).getByTestId("camera-hide-1"));
+  expect(within(safety).getByTestId("camera-hide-1")).toHaveAttribute("aria-pressed", "true");
+  expect(mine.textContent).not.toMatch(/workaround|bypass|unlock/i);
 });
 
 it("moves Surrender and Quit match out of the DuelCam dock into More, with the same confirm", async () => {
@@ -181,6 +217,8 @@ it("keeps the website duel screen as before", () => {
   expect(within(screen.getByTestId("rail")).getByTestId("surrender-button")).toBeInTheDocument();
   expect(within(screen.getByTestId("hand-strip-1")).getByText("None")).toBeInTheDocument();
   expect(screen.getByTestId("camera-on-feed")).toBeInTheDocument();
+  expect(screen.queryByTestId("seat-controls")).toBeNull();
+  expect(screen.getByTestId("seat-1").querySelector("[data-safety-row]")).toBeInTheDocument();
 });
 
 it("keeps the Tap mode strip under my own camera on the website", () => {

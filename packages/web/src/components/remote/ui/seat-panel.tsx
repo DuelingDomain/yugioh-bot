@@ -5,6 +5,7 @@ import { CircleHelp, Hand, Pencil, ScanLine } from "lucide-react";
 import { useFieldScan, useMissingPiles } from "@/lib/remote/zone-grid";
 import { useScanAdvice } from "@/lib/remote/scan-advice";
 import { CameraToolsMenu, type CameraMenuSetup } from "./camera-tools-menu";
+import { CameraSafetyControls } from "./camera-safety";
 import { Feed, type BoardReading, type FeedHit, type FeedMark, type FeedPoint, type FeedReticle, type FeedStart } from "./feed";
 import { HoloField, type FieldDrag } from "./holo-field";
 import { Icon } from "./icons";
@@ -13,7 +14,7 @@ import { cardArt, type CardInfo } from "./catalog";
 import type { Health } from "./video-hub";
 import { PILE_LABEL, pileCards, type PublicPile } from "./pile-viewer";
 import { NotifyDock } from "./notify-dock";
-import { HandStrip, type HandProps } from "./hand-ui";
+import { HandStrip, quietGive, type HandProps } from "./hand-ui";
 import { TapBoardNote } from "./tap-mode-banner";
 import { SeatSplitter, clampSplit, readSplit, writeSplit, type SplitBox } from "./seat-splitter";
 import { modeLabel, modeShort, type TournamentMode } from "@/lib/remote/tournament-detection";
@@ -82,6 +83,7 @@ export type SeatPanelProps = {
   /** Opponent seats only: asks that player's Auto-detect to Scan field again. Absent for my seat, bots and spectators. */ onRescan?: () => Promise<string>;
   /** A tournament table. */ tournamentTable?: boolean;
   /** Multi-seat tables: this seat is the large one (3-way desktop) or a tile (phone focus view), and how a click makes it the large one. */ focus?: SeatFocus;
+  /** DuelCam, my own seat: Auto-detect, Board, Zones, GPU / CPU and Settings, in the seat header right above my camera. */ controls?: ReactNode;
   /** DuelCam duel screen: no Tap mode notes (board off is the normal default there), and no "Revealed in hand: None" while nothing is revealed. */ activity?: boolean;
   deckWarning?: string; onDeckFlag?: (button: HTMLElement) => void; /** My camera menu: the camera on/off action (my own seat only). */ cameraSetup?: CameraMenuSetup; /** The camera menu's Settings button: opens the Settings drawer (at the Camera section for my own seat). */ onSettings?: (section: string) => void; /** Opens the token dialog for this seat's field (the camera "..." menu). */ onToken?: () => void; emptyFeedText: string; emptyFeedAction?: ReactNode; turnIn: boolean;
 };
@@ -162,7 +164,8 @@ export function SeatPanel(p: SeatPanelProps) {
       {label} <b className={s.num}>{count}</b>
     </button>;
   };
-  const piles = compact && p.onPile ? <span className={s.wcpiles} role="group" aria-label="Piles" data-testid={`wc-piles-${p.seat}`}>
+  // DuelCam: no GY / BAN / DECK / EX counts on the seat strip. The virtual board shows the piles.
+  const piles = compact && p.onPile && !p.activity ? <span className={s.wcpiles} role="group" aria-label="Piles" data-testid={`wc-piles-${p.seat}`}>
         {pileButton("graveyard", "GY")}
         {pileButton("banished", "BAN")}
         {p.you && p.live ? <>
@@ -170,6 +173,8 @@ export function SeatPanel(p: SeatPanelProps) {
           <button type="button" onClick={event => p.onPile?.("extra", event.currentTarget)} aria-label={`${p.name} Extra Deck: ${extraHeld} cards the table holds. Open`} title={p.deckListSizes ? `Registered Extra Deck: ${p.deckListSizes.extra} cards` : undefined}>EX <b className={s.num}>{extraHeld}</b></button>
         </> : null}
   </span> : null;
+  // DuelCam 1v1: Hide and Report go in the opponent's header. A 3-way or 4-way seat (big seat or tile) keeps them under the camera, where a tile still shows them.
+  const headerSafety = !!p.activity && !p.you && !!p.safetyControls && !p.focus;
   const low = p.lp < 2500; const width = Math.min(100, Math.max(0, (p.lp / Math.max(1, p.startingLp)) * 100));
   const label = (value: number) => `${p.name} ${value < 0 ? "minus" : "plus"} ${Math.abs(value)}`;
   const classes = [s.seat, s[`s${p.index}`], p.turn ? s.turn : "", p.you ? s.mine : "", p.turn && p.turnIn ? s.turnIn : "", p.next ? s.next : "", p.speaking ? s.speak : "", p.frozen ? s.frozen : "", p.eliminated ? s.out : ""].filter(Boolean).join(" ");
@@ -181,7 +186,11 @@ export function SeatPanel(p: SeatPanelProps) {
       {p.tournamentTable && p.detectionMode ? <DetectionBadge seat={p.seat} name={p.name} mode={p.detectionMode === "unknown" ? undefined : p.detectionMode} /> : null}
       <span className={`${s.tag} ${s.turnt}`}>TURN</span><span className={`${s.tag} ${s.nextt}`}>NEXT</span>
       {p.eliminated ? <span className={s.tag}>OUT</span> : null}
-      <span className={s.micI}><Icon name="mic" /></span><span className={s.sp} />
+      <span className={s.micI}><Icon name="mic" /></span>
+      {/* DuelCam: Hide and Report sit in the opponent's header, so both seats have the same rows and the LP bars line up. */}
+      {headerSafety ? <CameraSafetyControls seat={p.seat} name={p.name} compact /> : null}
+      <span className={s.sp} />
+      {p.activity && p.you ? p.controls : null}
       {compact || p.focus ? null : <button type="button" className={s.vtog} data-testid={`view-toggle-${p.seat}`} onClick={() => setFieldView(!fieldView)}
         title={fieldView ? "Show the camera large again" : "Show the virtual field large and the camera small"}>{fieldView ? "Camera view" : "Enlarge field"}</button>}
       <button type="button" className={`${s.hl} ${s[p.health.q] ?? ""}`} aria-haspopup="dialog" aria-expanded={p.healthOpen} data-hl={p.seat} title={`${p.health.label}${p.health.detail ? `, ${p.health.detail}` : ""}`}
@@ -192,7 +201,7 @@ export function SeatPanel(p: SeatPanelProps) {
     {p.focus?.tile ? <button type="button" className={s.tileTap} aria-label={`Show ${p.name}`} onClick={p.focus.onPick} /> : null}
     {p.onDock ? <NotifyDock seat={p.seat} lp={p.lp} who={p.name} onSlot={p.onDock} view={`${compact ? "webcam" : "both"}:${fieldView ? "field" : "camera"}`} /> : null}
     <div className={s.sbody}>
-      <Feed tapMiss={p.tapMiss} tapBanner={!p.activity} safetyControls={p.safetyControls} seat={p.seat} name={p.name} you={p.you} health={p.health} marks={p.marks} reticles={p.reticles} onBegin={p.onBegin} onMiss={p.onMiss} onSearch={p.onSearch} onPoint={p.onPoint} onSelect={p.onSelect} holdSelection={p.holdSelection} onAdd={p.onAdd} onReset={p.onReset} onReadBoard={p.onReadBoard} onZoneCard={p.onZoneCard} onTapPile={p.onTapPile} onPick={compact ? p.onCamPick : undefined} openZones={compact ? openZones : undefined} hoverTip={p.hoverTip} onHoverEnd={p.onHoverEnd} silentHover={!p.webcamOnly} onCardMenu={p.onCardMenu} emptyText={p.emptyFeedText} emptyAction={p.emptyFeedAction} playerId={p.playerId} prereadScope={p.live ? p.prereadScope : undefined} prereadMemoryScope={p.prereadMemoryScope} twin={p.twin} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode}
+      <Feed tapMiss={p.tapMiss} tapBanner={!p.activity} safetyControls={p.safetyControls} safetyRow={!headerSafety} seat={p.seat} name={p.name} you={p.you} health={p.health} marks={p.marks} reticles={p.reticles} onBegin={p.onBegin} onMiss={p.onMiss} onSearch={p.onSearch} onPoint={p.onPoint} onSelect={p.onSelect} holdSelection={p.holdSelection} onAdd={p.onAdd} onReset={p.onReset} onReadBoard={p.onReadBoard} onZoneCard={p.onZoneCard} onTapPile={p.onTapPile} onPick={compact ? p.onCamPick : undefined} openZones={compact ? openZones : undefined} hoverTip={p.hoverTip} onHoverEnd={p.onHoverEnd} silentHover={!p.webcamOnly} onCardMenu={p.onCardMenu} emptyText={p.emptyFeedText} emptyAction={p.emptyFeedAction} playerId={p.playerId} prereadScope={p.live ? p.prereadScope : undefined} prereadMemoryScope={p.prereadMemoryScope} twin={p.twin} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode}
         extra={<>
           <CameraToolsMenu seat={p.seat} name={p.name} you={p.you} onSettings={p.onSettings} scan={scan} advice={advice} warn={p.health.q === "bad"} onToken={p.onToken} onRescan={p.you ? undefined : p.onRescan} setup={p.you ? p.cameraSetup : undefined} />
           {fieldView ? <button type="button" className={s.swapcam} tabIndex={-1} aria-label="Camera view: show the camera large again" data-testid={`swap-cam-${p.seat}`} onClick={() => setFieldView(false)} /> : null}
@@ -241,6 +250,9 @@ export function SeatPanel(p: SeatPanelProps) {
           <div className={`${s.lpbar} ${low ? s.low : ""}`}><i style={{ width: `${width}%` }} /></div>
           <div className={s.lpbtn}>
             {LP_STEPS.map(step => <button type="button" key={step.delta} className={step.kind} disabled={!p.canLp} aria-label={label(step.delta)} onClick={() => p.onLp(step.delta)}>{sg(step.delta)}</button>)}
+            {/* DuelCam with no hand row: Give card ends the LP buttons, so no extra row and both LP bars line up. */}
+            {p.activity && p.hand?.give && quietGive(p.hand, compact) ? <button type="button" className={s.lpgive} aria-pressed={p.hand.give.active} data-testid={`give-open-${p.seat}`} onClick={p.hand.give.onGive}
+              title="Give a card from your hand to an opponent's field (a Kaiju, Lava Golem). It shows there as your proxy.">Give card</button> : null}
           </div>
         </div>
       </div>

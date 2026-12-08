@@ -22,7 +22,7 @@ export type HandProps = {
   suggest?: { card: HandSuggestion; onAdd: (source: HandSource) => void; onReveal: () => void; onDismiss: () => void };
   /** Webcam only: only the open chip is an overlay on the feed. The revealed cards sit in the tray above life points. */
   overlay?: boolean;
-  /** DuelCam: with no revealed card, only the hand count (and the piles) show, never a "Revealed in hand: None" row. */
+  /** DuelCam: with no revealed card the strip is gone (no "Revealed in hand: None", no hand count). An open chip, or Give card while it is active, still shows. */
   quietEmpty?: boolean;
   /** Webcam only: the revealed cards and the hand count, as a compact tray above life points (never over the feed). */
   tray?: boolean;
@@ -105,6 +105,11 @@ export function HandCount({ seat, hand: { count, onCount, give } }: { seat: numb
   </span>;
 }
 
+/** DuelCam: true when HandStrip shows no row (nothing revealed, no chip in the row), so Give card goes in the LP row. */
+export function quietGive(hand: HandProps, tray: boolean): boolean {
+  return !!hand.give && !hand.cards.length && (tray || !(hand.search || hand.suggest));
+}
+
 /** "Revealed in hand": mini arts of the cards everybody knows are in this hand, and the hand count. */
 export function HandStrip({ seat, name, hand }: { seat: number; name: string; hand: HandProps }) {
   const fresh = useFresh(hand.cards);
@@ -134,8 +139,10 @@ export function HandStrip({ seat, name, hand }: { seat: number; name: string; ha
       <span><b>{item.name}</b><small>{sourceText(item)}</small></span>
     </button>
   </li>;
-  // DuelCam, nothing revealed: one slim row with the hand count (and, in the tray, the GY / BAN piles). The open chip still shows.
+  // DuelCam, nothing revealed: no strip at all, so the seat ends with its LP. An open chip (not in the tray: there the chip is on the feed) or an active Give card keeps one slim row.
   if (hand.quietEmpty && !hand.cards.length) {
+    // No strip, even with Give card: the seat panel puts Give card in the LP row (see quietGive), so both seats keep the same height.
+    if (hand.tray || !chip) return null;
     return <div className={hand.tray ? `${s.htray} ${s.hquiet}` : `${s.hstrip} ${s.hquiet}`} role="region" aria-label={`${name}: hand`} data-testid={`hand-strip-${seat}`} data-tray={hand.tray ? seat : undefined} data-empty="">
       <div className={hand.tray ? s.htop : s.handrow}>{hand.tray || !chip ? null : <div className={s.handmain}>{chip}</div>}{hand.trail}<HandCount seat={seat} hand={hand} /></div>
     </div>;

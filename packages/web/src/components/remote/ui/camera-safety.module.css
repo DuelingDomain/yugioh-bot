@@ -62,3 +62,11 @@
   background: rgb(20 13 38 / 0.97); box-shadow: 0 12px 36px rgb(0 0 0 / 0.6); font-size: 14px; color: var(--ink); pointer-events: none;
 }
 .note :global(svg) { width: 16px; height: 16px; color: var(--ok); }
+
+/* DuelCam: Hide and Report as two small pills in the opponent's seat header (no row under the camera, nothing cut at the right edge). */
+.inline { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 0; }
+.inline .btn { height: 26px; min-height: 26px; padding: 0 8px; gap: 5px; border-radius: 999px; background: rgb(14 22 41 / 0.7); font-size: 12px; }
+.inline .btn :global(svg) { width: 13px; height: 13px; }
+.inline .long { display: none; }
+.inline .btn:focus-visible { outline-color: #8f7aff; }
+@media (pointer: coarse) { .inline .btn { height: 30px; } .inline .kbd { display: none; } }
