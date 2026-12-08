@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 
 if (typeof window !== "undefined") {
-  await import("@testing-library/jest-dom");
+  await import("@testing-library/jest-dom/vitest");
 }
 
 // next/font/local is a build-time transform, so it can't run under Vitest.
