@@ -128,17 +128,20 @@ export function HiddenFeed({ seat, name }: { seat: number; name: string }) {
   </div>;
 }
 
-/** The row under each remote camera (owner pick, option C): Hide on the left, Report apart on the right so it is not pressed by mistake. Outside the video, so it never covers cards. */
-export function CameraSafetyControls({ seat, name }: { seat: number; name: string }) {
+/**
+ * The row under each remote camera (owner pick, option C): Hide on the left, Report apart on the right so it is not pressed by mistake. Outside the video, so it never covers cards.
+ * `compact` (DuelCam): two small pills in the seat header, so the seat has no extra row under the camera.
+ */
+export function CameraSafetyControls({ seat, name, compact = false }: { seat: number; name: string; compact?: boolean }) {
   const safety = useCameraSafety();
   if (!safety) return null;
   const hidden = safety.hidden(seat);
-  return <div className={c.strip} data-safety-row="" role="group" aria-label={`${name}'s camera`} data-testid={`camera-safety-${seat}`}>
+  return <div className={compact ? c.inline : c.strip} data-safety-row={compact ? undefined : ""} role="group" aria-label={`${name}'s camera`} data-testid={`camera-safety-${seat}`}>
     <button type="button" className={c.btn} aria-pressed={hidden} aria-keyshortcuts="X" title={`${hidden ? "Show" : "Hide"} ${name}'s camera (X)`} aria-label={`${hidden ? "Show" : "Hide"} ${name}'s camera`}
       onClick={() => safety.setHidden(seat, !hidden)} data-testid={`camera-hide-${seat}`}>
       <Icon name={hidden ? "eye" : "eyeoff"} /><span className={c.lbl}>{hidden ? "Show" : "Hide"}<span className={c.long}> camera</span></span><kbd className={c.kbd}>X</kbd>
     </button>
-    <span className={c.gap} />
+    {compact ? null : <span className={c.gap} />}
     <button type="button" className={`${c.btn} ${c.rep}`} title={`Report ${name}'s camera`} aria-label={`Report ${name}'s camera`} aria-haspopup="dialog"
       onClick={() => safety.report(seat, name)} data-testid={`camera-report-${seat}`}>
       <Icon name="flag" /><span className={c.lbl}>Report<span className={c.long}> camera</span></span>
