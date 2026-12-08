@@ -18,7 +18,7 @@ export interface PharaohCell { cell: { zone: string; label: string; w: number; h
 interface Frame { q: readonly Pt[]; w: number; h: number }
 type Map2 = (x: number, y: number) => Pt;
 
-const ZONE_W = 160, ZONE_H = 228, MAT_W = 1472, MAT_H = 880, GLYPH_SCALE = 2.6;
+const ZONE_W = 160, ZONE_H = 228, MAT_W = 1472, MAT_H = 880;
 const lerp = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 /** Bilinear point of a quad at design units (px, py); outside points extrapolate along the same edges. */
 const bilinear = (f: Frame, px: number, py: number): Pt => { const u = px / f.w, v = py / f.h; return lerp(lerp(f.q[0], f.q[1], u), lerp(f.q[3], f.q[2], u), v); };
@@ -51,13 +51,12 @@ const ring = (r: number, steps = 28, cx = 0, cy = 0) => Array.from({ length: ste
 /** The four corners of a frame with their mirror (L-shapes point inwards), pushed out by `inset` design units. */
 const cornersOf = (f: Frame, inset: number): [number, number, number, number][] => [[-inset, -inset, 1, 1], [f.w + inset, -inset, -1, 1], [f.w + inset, f.h + inset, -1, -1], [-inset, f.h + inset, 1, -1]];
 
-const EYE = "M-20,-10Q0,-17 21,-9 M-19,-1Q0,-14 19,-1Q0,8 -19,-1Z M-3,5L-7,15 M5,4Q12,12 16,10Q20,7 16,5";
 const ANKH = "M0,-2.5Q-4.2,-3 -3.6,-6.2Q-2.6,-9.4 0,-9.4Q2.6,-9.4 3.6,-6.2Q4.2,-3 0,-2.5Z M-5.2,-1.4H5.2 M0,-2.5V8.5";
 const DIAMOND = (r: number) => `M0,${-r}L${r},0L0,${r}L${-r},0Z`;
 
 const SV = { ivory: "#f6e9c6", cyan: "#53e2ff", violet: "#a58bff", rose: "#f2a3c7", roseIvory: "#ffe1ee" };
 const SH = { gold: "#d6b46a", goldHi: "#ead293", ame: "#8f7aff", ameHi: "#c9baff", lilac: "#b9a8ff", obsidian: "rgb(28 20 66 / .62)", obsidianBan: "rgb(64 38 120 / .62)" };
-const MF = { gold: "#f3d68a", antique: "#a77d2f", lapis: "#2d6cdf", lapisGlow: "#64a8ff", rose: "#e7a891" };
+const MF = { gold: "#f3d68a", lapis: "#2d6cdf", lapisGlow: "#64a8ff", rose: "#e7a891" };
 
 interface ZoneArt { frame: Frame; units: number; kind: "emz" | "ban" | "pile" | "zone"; cx: number; cy: number }
 
@@ -98,16 +97,6 @@ function solidZone({ frame: f, units, kind }: ZoneArt): ReactNode {
     </g> : null}
   </>;
 }
-function solidGlyph(f: Frame, x: number, y: number, units: number, i: number): ReactNode {
-  const m = local(f, x, y, 1, 1, GLYPH_SCALE);
-  return <g key={i} className={css.glyph} data-testid="mat-corner-glyph">
-    <P d={ring(18, 36)} map={m} units={units} stroke={SV.cyan} strokeWidth={1.1} fill="none" strokeDasharray="4 4" />
-    <P d={ring(12.5)} map={m} units={units} stroke={SV.ivory} strokeWidth={0.9} fill="rgb(3 12 22 / .6)" />
-    <P d="M-27,0H-14M14,0H27M0,-27V-14M0,14V27" map={m} units={units} stroke={SV.ivory} strokeWidth={1.1} />
-    <P d={EYE} map={local(f, x, y + 1.5 * GLYPH_SCALE, 1, 1, GLYPH_SCALE * 0.38)} units={units} stroke={SV.cyan} strokeWidth={1} fill="none" />
-    <P d={ring(1.6, 10, 0, 0.6)} map={m} units={units} fill={SV.ivory} />
-  </g>;
-}
 function solidMat(f: Frame, units: number): ReactNode {
   return <g className={css.reticle}>{cornersOf(f, 0).map(([x, y, sx, sy], i) => <g key={i}>
     <P d="M0,56V0H56" map={local(f, x, y, sx, sy)} units={units} stroke={SV.ivory} strokeWidth={1.4} fill="none" />
@@ -142,17 +131,6 @@ function tabletZone({ frame: f, units, kind }: ZoneArt): ReactNode {
     </g>)}</g>
   </>;
 }
-function tabletGlyph(f: Frame, x: number, y: number, units: number, i: number): ReactNode {
-  const m = local(f, x, y, 1, 1, GLYPH_SCALE);
-  return <g key={i} className={css.glyph} data-testid="mat-corner-glyph">
-    <P d={ring(15)} map={m} units={units} stroke={SH.ame} strokeWidth={1} fill="rgb(12 8 30 / .68)" />
-    <P d={ring(19, 36)} map={m} units={units} stroke={SH.gold} strokeWidth={0.7} fill="none" opacity={0.8} />
-    <P d="M0,-10L9,6.5H-9Z" map={m} units={units} stroke={SH.goldHi} strokeWidth={1} fill="none" />
-    <P d="M-4,1.4Q0,-2 4,1.4Q0,3.4 -4,1.4Z" map={m} units={units} fill={SH.lilac} />
-    <P d="M-27,0H-19M19,0H27M0,-27V-19M0,19V27" map={m} units={units} stroke="#a996ff" strokeWidth={1.1} />
-    <P d="M0,-21.5L2,-19L0,-16.5L-2,-19Z M0,21.5L2,19L0,16.5L-2,19Z M-21.5,0L-19,2L-16.5,0L-19,-2Z M21.5,0L19,2L16.5,0L19,-2Z" map={m} units={units} fill={SH.ame} />
-  </g>;
-}
 function tabletMat(f: Frame, units: number): ReactNode {
   return <g className={css.reticle}>{cornersOf(f, 0).map(([x, y], i) => <g key={i}>
     <P d={DIAMOND(12)} map={local(f, x, y)} units={units} fill="rgb(14 9 34 / .88)" stroke={SH.gold} strokeWidth={0.9} />
@@ -183,25 +161,15 @@ function filigreeZone({ frame: f, units, kind }: ZoneArt): ReactNode {
     </g> : null}
   </>;
 }
-function filigreeGlyph(f: Frame, x: number, y: number, units: number, i: number): ReactNode {
-  const m = local(f, x, y, 1, 1, GLYPH_SCALE);
-  return <g key={i} className={css.glyph} data-testid="mat-corner-glyph">
-    <P d={ring(13)} map={m} units={units} stroke={MF.gold} strokeWidth={1} fill="rgb(6 9 22 / .6)" />
-    <P d={ring(17.5, 40)} map={m} units={units} stroke={MF.antique} strokeWidth={1} fill="none" strokeDasharray="1.5 3" opacity={0.8} />
-    <P d="M-25,0H-15M15,0H25M0,-25V-15M0,15V25" map={m} units={units} stroke={MF.gold} strokeWidth={1} />
-    <P d={EYE} map={local(f, x, y + 1.5 * GLYPH_SCALE, 1, 1, GLYPH_SCALE * 0.42)} units={units} stroke={MF.gold} strokeWidth={1} fill="none" />
-    <P d={ring(1.8, 10, 0, 0.7)} map={m} units={units} fill={MF.lapisGlow} />
-  </g>;
-}
 function filigreeMat(f: Frame, units: number): ReactNode {
   return <g className={css.reticle}>{cornersOf(f, 0).map(([x, y, sx, sy], i) =>
     <P key={i} d="M0,48V14H7V7H14V0H48" map={local(f, x, y, sx, sy)} units={units} stroke={MF.gold} strokeWidth={1.2} fill="none" />)}</g>;
 }
 
-const SKINS: Record<MatOverlaySkinId, { zone: (art: ZoneArt) => ReactNode; glyph: typeof solidGlyph; mat: typeof solidMat }> = {
-  "solid-vision": { zone: solidZone, glyph: solidGlyph, mat: solidMat },
-  "shadow-tablet": { zone: tabletZone, glyph: tabletGlyph, mat: tabletMat },
-  "millennium-filigree": { zone: filigreeZone, glyph: filigreeGlyph, mat: filigreeMat },
+const SKINS: Record<MatOverlaySkinId, { zone: (art: ZoneArt) => ReactNode; mat: typeof solidMat }> = {
+  "solid-vision": { zone: solidZone, mat: solidMat },
+  "shadow-tablet": { zone: tabletZone, mat: tabletMat },
+  "millennium-filigree": { zone: filigreeZone, mat: filigreeMat },
 };
 
 const kindOf = (zone: string): ZoneArt["kind"] => zone.startsWith("EMZ") ? "emz" : zone === "BANISHED" ? "ban" : ["GY", "DECK", "EXTRA"].includes(zone) ? "pile" : "zone";
@@ -222,7 +190,6 @@ export interface PharaohOverlayProps {
   skin: MatOverlaySkinId;
   /** 0.3 to 1: the whole overlay (lines and labels). */
   opacity: number;
-  cornerGlyphs: boolean;
   /** Zones lit for a moment (a card was just seen there). */
   glow?: Record<string, number>;
   /** Zones that hold a tracked card: their label and inner art step back. */
@@ -243,7 +210,7 @@ export interface PharaohOverlayProps {
 }
 
 /** The skinned overlay: one SVG (cell polygons keep `data-zone`) and a label layer. */
-export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, cornerGlyphs, glow, occupied, openZones, guess = false, units = 1, frame, labels = true, svgProps, className }: PharaohOverlayProps) {
+export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, glow, occupied, openZones, guess = false, units = 1, frame, labels = true, svgProps, className }: PharaohOverlayProps) {
   // The warped geometry depends only on the quads, the skin and the units: opacity, glow, occupied and open zones never re-warp a path.
   const geometry = useMemo(() => {
     const art = SKINS[skin] ?? SKINS["solid-vision"];
@@ -260,7 +227,7 @@ export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, corner
       const label = labelPoint(corners);
       return { zone: cell.zone, label: cell.label, kind, points, labelAt: label, art: f.w > 0 && f.h > 0 ? art.zone({ frame: f, units, kind, cx: f.w / 2, cy: f.h / 2 }) : null };
     }).filter(z => z !== null);
-    return { zones, mat: mat ? art.mat(mat, units) : null, glyphs: mat ? cornersOf(mat, 0).map(([x, y], i) => art.glyph(mat, x, y, units, i)) : null };
+    return { zones, mat: mat ? art.mat(mat, units) : null };
   }, [projected, matCorners, skin, units]);
   const vars = { "--overlay-opacity": String(opacity) } as CSSProperties;
   return <>
@@ -274,7 +241,6 @@ export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, corner
           {art}
         </g>;
       })}
-      {geometry.glyphs && cornerGlyphs ? <g className={css.glyphs} data-testid="mat-corner-glyphs-layer">{geometry.glyphs}</g> : null}
     </svg>
     {labels ? <div className={css.labels} style={{ ...frame, ...vars }} data-skin={skin} data-guess={guess || undefined} aria-hidden="true">
       {geometry.zones.map(({ zone, label, labelAt: p }) => {

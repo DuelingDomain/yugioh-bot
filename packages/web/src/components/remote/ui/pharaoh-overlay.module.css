@@ -9,11 +9,8 @@
 .svg[data-guess] .cell { stroke-dasharray: 3 5; }
 .svg[data-guess] .zone, .svg[data-guess] .mat { opacity: .7; }
 
-/* Live 30 fps video sits under this layer: no filter on each reticle or glyph, so nothing re-rasterizes per frame.
-   Only lit or open zones get one light drop-shadow, and the corner glyph group gets one static shadow. */
-.glyphs { filter: drop-shadow(0 0 1.5px rgb(83 226 255 / .6)); }
-.svg[data-skin="shadow-tablet"] .glyphs { filter: drop-shadow(0 0 1.5px rgb(143 122 255 / .7)); }
-.svg[data-skin="millennium-filigree"] .glyphs { filter: drop-shadow(0 0 1.2px rgb(243 214 138 / .6)); }
+/* Live 30 fps video sits under this layer: no filter on each reticle, so nothing re-rasterizes per frame.
+   Only lit or open zones get one light drop-shadow. */
 
 /* A card in the zone: the inner art steps back so the physical card art pops. */
 .occfade { transition: opacity .6s ease; }

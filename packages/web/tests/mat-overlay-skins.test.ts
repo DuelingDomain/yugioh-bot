@@ -9,25 +9,22 @@ import {
   DEFAULT_MAT_OVERLAY_SKIN,
   isMatOverlaySkin,
   isMatOverlaySkinAvailable,
-  MAT_CORNER_GLYPHS_KEY,
   MAT_OVERLAY_OPACITY_KEY,
   MAT_OVERLAY_SKIN_KEY,
   MAT_OVERLAY_SKINS,
   normalizeMatOverlaySkin,
   resetMatOverlayPrefsForTest,
-  setMatCornerGlyphs,
   setMatOverlayOpacity,
   setMatOverlaySkin,
-  useMatCornerGlyphs,
   useMatOverlayOpacity,
   useMatOverlaySkin,
 } from "@/lib/remote/mat-overlay-skins";
 
 function usePrefs() {
-  return { skin: useMatOverlaySkin(), opacity: useMatOverlayOpacity(), glyphs: useMatCornerGlyphs() };
+  return { skin: useMatOverlaySkin(), opacity: useMatOverlayOpacity() };
 }
 
-const defaults = { skin: "solid-vision", opacity: 0.85, glyphs: true };
+const defaults = { skin: "solid-vision", opacity: 0.85 };
 
 /** What the browser does in this tab after another tab writes. */
 function writeFromOtherTab(key: string, value: string) {
@@ -54,7 +51,6 @@ describe("mat overlay skins", () => {
 
   it("renders the defaults on the server, even with saved values", () => {
     window.localStorage.setItem(MAT_OVERLAY_OPACITY_KEY, "0.5");
-    window.localStorage.setItem(MAT_CORNER_GLYPHS_KEY, "false");
     function Probe() {
       return createElement("i", null, JSON.stringify(usePrefs()));
     }
@@ -64,8 +60,7 @@ describe("mat overlay skins", () => {
 
   it("reads saved values on the first client read", () => {
     window.localStorage.setItem(MAT_OVERLAY_OPACITY_KEY, "0.5");
-    window.localStorage.setItem(MAT_CORNER_GLYPHS_KEY, "false");
-    expect(renderHook(usePrefs).result.current).toEqual({ skin: "solid-vision", opacity: 0.5, glyphs: false });
+    expect(renderHook(usePrefs).result.current).toEqual({ skin: "solid-vision", opacity: 0.5 });
   });
 
   it("rejects locked and unknown skins", () => {
@@ -117,21 +112,11 @@ describe("mat overlay skins", () => {
     expect(window.localStorage.getItem(MAT_OVERLAY_OPACITY_KEY)).toBe("0.3");
   });
 
-  it("persists the corner glyphs toggle", () => {
-    const hook = renderHook(useMatCornerGlyphs);
-    for (const on of [false, true]) {
-      act(() => setMatCornerGlyphs(on));
-      expect(hook.result.current).toBe(on);
-      expect(window.localStorage.getItem(MAT_CORNER_GLYPHS_KEY)).toBe(String(on));
-    }
-  });
-
   it("follows changes from another tab", () => {
     const hook = renderHook(usePrefs);
     act(() => writeFromOtherTab(MAT_OVERLAY_OPACITY_KEY, "0.4"));
-    act(() => writeFromOtherTab(MAT_CORNER_GLYPHS_KEY, "false"));
     act(() => writeFromOtherTab(MAT_OVERLAY_SKIN_KEY, JSON.stringify("shadow-tablet")));
-    expect(hook.result.current).toEqual({ skin: "solid-vision", opacity: 0.4, glyphs: false });
+    expect(hook.result.current).toEqual({ skin: "solid-vision", opacity: 0.4 });
 
     act(() => {
       window.localStorage.clear();

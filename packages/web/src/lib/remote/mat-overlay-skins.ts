@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Browser-local presentation preferences for the playmat overlay: skin, opacity and corner glyphs.
+ * Browser-local presentation preferences for the playmat overlay: skin and opacity.
  * Never sent to a server. A skin with `state: "locked"` is listed but cannot be selected.
  */
 export type MatOverlaySkinId = "solid-vision" | "shadow-tablet" | "millennium-filigree";
@@ -14,7 +14,7 @@ export interface MatOverlaySkin {
 }
 
 export const MAT_OVERLAY_SKINS: readonly MatOverlaySkin[] = [
-  { id: "solid-vision", label: "Solid Vision HUD", note: "Holographic corner reticles, EMZ chevrons, and alignment glyphs", state: "available" },
+  { id: "solid-vision", label: "Solid Vision HUD", note: "Holographic corner reticles and EMZ chevrons", state: "available" },
   { id: "shadow-tablet", label: "Shadow Tablet", note: "Obsidian-amethyst frames with antique gold ticks · future reward", state: "locked" },
   { id: "millennium-filigree", label: "Millennium Filigree", note: "Brushed gold hairlines and lapis EMZ geometry · future reward", state: "locked" },
 ];
@@ -23,7 +23,6 @@ export const DEFAULT_MAT_OVERLAY_SKIN: MatOverlaySkinId = "solid-vision";
 
 export const MAT_OVERLAY_SKIN_KEY = "dd-mat-overlay-skin:v1";
 export const MAT_OVERLAY_OPACITY_KEY = "dd-mat-overlay-opacity:v1";
-export const MAT_CORNER_GLYPHS_KEY = "dd-mat-corner-glyphs:v1";
 
 export const MAT_OVERLAY_OPACITY_MIN = 0.3;
 export const MAT_OVERLAY_OPACITY_MAX = 1.0;
@@ -46,10 +45,6 @@ export function clampMatOverlayOpacity(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_MAT_OVERLAY_OPACITY;
   const clamped = Math.min(MAT_OVERLAY_OPACITY_MAX, Math.max(MAT_OVERLAY_OPACITY_MIN, value));
   return Math.round(clamped * 100) / 100;
-}
-
-function normalizeCornerGlyphs(value: unknown): boolean {
-  return typeof value === "boolean" ? value : true;
 }
 
 /**
@@ -132,7 +127,6 @@ function createPref<T>(key: string, fallback: T, normalize: (value: unknown) => 
 
 const skinPref = createPref<MatOverlaySkinId>(MAT_OVERLAY_SKIN_KEY, DEFAULT_MAT_OVERLAY_SKIN, normalizeMatOverlaySkin);
 const opacityPref = createPref<number>(MAT_OVERLAY_OPACITY_KEY, DEFAULT_MAT_OVERLAY_OPACITY, clampMatOverlayOpacity);
-const cornerGlyphsPref = createPref<boolean>(MAT_CORNER_GLYPHS_KEY, true, normalizeCornerGlyphs);
 
 export function useMatOverlaySkin(): MatOverlaySkinId {
   return skinPref.usePref();
@@ -150,17 +144,8 @@ export function setMatOverlayOpacity(value: number): void {
   opacityPref.set(value);
 }
 
-export function useMatCornerGlyphs(): boolean {
-  return cornerGlyphsPref.usePref();
-}
-
-export function setMatCornerGlyphs(on: boolean): void {
-  cornerGlyphsPref.set(on);
-}
-
 /** Drops the cached values so the next read comes from storage. Storage itself is not changed. */
 export function resetMatOverlayPrefsForTest(): void {
   skinPref.reset();
   opacityPref.reset();
-  cornerGlyphsPref.reset();
 }

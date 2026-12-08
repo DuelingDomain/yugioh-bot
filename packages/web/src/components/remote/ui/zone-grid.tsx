@@ -10,7 +10,7 @@ import { useRecognitionBackend } from "./recognition-backend";
 import { useSendHealth } from "@/lib/remote/send-health-store";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity } from "@/lib/activity/runtime";
-import { useMatCornerGlyphs, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
+import { useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
 import { PharaohOverlaySvg } from "./pharaoh-overlay";
 import type { FieldCalibration, FieldFormat, FieldTrack } from "@yugidraft/vision";
 import s from "./remote-ui.module.css";
@@ -53,7 +53,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
   const tracks = own ? grid.tracks : [];
   // DuelCam Activity: the skinned playmat overlay. The website keeps its plain grid.
   const activity = (!!useActivityTableSlot() || inActivity()) && !spectator;
-  const skin = useMatOverlaySkin(), overlayOpacity = useMatOverlayOpacity(), cornerGlyphs = useMatCornerGlyphs();
+  const skin = useMatOverlaySkin(), overlayOpacity = useMatOverlayOpacity();
   const occupied = useMemo(() => new Set(tracks.map(track => track.zone)), [tracks]);
 
   // The zone where a card was just detected glows for a moment.
@@ -82,7 +82,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
   const drawn = own ? visible : visible && !!calibration;
   if (!drawn) return hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null;
   if (activity) return <>
-    <PharaohOverlaySvg projected={projected} matCorners={shown.corners} skin={skin} opacity={overlayOpacity} cornerGlyphs={cornerGlyphs}
+    <PharaohOverlaySvg projected={projected} matCorners={shown.corners} skin={skin} opacity={overlayOpacity}
       glow={glow} occupied={occupied} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
       svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
     {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}

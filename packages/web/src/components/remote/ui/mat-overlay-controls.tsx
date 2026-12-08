@@ -10,8 +10,6 @@ import {
   setMatOverlaySkin,
   useMatOverlayOpacity,
   setMatOverlayOpacity,
-  useMatCornerGlyphs,
-  setMatCornerGlyphs,
   type MatOverlaySkinId,
 } from "@/lib/remote/mat-overlay-skins";
 import css from "./mat-overlay-controls.module.css";
@@ -38,11 +36,11 @@ function SkinSwatch({ id }: { id: MatOverlaySkinId }) {
 }
 
 /**
- * DuelCam playmat overlay settings: opacity, corner alignment glyphs and the overlay style.
+ * DuelCam playmat overlay settings: opacity and the overlay style.
  * Browser-local presentation only. Future styles show as Locked with "Coming soon".
  */
 export function MatOverlayControls({ compact = false }: { compact?: boolean }) {
-  const skin = useMatOverlaySkin(), opacity = useMatOverlayOpacity(), glyphs = useMatCornerGlyphs();
+  const skin = useMatOverlaySkin(), opacity = useMatOverlayOpacity();
   const pct = Math.round(opacity * 100);
   const id = useId(), opacityId = `${id}-opacity`, styleId = `${id}-style`;
   const fill = { "--fill": `${((pct - MIN) / (MAX - MIN)) * 100}%` } as CSSProperties;
@@ -55,12 +53,6 @@ export function MatOverlayControls({ compact = false }: { compact?: boolean }) {
       <input id={opacityId} type="range" className={css.slider} style={fill}
         min={MIN} max={MAX} step={5} value={pct} aria-valuetext={`${pct}%`} data-testid="mat-overlay-opacity"
         onChange={event => setMatOverlayOpacity(Number(event.currentTarget.value) / 100)} />
-    </div>
-    <div className={css.toggleRow}>
-      <span className={css.text}><span className={css.label}>Corner alignment glyphs</span>
-        {compact ? null : <small className={css.note}>Shows 4 corner marks to help align your mat.</small>}</span>
-      <button type="button" role="switch" aria-checked={glyphs} aria-label="Corner alignment glyphs" className={css.switch} data-testid="mat-corner-glyphs"
-        title="Shows 4 corner marks to help align your mat." onClick={() => setMatCornerGlyphs(!glyphs)} />
     </div>
     <div className={css.field}>
       <span className={css.label} id={styleId}>Overlay style</span>

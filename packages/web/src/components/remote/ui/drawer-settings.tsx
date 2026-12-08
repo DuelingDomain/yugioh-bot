@@ -140,7 +140,7 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
     {/* DuelCam: Fit and Adjust opened the same screen, so one row opens it. */}
     {inActivity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Set up zones</button></Row>
-    {/* Playmat overlay look: opacity, corner glyphs and style. Browser-local. */}
+    {/* Playmat overlay look: opacity and style. Browser-local. */}
     <div className={d.row} data-row="" data-testid="mat-overlay-row"><MatOverlayControls /></div></> : <>
     <Row label="Fit to my mat" note={canZones ? "Fit the zone grid to your mat." : "Needs your camera video."}>
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-fit" onClick={calibrate}>Fit</button></Row>

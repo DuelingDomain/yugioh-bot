@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
 import { byAreaDesc, defaultSideFor, displayCalibration, fieldGridCells, projectCell } from "@/lib/remote/zone-grid";
-import { useMatCornerGlyphs, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
+import { useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
 import { PharaohOverlaySvg } from "./pharaoh-overlay";
 import s from "./lobby-camera-preview.module.css";
 
@@ -24,8 +24,8 @@ export function PreviewGrid({calibration,format,kind,guess=false,large=false,rat
 }
 
 function ActivityPreviewGrid({grid,format,guess,large}:{grid:FieldCalibration;format:FieldFormat;guess:boolean;large:boolean}){
-  const skin=useMatOverlaySkin(),opacity=useMatOverlayOpacity(),cornerGlyphs=useMatCornerGlyphs();
+  const skin=useMatOverlaySkin(),opacity=useMatOverlayOpacity();
   const projected=useMemo(()=>byAreaDesc(fieldGridCells(format,grid)).map(cell=>({cell,...projectCell(cell,grid)})),[format,grid]);
-  return <PharaohOverlaySvg projected={projected} matCorners={grid.corners} skin={skin} opacity={opacity} cornerGlyphs={cornerGlyphs} guess={guess} units={1000}
+  return <PharaohOverlaySvg projected={projected} matCorners={grid.corners} skin={skin} opacity={opacity} guess={guess} units={1000}
     svgProps={{"data-testid":"lobby-cam-grid","data-guess":guess||undefined,"data-large":large||undefined}}/>;
 }

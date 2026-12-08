@@ -25,7 +25,7 @@ const noNaN = (root: ParentNode) => {
   }
 };
 
-it("MatOverlayControls: opacity, corner glyphs and locked skins", () => {
+it("MatOverlayControls: opacity and locked skins, no corner glyphs toggle", () => {
   render(<MatOverlayControls />);
   const slider = screen.getByTestId("mat-overlay-opacity");
   fireEvent.change(slider, { target: { value: "50" } });
@@ -33,11 +33,9 @@ it("MatOverlayControls: opacity, corner glyphs and locked skins", () => {
   expect(JSON.parse(localStorage.getItem("dd-mat-overlay-opacity:v1")!)).toBe(0.5);
   expect(screen.getByLabelText("Overlay opacity")).toBe(slider);
 
-  const glyphs = screen.getByTestId("mat-corner-glyphs");
-  expect(glyphs).toHaveAttribute("aria-checked", "true");
-  fireEvent.click(glyphs);
-  expect(glyphs).toHaveAttribute("aria-checked", "false");
-  expect(JSON.parse(localStorage.getItem("dd-mat-corner-glyphs:v1")!)).toBe(false);
+  expect(screen.queryByTestId("mat-corner-glyphs")).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.getByTestId("mat-overlay-controls").textContent).not.toMatch(/glyph/i);
 
   for (const id of ["shadow-tablet", "millennium-filigree"]) {
     const button = screen.getByTestId(`mat-overlay-skin-${id}`);
@@ -50,20 +48,19 @@ it("MatOverlayControls: opacity, corner glyphs and locked skins", () => {
   expect(screen.getByTestId("mat-overlay-controls").textContent).not.toMatch(/workaround|bypass|unlock/i);
 });
 
-it("PharaohOverlaySvg: zones, glyph layer, state flags, every mat turn and bad corners without NaN", () => {
+it("PharaohOverlaySvg: zones, no corner glyphs, state flags, every mat turn and bad corners without NaN", () => {
   for (const playerSide of ["top", "bottom", "left", "right"] as const) {
     const grid = createFieldCalibration(CORNERS, { playerSide, mirrored: false });
     const projected = projectedFor(grid);
     const props = { projected, matCorners: grid.corners, skin: "solid-vision" as const, opacity: .85, units: 1000 };
-    const view = render(<PharaohOverlaySvg {...props} cornerGlyphs glow={{ M1: 1 }} occupied={new Set(["M2"])} />);
+    const view = render(<PharaohOverlaySvg {...props} glow={{ M1: 1 }} occupied={new Set(["M2"])} />);
     const { container } = view;
     expect(container.querySelectorAll("polygon[data-zone]").length).toBe(projected.length);
-    expect(screen.getByTestId("mat-corner-glyphs-layer")).toBeInTheDocument();
+    expect(screen.queryByTestId("mat-corner-glyphs-layer")).toBeNull();
+    expect(container.querySelector('[data-testid="mat-corner-glyph"]')).toBeNull();
     expect(container.querySelector('polygon[data-zone="M1"]')!.closest("g")).toHaveAttribute("data-glow");
     expect(container.querySelector('polygon[data-zone="M2"]')!.closest("g")).toHaveAttribute("data-occupied");
     noNaN(container);
-    view.rerender(<PharaohOverlaySvg {...props} cornerGlyphs={false} />);
-    expect(screen.queryByTestId("mat-corner-glyphs-layer")).toBeNull();
     view.unmount();
   }
 
@@ -73,8 +70,7 @@ it("PharaohOverlaySvg: zones, glyph layer, state flags, every mat turn and bad c
     { cell: { zone: "M2", label: "M2", w: .1, h: .1 }, corners: [], center: zero },
     { cell: { zone: "M3", label: "M3", w: .1, h: .1 }, corners: [zero, { x: NaN, y: 0 }, zero, zero], center: zero },
   ];
-  const { container } = render(<PharaohOverlaySvg projected={bad} matCorners={[zero, zero]} skin="solid-vision" opacity={.85} cornerGlyphs units={1000} />);
-  expect(screen.queryByTestId("mat-corner-glyphs-layer")).toBeNull();
+  const { container } = render(<PharaohOverlaySvg projected={bad} matCorners={[zero, zero]} skin="solid-vision" opacity={.85} units={1000} />);
   expect(container.querySelector('polygon[data-zone="M2"]')).toBeNull();
   expect(container.querySelector('polygon[data-zone="M3"]')).toBeNull();
   noNaN(container);
