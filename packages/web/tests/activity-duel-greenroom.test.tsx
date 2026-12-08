@@ -11,7 +11,10 @@ import { ActivityActions } from "../src/components/activity/activity-table";
 import type { ActivitySession } from "../src/components/activity/activity-shell";
 import { ActivityTableSlotContext, type ActivityTableSlot } from "../src/lib/activity/table-slot";
 import { setActivityRuntime } from "../src/lib/activity/runtime";
-import { publishFieldScan } from "../src/lib/remote/zone-grid";
+import { clearZoneGrid, publishFieldScan, publishZoneGrid, readGridPref, writeGridPref } from "../src/lib/remote/zone-grid";
+import { createFieldCalibration } from "@yugidraft/vision";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { rollRemoteOpening } from "@yugidraft/shared/remote";
 import { tapRoom } from "./tap-room-fixture";
 
@@ -19,6 +22,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: 
 afterEach(() => {
   cleanup(); setActivityRuntime(null); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals();
   publishFieldScan({ seat: null, enabled: false, loaded: false, scanning: false, ready: false });
+  act(clearZoneGrid);
 });
 
 const openExternal = vi.fn();
@@ -72,15 +76,61 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.getAllByRole("list", { name: /phases/i })).toHaveLength(1);
   expect(screen.queryByTestId("phase-track-0")).toBeNull();
   expect(screen.queryByTestId("phase-track-1")).toBeNull();
-  // No logo link out of a running duel, no "Remote Duel" crumb, no board pill. W still switches the board.
+  // No logo link out of a running duel, no "Remote Duel" crumb. The compact Field switch and W both switch the board.
   expect(screen.queryByRole("link", { name: /Leave the table/ })).toBeNull();
   expect(screen.queryByText("Remote Duel")).toBeNull();
-  expect(screen.queryByTestId("view-board")).toBeNull();
   expect(within(dock).queryByRole("button", { name: "My field" })).toBeNull();
+  const field = screen.getByTestId("view-board");
+  expect(field).toHaveAttribute("aria-pressed", "false");
+  expect(field).toHaveAttribute("title", "Show virtual field (W)");
+  expect(field).toHaveTextContent("Field");
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
   fireEvent.keyDown(document.body, { key: "w" });
   expect(seat).not.toHaveAttribute("data-wc");
+  expect(field).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(field);
+  expect(seat).toHaveAttribute("data-wc");
+  expect(field).toHaveAttribute("title", "Show virtual field (W)");
+});
+
+it("turns my playmat zones on with the DuelCam virtual field and opens the field webcam-first (64 %)", () => {
+  duel({ activity: true });
+  act(() => writeGridPref(true, false, 1));
+  expect(readGridPref(true, 1)).toBe(false);
+  fireEvent.click(screen.getByTestId("view-board"));
+  expect(readGridPref(true, 1)).toBe(true);
+  const seat = screen.getByTestId("seat-1");
+  expect(seat).not.toHaveAttribute("data-wc");
+  expect(seat).toHaveAttribute("data-split");
+  expect(Number(seat.style.getPropertyValue("--split"))).toBeCloseTo(0.64, 2);
+  // Enlarge field leaves the webcam-first default.
+  fireEvent.click(screen.getByTestId("view-toggle-1"));
+  expect(seat).toHaveAttribute("data-view", "field");
+  expect(seat).not.toHaveAttribute("data-split");
+});
+
+it("toggles my playmat zones from the DuelCam top bar in Tap mode, with G too", () => {
+  duel({ activity: true, source: true });
+  expect(screen.queryByTestId("top-zones-toggle")).toBeNull();
+  const calibration = createFieldCalibration([{ x: .1, y: .15 }, { x: .9, y: .12 }, { x: .95, y: .9 }, { x: .05, y: .85 }], { playerSide: "bottom", mirrored: false });
+  act(() => publishZoneGrid({ ownSeat: 0, format: "normal", calibration, placed: true, tracks: [], calibrate: vi.fn(), setCalibration: vi.fn() }));
+  const zones = screen.getByTestId("top-zones-toggle");
+  expect(zones).toHaveAttribute("aria-pressed", "true");
+  expect(zones).toHaveAttribute("title", "Hide playmat zones (G)");
+  fireEvent.click(zones);
+  expect(zones).toHaveAttribute("aria-pressed", "false");
+  expect(zones).toHaveAttribute("title", "Show playmat zones (G)");
+  expect(readGridPref(true, 1)).toBe(false);
+  fireEvent.keyDown(document.body, { key: "g" });
+  expect(zones).toHaveAttribute("aria-pressed", "true");
+  // Plain words and no gold on the DuelCam top bar switches.
+  const bar = zones.closest("header")!;
+  expect(bar.textContent).not.toMatch(/workaround|bypass|unlock/i);
+  const css = readFileSync(join(__dirname, "../src/components/remote/ui/remote-ui.module.css"), "utf8");
+  const rules = css.split("\n").filter(line => /\.(gtog|gdot)\b/.test(line));
+  expect(rules.length).toBeGreaterThan(0);
+  for (const rule of rules) expect(rule).not.toMatch(/gold|232 185 79|#e8b94f|#f3ca75/i);
 });
 
 it("hides 'Revealed in hand: None' in DuelCam while nothing is revealed", () => {
@@ -126,7 +176,8 @@ it("keeps the website duel screen as before", () => {
   expect(screen.queryByTestId("phase-track")).toBeNull();
   expect(screen.getByRole("link", { name: /Leave the table/ })).toBeInTheDocument();
   expect(screen.getByText("Remote Duel")).toBeInTheDocument();
-  expect(screen.getByTestId("view-board")).toBeInTheDocument();
+  expect(screen.getByTestId("view-board")).toHaveTextContent("Virtual board");
+  expect(screen.queryByTestId("top-zones-toggle")).toBeNull();
   expect(within(screen.getByTestId("rail")).getByTestId("surrender-button")).toBeInTheDocument();
   expect(within(screen.getByTestId("hand-strip-1")).getByText("None")).toBeInTheDocument();
   expect(screen.getByTestId("camera-on-feed")).toBeInTheDocument();

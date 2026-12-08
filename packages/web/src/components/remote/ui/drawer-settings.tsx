@@ -22,6 +22,7 @@ import type { CameraMenuSetup } from "./camera-tools-menu";
 import { useVideoHub } from "./video-hub";
 import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
+import { inActivity } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
 import d from "./table-drawer.module.css";
 
@@ -116,7 +117,7 @@ const closeOnPhone = (onClose?: () => void) => { if (onClose && typeof window !=
  * and, only while Auto-detect is on, the zone grid options and the Set card checks.
  */
 function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: boolean; onClose?: () => void }) {
-  const inActivity = !!useActivityTableSlot();
+  const activity = !!useActivityTableSlot() || inActivity();
   const detection = useCardDetection(), grid = useZoneGrid();
   const watcherError = useFieldWatcherError();
   const auto = !!detection?.autoDetect;
@@ -134,11 +135,12 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
     <ThemedSelect variant="menu" label="Card detection" hideLabel testId="card-detection" value={auto ? "auto" : "tap"}
       choices={[{ value: "tap", label: "Tap to identify" }, { value: "auto", label: "Auto-detect" }]} onChange={value => detection.set(value === "auto")} />
   </Row> : null;
-  const zoneRows = auto ? <>
+  // DuelCam Activity: the zone rows show in Tap mode too, so zones can always be turned on, set up and styled.
+  const zoneRows = auto || activity ? <>
     <Row label="Show zone grid" keys="G" note={zonesOn ? "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
       <Switch on={zonesOn} onChange={setZonesOn} label="Show zone grid" testId="zone-grid-toggle" /></Row>
     {/* DuelCam: Fit and Adjust opened the same screen, so one row opens it. */}
-    {inActivity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
+    {activity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Set up zones</button></Row>
     {/* Playmat overlay look: opacity and style. Browser-local. */}
     <div className={d.row} data-row="" data-testid="mat-overlay-row"><MatOverlayControls /></div></> : <>
@@ -149,7 +151,7 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
   </> : null;
   // DuelCam Activity: the everyday choices (detection mode, then the zone grid tools while Auto-detect is on) show at once.
   // Advanced keeps only the technical rows (model, GPU, Set card checks) and stays closed until the player opens it.
-  if (inActivity) return <Group id="detection" title="Detection">
+  if (activity) return <Group id="detection" title="Detection">
     {detectionRow ?? <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />}
     {zoneRows}
     {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">

@@ -10,6 +10,7 @@ import { createFieldCalibration, type FieldCalibration } from "@yugidraft/vision
 import { MatOverlayControls } from "../src/components/remote/ui/mat-overlay-controls";
 import { PharaohOverlaySvg, type PharaohCell } from "../src/components/remote/ui/pharaoh-overlay";
 import { ZoneGridOverlay } from "../src/components/remote/ui/zone-grid";
+import { FieldCalibrationControl } from "../src/components/remote/field-calibration";
 import { byAreaDesc, clearZoneGrid, fieldGridCells, projectCell, publishZoneGrid } from "../src/lib/remote/zone-grid";
 import { resetMatOverlayPrefsForTest } from "../src/lib/remote/mat-overlay-skins";
 import { setActivityRuntime } from "../src/lib/activity/runtime";
@@ -93,4 +94,27 @@ it("ZoneGridOverlay: plain grid on the website, Pharaoh HUD inside the Activity"
   expect(hud).toHaveAttribute("data-seat", "0");
   expect(hud.querySelector("polygon[data-zone]")).not.toBeNull();
   noNaN(container);
+});
+
+it("FieldCalibrationControl: the DuelCam preview uses the Pharaoh HUD with the player's opacity; the website keeps its plain grid", () => {
+  localStorage.setItem("dd-mat-overlay-opacity:v1", "0.5");
+  resetMatOverlayPrefsForTest();
+  const video = { videoWidth: 1280, videoHeight: 720, readyState: 0, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as HTMLVideoElement;
+  const restore = [vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: () => undefined } as unknown as CanvasRenderingContext2D),
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/jpeg;base64,abc")];
+  try {
+    const activity = render(<FieldCalibrationControl activity video={video} onSave={() => undefined} onCancel={() => undefined} />);
+    const hud = screen.getByRole("img", { name: "Field grid viewed from your seat" });
+    expect(hud).toHaveAttribute("data-pharaoh");
+    expect(hud.style.getPropertyValue("--overlay-opacity")).toBe("0.5");
+    expect(hud.querySelectorAll("polygon[data-zone]").length).toBeGreaterThan(10);
+    expect(screen.getByTestId("banished-handle")).toBeInTheDocument();
+    noNaN(document.body);
+    activity.unmount();
+
+    render(<FieldCalibrationControl video={video} onSave={() => undefined} onCancel={() => undefined} />);
+    const plain = screen.getByRole("img", { name: "Field grid viewed from your seat" });
+    expect(plain).not.toHaveAttribute("data-pharaoh");
+    expect(plain.querySelector("text")).not.toBeNull();
+  } finally { for (const spy of restore) spy.mockRestore(); }
 });

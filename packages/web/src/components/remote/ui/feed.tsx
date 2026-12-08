@@ -20,6 +20,8 @@ import { noteTapFrame, tapMemoryFor } from "@/lib/remote/tap-memory";
 import { useTapToIdentify, useZoneGrid, useGridPreference, useHoverFreeze, currentZoneGrid, useFieldDebugEnabled } from "@/lib/remote/zone-grid";
 import s from "./remote-ui.module.css";
 import { isTypingTarget } from "@/lib/typing-target";
+import { inActivity } from "@/lib/activity/runtime";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { isThemedListOpen } from "@/components/ui/themed-select";
 import type { TournamentMode } from "@/lib/remote/tournament-detection";
 import { watchTapFeed } from "./tap-preread";
@@ -236,7 +238,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   const opponentTap = tapSeat || announcedMode === "tap" || peerVision?.detect === "tap" ||
     (announcedMode !== "auto" && peerVision?.detect !== "auto");
   const tap = you ? tapOwn : opponentTap;
-  const showGridControls = you ? !tapOwn && !!zoneGrid.calibrate && zoneGrid.ownSeat === seat
+  // DuelCam Activity: the own overlay can always be turned on, in Tap mode too. The website shows it only while Auto-detect is on.
+  const activityFeed = !!useActivityTableSlot() || inActivity();
+  const showGridControls = you ? (activityFeed ? zoneGrid.ownSeat === seat && (!!zoneGrid.calibrate || !tapOwn) : !tapOwn && !!zoneGrid.calibrate && zoneGrid.ownSeat === seat)
     : !opponentTap;
   const prereadEnabled = tapOwn && !!prereadScope && health.label !== "Camera muted";
   const fieldTwin = useRef(twin); fieldTwin.current = twin;
