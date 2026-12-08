@@ -645,12 +645,7 @@ export function createDuelHost(options: {
     return admitted.size === proposed.size && [...admitted].every(([code, count]) => proposed.get(code) === count);
   }
 
-  const currentGenesysRevision = options.db.prepare<[], { revision: string | null }>(
-    "select revision from genesys_points_meta where id = 1",
-  );
-  const currentCatalogSignature = options.db.prepare<[], { total: number; nonNull: number }>(
-    "select count(*) as total, count(genesys_points) as nonNull from card_catalog",
-  );
+  const currentTotalChanges = options.db.prepare<[], { n: number }>("select total_changes() as n");
   const currentGenesysPoints = options.db.prepare<[], { code: number; points: number | null }>(`
     select c.ygoprodeck_id as code,
       case when c.genesys_revision = m.revision then c.genesys_points else null end as points
@@ -659,10 +654,11 @@ export function createDuelHost(options: {
   let cachedGenesysPoints: { key: string; map: Map<number, number | null> } | undefined;
   async function genesysAdmissionPoints(settings?: Pick<DuelSettings, "genesys">): Promise<InspectDeckOptions["genesysPoints"]> {
     if (settings && !settings.genesys) return undefined;
-    // Key cache by genesys revision + catalog counts so any sync or catalog mutation invalidates immediately.
-    const rev = currentGenesysRevision.get()?.revision ?? "";
-    const sig = currentCatalogSignature.get();
-    const cacheKey = `${rev}:${sig?.total ?? 0}:${sig?.nonNull ?? 0}`;
+    // Key cache by SQLite data_version (cross-connection writes) + total_changes() (same-connection writes)
+    // so any sync, test write, or catalog mutation invalidates in O(1) without scanning card_catalog.
+    const dataVersion = options.db.pragma("data_version", { simple: true });
+    const totalChanges = currentTotalChanges.get()?.n ?? 0;
+    const cacheKey = `${String(dataVersion)}:${totalChanges}`;
     if (cachedGenesysPoints?.key === cacheKey) return cachedGenesysPoints.map;
     const rows = currentGenesysPoints.all();
     const points = new Map(rows.map(row => [row.code, row.points]));
