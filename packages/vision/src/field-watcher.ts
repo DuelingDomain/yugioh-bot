@@ -18,6 +18,8 @@ import { isCovered } from './board';
 import { fieldStackCovers, fieldStackUnder } from './field-stack-memory';
 import { createZoneInstant, sameZoneLook, zoneLook, type ZoneInstant, type ZoneInstantRead } from './zone-instant';
 import type { GrayFrame, ZoneTier } from './zone-events';
+import { createDirtyZones,DIRTY_HOLD_MS } from './field-dirty-zones';
+import { dirtyZoneRegion, TARGET_MAX_FULL_GAP_MS, TARGET_MAX_RUN, TARGET_MAX_ZONES } from './field-dirty-roi';
 import { createFieldAnalyzer, cloneFieldFrame, closeFieldFrame, sameFieldAppearance, sameShadedFieldAppearance, sameRotatedFieldAppearance, fieldAppearanceDistance, fieldEmbeddingSimilarity, clearFieldBackground, clearFieldTransfer, type FieldFrame, type FieldAnalysis } from './field-motion';
 import { fieldQuarterTurn, fieldZoneBounds, fieldZoneCells, fieldMatPoint, fieldCenter, onMat, fieldOrientation, mapFieldZone, publicPileOutlines, matRestGeometry, quadIou, zoneCellAt, type FieldCalibration, type FieldZone, type FieldFormat } from './field-zones';
 
@@ -468,6 +470,9 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
   const handNear=(evidence:FieldAnalysis,card:DetectedQuad)=>handContact(evidence,card)||(evidence.skinNear?.(card)??0)>.04;
   // Field twins with no live track: zone misses in full scans, and refs found missing.
   const twinMisses=new Map<string,{misses:number;at:number;emits:number;emittedAt?:number}>(),missingTwins=new Set<string>();
+  // Zones that changed and came to rest: they get urgent scheduling and, on a populated board, a crop of their own.
+  const dirtyZones=createDirtyZones();
+  let targetedRun=0,lastPassTargeted=false,fullPassMs=0,holdSince:number|undefined,dirtyBoxes=new WeakMap<object,DetectedQuad>();
   /** Illumination-invariant: the card's own texture is still on its spot under lower light. */
   const shadedKeeps=(t:InternalTrack,evidence:FieldAnalysis)=>shadowShare>=.03&&sameShadedFieldAppearance(t.identityAppearance??t.appearance,evidence.appearance?.(t.view.card));
   const readCells=()=>fieldZoneCells(options.format,calibration?.zoneSpacing,calibration?.zones);
@@ -1093,7 +1098,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
   }
   function resetFace(t:InternalTrack){setWait.delete(t);if(t.face?.pendingAt!==undefined||t.face?.transitionAt!==undefined)count(t,'faceResets');t.face?.gate.reset();t.face?.setGate?.reset();if(t.face){t.face.pendingAt=undefined;t.face.transitionAt=undefined;t.face.outlineAppearance=undefined;}}
   function resetAbsence(t:InternalTrack,preserveWindow=false){t.missingSamples=0;t.missingAt=undefined;if(!preserveWindow)t.clearWindowAt=undefined;}
-  function interruptWindow(preserveVisibility=false,preserveAbsenceWindow=false) {previousAt=-Infinity;if(!preserveVisibility)forcePass=true;for(const cell of zoomCells.values())cell.settle=cell.waitingAt=undefined;for(const t of tracks){t.readCache=undefined;sourceMisses.delete(t);t.nameRest=undefined;interruptContact(t);resetFace(t);if(t.face)t.face.revealUntil=undefined;t.pose=undefined;if(!preserveVisibility)t.view.visible=false;invalidateRead(t);t.stableSince=NaN;t.observations=0;if(!preserveAbsenceWindow)resetAbsence(t);t.best=undefined;}pruneFrames();}
+  function interruptWindow(preserveVisibility=false,preserveAbsenceWindow=false) {previousAt=-Infinity;holdSince=undefined;dirtyZones.interrupt();if(!preserveVisibility)forcePass=true;for(const cell of zoomCells.values())cell.settle=cell.waitingAt=undefined;for(const t of tracks){t.readCache=undefined;sourceMisses.delete(t);t.nameRest=undefined;interruptContact(t);resetFace(t);if(t.face)t.face.revealUntil=undefined;t.pose=undefined;if(!preserveVisibility)t.view.visible=false;invalidateRead(t);t.stableSince=NaN;t.observations=0;if(!preserveAbsenceWindow)resetAbsence(t);t.best=undefined;}pruneFrames();}
   const preparation=()=>({priors:options.getPriors?.(),sessionGallery:gallery.entries().flatMap(entry=>entry.cardId&&(entry.embedding.modelId||entry.embedding.values.length===options.profile.embedding.dim)?[{cardId:entry.cardId,embedding:entry.embedding}]:[]).slice(-512)});
   async function read(t:InternalTrack,input:FieldFrame,card:DetectedQuad,pending:PendingRead,generation:number) {
     const start=now();
@@ -1149,6 +1154,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
   const zoneEnabled=()=>!zoneOff&&!disposed&&status!=='starting'&&status!=='error'&&!hidden()&&(options.zoneInstant?.enabled?.()??true);
   const scanning=async<T>(run:()=>Promise<T>)=>{detecting=true;try{return await run();}finally{detecting=false;}};
   const zoneEligible=(zone:FieldZone)=>!!calibration&&fieldSlot(zone)&&!tracks.some(t=>!t.view.removed&&t.view.zone===zone)&&!options.getKnownCards?.().some(k=>k.zone===zone);
+  const zoneOccupied=(zone:FieldZone)=>!!calibration&&fieldSlot(zone)&&tracks.some(t=>!t.view.removed&&t.view.state==='identified'&&t.view.zone===zone);
   const zoneOutline=(zone:FieldZone):DetectedQuad|undefined=>{const cell=fieldCells().find(c=>c.zone===zone);if(!cell)return undefined;const box=cellQuad(cell);return {quad:box.quad.map(p=>({...p})),kind:'face-up',confidence:.75,partial:false};};
   function makeZoneInstant() {
     const config=options.zoneInstant,gray=options.buffer.gray?.bind(options.buffer);
@@ -1159,6 +1165,10 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       sample:()=>options.buffer.sample({maxAgeMs:30,urgent:true}),release:closeFieldFrame,
       // The reader is also busy for the owner's manual reads: the high-priority lane must not jump them.
       zoneCard:zoneOutline,eligible:zoneEligible,busy:()=>!!reading||detecting||!!options.cpuBusy?.(false),
+      // A card turned, flipped or moved: the tracker checks its own pixels at once. The identity stays with the track
+      // (sameRotatedFieldAppearance), so no read is spent and a zone hint alone can never change the board.
+      occupied:zoneOccupied,
+      changed:change=>{if(!zoneEnabled()||zoneInstant?.movedSince(change.zone,change.frameAt))return;dirtyZones.hint(change.zone,change.frameAt);wake();},
       read:async(frame,card)=>{
         // No prepare call here: it would queue behind ordinary jobs. The watcher prepares the reader before it starts.
         return options.recognizer.recognize([frame] as ImageBitmap[]|ImageData[],{k:5,maxFrames:1,includeIdentityEmbedding:true,includeDiagnosticCrop:true,includeRaw:true,preferUpright:true,priors:options.getPriors?.(),gallery:gallery.entries(),deckFirst:true,deckRescue:true,earlyExitMargin:options.earlyExitMargin??.02,card,priority:'high'});
@@ -1232,7 +1242,116 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       t.urgentTickAt=at;
       if(t.urgentLeft>0)urgent=true;
     }
+    // A card was turned, flipped, slid or put down, and the hand is gone: do not wait for the idle or moving-scene pacing.
+    if(dirtyZones.urgent(at))urgent=true;
     return urgentActive=urgent;
+  };
+  /** One sample of every visible field zone for the changed-and-resting test. */
+  const observeDirtyZones=(evidence:FieldAnalysis,at:number,priorAt:number)=>{
+    for(const cell of fieldCells()){
+      if(!fieldSlot(cell.zone))continue;
+      const box=cellQuad(cell);
+      if(visibleShare(box.quad)<MIN_VISIBLE)continue;
+      // The middle of the cell only: a neighbour's sideways card reaches about a quarter into it.
+      let middle=dirtyBoxes.get(cell);
+      if(!middle)dirtyBoxes.set(cell,middle=cellQuad({x:cell.x+cell.w*.25,y:cell.y+cell.h*.1,w:cell.w*.5,h:cell.h*.8}));
+      dirtyZones.observe({zone:cell.zone,moving:evidence.motion(middle)>.025,look:evidence.appearance?.(middle),blocked:()=>removalHold(box)||handNear(evidence,box)},at,priorAt);
+    }
+  };
+  /** Nothing about this zone's cards is still being decided. */
+  const zoneSettled=(zone:FieldZone)=>tracks.every(t=>t.view.removed||t.view.zone!==zone&&t.announcedZone!==zone||
+    t.view.state!=='candidate'&&!t.missed&&!t.pose&&!t.read&&!(t.view.state==='identified'&&t.needsRead)&&t.moveAt===undefined&&
+    t.face?.pendingAt===undefined&&t.face?.transitionAt===undefined&&(t.view.state!=='identified'||t.view.faceDown===(t.view.card.kind==='face-down')));
+  const resolveDirtyZones=()=>{for(const zone of dirtyZones.dirty())if(dirtyZones.passes(zone)>0&&zoneSettled(zone))dirtyZones.resolve(zone);};
+  /**
+   * A card outside the changed zones that a targeted pass may leave alone: settled, and its own pixels say so now.
+   * `missed` is allowed: a hand that crossed it hides it from one detector pass, but the pixels prove it is still there.
+   */
+  const undisturbed=(t:InternalTrack,evidence:FieldAnalysis,still=true)=>{
+    const c=t.view.card;
+    return (t.view.state==='identified'||t.view.state==='prompt'&&!t.nameRetry)&&!t.needsRead&&!t.read&&!t.identityCheck&&!t.pose&&
+      !t.clearCandidate&&!t.fullMisses&&!t.confirming&&!t.early&&t.moveAt===undefined&&!contactWait.has(t)&&
+      t.face?.pendingAt===undefined&&t.face?.transitionAt===undefined&&t.view.faceDown===(c.kind==='face-down')&&
+      (!still||evidence.motion(c)<=.025)&&!handOver(evidence,c)&&!!t.identityAppearance?.length&&matchesLook(t,evidence.appearance?.(c))&&
+      // The look match allows a colour shift, so bare mat can match a flat sleeve: a Set must also keep its own colour.
+      (!t.view.faceDown||!cellEmpty(evidence,t.view.zone)&&!clearFieldBackground(evidence.appearance?.(c),evidence.halo?.(c))&&
+        medianGap(t.identityAppearance,evidence.appearance?.(c))<=SET_BRIDGE_LOOK);
+  };
+  /**
+   * A crop for one or two changed zones on a populated board, and the cards it may leave alone. Undefined (whole frame)
+   * whenever anything else could be going on: more zones, movement elsewhere, an unsettled card, a scan, a stack, or a
+   * whole-frame pass that is due for safety.
+   */
+  /** The cards inside and outside the changed zones, or undefined when only a whole frame will do. `still`: also require no movement on the others. */
+  const targetedTracks=(zones:ReadonlySet<FieldZone>,evidence:FieldAnalysis,at:number,still:boolean)=>{
+    if(!calibration||!zones.size||zones.size>TARGET_MAX_ZONES||forcePass||scanSweep>0||
+      targetedRun>=TARGET_MAX_RUN||at-lastFullDetectionAt>=TARGET_MAX_FULL_GAP_MS||removalBlurred||blurHold||
+      heldReader.hasVisibleCard()||exposedTops.size||fannedPiles.length||[...zones].some(zone=>stackLooks.has(zone)))return;
+    const inside:InternalTrack[]=[],outside:InternalTrack[]=[];
+    for(const t of tracks){
+      if(t.under)return;
+      if(zones.has(t.view.zone)||!!t.announcedZone&&zones.has(t.announcedZone)){if(!t.view.removed)inside.push(t);continue;}
+      if(t.view.removed)continue;
+      if(t.view.state!=='dismissed'&&!undisturbed(t,evidence,still))return;
+      outside.push(t);
+    }
+    return outside.some(t=>t.view.state==='identified')?{inside,outside}:undefined;
+  };
+  /** Changed zones that show bare mat now, in the cell or where their card lay. */
+  const vacatedZones=(zones:ReadonlySet<FieldZone>,inside:readonly InternalTrack[],evidence:FieldAnalysis)=>new Set([...zones].filter(zone=>{
+    const box=cellOf(zone);
+    if(!box)return false;
+    if(cellEmpty(evidence,zone)||clearFieldBackground(evidence.appearance?.(box),evidence.halo?.(box)))return true;
+    const here=inside.filter(t=>(t.announcedZone??t.view.zone)===zone);
+    return here.length>0&&here.every(t=>{const spot=t.announced??t.view.card;return clearFieldBackground(evidence.appearance?.(spot),evidence.halo?.(spot));});
+  }));
+  /**
+   * One or two zones changed, the hand has left them, but they are not at rest yet. A whole-frame pass started now
+   * costs several times the crop that is possible a moment later, so wait: DIRTY_HOLD_MS at most.
+   */
+  const holdForCrop=(evidence:FieldAnalysis,at:number)=>{
+    const pending=dirtyZones.pending();
+    // A crop saves more than half of a whole frame. Waiting about one sample for it pays only when that is the larger.
+    if(!pending.length||fullPassMs*.6<=sampleIntervalMs)return false;
+    const zones=new Set([...dirtyZones.dirty(),...pending]);
+    const split=targetedTracks(zones,evidence,at,false);
+    // Departures only (to the hand or a pile) get no crop, so they must not wait either.
+    if(!split||pending.some(zone=>{const box=cellOf(zone);return !box||removalHold(box)||handNear(evidence,box);})||vacatedZones(zones,split.inside,evidence).size===zones.size)return false;
+    holdSince??=at;
+    return at-holdSince<DIRTY_HOLD_MS;
+  };
+  const planTargetedPass=(evidence:FieldAnalysis,at:number,width:number,height:number)=>{
+    const zones=new Set(dirtyZones.dirty());
+    if(dirtyZones.pending().length)return;
+    const split=targetedTracks(zones,evidence,at,true);
+    if(!split)return;
+    const {inside,outside}=split;
+    const cells=[...zones].map(zone=>({zone,box:cellOf(zone)}));
+    if(cells.some(c=>!c.box))return;
+    const vacated=vacatedZones(zones,inside,evidence);
+    // Cards that only left (to the hand or a pile) are departures: the whole-frame pass judges those.
+    if(vacated.size===zones.size)return;
+    const region=dirtyZoneRegion(cells.map(c=>c.box!.quad),inside.flatMap(t=>[t.view.card.quad,...(t.announced?[t.announced.quad]:[])]),width,height);
+    // Movement outside the crop could be a second play: look at everything.
+    const moved=evidence.motionRegion;
+    // overlapFraction() divides by the smaller area, so a large motion area around a small crop would read as inside it.
+    if(!region||moved&&Math.max(0,Math.min(moved.x+moved.w,region.x+region.w)-Math.max(moved.x,region.x))*Math.max(0,Math.min(moved.y+moved.h,region.y+region.h)-Math.max(moved.y,region.y))<moved.w*moved.h*.9)return;
+    return {zones,region,inside,outside};
+  };
+  /** The crop explains every changed zone. Anything else (a miss, a cut-off card, a new card elsewhere) needs the whole frame. */
+  const targetedExplains=(plan:NonNullable<ReturnType<typeof planTargetedPass>>,found:DetectedQuad[],evidence:FieldAnalysis)=>{
+    const usable=found.filter(c=>c.confidence>=.4||!!c.cell||!!c.kept);
+    const inZones=usable.filter(c=>plan.zones.has(mapFieldZone(c,calibration,[],options.format).zone));
+    if(inZones.some(c=>c.partial||c.covered))return false;
+    if(usable.some(c=>!inZones.includes(c)&&!c.partial&&c.confidence>=.7&&!tracks.some(t=>!t.view.removed&&quadIou(t.view.card,c)>=.5)))return false;
+    return [...plan.zones].every(zone=>{
+      if(inZones.some(c=>mapFieldZone(c,calibration,[],options.format).zone===zone))return true;
+      // A source with no outline is explained only when its card is seen in the other changed zone and the old spot no
+      // longer shows it. (The cell itself rarely reads as bare mat: neighbour cards reach into its surround.)
+      const gone=plan.inside.filter(t=>bound(t)&&(t.announcedZone??t.view.zone)===zone);
+      return gone.length>0&&gone.every(t=>!sameFieldAppearance(t.identityAppearance,evidence.appearance?.(t.announced??t.view.card))&&
+        inZones.some(c=>c.kind===t.view.card.kind&&sameRotatedFieldAppearance(t.identityAppearance,evidence.appearance?.(c))));
+    });
   };
   /** Work that a still frame cannot finish: it keeps detector passes coming (in budget). A stuck candidate or flip counts for some seconds only. */
   const pacingPending=(at:number,evidence:FieldAnalysis)=>settlingNow()||heldReader.hasVisibleCard()||tracks.some(t=>!t.view.removed&&t.view.state!=='dismissed'&&(t.needsRead||!!t.read||nameRetryDue(t,at)&&at-lastFullDetectionAt>=CPU_FULL_SCAN_MS&&!blurHold&&!handNear(evidence,t.view.card)||(t.fullMisses??0)>0||t.view.state==='candidate'&&at-t.view.firstSeen<8000||(t.face?.pendingAt!==undefined&&at-t.face.pendingAt<8000)||t.view.state==='identified'&&at-lastSceneChangeAt<8000&&(t.view.faceDown!==(t.view.card.kind==='face-down')||!!t.rest&&!t.rest.ok)))||[...pilePresence.values()].some(p=>p.present&&p.misses>0&&p.misses<3)||[...twinMisses.values()].some(m=>m.misses<2);
@@ -1246,7 +1365,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       if(q.sawClear&&at-q.retiredAt>=OUTLINE_SUPPRESSION_MS)suppressed.splice(i,1);
     }
     if(hidden()){status='hidden';metrics.skipped++;interruptWindow();notify();return;}
-    const urgent=urgentTick(now()),busy=idle(urgent),tracked=tracks.some(t=>t.view.state==='identified'&&!t.view.removed),empty=!tracks.some(t=>!t.view.removed);
+    const scheduled=urgentTick(now());let urgent=scheduled;const busy=idle(scheduled),tracked=tracks.some(t=>t.view.state==='identified'&&!t.view.removed),empty=!tracks.some(t=>!t.view.removed);
     if(busy&&empty){status='busy';metrics.skipped++;interruptWindow();notify();return;}
     const pileBurst=()=>[...piles.values()].some(p=>!p.down&&now()-p.firstSeen<1500);
     const faceBurst=pileBurst()||tracks.some(t=>t.face?.pendingAt!==undefined&&now()-t.face.pendingAt<1500);
@@ -1261,7 +1380,8 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       for(const read of zoneReads.slice())if(sample.at-read.frameAt>ZONE_READ_MS)dropZoneRead(read);
       if(sample.at<=lastFrameAt){metrics.skipped++;return;}
       lastFrameAt=sample.at;
-      const maxGap=Math.max(1000,metrics.intervalMs*1.8),gap=sample.at-previousAt;
+      // `priorAt` is the frame the analyzer compares this one with.
+      const priorAt=previousAt,maxGap=Math.max(1000,metrics.intervalMs*1.8),gap=sample.at-priorAt;
       if(gap>maxGap){interruptWindow(light,true);zoomDeckContactSince=undefined;}
       if(gap>0&&gap<=maxGap&&Number.isFinite(gap))sampleIntervalMs=gap;
       previousAt=sample.at;
@@ -1301,6 +1421,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         else {blurSince=undefined;sharpBase=sharpBase<=0?sharpNow:sharpNow>sharpBase?sharpBase*.7+sharpNow*.3:sharpBase*.97+sharpNow*.03;}
       }
       blurHold=sample.at-blurredAt<BLUR_SETTLE_MS;
+      if(!busy){observeDirtyZones(evidence,sample.at,priorAt);if(!dirtyZones.pending().length&&!dirtyZones.dirty().length)holdSince=undefined;if(dirtyZones.urgent(sample.at))urgent=true;urgentActive=urgent||dirtyZones.settling();}
       // Both backends follow scene changes, with periodic full scans for cards
       // below the motion noise floor and burst room for pending placements.
       const scene=evidence.scene,liveCards=tracks.some(t=>!t.view.removed);
@@ -1595,7 +1716,12 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       if(zoomSettling) pacedStill=false;
       if(!checkingCells&&!fullDue&&!reading&&tracks.some(t=>!t.view.removed&&t.clearCandidate&&sample.at-(t.clearCandidateAt??sample.at)<650&&(evidence.motionOutside?.(t.view.card)??1)<=.004&&(!recentMotion||sample.at-recentMotion.at>650||(()=>{const b=boundsOf(t.view.card.quad),r=recentMotion.region;return r.x>=b.x-b.w*.2&&r.y>=b.y-b.h*.2&&r.x+r.w<=b.x+b.w*1.2&&r.y+r.h<=b.y+b.h*1.2;})()))&&
         !tracks.some(t=>!t.view.removed&&t.view.state==='candidate')){status='watching';debugPath('clear-mat check',sample.at);return;}
-      if(!checkingCells&&!busy&&!reading&&!fullDue&&confirmPoses(evidence,sample.at,current.width,current.height)){status='watching';debugPath('pose confirm',sample.at);return;}
+      // A turn or slide seen once by the detector finishes on fresh pixels: when every pending pose belongs to a changed
+      // zone and still looks like its own card, a second detector pass adds nothing.
+      const posed=tracks.filter(t=>t.pose);
+      const dirtyPoses=posed.length>0&&!manualFullDue&&!setFollowUp&&sample.at-lastFullDetectionAt<TARGET_MAX_FULL_GAP_MS&&
+        posed.every(t=>(dirtyZones.isDirty(t.view.zone)||dirtyZones.isDirty(t.announcedZone))&&matchesLook(t,t.pose!.appearance));
+      if(!checkingCells&&!busy&&!reading&&(!fullDue||dirtyPoses)&&confirmPoses(evidence,sample.at,current.width,current.height)){resolveDirtyZones();status='watching';debugPath('pose confirm',sample.at);return;}
       const trackedMotion=!busy&&tracks.some(t=>t.view.state==='identified'&&(t.view.removed?(evidence.motionOutside?.(t.view.card)??evidence.motion(mat))>.004:evidence.motion(t.view.card)>.025||(t.identityAppearance?.length&&!matchesLook(t,evidence.appearance?.(t.view.card)))));
       if(!checkingCells&&(pacing&&pacedStill&&!fullDue||light&&!fullDue&&!trackedMotion&&(busy||!pacing&&!localizedDifference&&evidence.motion(mat)<=.004))) {
         if(!busy&&periodicFullDue&&pacingDecision==='budget')budgetWaitAt=sample.at;
@@ -1634,9 +1760,12 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       const cachedTracks=tracks.filter(t=>t.view.state!=='candidate'||t.view.card.kind!=='face-down'||!clearFieldBackground(evidence.appearance?.(t.view.card),evidence.halo?.(t.view.card)));
       // Leave a bounded confirmation window after inference returns. Its input
       // timestamp includes the model's own wait; it is not the result's age.
-      const confirmationAge=Math.max(450,Math.min(1000,metrics.detectorMs+250));
+      // A zone crop is quick, so these windows (which grow with the detector time) could close before a flip has its
+      // three samples on a slow camera loop. Its outlines stay usable for that long, within the same upper bound.
+      const cropSamplesMs=lastPassTargeted?Math.min(1000,3*sampleIntervalMs+150):0;
+      const confirmationAge=Math.max(450,Math.min(1000,metrics.detectorMs+250),cropSamplesMs);
       const detectionDoneAt=lastDetectionAt+metrics.detectorMs;
-      const freshOutline=(t:InternalTrack)=>sample.at-t.view.lastSeen<450+metrics.detectorMs;
+      const freshOutline=(t:InternalTrack)=>sample.at-t.view.lastSeen<Math.max(450+metrics.detectorMs,cropSamplesMs);
       // A fresh, pixel-verified sleeve can finish its face samples while the detector
       // rests, including when motion elsewhere blocks whole-field confirmation.
       const localSets=new Set(pacing&&now()-detectionDoneAt<confirmationAge?cachedTracks.filter(t=>{
@@ -1685,6 +1814,8 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
           fits(c.quad.map(p=>onMat(p,calibration)).map(p=>({x:p.x*width,y:p.y*height})));
       };
       let detected:DetectedQuad[],region:FractionalBox|undefined,rawOutlines:DetectedQuad[]=[];
+      /** Settled cards a targeted pass did not look at. */
+      let carry:InternalTrack[]=[];
       const pileZones=new Map<DetectedQuad,'GY'|'BANISHED'>(),fanOrder=new Map<DetectedQuad,number>();
       const zoneOf=(card:DetectedQuad)=>pileZones.get(card)??mapFieldZone(card,calibration,[],options.format).zone;
       const assignPiles=()=>{
@@ -1853,6 +1984,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         if(pacingDecision==='budget'&&!handOnly)budgetWaitAt=sample.at;
         return;
       }
+      if(!urgentScan&&!setFollowUp&&!fullBeforeZoom&&holdForCrop(evidence,sample.at)){urgentActive=true;debugPath('changed zone settling',sample.at);return;}
       detectorRan=true;detectorWasMoving=!!sceneMoving;
       priorityPass=setFollowUp&&!regularFullDue;
       detectorDebt=priorityPass?false:urgent&&!urgentScan?'urgent':localDiscovery&&!urgentScan?'wake':true;
@@ -1862,7 +1994,9 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       // Periodic full scans catch stationary cards missed outside that crop.
       // A new localized change is useful even after a long idle interval. Quiet
       // periodic scans still cover the full frame; cropped misses retry below.
-      if(!fullDue&&recentMotion&&sample.at-recentMotion.at<1500&&(localizedDifference||sample.at-lastFullDetectionAt<2000)){
+      let targeted=manualFullDue||setFollowUp||fullBeforeZoom?undefined:planTargetedPass(evidence,sample.at,current.width,current.height);
+      if(targeted)region=targeted.region;
+      else if(!fullDue&&recentMotion&&sample.at-recentMotion.at<1500&&(localizedDifference||sample.at-lastFullDetectionAt<2000)){
         const boxes=[recentMotion.region,...tracks.filter(t=>!t.view.removed).map(t=>boundsOf(t.view.card.quad))];
         const x=Math.max(0,Math.min(...boxes.map(b=>b.x))-.06),y=Math.max(0,Math.min(...boxes.map(b=>b.y))-.08);
         const right=Math.min(1,Math.max(...boxes.map(b=>b.x+b.w))+.06),bottom=Math.min(1,Math.max(...boxes.map(b=>b.y+b.h))+.08);
@@ -1874,7 +2008,12 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       // A dim mat is always dark: rescue only live tracks, on measured shadow or at most every 3 s.
       const shadowPass=shadowShare>=.03||sample.at-lastShadowPassAt>=SHADOW_PASS_EVERY_MS||options.recognizer.detectorBackend!=='webgpu'&&(urgentScan||scanSweep>0);
       const detectOpts=(r?:FractionalBox,allowShadow=shadowPass)=>r||keep.length||pileQuads.length||slotQuads.length?{shadowKeep:keepOutlines(true),...(allowShadow?{}:{shadowPass:false}),...(r?{region:r}:{}),...(keep.length?{keep}:{}),...(pileQuads.length?{piles:pileQuads.map(p=>p.quad)}:{}),...(slotQuads.length?{cells:slotQuads}:{})}:undefined;
-      detected=await scanning(()=>options.recognizer.detectCards(detectFrame!,detectOpts(region)));
+      // Only the cards of the changed zones take part in hysteresis and shadow rescue: the others are not in this crop.
+      const targetedOpts=(plan:NonNullable<typeof targeted>)=>{
+        const touches=(q:DetectedQuad['quad'])=>overlapFraction(boundsOf(q),plan.region)>=.5,full=detectOpts(plan.region);
+        return {...full,region:plan.region,turned:true,...(full?.keep?{keep:full.keep.filter(touches)}:{}),...(full?{shadowKeep:full.shadowKeep.filter(touches)}:{})};
+      };
+      detected=await scanning(()=>options.recognizer.detectCards(detectFrame!,targeted?targetedOpts(targeted):detectOpts(region)));
       if((options.recognizer.detectorTimingsMs?.shadowPasses??0)>0)lastShadowPassAt=sample.at;
       // A crop changes the detector's context. In particular, a plain sleeve
       // may be found only in the full frame. A missed crop must not add the
@@ -1882,13 +2021,18 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       const unexplainedDifference=recentMotion&&sample.at-recentMotion.at<=250&&!detected.some(c=>
         overlapFraction(boundsOf(c.quad),recentMotion!.region)>=.12&&!tracks.some(t=>bound(t)&&quadIou(t.view.card,c)>=.84&&distance(t.view.card,c)<.012&&
           t.view.faceDown===(c.kind==='face-down')&&evidence.motion(c)<=.025&&matchesLook(t,evidence.appearance?.(c))));
-      if(region&&(!detected.length||detected.some(c=>c.partial)||unexplainedDifference)){
+      if(region&&(targeted?!targetedExplains(targeted,detected,evidence):!detected.length||detected.some(c=>c.partial)||unexplainedDifference)){
+        targeted=undefined;
         closeFieldFrame(detectFrame);detectFrame=await clone(current);
         detected=await scanning(()=>options.recognizer.detectCards(detectFrame!,detectOpts()));region=undefined;
         if((options.recognizer.detectorTimingsMs?.shadowPasses??0)>0)lastShadowPassAt=sample.at;
       }
       // Pile-cell outlines below the pile floor are a debug probe only: record the best score, then drop them.
       const inCell=(c:DetectedQuad,q:DetectedQuad['quad'])=>{const a=boundsOf(c.quad),b=boundsOf(q),w=Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)),h=Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));return w*h/Math.max(1e-9,Math.min(a.w*a.h,b.w*b.h))>=.6;};
+      // A targeted pass speaks for the changed zones only; cut-off neighbours in the crop are not evidence.
+      if(targeted){const zones=targeted.zones;detected=detected.filter(c=>zones.has(mapFieldZone(c,calibration,[],options.format).zone));carry=targeted.outside;}
+      targetedRun=targeted?targetedRun+1:region?targetedRun:0;
+      dirtyZones.passed(targeted?targeted.zones:region?new Set<FieldZone>():undefined);
       rawOutlines=detected.slice();
       // Scan field: any decoded stack outline in a Deck/Extra cell whose colour differs from the mat around it.
       if(!region&&scanSweep>0)for(const p of pileQuads){
@@ -1927,9 +2071,9 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         else{state.firstMiss??=sample.at;if(++state.misses>=3&&sample.at-state.firstMiss>=PILE_MISSING_MS)state.present=false;}
         pilePresence.set(zone,state);
       }
-      debugPath(region?'detector (motion crop)':priorityPass?'detector (Set follow-up)':fullDue?'detector (periodic full)':'detector (full)',sample.at);
+      debugPath(targeted?'detector (changed zones)':region?'detector (motion crop)':priorityPass?'detector (Set follow-up)':fullDue?'detector (periodic full)':'detector (full)',sample.at);
       debug={at:sample.at,path:debugTick,full:!region,region,detections:[],reasons:{},...(lastPileScores=pileScores&&Object.keys(pileScores).length?pileScores:region?lastPileScores:undefined)?{pileScores:lastPileScores}:{}};
-      detectorEndedAt=now();metrics.detectorMs=detectorEndedAt-detectStart;lastDetectionAt=sample.at;
+      detectorEndedAt=now();metrics.detectorMs=detectorEndedAt-detectStart;lastDetectionAt=sample.at;lastPassTargeted=!!targeted;if(!region)fullPassMs=metrics.detectorMs;holdSince=undefined;
       }
       if(generation!==epoch||disposed)return;
       // The detector's cover flag is symmetric. A verified pile fan can have usable art on both overlapping outlines.
@@ -1955,7 +2099,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         if(region&&!here.length)continue; // This motion crop may not have scanned the zone.
         const c=here.length===1?here[0]:undefined;
         if(!c||c.kind!=='face-up'||c.confidence<.7||c.partial||c.kept||c.cell||!cardAspect(c)||quadIou(cell,c)<.4||
-          c.covered||isCovered(c,detected)||!planeVerdict(c).ok||handNear(evidence,c)||evidence.motion(c)>.025){
+          c.covered||isCovered(c,carry.length?[...detected,...carry.flatMap(t=>t.view.state==='dismissed'?[]:[t.view.card])]:detected)||!planeVerdict(c).ok||handNear(evidence,c)||evidence.motion(c)>.025){
           dropZoneRead(read);continue;
         }
         zoneReads.splice(zoneReads.indexOf(read),1);
@@ -1991,6 +2135,11 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         const settled=tracks.find(t=>!t.view.removed&&t.view.zone===zone&&t.view.faceDown&&t.view.setEvidence?.decision==='committed'&&quadIou(t.view.card,c)>=.5);
         return !!settled&&medianGap(settled.identityAppearance,evidence.appearance?.(c))<=SET_BRIDGE_LOOK||!stackFootprint(c,zone,evidence);
       });
+      // Merge: a card outside the crop keeps its own outline. It takes part in overlap and copy checks as it did in the
+      // last whole-frame pass, and cannot be claimed by another outline.
+      const carried=new Map<InternalTrack,DetectedQuad>();
+      for(const t of carry)if(t.view.state!=='dismissed'){const c=structuredClone(t.view.card);carried.set(t,c);cards.push(c);}
+      const carriedTracks=new Set(carry);
       if(!reading)for(const t of tracks.filter(t=>!held.cards.some(c=>quadIou(c,t.view.card)>.3))){
         const c=t.view.card,pixels=evidence.appearance?.(c);
         if(contactWait.has(t)||!t.previewEligible||t.view.state!=='candidate'||!restOk(t)||t.view.removed||t.promptOnly||sample.at-t.view.lastSeen>500||c.confidence<.7||c.partial||c.covered||
@@ -2034,7 +2183,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       for(let i=tracks.length-1;i>=0;i--)if(tracks[i].view.removed&&tracks[i].view.state==='identified'&&sample.at-departureAt(tracks[i].view)>30000)tracks.splice(i,1);
       const appearances=new Map(cards.map(c=>[c,evidence.appearance?.(c)]));
       const appearance=(c:DetectedQuad)=>appearances.get(c);
-      const matched=new Map<InternalTrack,DetectedQuad>(),taken=new Set<DetectedQuad>();
+      const matched=new Map<InternalTrack,DetectedQuad>(carried),taken=new Set<DetectedQuad>(carried.values());
       // A settled flip was checked against its owner's announced footprint.
       // The last detector outline may have followed the card during the lift.
       for(const c of cards){
@@ -2366,7 +2515,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         const remembered=stackTracks.find(track=>track.id===id);if(remembered)t.view.card=remembered.card;
         t.under=top;t.view.under=top;t.view.visible=false;note(t,`under ${top.slice(-4)} (board memory)`);emit('covered',t,{coverRef:top});
       }}
-      for(const [t,c] of matched)if(!c.kept&&!c.cell&&c.confidence>=.7&&!c.partial&&!c.covered&&!handNear(evidence,c)&&evidence.motion(c)<=.025)t.realLook=appearance(c);
+      for(const [t,c] of matched)if(!carriedTracks.has(t)&&!c.kept&&!c.cell&&c.confidence>=.7&&!c.partial&&!c.covered&&!handNear(evidence,c)&&evidence.motion(c)<=.025)t.realLook=appearance(c);
       // Scan field is authoritative: after its two fresh full passes, every field track with no box on the mat plane in
       // either pass goes when it is a phantom, or when its spot shows the empty mat (any face, with or without a read).
       // Deck/Extra piles follow the same two passes: a stack outline puts the pile on the board, an empty cell takes it off.
@@ -2431,6 +2580,11 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         let c=covers.has(t.view.id)?undefined:matched.get(t);
         // A fresh zoom can match a candidate whose old outline was omitted.
         if(reconnected.has(t)||unsampledBacks.has(t)&&!(c&&checkedCells.has(c)))continue;
+        if(carriedTracks.has(t)){
+          // Pixels already proved it is still there (planTargetedPass); its detector state waits for the next whole frame.
+          if(carried.has(t)){t.view.lastSeen=sample.at;const rest=restPrev.find(p=>sameContactBox(p.quad,t.view.card));if(rest)restNext.push(rest);}
+          continue;
+        }
         t.setBridged=false;
         // Tracking a lifted outline must not move its source check into the hand.
         const source=t.announced;
@@ -3189,6 +3343,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
         emit('prompt',t,{...(shown?{result:shown}:{}),latencyMs:metrics.latencyMs,reason:t.promptOnly??'uncertain'});t.askAnyway=undefined;
       }
       restPrev=restNext;restNext=[];
+      resolveDirtyZones();
       if(tracks.some(t=>t.best?.frame===current)){retained.add(current);current=undefined;}
       // Release stale candidates (longer while a hand is over the cell); dismissed tracks expire only after full detector passes above.
       for(let i=tracks.length-1;i>=0;i--)if(tracks[i].view.state==='candidate'&&!tracks[i].prompted&&sample.at-tracks[i].view.lastSeen>(handNear(evidence,tracks[i].view.card)?CANDIDATE_ARM_MS:3000)){
@@ -3253,7 +3408,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
     frameSharpness(){return {value:sharpNow,baseline:sharpBase,ratio:sharpBase>0?sharpNow/sharpBase:1};},
     isBlurred(){return blurHold;},
     /** The camera lock, anti-glare or exposure changed: learn the sharpness and shadow baselines again from the next frames. */
-    resetBaselines(){lastFieldActivityAtByZone={};exposedTops.clear();startupAppearance=undefined;emptyLooks.clear();blindScans.clear();blindShape.clear();blindMisses.clear();blindZones.clear();blindSleevesSeen.clear();handZones.clear();blindCountAt.clear();setFollowUpAt.clear();zoomCells.clear();zoomPendingZones.clear();zoomDeparturePending.clear();zoomCheckedAt.clear();stackLooks.clear();zoomDeckAt=-Infinity;zoomDeckGone=false;zoomDeckContactSince=undefined;pileClear.clear();pileContacts.clear();shadowCells=undefined;sharpBase=0;removalSharpBase=0;removalBlurred=false;cropBase=0;cropSamples=0;for(const t of tracks){t.sharpPeak=undefined;t.sharpLearned=false;t.readCache=undefined;}sharpNow=0;blurredAt=-Infinity;blurHold=false;blurSince=undefined;shadowMovedAt=-Infinity;shadowHold=false;shadowShare=0;analyze.reset?.();notify();},
+    resetBaselines(){dirtyZones.reset();targetedRun=0;holdSince=undefined;lastFieldActivityAtByZone={};exposedTops.clear();startupAppearance=undefined;emptyLooks.clear();blindScans.clear();blindShape.clear();blindMisses.clear();blindZones.clear();blindSleevesSeen.clear();handZones.clear();blindCountAt.clear();setFollowUpAt.clear();zoomCells.clear();zoomPendingZones.clear();zoomDeparturePending.clear();zoomCheckedAt.clear();stackLooks.clear();zoomDeckAt=-Infinity;zoomDeckGone=false;zoomDeckContactSince=undefined;pileClear.clear();pileContacts.clear();shadowCells=undefined;sharpBase=0;removalSharpBase=0;removalBlurred=false;cropBase=0;cropSamples=0;for(const t of tracks){t.sharpPeak=undefined;t.sharpLearned=false;t.readCache=undefined;}sharpNow=0;blurredAt=-Infinity;blurHold=false;blurSince=undefined;shadowMovedAt=-Infinity;shadowHold=false;shadowShare=0;analyze.reset?.();notify();},
     dispose(){stop();zoneInstant?.dispose();disposed=true;for(const t of tracks){t.best=undefined;t.face=undefined;}pruneFrames();listeners.clear();updates.clear();},
     subscribe(listener:(event:FieldEvent)=>void){listeners.add(listener);return()=>{listeners.delete(listener);};},
     subscribeState(listener:()=>void){updates.add(listener);return()=>{updates.delete(listener);};},
@@ -3287,7 +3442,7 @@ export function createFieldWatcher(options:FieldWatcherOptions) {
       ...(softCamera?{softCamera:true}:{}),held:heldReader.snapshot(),...(lastMotionAt!==undefined?{lastMotionAt}:{}),...(untracked?{untracked}:{}),...(gridShift?{gridShift:{...gridShift}}:{}),blur:{sharpness:sharpNow,ratio:removalSharpBase>0?sharpNow/removalSharpBase:1,hold:removalBlurred||blurHold,limit:sharpLimit()},shadow:{share:shadowShare,hold:shadowHold},missingTwins:[...missingTwins],blindZones:[...blindZones],...(zoomPendingZones.size?{zoomPendingZones:[...zoomPendingZones]}:{}),blindSleeveAt:Object.fromEntries(stableBlindSleeves.map(([zone,{at}])=>[zone,at])),
       blindSleeveSince:Object.fromEntries(stableBlindSleeves.map(([zone,{since}])=>[zone,since])),handZones:[...handZones],missingPiles:[...pilePresence].flatMap(([zone,p])=>p.present||deckZone(zone)&&piles.get(zone)?.down?[]:[zone]),pileTouchedAt:Object.fromEntries([...pileTouches].filter(([zone])=>publicPile(zone))),pileContactAt:Object.fromEntries(pileContacts),...(Number.isFinite(deckTouchedAt)||Number.isFinite(extraTouchedAt)?{deckTouchedAt:{...(Number.isFinite(deckTouchedAt)?{DECK:deckTouchedAt}:{}),...(Number.isFinite(extraTouchedAt)?{EXTRA:extraTouchedAt}:{})}}:{}),pileClearSince:Object.fromEntries(pileClear),pileReturnedAt:Object.fromEntries([...pilePresence].flatMap(([zone,p])=>publicPile(zone)&&p.returnedAt!==undefined?[[zone,p.returnedAt]]:[])),fannedPiles:[...fannedPiles],lastFullAt:Number.isFinite(lastFullDetectionAt)?lastFullDetectionAt:undefined,...(Number.isFinite(lastScanAt)?{lastScanAt,lastScanBacks:[...lastScanBacks],lastScanOffFrame:[...lastScanOffFrame]}:{}),status,tracks:trackViews,piles:[...piles].flatMap(([zone,pile])=>pile.down&&now()-pile.keptAt<=PILE_GONE_MS?[{zone,card:structuredClone(pile.card)}]:[]),metrics:{...metrics},error,
       debug:{at:debugAt,path:debugTick,full:debug?.full??false,region:debug?.region,detections:debug?.detections??[],...(debug?.pileScores?{pileScores:debug.pileScores}:{}),reasons:Object.fromEntries(tracks.map(t=>[t.view.id,`${t.rest?.text?`${t.rest.text} · `:''}${t.read?'reading identity · ':''}${t.promptOnly?`prompt only (${t.promptOnly}) · `:''}${t.reason??''}${t.view.setEvidence?` · Set ${JSON.stringify(t.view.setEvidence)}`:''}${t.lastResult?.prior?` · prior: ${t.lastResult.prior}`:''}`]))}};},
-    setCalibration(value?:FieldCalibration){resetZoneReads();lastFieldActivityAtByZone={};exposedTops.clear();calibration=value;cameraCells=readCells();cellQuads=new WeakMap();gridOffPasses=0;gridShift=undefined;untracked=0;heldReader.reset();if(status!=='starting')epoch++;interruptWindow();piles.clear();emptyLooks.clear();blindScans.clear();blindShape.clear();blindMisses.clear();blindZones.clear();blindSleevesSeen.clear();handZones.clear();blindCountAt.clear();setFollowUpAt.clear();zoomCells.clear();zoomPendingZones.clear();zoomDeparturePending.clear();zoomCheckedAt.clear();stackLooks.clear();zoomDeckAt=-Infinity;zoomDeckGone=false;zoomDeckContactSince=undefined;pileClear.clear();pileContacts.clear();restSize=undefined;restSizes.clear();for(const t of tracks){t.prompted=false;t.view.revision=(t.view.revision??0)+1;t.view.zone=mapFieldZone(t.view.card,calibration,[],options.format).zone;t.announcedZone=undefined;}notify();},
+    setCalibration(value?:FieldCalibration){dirtyZones.reset();targetedRun=0;holdSince=undefined;dirtyBoxes=new WeakMap();resetZoneReads();lastFieldActivityAtByZone={};exposedTops.clear();calibration=value;cameraCells=readCells();cellQuads=new WeakMap();gridOffPasses=0;gridShift=undefined;untracked=0;heldReader.reset();if(status!=='starting')epoch++;interruptWindow();piles.clear();emptyLooks.clear();blindScans.clear();blindShape.clear();blindMisses.clear();blindZones.clear();blindSleevesSeen.clear();handZones.clear();blindCountAt.clear();setFollowUpAt.clear();zoomCells.clear();zoomPendingZones.clear();zoomDeparturePending.clear();zoomCheckedAt.clear();stackLooks.clear();zoomDeckAt=-Infinity;zoomDeckGone=false;zoomDeckContactSince=undefined;pileClear.clear();pileContacts.clear();restSize=undefined;restSizes.clear();for(const t of tracks){t.prompted=false;t.view.revision=(t.view.revision??0)+1;t.view.zone=mapFieldZone(t.view.card,calibration,[],options.format).zone;t.announcedZone=undefined;}notify();},
     confirm(id:string,cardId?:string,ref?:string,human=true){const lock=locks.get(id);if(ref&&lock&&(!cardId||lock.cardId===cardId)&&!locks.has(ref))locks.set(ref,lock);const t=tracks.find(t=>t.view.id===id);if(human&&cardId)for(const key of [id,ref])if(key)locks.set(key,{cardId,score:Infinity,at:now(),embedding:t?.latestEmbedding??t?.identityEmbedding,look:t?.identityAppearance?.slice()});if(t){if(human){t.nameRetry=undefined;t.view.nameCandidates=undefined;}if(human&&t.promptOnly==='card-presence'){rememberSetBack(setMemory,setLooks.get(t)??[]);options.onSetMemoryChange?.();}t.awaitingName=undefined;t.prompted=false;t.setRecovery=false;t.pose=undefined;t.read=undefined;const other=tracks.find(other=>other!==t&&other.view.id===ref);if(other&&(other.view.removed||!other.view.visible))tracks.splice(tracks.indexOf(other),1);if(ref&&!tracks.some(other=>other!==t&&other.view.id===ref))t.view.id=ref;t.view.visible=!t.missed;if(human)for(let i=suppressed.length-1;i>=0;i--)if(suppressed[i].zone===t.view.zone&&quadIou(suppressed[i].card,t.view.card)>.25)suppressed.splice(i,1);if((human||ref&&ref!==id)&&!t.view.faceDown&&t.face&&cardId!==t.face.setCardId)t.face.setCardId=undefined;if(!t.view.faceDown&&cardId&&!t.view.nameCandidates)gallery.remember(t.latestEmbedding,cardId);t.view.cardId=t.view.faceDown?undefined:cardId;if(!t.view.faceDown&&cardId&&t.face?.front)t.face.reference={crop:t.face.front,embedding:t.latestEmbedding};t.realLook=undefined;t.identityAppearance=t.appearance?.slice();t.identityEmbedding=t.latestEmbedding;t.identityCheck=undefined;t.resolvedAt=now();t.promptOnly=undefined;t.binding=undefined;t.view.state='identified';t.needsRead=false;t.announced=t.view.card;t.announcedZone=t.view.zone;t.announcedPosition=t.view.position;t.moveAt=undefined;t.best=undefined;pruneFrames();notify();}},
     setGuards(value:Partial<SetGuards>){const next={...DEFAULT_SET_GUARDS,...value};if(next.positiveBack===setGuards.positiveBack&&next.prompt===setGuards.prompt&&next.ignore===setGuards.ignore&&next.startup===setGuards.startup&&next.handRelease===setGuards.handRelease)return;setGuards=next;for(const t of tracks)if((t.view.state==='dismissed'||t.promptOnly==='card-presence')&&t.view.setEvidence){rearm(t,'Set safeguards changed');}notify();},
     acceptSet(id:string){const t=tracks.find(t=>t.view.id===id);if(!t||t.promptOnly!=='card-presence'||t.view.removed||!t.view.visible)return false;

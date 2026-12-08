@@ -138,6 +138,14 @@ export function createZoneWatch(zones: readonly ZoneSpec[], size: { width: numbe
       return out;
     },
     commit(frame: GrayFrame, zoneId: string) { this.setReference(frame, zoneId); },
+    /** Copy a zone's samples now and commit them later: the caller may reuse the frame buffer while it decides. */
+    capture(frame: GrayFrame, zoneId: string): () => void {
+      const s = states.find(s => s.spec.id === zoneId);
+      if (!s) return () => {};
+      const picture = new Uint8Array(s.index.length);
+      for (let i = 0; i < s.index.length; i++) picture[i] = frame.data[s.index[i]];
+      return () => { s.ref = picture; };
+    },
     /** True while the zone is moving (it left the settled picture and has not rested yet). */
     isActive(zoneId: string) { return !!states.find(s => s.spec.id === zoneId)?.active; },
     skip() { skipped++; },

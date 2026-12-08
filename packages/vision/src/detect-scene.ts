@@ -56,7 +56,7 @@ export async function detectScene(frame:RGBAImage,profile:GameProfile,detector:M
         // Use the entire possible edge-search footprint here. Exact overlap admission follows the fit.
         const radius=Math.hypot(card.w,card.h)/2+Math.max(card.w,card.h)*.2+3;
         const search={...raw,quad:[{x:(card.cx-radius)/width,y:(card.cy-radius)/height},{x:(card.cx+radius)/width,y:(card.cy-radius)/height},{x:(card.cx+radius)/width,y:(card.cy+radius)/height},{x:(card.cx-radius)/width,y:(card.cy+radius)/height}]};
-        const quad=qualifies(search)?(refiner?.refine(card,source,pixels?(c)=>pixels.refine(c):undefined)??(pixels?pixels.refine(card):refinedCorners(card,source))):card.pts.map(([x,y])=>({x,y}));return {quad:quad.map(p=>({x:p.x/width,y:p.y/height})),kind:card.kind,confidence:card.conf,partial:quad.some(p=>p.x<0 || p.y<0 || p.x>width || p.y>height)||!!region&&card.pts.some(([px,py])=>px<=x+2||py<=y+2||px>=x+w-2||py>=y+h-2)} as DetectedQuad;}).filter(c=>c.quad.length===4);
+        const quad=qualifies(search)?(refiner?.refine(card,source,pixels?(c)=>pixels.refine(c):undefined)??(pixels?pixels.refine(card):refinedCorners(card,source))):card.pts.map(([x,y])=>({x,y}));return {quad:quad.map(p=>({x:p.x/width,y:p.y/height})),kind:card.kind,confidence:card.conf,partial:quad.some(p=>p.x<0 || p.y<0 || p.x>width || p.y>height)||!!region&&card.pts.some(([px,py])=>x>0&&px<=x+2||y>0&&py<=y+2||x+w<width&&px>=x+w-2||y+h<height&&py>=y+h-2)} as DetectedQuad;}).filter(c=>c.quad.length===4);
     };
     const quads=await pass(frame);
     const known=(c:DetectedQuad)=>keep.some(q=>overlap(c.quad,q)>=.6),inPile=(c:DetectedQuad)=>piles.some(q=>overlap(c.quad,q)>=.6),inCell=(c:DetectedQuad)=>c.kind==='face-down'&&cells.some(q=>overlap(c.quad,q)>=.6);
@@ -69,7 +69,8 @@ export async function detectScene(frame:RGBAImage,profile:GameProfile,detector:M
     // A card in Defense Position lies sideways, and the model scores it low with a wrong box: a weak face-up outline is checked
     // in a view turned a quarter, and replaced by the card found there. The refiner remembers each look (same box: no new run
     // until SIDEWAYS_RECHECK_MS), and a scene runs at most `SIDEWAYS_PER_SCENE` looks, new outlines before old ones.
-    if(!opts.region){
+    // A targeted pass over changed zones (`turned`) needs the same check: a card just turned to Defense lies in the crop.
+    if(!opts.region||opts.turned){
       const memory=refiner?.turned;
       const apply=(i:number,found?:{quad:Point[];confidence:number})=>{
         if(!found)return;
@@ -78,7 +79,7 @@ export async function detectScene(frame:RGBAImage,profile:GameProfile,detector:M
       };
       const due:{i:number;weak:DetectedQuad;at:number}[]=[];
       result.forEach((c,i)=>{
-        if(c.kind!=='face-up'||c.confidence>=SIDEWAYS_CHECK_BELOW||(c as {pile?:boolean}).pile)return;
+        if(c.kind!=='face-up'||c.confidence>=SIDEWAYS_CHECK_BELOW||(c as {pile?:boolean}).pile||opts.region&&c.partial)return;
         const seen=memory?.find(c.quad,c.confidence);
         if(seen)apply(i,seen.found);
         if(!seen||!memory!.fresh(seen))due.push({i,weak:c,at:seen?.at??-1});

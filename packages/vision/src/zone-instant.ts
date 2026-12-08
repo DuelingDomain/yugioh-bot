@@ -48,6 +48,10 @@ export interface ZoneInstantOptions {
   zoneCard: (zone: FieldZone) => DetectedQuad | undefined;
   /** True when this zone may take an instant read (a field slot with no card on the board and no live track). */
   eligible: (zone: FieldZone) => boolean;
+  /** True when this zone holds a tracked card: a settle there is classified (no read) and reported to `changed`. */
+  occupied?: (zone: FieldZone) => boolean;
+  /** Movement over an occupied zone ended on a different picture that is not a hand. A hint only: it never writes. */
+  changed?: (change: ZoneInstantChange) => void;
   /** True while a scan or another read holds the reader: the instant read waits, then drops. */
   busy: () => boolean;
   read: (frame: FieldFrame, card: DetectedQuad) => Promise<RecognitionResult>;
@@ -61,7 +65,8 @@ export interface ZoneInstantOptions {
   /** Longest wait for a busy reader (ms). Default 400. */
   yieldMs?: number;
 }
-export interface ZoneInstantStats { frames: number; settles: number; attempts: number; reads: number; delivered: number; skipped: Record<string, number>; watchCpuMs: number }
+export interface ZoneInstantChange { zone: FieldZone; kind: ZoneKind; /** Last moment of movement (watcher clock). */ since: number; /** Camera time of the classified frame. */ frameAt: number }
+export interface ZoneInstantStats { frames: number; settles: number; attempts: number; reads: number; delivered: number; /** Changes reported on occupied zones. */ changes: number; skipped: Record<string, number>; watchCpuMs: number }
 
 const CROP_W = 48, CROP_H = 72, MAT_REFRESH_MS = 5000, MAT_RETRY_MS = 1000, MAX_PENDING = 3, ZONE_COOLDOWN_MS = 1000, REJECT_COOLDOWN_MS = 300, IDLE_POLL_MS = 250;
 let canvas: OffscreenCanvas | undefined;
@@ -118,7 +123,7 @@ export function sameZoneLook(a: Uint8Array | undefined, b: Uint8Array | undefine
 export function createZoneInstant(options: ZoneInstantOptions) {
   const now = options.now ?? (() => performance.now());
   const maxPerSecond = options.maxPerSecond ?? 4, yieldMs = options.yieldMs ?? 400;
-  const stats: ZoneInstantStats = { frames: 0, settles: 0, attempts: 0, reads: 0, delivered: 0, skipped: {}, watchCpuMs: 0 };
+  const stats: ZoneInstantStats = { frames: 0, settles: 0, attempts: 0, reads: 0, delivered: 0, changes: 0, skipped: {}, watchCpuMs: 0 };
   const skip = (why: string) => { stats.skipped[why] = (stats.skipped[why] ?? 0) + 1; };
   let watch: ReturnType<typeof createZoneWatch> | undefined, watchKey = '', specs: ReturnType<typeof zoneSpecsFromCalibration> = [];
   let timer: ReturnType<typeof setTimeout> | undefined, running = false, working = false, disposed = false, generation = 0;
@@ -126,6 +131,9 @@ export function createZoneInstant(options: ZoneInstantOptions) {
   const settledAt = new Map<string, number>();
   let mat: MatColour | undefined, matAt = -Infinity, matTriedAt = -Infinity;
   const pending: { zone: FieldZone; settleAt: number; eventAt: number }[] = [], recent: number[] = [], zoneAt = new Map<string, number>(), movedAt = new Map<string, number>();
+  // Occupied zones have their own queue and rate: they cost one frame and one classification, never a read.
+  const occupiedPending: { zone: FieldZone; settleAt: number; commit: () => void }[] = [], occupiedRecent: number[] = [], occupiedAt = new Map<string, number>();
+  let classifying = false;
 
   function ensureWatch(frame: GrayFrame) {
     const calibration = options.calibration();
@@ -135,7 +143,7 @@ export function createZoneInstant(options: ZoneInstantOptions) {
       // Only field slots: piles and the hand are not instant zones.
       specs = zoneSpecsFromCalibration(calibration, options.format, undefined).filter(s => /^(M[1-5]|S[1-5]|EMZ[12]|FIELD)$/.test(s.id));
       watch = createZoneWatch(specs, frame, { idleIntervalMs: options.tier.idleIntervalMs, settleMs: options.tier.settleMs, budget: options.tier.budget, now });
-      watchKey = key; pending.length = 0; mat = undefined; movedAt.clear(); settledAt.clear();
+      watchKey = key; pending.length = 0; occupiedPending.length = 0; occupiedAt.clear(); occupiedRecent.length = 0; mat = undefined; movedAt.clear(); settledAt.clear();
     }
     return watch;
   }
@@ -151,12 +159,58 @@ export function createZoneInstant(options: ZoneInstantOptions) {
       movedAt.set(event.zone, Math.max(movedAt.get(event.zone) ?? -Infinity, event.at));
       // The zone rests on the picture it already had (a hand or a shadow passed): nothing to read.
       if (!event.changed) { skip('unchanged'); continue; }
-      if (!options.eligible(event.zone as FieldZone)) { w.commit(frame, event.zone); skip('not-eligible'); continue; }
+      if (!options.eligible(event.zone as FieldZone)) {
+        if (options.changed && options.occupied?.(event.zone as FieldZone)) {
+          // The baseline waits for the verdict of `report`: a resting hand must never become it.
+          if (occupiedPending.length < MAX_PENDING) occupiedPending.push({ zone: event.zone as FieldZone, settleAt: event.at, commit: w.capture(frame, event.zone) });
+          else skip('queue-full');
+        } else { w.commit(frame, event.zone); skip('not-eligible'); }
+        continue;
+      }
       if (pending.length >= MAX_PENDING) { skip('queue-full'); continue; }
       pending.push({ zone: event.zone as FieldZone, settleAt: event.at, eventAt: event.emittedAt });
     }
     stats.watchCpuMs = w.stats().cpuMs;
     if (pending.length && !working) void work();
+    if (occupiedPending.length && !classifying) void classifyOccupied();
+  }
+
+  async function classifyOccupied() {
+    classifying = true;
+    try {
+      while (occupiedPending.length && !disposed) {
+        const job = occupiedPending.shift()!;
+        try { await report(job); } catch { skip('error'); }
+      }
+    } finally { classifying = false; }
+  }
+
+  /** Fast verdict for a card zone: is what rests there now a hand? Anything else wakes the tracker for this zone. */
+  async function report(job: { zone: FieldZone; settleAt: number; commit: () => void }) {
+    if (options.enabled && !options.enabled()) return skip('disabled');
+    const at = now(), epoch = generation, calibration = options.calibration();
+    const stale = () => disposed || epoch !== generation || calibration !== options.calibration();
+    if (at - (occupiedAt.get(job.zone) ?? -Infinity) < REJECT_COOLDOWN_MS) return skip('zone-cooldown');
+    while (occupiedRecent.length && at - occupiedRecent[0] > 1000) occupiedRecent.shift();
+    if (occupiedRecent.length >= maxPerSecond) return skip('rate');
+    const card = options.zoneCard(job.zone);
+    if (!card) return skip('no-zone');
+    occupiedAt.set(job.zone, at); occupiedRecent.push(at);
+    const { frame, at: frameAt } = await options.sample();
+    try {
+      if (stale()) return;
+      const colour = matFrom(frame, job.zone), crop = zoneCropOf(frame, card.quad);
+      if (!crop || !colour) return skip('no-crop');
+      const state = classifyZone(crop, colour);
+      // A sideways card reaches the crop edge, so `edge` does not disqualify here: the tracker checks the pixels itself.
+      if (state.kind === 'hand') return skip('state-hand');
+      // Movement since the settle: this verdict is not about the picture that was captured then.
+      if (movedAt.get(job.zone)! > job.settleAt) return skip('moved');
+      job.commit();
+      if (!options.occupied?.(job.zone)) return skip('moved');
+      stats.changes++;
+      options.changed!({ zone: job.zone, kind: state.kind, since: job.settleAt, frameAt });
+    } finally { options.release(frame); }
   }
 
   async function work() {
@@ -249,8 +303,8 @@ export function createZoneInstant(options: ZoneInstantOptions) {
   return {
     push,
     start() { if (running || disposed) return; running = true; timer = setTimeout(loop, 0); },
-    stop() { generation++; running = false; clearTimeout(timer); pending.length = 0; settledAt.clear(); },
-    dispose() { disposed = true; running = false; clearTimeout(timer); pending.length = 0; },
+    stop() { generation++; running = false; clearTimeout(timer); pending.length = 0; occupiedPending.length = 0; occupiedAt.clear(); occupiedRecent.length = 0; settledAt.clear(); },
+    dispose() { disposed = true; running = false; clearTimeout(timer); pending.length = 0; occupiedPending.length = 0; },
     /** A zone settled on the board (a card placed or confirmed absent): learn the grey picture of it. */
     commit(frame: GrayFrame, zone: string) { watch?.commit(frame, zone); },
     /** True when the zone moved (or moves now) after `at` (watcher clock): a read taken before that no longer describes it. */
