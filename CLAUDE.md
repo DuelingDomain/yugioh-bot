@@ -193,3 +193,7 @@ Default canonical vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context: one `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Worktree cleanup
+
+Remove a git worktree (`git worktree remove <path>`) after its PR is merged or closed, once you verify there are no uncommitted changes, ignored runtime data/recordings, or running processes using it. Each worktree installs ~1.8 GB of `node_modules`, so leaving finished worktrees behind quickly fills the WSL disk.
