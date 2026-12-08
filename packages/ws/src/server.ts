@@ -30,8 +30,8 @@ const io: TypedServer = new Server(httpServer, {
 let healthDb: Database.Database | undefined;
 try {
   // Health is optional: ws neither creates the database nor runs migrations.
-  healthDb = new Database(resolveDraftDatabasePath(process.env.DATABASE_PATH), { fileMustExist: true, timeout: 0 });
-  healthDb.pragma("busy_timeout = 0");
+  healthDb = new Database(resolveDraftDatabasePath(process.env.DATABASE_PATH), { fileMustExist: true, timeout: 5000 });
+  healthDb.pragma("busy_timeout = 5000");
   const health = createServiceReporter({ db: healthDb, service: "ws", capacity: () => ({ connectedSockets: io.engine.clientsCount }) });
   health.start();
   const db = healthDb;

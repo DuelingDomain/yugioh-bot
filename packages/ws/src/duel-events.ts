@@ -62,9 +62,21 @@ export function registerDuelEventHandlers(io: TypedServer, opts: { secret: strin
   function pruneDuelRoom(slug: string, guildId: string): void {
     const members = occupancy.get(`duel:${guildId}:${slug}`);
     if (!members) return;
+    const checked = new Map<string, boolean>();
+    const now = Date.now();
     for (const member of [...members.values()]) {
       const claims = member.socket.data.duel;
-      if (!claims || !authorized(claims)) detachSocket(member.socket, "expired", false);
+      if (!claims || claims.expiresAt <= now) {
+        detachSocket(member.socket, "expired", false);
+        continue;
+      }
+      const key = `${claims.playerId}:${claims.seat ?? "spec"}`;
+      let ok = checked.get(key);
+      if (ok === undefined) {
+        ok = authorized(claims);
+        checked.set(key, ok);
+      }
+      if (!ok) detachSocket(member.socket, "expired", false);
     }
   }
 

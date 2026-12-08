@@ -6,7 +6,12 @@ export type WorkerReservation = (() => void) & { releasePlayers(): void; setTabl
 
 export class WorkerPool {
   private readonly active = new Set<{ players: readonly number[]; tableId?: number }>();
-  private readonly waiting: Array<{ resolve: (release: WorkerReservation) => void; reject: (error: Error) => void }> = [];
+  private readonly waiting: Array<{
+    players: readonly number[];
+    tableId?: number;
+    resolve: (release: WorkerReservation) => void;
+    reject: (error: Error) => void;
+  }> = [];
   private stopped = false;
 
   constructor(private readonly maxWorkers: number, private readonly maxTablesPerPlayer: number) {}
@@ -15,8 +20,9 @@ export class WorkerPool {
     signal?.throwIfAborted();
     if (this.stopped) throw new RequestError("The duel server is shutting down.", 503);
     const seats = [...new Set(players)];
+    const occupied = [...this.active, ...this.waiting];
     for (const player of seats) {
-      const tables = new Set([...this.active].filter(other => other.players.includes(player)).map(other => other.tableId ?? other));
+      const tables = new Set(occupied.filter(other => other.players.includes(player)).map(other => other.tableId ?? other));
       if ((tableId === undefined || !tables.has(tableId)) && tables.size >= this.maxTablesPerPlayer) {
         throw new RequestError(`You already have ${this.maxTablesPerPlayer} live duels. Finish one first.`, 429);
       }
@@ -26,6 +32,8 @@ export class WorkerPool {
     return new Promise((resolve, reject) => {
       const cleanup = () => signal?.removeEventListener("abort", abort);
       const waiter = {
+        players: seats,
+        tableId,
         resolve: (release: WorkerReservation) => { cleanup(); resolve(release); },
         reject: (error: Error) => { cleanup(); reject(error); },
       };
@@ -47,7 +55,8 @@ export class WorkerPool {
     const release = () => {
       if (!this.active.delete(entry)) return;
       while (!this.stopped && this.active.size < this.maxWorkers && this.waiting.length > 0) {
-        this.waiting.shift()!.resolve(this.reserve([]));
+        const next = this.waiting.shift()!;
+        next.resolve(this.reserve(next.players, next.tableId));
       }
     };
     return Object.assign(release, {

@@ -14,6 +14,10 @@ export function openDatabase(path = process.env.DATABASE_PATH ?? "./data/bot.sql
     db.pragma("foreign_keys = on");
     db.pragma("busy_timeout = 5000");
     db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
+    db.pragma("temp_store = MEMORY");
+    db.pragma("cache_size = -64000");
+    db.pragma("mmap_size = 268435456");
     migrate(db);
     if (db.pragma("foreign_keys", { simple: true }) !== 1) throw new Error("Foreign keys must be enabled");
     return db;

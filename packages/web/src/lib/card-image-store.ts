@@ -110,14 +110,22 @@ function imageFilename(passcode: number, variant: ImageVariant): string {
 }
 
 // Decoding a file with sharp costs about 10 ms. Do it once per file version, not on every hit of a 240-tile page.
+const VALIDATED_FILES_MAX = 32768;
 const validatedFiles = new Set<string>();
 async function readValidated(path: string): Promise<Buffer> {
   const info = await stat(path);
   const key = `${path}:${info.size}:${info.mtimeMs}`;
   const image = await readFile(path);
-  if (validatedFiles.has(key)) return image;
+  if (validatedFiles.has(key)) {
+    validatedFiles.delete(key);
+    validatedFiles.add(key);
+    return image;
+  }
   await validateCardImage(image);
-  if (validatedFiles.size >= 8192) validatedFiles.clear();
+  if (validatedFiles.size >= VALIDATED_FILES_MAX) {
+    const oldest = validatedFiles.values().next().value;
+    if (oldest !== undefined) validatedFiles.delete(oldest);
+  }
   validatedFiles.add(key);
   return image;
 }
