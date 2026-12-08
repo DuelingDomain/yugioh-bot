@@ -109,7 +109,7 @@ export const sameCrop = (a: ClipRect | undefined, b: ClipRect | undefined) => a 
 export const EMPTY_TRUTH: ClipTruth = { version: 1, draft: true, events: [] };
 
 export const CLIP_README = `Dueling Domain Remote Duels clip (.ddclip)
-This file was saved on your computer by the "Save last 30 s" button. It was not uploaded.
+This file was made by the "Save last 30 s" or "Send clip" button of an owner account. "Send clip" uploads it to the site.
 It contains your camera view of the mat (frames/), the card reader's events (events.jsonl),
 settings (session.json) and a label file (truth.json). It can show your hands and sleeves.
 Replay: npx tsx scripts/vision/replay-clip.ts <file>. Labels: npx tsx scripts/vision/label-clip.ts <file>.

@@ -83,6 +83,9 @@ const observedPile=(zone:string)=>orderedPiles.find(([physical])=>physical===zon
 const physicalZonePattern=/^(?:M[1-5]|S[1-5]|EMZ[12]|FIELD)$/;
 /** Maximum interval between a pile change and its matching destination. */
 const PILE_EXIT_MS=10_000;
+// DuelCam Activity departures: how long a card is gone before it leaves the virtual field (with and without an empty-cell proof),
+// how long a parked card still takes a pile sighting by itself, and how long a lifted face-down card may be put back as itself.
+const ACTIVITY_LEAVE_MS=1500,ACTIVITY_UNPROVEN_LEAVE_MS=4000,ACTIVITY_PARKED_WATCH_MS=10_000,ACTIVITY_SET_BACK_MS=5000;
 const PILE_REVEAL_WAIT_MS=1000,PILE_REVEAL_RECHECK_MS=200;
 const recentPileEvidence=(at:number,when:number|undefined)=>when!==undefined&&Math.abs(at-when)<=PILE_EXIT_MS;
 /** A notice shows 5 s; one with Undo shows at least 8 s, and at most this many notices stack (the newest on top). */
@@ -252,7 +255,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       departureReads.current.set(card.ref,{id:track.id,lastSeen:track.lastSeen,cardId:track.cardId,arrived:arrived??previous?.arrived,tentative,removal:removal??previous?.removal});
       if(card.faceUp&&['monster','extra-monster'].includes(card.zone))pendingLeft.current.set(track.id,{ref:card.ref,at:track.lastSeen});
     }
-    fieldDepartures.add(card,observedAt,proof&&knownDepartureName(card)?undefined:null,undefined,proof);
+    // DuelCam never waits for an answer: the card leaves the field either way, and only a pile sighting picks a pile.
+    fieldDepartures.add(card,observedAt,activityUi?(proof?ACTIVITY_LEAVE_MS:ACTIVITY_UNPROVEN_LEAVE_MS):proof&&knownDepartureName(card)?undefined:null,undefined,proof);
   }
   const fieldDepartureMissing=(value:Departure)=>outOfView(value.ref);
   // A monster the camera took off the field can go under an Xyz Monster (hint order: Xyz that attach cards first); not once it is on a pile.
@@ -1046,7 +1050,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     existing=freshBinding.existing??lateHand?.card??pileExit(track,entry,twins);
     if(!humanChoice&&pile&&existing&&(publicField(existing.zone)||existing.zone==='departing')){
       if(publicField(existing.zone))askDeparture(existing,performance.now(),event.track,provenArrival(event,track));
-      else if(fieldDepartures.items.has(existing.ref))departureReads.current.set(existing.ref,{id:event.track.id,lastSeen:event.track.lastSeen,cardId:track.cardId,arrived:provenArrival(event,track)??departureReads.current.get(existing.ref)?.arrived});
+      else {
+        // DuelCam: a card parked earlier that now shows in a pile still goes there.
+        if(activityUi&&!fieldDepartures.items.has(existing.ref)&&!departureNeedsChoice(existing)&&provenArrival(event,track))fieldDepartures.add(existing,performance.now(),null,undefined,true);
+        if(fieldDepartures.items.has(existing.ref))departureReads.current.set(existing.ref,{id:event.track.id,lastSeen:event.track.lastSeen,cardId:track.cardId,arrived:provenArrival(event,track)??departureReads.current.get(existing.ref)?.arrived});
+      }
       return;
     }
     if(!piles.has(track.zone)&&!track.faceDown&&(!existing?.faceUp||!publicField(existing.zone))){
@@ -1069,7 +1077,10 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         return;
       }
     }
-    const setBack=slide?{kind:'move' as const,card:slide.card}:canReturn?setBackFor(track,event.track.id,freshZoomBack(event,track)):undefined;
+    // DuelCam parks a lifted card at once: a back that returns to that cell soon is the same card, not a new one from the hand.
+    const parkedBack=activityUi&&canReturn&&!slide?current.current.room.state.seats[seat].twin.find(c=>c.zone==='departing'&&!c.faceUp&&!c.token&&c.ownerSeat===undefined&&
+      !departureNeedsChoice(c)&&fieldOriginSpot(c)===track.zone&&serverNow()-(c.departedFrom?.at??0)<ACTIVITY_SET_BACK_MS):undefined;
+    const setBack=slide?{kind:'move' as const,card:slide.card}:canReturn?setBackFor(track,event.track.id,freshZoomBack(event,track))??(parkedBack?{kind:'return' as const,card:parkedBack}:undefined):undefined;
     if(setBack){
       const card=setBack.card;
       // A rule-projected card can hold the virtual cell while the camera sees that card elsewhere.
@@ -1085,6 +1096,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         const updated=await mutate(proposal);
         if(!updated)return;
         if(slide)cancelDeparture(slide.from.id);
+        if(card===parkedBack)cancelDepartureRef(card.ref);
         if(departureRef.current?.ref===card.ref)setDeparture(null);
         if(setBack.kind==='flip')face.current.flipped(card.ref,performance.now());
         bindings.current.set(event.track.id,card.ref);watch.confirm(event.track.id,undefined,card.ref,false);
@@ -1720,10 +1732,34 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     for(const card of twins){
       if(card.zone!=='departing'||fieldDepartures.items.has(card.ref))continue;
       const now=performance.now(),elapsed=Math.max(0,serverNow()-(card.departedFrom?.at??serverNow()));
+      if(activityUi){
+        // No countdown and no default pile: a recent one waits for a sighting, the rest stay on "Left the field".
+        if(!card.departedFrom?.needsChoice&&elapsed<ACTIVITY_PARKED_WATCH_MS)fieldDepartures.add(card,now-elapsed,null,undefined,true);
+        continue;
+      }
       fieldDepartures.add(card,now-elapsed,card.departedFrom?.needsChoice||!knownDepartureName(card)?null:Math.max(0,5000-elapsed),
         undefined,!card.departedFrom?.needsChoice);
     }
   },[room.state,room.status,seat,watch.snapshot,fieldDepartures.items]);
+  /** DuelCam, no usable pile sighting: try again for a card still on the virtual field, and stop watching for an old parked one. */
+  function recheckActivityDeparture(item:PendingFieldDeparture,card:TwinCard) {
+    // A Tap line waits for the player.
+    if(item.quiet)return;
+    if(card.zone==='departing'){
+      if(serverNow()-(card.departedFrom?.at??serverNow())>ACTIVITY_PARKED_WATCH_MS)cancelDepartureRef(item.ref);
+      return;
+    }
+    // A proof that came late restarts the short wait.
+    if(!item.removalProven&&confirmedDeparture(card)){askDeparture(card,item.observedAt);return;}
+    // The countdown ran out while a hand or glare covered the cell.
+    const running=(fieldDepartures.rows.find(row=>row.ref===item.ref) as {secondsLeft?:number}|undefined)?.secondsLeft!==undefined;
+    if(!running&&performance.now()-item.observedAt>=ACTIVITY_UNPROVEN_LEAVE_MS&&(item.removalProven||goneFromView(card)))void fieldDepartures.choose(item.ref);
+  }
+  /** DuelCam, no empty-cell proof: the camera lost the card and nothing (hand, glare, a slide) explains it. */
+  function goneFromView(card:TwinCard) {
+    const zone=knownZone(card),snap=watch.getSnapshot?.(),removal=departureReads.current.get(card.ref)?.removal;
+    return outOfView(card.ref)&&!(zone&&(snap?.handZones?.includes(zone)||snap?.blindZones?.includes(zone)))&&!(removal&&linkedSlide(removal,snap,true));
+  }
   const checkDepartures=useRef(()=>{});
   checkDepartures.current=()=>{
     if(!live()||document.hidden)return;
@@ -1734,7 +1770,10 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(!card||departureNeedsChoice(card))continue;
       const seen=departurePileEvidence(item,card);
       // Keep the chip interactive while the pile editor owns this arrival.
-      if(!seen||pileDepartureInReview(seen)||seen.faceUp&&!knownDepartureName(card)&&!departurePileName(receivingTrack(seen)))continue;
+      if(!seen||pileDepartureInReview(seen)||seen.faceUp&&!knownDepartureName(card)&&!departurePileName(receivingTrack(seen))){
+        if(activityUi)recheckActivityDeparture(item,card);
+        continue;
+      }
       fieldDepartures.settleSeen(item.ref);
     }
   };
@@ -2036,7 +2075,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(!choice&&departureNeedsChoice(card))return seenOnly?'waiting':'blocked';
       const evidence=departureReads.current.get(item.ref);
       const seen=watch.enabled&&!item.tapDefault?departurePileEvidence(item,card):undefined;
-      if(!choice&&card.zone!=='departing'&&!seen&&!item.removalProven)return seenOnly?'waiting':'blocked';
+      // DuelCam: a pile is chosen only from a sighting. Without one the card is parked off the field.
+      const park=activityUi&&!choice&&!item.tapDefault;
+      if(!choice&&card.zone!=='departing'&&!seen&&!item.removalProven&&!(park&&goneFromView(card)))return seenOnly?'waiting':'blocked';
       if(seenOnly&&(!seen||!live()||document.hidden||pileDepartureInReview(seen)))return 'waiting';
       const arrival=seen??item.arrival;
       const destination=choice??fieldDepartureDefault(arrival);
@@ -2059,8 +2100,14 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const receiving=receivingTrack(seen);
       const needsName=!choice&&!knownDepartureName(currentCard)&&(move.zone==='graveyard'||move.zone==='banished'&&move.faceUp);
       const pileName=needsName?departurePileName(receiving):undefined;
-      if(needsName&&!pileName)return seenOnly?'waiting':'blocked';
-      const proposal=!choice&&seen?stampPileTrack({...move,confirmed:true,...pileName,
+      const unplaced=park&&(!arrival||needsName&&!pileName);
+      if(unplaced&&(seenOnly||card.zone==='departing'))return 'waiting';
+      if(needsName&&!pileName&&!unplaced)return seenOnly?'waiting':'blocked';
+      const target=unplaced?'departing':move.zone;
+      const proposal:RemoteActionProposal=unplaced?{type:'twin.move',source:'auto',actorSeat:seat,seat,cardRef:item.ref,fieldDeparture:true,zone:'departing',
+        ...(currentCard.faceUp&&currentCard.name?{name:item.name}:{}),
+        cam:{...fieldCameraStamp(undefined,'camera','departure-clear',item.observedAt),...(item.removalProven?{departureProven:true as const}:{})}}
+        :!choice&&seen?stampPileTrack({...move,confirmed:true,...pileName,
         cam:fieldCameraStamp(undefined,'camera','departure-pile',receiving?.lastSeen??item.observedAt)},receiving):move;
       const autoAllowed=()=>!document.hidden&&cameraWriteAllowed(proposal,item.tapDefault)&&!pileDepartureInReview(seen);
       const originReturned=()=>card.zone!=='departing'&&watch.getTracks().some(track=>
@@ -2078,7 +2125,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       }
       const currentDeparture=()=>validRoom(current.current.room)&&fieldDepartures.items.get(item.ref)===item;
       const sameArrival=()=>{
-        if(!seen)return true;
+        if(!seen||unplaced)return true;
         const latest=departurePileEvidence(item,card);
         return latest?.zone===seen.zone&&latest.faceUp===seen.faceUp&&
           ('track' in seen?'track' in latest&&latest.track.id===seen.track.id:'twin' in latest&&latest.twin.ref===seen.twin.ref)&&
@@ -2091,8 +2138,13 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(!choice&&originStillHere()){clearDepartureRead(item.ref);return true;}
         return stillValid()?false:seenOnly?'waiting':'blocked';
       }
-      if(!choice&&updated.state.seats[seat].twin.find(c=>c.ref===item.ref)?.zone!==move.zone)return 'blocked';
+      if(!choice&&updated.state.seats[seat].twin.find(c=>c.ref===item.ref)?.zone!==target)return 'blocked';
       current.current.room=updated;
+      if(unplaced){
+        current.current.room=await announceAuto(current.current.room,act);
+        // The read stays: a later sighting in a pile still moves the card there.
+        return 'waiting';
+      }
       let undoTarget=updated.state.undo?.actionId??'';
       if(destination==='keep'||destination==='set')holdDepartureChoice(item.ref);
       if(live()&&!document.hidden&&seen?.zone===move.zone&&(seen.zone==='graveyard'||seen.faceUp===move.faceUp)){
@@ -2113,9 +2165,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       }
       if(!choice){
         if(!item.tapDefault)current.current.room=await announceAuto(current.current.room,act);
-        if(watch.enabled)setDeparture({ref:item.ref,name:item.name,zone:move.zone,down:move.zone==='banished'&&!move.faceUp});
-        setNotice(`${item.name} left the field${seen?' · seen on camera':''} · auto`);
-        setUndoId(undoTarget);
+        // DuelCam has one departure notice, "Left the field": no second one over the camera.
+        if(!activityUi){
+          if(watch.enabled)setDeparture({ref:item.ref,name:item.name,zone:move.zone,down:move.zone==='banished'&&!move.faceUp});
+          setNotice(`${item.name} left the field${seen?' · seen on camera':''} · auto`);
+          setUndoId(undoTarget);
+        }
       }
       clearDepartureRead(item.ref);
       return true;
@@ -2141,6 +2196,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(!moved)return;
       const adopted=await adoptPileCard(act,seen,ref,moved.state.undo?.actionId??'');
       const name=card.name??'Card';
+      if(activityUi)return;
       setDeparture({ref,name,zone:seen.zone,...(seen.zone==='banished'&&!seen.faceUp?{down:true}:{})});
       setNotice(`${name} → ${fieldLeaveLabel(seen.zone,seen.faceUp)} · seen on camera · auto`);setUndoId(adopted?.undoTarget??moved.state.undo?.actionId??'');
     }).finally(()=>{lateBusy.current=false;});
@@ -2838,7 +2894,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const undoOk=(id:string)=>{const history=room.state.undoHistory;return history?history.some(entry=>entry.actionId===id&&!entry.undone&&!entry.reason):room.state.undo?.actionId===id;};
   return <>
     <style>{readingStyles}</style>
-    <FieldDepartureList queue={fieldDepartures} dock={dock} compactOnPhone={compactDepartures} defaultChoice={item=>{
+    {/* DuelCam: only quiet Tap lines and failed saves show here. "Left the field" holds the rest. */}
+    <FieldDepartureList queue={activityUi?{...fieldDepartures,rows:fieldDepartures.rows.filter(row=>row.quiet||row.error)}:fieldDepartures} dock={dock} compactOnPhone={compactDepartures} defaultChoice={item=>{
       const card=st.seats[seat].twin.find(card=>card.ref===item.ref);
       if(!card||!live(item.tapDefault?'tap':'auto')||departureNeedsChoice(card))return;
       const seen=!item.tapDefault?departurePileEvidence(item,card):undefined;

@@ -2,6 +2,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { RemoteActionProposal, RemoteRoom } from '@yugidraft/shared/remote';
 import { FIELD_LEAVE_DESTINATIONS, fieldLeaveLabel } from '@/lib/remote/field-proposals';
+import { inActivity } from '@/lib/activity/runtime';
+import { useActivityTableSlot } from '@/lib/activity/table-slot';
 import { playerStamp } from '@/lib/remote/field-timing';
 import { cardCode, cardName } from './model';
 import { cardInfo } from './catalog';
@@ -19,18 +21,29 @@ type Anchor = { l: number; b: number; w: number; h: number };
  * Cards the camera just sent away from the field (the default destination, or a pile it saw). A floating overlay on the left: it never moves the board.
  * Each new card shows as a compact note that fades by itself; a click on it opens that card's destinations. The summary chip
  * stays and lists every kept card, so a destination can be fixed later. Nothing here takes focus.
+ * DuelCam Activity: this chip is the one departure notice. It also lists every card that is off the field with no pile yet
+ * (`departing`), and no notes pop up over the camera.
  */
 export function RecentDepartures({ room, seat, onAction }: { room: RemoteRoom; seat: number; onAction(action: RemoteActionProposal): void }) {
   const mine = room.solo || seat === room.mySeat;
-  const events = mine ? [...room.events].reverse().filter(e => e.action.type === 'twin.move' && e.action.seat === seat && e.action.source === 'auto' && e.action.cam?.by !== 'player' && ['hand','extra','graveyard','banished'].includes(e.action.zone)) : [];
+  const activitySlot = useActivityTableSlot();
+  const activity = !!activitySlot || inActivity();
+  const piles = activity ? [...PILES, 'departing'] : PILES;
+  const events = mine ? [...room.events].reverse().filter(e => e.action.type === 'twin.move' && e.action.seat === seat && e.action.source === 'auto' && e.action.cam?.by !== 'player' && ['hand','extra','graveyard','banished', ...(activity ? ['departing'] : [])].includes(e.action.zone)) : [];
   const seen = new Set<string>();
-  const items = events.flatMap(e => {
+  const moved = events.flatMap(e => {
     if (e.action.type !== 'twin.move' || seen.has(e.action.cardRef)) return [];
     seen.add(e.action.cardRef);
     const ref=e.action.cardRef,card = room.state.seats[seat]?.twin.find(c => c.ref === ref);
     // A card that is back on the field (Undo) or moved on to another zone no longer counts as a departure.
-    return card && PILES.includes(card.zone) ? [{ card, event: e }] : [];
-  }).slice(0, 6);
+    return card && piles.includes(card.zone) ? [{ card, id: e.id }] : [];
+  });
+  // Every card still without a pile stays listed (also one a new card pushed off its cell, or one past the newest 6).
+  const parked = activity && mine ? (room.state.seats[seat]?.twin ?? []).filter(card => card.zone === 'departing' && !card.token && card.ownerSeat === undefined) : [];
+  const items = [
+    ...parked.map(card => ({ card, id: moved.find(item => item.card.ref === card.ref)?.id ?? `departing:${card.ref}` })),
+    ...moved.filter(item => !parked.some(card => card.ref === item.card.ref)).slice(0, 6),
+  ];
   const [open, setOpen] = useState<string | null>(null);
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const [, tick] = useState(0);
@@ -38,10 +51,10 @@ export function RecentDepartures({ room, seat, onAction }: { room: RemoteRoom; s
   // When each entry first showed here. Entries that were already there at mount (a reload, a late join) never pop up as notes.
   const firstSeen = useRef(new Map<string, number>());
   const mounted = useRef(false);
-  for (const { event } of items) if (!firstSeen.current.has(event.id)) firstSeen.current.set(event.id, mounted.current ? Date.now() : 0);
+  for (const { id } of items) if (!firstSeen.current.has(id)) firstSeen.current.set(id, mounted.current ? Date.now() : 0);
   const now = Date.now();
-  const fresh = items.filter(({ event }) => !gone.has(event.id) && (firstSeen.current.get(event.id) ?? 0) > 0 && now - firstSeen.current.get(event.id)! < NOTE_MS);
-  const nextEnd = Math.min(...fresh.map(({ event }) => firstSeen.current.get(event.id)! + NOTE_MS));
+  const fresh = activity ? [] : items.filter(({ id }) => !gone.has(id) && (firstSeen.current.get(id) ?? 0) > 0 && now - firstSeen.current.get(id)! < NOTE_MS);
+  const nextEnd = Math.min(...fresh.map(({ id }) => firstSeen.current.get(id)! + NOTE_MS));
   useEffect(() => { mounted.current = true; }, []);
   useEffect(() => {
     if (!Number.isFinite(nextEnd)) return;
@@ -49,7 +62,7 @@ export function RecentDepartures({ room, seat, onAction }: { room: RemoteRoom; s
     return () => clearTimeout(timer);
   }, [nextEnd]);
   // A panel for a card that dropped out of the list (Undo, or more than 6 newer cards) closes.
-  const openGone = !!open && open !== 'all' && !items.some(({ event }) => event.id === open);
+  const openGone = !!open && open !== 'all' && !items.some(({ id }) => id === open);
   useEffect(() => { if (openGone) setOpen(null); }, [openGone]);
   useEffect(() => {
     if (!open) return;
@@ -105,27 +118,28 @@ export function RecentDepartures({ room, seat, onAction }: { room: RemoteRoom; s
   }, [has, seat]);
   if (!items.length) return null;
   const live = room.status === 'active' && !room.state.ended && !room.state.seats[seat]?.eliminated;
-  const shown = open ? items.filter(({ event }) => open === 'all' || event.id === open) : [];
+  const shown = open ? items.filter(({ id }) => open === 'all' || id === open) : [];
   const notes = open ? [] : fresh.slice(0, NOTE_MAX);
   return <div ref={root} className={s.depDock} data-testid="recent-departures"
     style={anchor ? { '--dep-b': `${anchor.b}px`, ...(anchor.w ? { '--dep-l': `${anchor.l}px`, '--dep-w': `${anchor.w}px`, '--dep-h': `${anchor.h}px` } : {}) } as CSSProperties : undefined}>
     {shown.length ? <div className={s.depPanel}>
-      {shown.map(({ card, event }) => {
+      {shown.map(({ card, id }) => {
       const change = [...room.state.undoHistory??[]].sort((a,b)=>b.order-a.order).find(e => !e.undone && e.actorSeat === (room.solo ? seat : room.mySeat) && e.cards.includes(`${seat}:${card.ref}`));
       const question = `${cardName(card, cardInfo(cardCode(card)))} left — choose where it went`;
-      return <div key={event.id} role="group" aria-label={question}>
-        <b>{question}</b><span> → {fieldLeaveLabel(card.zone,card.faceUp)}</span>
-        {FIELD_LEAVE_DESTINATIONS.map(d => <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} key={d.title} disabled={!live || !PILES.includes(card.zone) || card.zone === d.zone && (d.zone !== 'banished' || card.faceUp === !('down' in d))} onClick={() => onAction({type:'twin.move',actorSeat:room.solo?seat:room.mySeat,seat,cardRef:card.ref,zone:d.zone,confirmed:true,cam:playerStamp('recent-departure'),...(d.zone === 'banished' ? {faceUp:!('down' in d)} : d.zone === 'graveyard' ? {faceUp:true} : d.zone === 'extra'&&card.faceUp&&/pendulum/i.test(cardInfo(cardCode(card))?.type??'')?{faceUp:true,pendulum:true}:d.zone === 'deck' || d.zone === 'extra' ? {faceUp:false} : {})})}>{d.title}</button>)}
+      const parkedCard = card.zone === 'departing';
+      return <div key={id} role="group" aria-label={question}>
+        <b>{question}</b><span> → {parkedCard ? 'off the field' : fieldLeaveLabel(card.zone,card.faceUp)}</span>
+        {FIELD_LEAVE_DESTINATIONS.map(d => <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} key={d.title} disabled={!live || !piles.includes(card.zone) || card.zone === d.zone && (d.zone !== 'banished' || card.faceUp === !('down' in d))} onClick={() => onAction({type:'twin.move',actorSeat:room.solo?seat:room.mySeat,seat,cardRef:card.ref,zone:d.zone,confirmed:true,cam:playerStamp('recent-departure'),...(parkedCard?{fieldDeparture:true as const,...(d.zone==='hand'?{faceUp:false,position:'attack' as const}:{})}:{}),...(d.zone === 'banished' ? {faceUp:!('down' in d)} : d.zone === 'graveyard' ? {faceUp:true} : d.zone === 'extra'&&card.faceUp&&/pendulum/i.test(cardInfo(cardCode(card))?.type??'')?{faceUp:true,pendulum:true}:d.zone === 'deck' || d.zone === 'extra' ? {faceUp:false} : {})})}>{d.title}</button>)}
         <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} disabled={!live || !change || !!change.reason} title={change?.reason} onClick={() => { if (change) onAction({type:'undo',actorSeat:room.solo?seat:room.mySeat,targetActionId:change.actionId,cam:playerStamp('recent-departure-undo')}); }}>Undo</button>
       </div>;
       })}
     </div> : null}
     <div className={s.depNotes} role="status">
-      {notes.map(({ card, event }) => <button type="button" key={event.id} className={s.depNote} onClick={() => { setOpen(event.id); setGone(g => new Set(g).add(event.id)); }}>
+      {notes.map(({ card, id }) => <button type="button" key={id} className={s.depNote} onClick={() => { setOpen(id); setGone(g => new Set(g).add(id)); }}>
         <b>{cardName(card, cardInfo(cardCode(card)))} left — choose where it went</b>
       </button>)}
       {!open && fresh.length > NOTE_MAX ? <span className={s.depMore}>+{fresh.length - NOTE_MAX}</span> : null}
     </div>
-    <button type="button" className={s.depChip} aria-expanded={open === 'all'} onClick={() => { setOpen(open === 'all' ? null : 'all'); setGone(new Set(items.map(i => i.event.id))); }}>Left the field ({items.length})</button>
+    <button type="button" className={s.depChip} aria-expanded={open === 'all'} onClick={() => { setOpen(open === 'all' ? null : 'all'); setGone(new Set(items.map(i => i.id))); }}>Left the field ({items.length})</button>
   </div>;
 }

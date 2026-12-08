@@ -45,6 +45,7 @@ export function describeEvent(event: RemoteEvent, name: (seat: number) => string
       if (a.card.token && a.seat !== a.actorSeat) { const label = a.card.name ?? "Token"; return { kind: "CD", text: `${who} placed ${/^[aeiou]/i.test(label) ? "an" : "a"} ${label} on ${name(a.seat)}'s field`, undoable: true }; }
       return { kind: "CD", text: a.summon ? summonLine(a.summon.kind, a.card.name ?? card(a.card.cardId ?? a.card.passcode) ?? refName(a.seat, a.card.ref) ?? "a card", a.seat, a.summon.materialRefs, refName) : a.zoneRule ? `${a.card.name ?? card(a.card.cardId ?? a.card.passcode) ?? "A card"}: ${a.zoneRule}${a.source === 'auto' ? ' · auto' : ''}` : `${a.card.name ?? card(a.card.cardId ?? a.card.passcode) ?? "A card"} placed on ${name(a.seat)}'s field${a.source === 'auto' ? ' · auto' : ''}`, undoable: true };
     case "twin.move": if (a.fieldDeparture) {
+      if (a.zone === 'departing') return { kind: "CD", text: `${a.name ?? 'A card'} left the field${a.source === 'auto' ? ' · auto' : ''}`, undoable: true };
       const destination = a.zone === 'deck' ? a.deckPlacement === 'top' ? 'top of Deck' : 'shuffled into Deck'
         : a.zone === 'banished' ? a.faceUp ? 'Banished' : 'Banished face-down'
           : a.zone === 'extra' ? a.pendulum ? 'Extra Deck face-up' : 'Extra Deck face-down'

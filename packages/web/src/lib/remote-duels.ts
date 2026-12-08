@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createRemoteDuelService, TournamentRemoteError } from "@yugidraft/shared/services";
 import { remoteActionSchema, remoteAssert, remoteBestOfSchema, type RemoteTable, type RemoteRevealedHand, type RemoteFirstPlayerMode, RemoteDuelError, type SeatCount } from "@yugidraft/shared/remote";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
+import { isOwnerUser } from "@yugidraft/shared/access/owner-access";
 import { signedTransport } from "@yugidraft/shared/internal-auth";
 import { errorResponseBody, log } from "@yugidraft/shared/observability";
 import { requireWebAccess } from "./web-access";
@@ -37,7 +38,9 @@ export function remoteHybridEnabledFor(userId: number): boolean {
 }
 export function remoteRoomForViewer<T extends RemoteTable & { mySeat?: number; spectator?: boolean }>(room: T, userId: number) {
   const voiceEnabled = room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator && remoteVoiceEnabledFor(userId);
-  return { ...room, unsureNamesEnabled:room.mySeat!==undefined&&room.mySeat>=0&&!room.spectator&&remoteUnsureNamesEnabledFor(userId), voiceEnabled, voiceDiagnosticsEnabled: voiceEnabled && remoteVoiceDiagnosticsEnabledFor(userId) };
+  // Diagnostic clips: an owner-listed account at its own seat only (see the dev-clip route, which checks the same).
+  const devClip = room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator && isOwnerUser(userId);
+  return { ...room, ...(devClip ? { devClip } : {}), unsureNamesEnabled:room.mySeat!==undefined&&room.mySeat>=0&&!room.spectator&&remoteUnsureNamesEnabledFor(userId), voiceEnabled, voiceDiagnosticsEnabled: voiceEnabled && remoteVoiceDiagnosticsEnabledFor(userId) };
 }
 /** For pages and files that have no actor yet: the signed-in viewer, against the switch and the rollout list. */
 export async function remoteDuelViewerId(): Promise<number | null> {

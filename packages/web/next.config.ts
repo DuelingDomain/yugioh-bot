@@ -9,6 +9,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   experimental: {
     turbopackFileSystemCacheForBuild: process.env.NEXT_BUILD_FS_CACHE === "1",
+    // The proxy cuts request bodies at 10 MB by default; an owner diagnostic clip can be up to 32 MiB (Caddy caps the other routes).
+    proxyClientMaxBodySize: "33mb",
   },
   env: { NEXT_PUBLIC_SENTRY_ENVIRONMENT: process.env.SENTRY_ENVIRONMENT ?? "", NEXT_PUBLIC_SENTRY_RELEASE: process.env.SENTRY_RELEASE ?? "" },
   poweredByHeader: false,

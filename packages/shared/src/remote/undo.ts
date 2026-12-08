@@ -362,7 +362,7 @@ export function remoteUndoLabel(action: RemoteAction, position?: RemotePosition)
   const seat = action.type === "twin.control" ? action.toSeat : "seat" in action ? action.seat : action.actorSeat;
   const twin = position?.seats[seat].twin.find(c=>c.ref===ref);
   const name = twin && remotePublicCard(twin) ? twin.name ?? position?.deckChecks.instances.find(i=>i.seat===seat && i.refs.includes(twin.ref))?.name ?? "Card" : "Card";
-  const zone = (z: string, slot?: number) => ({monster:"M", "spell-trap":"S", pendulum:"P", "extra-monster":"EMZ"}[z] ?? z) + (slot ?? "");
+  const zone = (z: string, slot?: number) => ({departing:"Off the field", monster:"M", "spell-trap":"S", pendulum:"P", "extra-monster":"EMZ"}[z] ?? z) + (slot ?? "");
   switch (action.type) {
     case "time.set": return `Set the timer to ${remoteTimerDurationLabel(action.minutes)}`;
     case "time.off": return "Turned off the match timer";

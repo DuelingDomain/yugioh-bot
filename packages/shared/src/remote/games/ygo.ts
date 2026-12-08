@@ -592,6 +592,14 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         }
       }
       if (action.type === "twin.move") {
+        // The card left the field and no pile is known: free its cell now. A later move names the destination.
+        if (action.fieldDeparture && action.zone === "departing") {
+          remoteAssert(FIELD_ZONES.has(card.zone) && card.ownerSeat === undefined && !action.vacatedRef && !action.deckPlacement && action.cardId === undefined,
+            "The card has already left the field", 409);
+          parkRemoteFieldDeparture(card, at);
+          if (!card.faceUp) delete card.nameCandidates;
+          break;
+        }
         validZone(action.zone);
         if (action.fieldDeparture) {
           remoteAssert(FIELD_ZONES.has(beforeZone), "The card has already left the field", 409);
