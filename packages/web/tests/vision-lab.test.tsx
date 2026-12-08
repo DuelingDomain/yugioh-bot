@@ -2560,3 +2560,70 @@ it('withdraws an unanswered name question on a sure read and keeps a confirmed n
   }finally{fixture.dispose();}
  }
 });
+
+describe('DuelCam Activity field clearing',()=>{
+ const man={ref:'man',zone:'monster',slot:2,cardId:cards[0].passcode,name:cards[0].name,faceUp:true,position:'attack'};
+ const back={ref:'lifted-set',zone:'spell-trap',slot:4,faceUp:false,position:'attack'};
+ async function activityFixture(run:(f:Awaited<ReturnType<typeof typedWatcherFixture>>,advance:(ms:number)=>Promise<void>,clock:()=>number)=>Promise<void>){
+  const {setActivityRuntime}=await import('../src/lib/activity/runtime');
+  setActivityRuntime({publicOrigin:'https://duel.test',navigate:()=>{},openExternal:()=>{}});
+  // The server stamps the time of an action; the parked card's age comes from it.
+  const fixture=await typedWatcherFixture(cards[0],'M2',[{...man},{...back}],'moved',undefined,async proposal=>{proposal.at=Date.now();});
+  let now=performance.now();
+  vi.useFakeTimers();
+  try{
+   vi.spyOn(performance,'now').mockImplementation(()=>now);
+   const advance=async(ms:number)=>{for(let left=ms;left>0;left-=100)await act(async()=>{const step=Math.min(100,left);now+=step;await vi.advanceTimersByTimeAsync(step);});};
+   await advance(2500);
+   await run(fixture,advance,()=>now);
+  }finally{fixture.dispose();vi.mocked(performance.now).mockRestore();vi.useRealTimers();setActivityRuntime(null);}
+ }
+ const zoneOf=(fixture:Awaited<ReturnType<typeof typedWatcherFixture>>,ref:string)=>fixture.room().state.seats[0].twin.find((c:any)=>c.ref===ref)?.zone;
+ it('takes lifted cards off the field with no GY when the camera sees no GY card, with one "Left the field" chip',async()=>{
+  const {RecentDepartures}=await import('../src/components/remote/ui/recent-departures');
+  await activityFixture(async(fixture,advance,clock)=>{
+   const watch=state.fieldWatch.watch;
+   const set=fixture.addTrack({id:back.ref,zone:'S4',cardId:undefined,faceDown:true,removed:false,visible:true,firstSeen:0,lastSeen:clock()});
+   watch.getSnapshot=()=>watch.snapshot;watch.isRemoved=(id:string)=>!!watch.getTrack(id)?.removed;
+   for(const track of [fixture.track,set])Object.assign(track,{removed:true,visible:false,lastSeen:clock()});
+   // One card with an empty-cell proof, one without any proof.
+   await fixture.emit({type:'removed',reason:'empty',removedAt:clock(),track:{...fixture.track}});
+   await fixture.emit({type:'removed',removedAt:clock(),track:{...set}});
+   expect(screen.queryByTestId('field-departures')).toBeNull();
+   await advance(1600);
+   expect(zoneOf(fixture,man.ref)).toBe('departing');
+   await advance(3000);
+   expect(zoneOf(fixture,back.ref)).toBe('departing');
+   await advance(20_000);
+   const moves=fixture.post.mock.calls.map(([p]:any[])=>p).filter((p:any)=>p.type==='twin.move');
+   expect(moves.map((p:any)=>p.zone)).toEqual(['departing','departing']);
+   expect(screen.queryByTestId('field-departures')).toBeNull();
+   expect(screen.queryByTestId('field-departure-toast')).toBeNull();
+
+   const onAction=vi.fn();
+   render(<RecentDepartures room={fixture.room()} seat={0} onAction={onAction}/>);
+   const chip=within(screen.getByTestId('recent-departures'));
+   fireEvent.click(chip.getByRole('button',{name:'Left the field (2)'}));
+   const row=within(chip.getByRole('group',{name:`${man.name} left — choose where it went`}));
+   expect(row.getByRole('button',{name:'Undo'})).toBeInTheDocument();
+   fireEvent.click(row.getByRole('button',{name:'Hand'}));
+   expect(onAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'twin.move',cardRef:man.ref,zone:'hand',faceUp:false,fieldDeparture:true}));
+  });
+ });
+ it('moves a lifted card to the GY when the camera sees it arrive there',async()=>{
+  await activityFixture(async(fixture,advance,clock)=>{
+   const watch=state.fieldWatch.watch;
+   watch.getSnapshot=()=>watch.snapshot;watch.isRemoved=(id:string)=>id===man.ref&&fixture.track.removed;
+   Object.assign(fixture.track,{removed:true,visible:false,lastSeen:clock()});
+   await fixture.emit({type:'removed',reason:'empty',removedAt:clock(),track:{...fixture.track}});
+   await advance(2000);
+   expect(zoneOf(fixture,man.ref)).toBe('departing');
+   const top=fixture.addTrack({id:'gy-man',zone:'GY',cardId:cards[0].cardId,faceDown:false,state:'identified',removed:false,visible:true,firstSeen:clock(),lastSeen:clock(),restSince:clock()});
+   Object.assign(watch.snapshot,{lastFullAt:clock(),pileTouchedAt:{GY:clock()},pileContactAt:{GY:clock()}});
+   await fixture.emit({type:'placed',track:{...top}});
+   await advance(1000);
+   expect(zoneOf(fixture,man.ref)).toBe('graveyard');
+   expect(screen.queryByTestId('field-departure-toast')).toBeNull();
+  });
+ });
+});

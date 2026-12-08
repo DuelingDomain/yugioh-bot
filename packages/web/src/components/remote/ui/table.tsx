@@ -99,7 +99,7 @@ import { confirmTapFieldPresence, noteFieldPileArrival, pendingFieldDeparture, p
 import { isTournamentTable, stateMode, seatBoardOff } from "@/lib/remote/tournament-detection";
 import {manualFieldZoneWarning,projectFieldZone,tokenInCell,becomesTrapMonster,equipSourceOnField,fieldZoneCheck,isFieldSpell} from '@/lib/remote/field-legality';
 import {fieldCenter,fieldOrientation,fieldZoneAt,fieldZoneLocation,isCovered,mapFieldZone,onMat,publicPileOutlines,type FieldFormat,type FieldZone} from '@yugidraft/vision';
-import {resolveWebcamOnly,useZoneGrid,useTapToIdentify,tapToIdentifyNow,currentZoneGrid,setFieldDeveloper,useFieldWatcherError,readGridPref,writeGridPref,useGridPreference} from '@/lib/remote/zone-grid';
+import {resolveWebcamOnly,useZoneGrid,useTapToIdentify,tapToIdentifyNow,currentZoneGrid,setFieldDeveloper,setFieldClipOwner,useFieldWatcherError,readGridPref,writeGridPref,useGridPreference} from '@/lib/remote/zone-grid';
 import {distinctFieldQuads,fieldReadingPlaceholder,rememberFieldObservation} from '@/lib/remote/field-proposals';
 import {SUMMON_WINDOW_MS} from '@/lib/remote/field-summons';
 import { useCardMenu } from "./card-menu";
@@ -165,6 +165,8 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   useEffect(() => { if (closedByHost) router.replace(remotePath("/duels?notice=closed")); }, [closedByHost, router]);
   const isDeveloper = room?.isDeveloper === true;
   useEffect(() => { setFieldDeveloper(isDeveloper); return () => setFieldDeveloper(false); }, [isDeveloper]);
+  const devClip = room?.devClip === true;
+  useEffect(() => { setFieldClipOwner(devClip); return () => setFieldClipOwner(false); }, [devClip]);
   if (!room) return <div className={`${duelFontClasses} ${s.app}`} data-mode="1v1"><div className={s.shell} style={{ display: "grid", placeItems: "center", alignContent: "center", gap: 12 }}>
     <p role="status" data-testid="remote-load-note" style={{ color: "var(--ink2)", maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{ctl.loadError ? `${ctl.loadError.message.replace(/\.$/, "")}. Join an open seat to enter.` : "Loading table…"}</p>
     {ctl.loadError ? <p style={{ color: "var(--ink2)", fontSize: 13, lineHeight: 1.55, maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{REMOTE_LOAD_ERROR_NOTICE}</p> : null}
@@ -944,7 +946,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const at: PopAt = { anchor: start.anchor, feed: start.feed };
     const spot = tapMemory(seat)?.spot(start.x, start.y);
     ctx.current = { seat, x: start.x, y: start.y, at, id, ...(spot ? { spot } : {}) };
-    setTray({ seat, ownerName: name(seat), status: "empty", guesses: [], note: `Search for the card${sayItsName}.`, reader: "none", at });
+    setTray({ seat, ownerName: name(seat), status: "empty", manual: true, guesses: [], note: `Search for the card${sayItsName}.`, reader: "none", at });
     layers.open("tray");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers, name, hub]);
@@ -2562,7 +2564,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
               if(!done) return;
             }
             ctx.current={seat:origin.seat,x:ctx.current?.x ?? .5,y:ctx.current?.y ?? .5,at:popAt,id:++readCounter.current,cardRef:origin.ref};
-            setTray({seat:origin.seat,ownerName:name(origin.seat),status:"empty",guesses:[],note:"Select the shown card. Its identity will be public.",reader:"",at:popAt});layers.open("tray");
+            setTray({seat:origin.seat,ownerName:name(origin.seat),status:"empty",manual:true,guesses:[],note:"Select the shown card. Its identity will be public.",reader:"",at:popAt});layers.open("tray");
           })();
         } : undefined} />;
     })() : null}

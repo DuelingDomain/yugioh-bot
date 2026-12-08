@@ -46,11 +46,20 @@
         path /api/remote/*/recording
         query n=*
     }
+    # Owner diagnostic clips (.ddclip). The app itself allows owner accounts only and caps at 32 MiB.
+    @devClip {
+        method POST
+        path /api/remote/*/dev-clip
+    }
     @otherBody {
         not {
             method POST
             path /api/remote/*/recording
             query n=*
+        }
+        not {
+            method POST
+            path /api/remote/*/dev-clip
         }
     }
     request_body @otherBody {
@@ -58,6 +67,9 @@
     }
     request_body @recordingChunk {
         max_size 9MB
+    }
+    request_body @devClip {
+        max_size 33MiB
     }
     # Allow crawling so search engines can read noindex, including on redirects.
     # Authentication still protects private app content.

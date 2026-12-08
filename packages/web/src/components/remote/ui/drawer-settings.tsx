@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { ThemedSelect } from "@/components/ui/themed-select";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
-import { saveFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
-import { setFieldDebugEnabled, useCardDetection, useFieldDebugEnabled, useFieldDeveloper, useFieldWatcherError, useGridPreference, useHoverFreeze, useZoneGrid, writeHoverFreeze } from "@/lib/remote/zone-grid";
+import { saveFieldClip, uploadFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
+import { setFieldDebugEnabled, useCardDetection, useFieldClipOwner, useFieldDebugEnabled, useFieldDeveloper, useFieldWatcherError, useGridPreference, useHoverFreeze, useZoneGrid, writeHoverFreeze } from "@/lib/remote/zone-grid";
 import type { useCameraLock } from "@/lib/remote/use-camera-lock";
 import { SET_GUARD_SETTINGS, useSetGuards } from "@/lib/remote/set-card-settings";
 import { stateMode } from "@/lib/remote/tournament-detection";
@@ -211,9 +211,10 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
 function AdminSection({ setup }: { setup: CameraMenuSetup }) {
   const { room, isAdmin } = setup;
   const you = room.mySeat >= 0 && !room.spectator;
-  const inActivity = !!useActivityTableSlot();
-  // Debug and the clip need my own seat (`you`) as well as the developer flag.
-  const developer = useFieldDeveloper() && you, debugOn = useFieldDebugEnabled(), clipReady = useFieldClipReady();
+  const activity = !!useActivityTableSlot() || inActivity();
+  // Debug and the clip need my own seat (`you`) as well as the developer (or, for the clip alone, the clip owner) flag.
+  const developer = useFieldDeveloper() && you, clipOwner = useFieldClipOwner() && you, debugOn = useFieldDebugEnabled(), clipReady = useFieldClipReady();
+  const [sending, setSending] = useState(false);
   const [clip, setClip] = useState<{ text: string; saved: boolean; detail: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
@@ -226,14 +227,27 @@ function AdminSection({ setup }: { setup: CameraMenuSetup }) {
     });
     timer.current = setTimeout(() => setClip(null), 6000);
   };
+  const sendClip = async () => {
+    if (timer.current) clearTimeout(timer.current);
+    setSending(true); setClip(null);
+    const result = await uploadFieldClip(room.slug);
+    setSending(false);
+    // The note with the clip id stays until the next press, so the id can be copied.
+    setClip({
+      saved: !!result?.saved,
+      text: !result ? "No clip yet: the card reader is not running." : result.saved ? `Sent: ${result.id}` : result.error ?? "Nothing recorded yet: the card reader has not read the camera since it last started.",
+      detail: result?.saved ? `${result.stats.frames} frames, ${((result.bytes ?? result.stats.bytes) / 1e6).toFixed(1)} MB, ${result.stats.events} events` : "",
+    });
+  };
   // DuelCam: no test recording in the Activity (Discord refuses it there).
-  const recording = room.recordingEnabled && you && !inActivity;
-  if (!developer && !recording && !isAdmin) return null;
+  const recording = room.recordingEnabled && you && !activity;
+  if (!developer && !clipOwner && !recording && !isAdmin) return null;
   return <Group id="admin" title="Admin">
     {developer ? <Row label="Debug overlay" note="Shows what the field watcher sees: boxes, scores, tracks and reasons."><Switch on={debugOn} onChange={setFieldDebugEnabled} label="Debug overlay" testId="field-debug-toggle" /></Row> : null}
     {developer ? <Row label="Detector"><RecognitionBadge /></Row> : null}
-    {developer && clipReady ? <Row label="Save last 30 s" note="The last 30 s of your mat camera and watcher events, saved on this computer. Nothing is uploaded.">
-      <button type="button" className={d.mini} data-testid="field-clip-save" onClick={saveClip}>Save</button></Row> : null}
+    {clipOwner && clipReady ? <Row label="Save last 30 s" note="The last 30 s of your mat camera and watcher events. Save keeps it on this computer. Send clip uploads it for diagnosis.">
+      <button type="button" className={d.mini} data-testid="field-clip-save" onClick={saveClip}>Save</button>
+      <button type="button" className={d.mini} data-testid="field-clip-upload" disabled={sending} onClick={() => void sendClip()}>{sending ? "Sending…" : "Send clip"}</button></Row> : null}
     {clip ? <Hint role="status"><span data-testid="field-clip-note" title={clip.detail}>{clip.text}{clip.detail ? ` ${clip.detail}` : ""}</span></Hint> : null}
     {recording ? <Row label="Test recording" note={REMOTE_RECORDING_NOTICE}><RecordingBadge /></Row> : null}
     {isAdmin ? <div className={d.pad} data-row=""><VisionFeedbackSetting onChange={setup.onFeedbackPref} /></div> : null}

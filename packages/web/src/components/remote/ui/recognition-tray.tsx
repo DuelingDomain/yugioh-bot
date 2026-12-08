@@ -1,13 +1,15 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { inActivity } from "@/lib/activity/runtime";
+import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { cardArt, cardInfo, searchCards, loadCards } from "./catalog";
 import { Icon } from "./icons";
 import { BigArt, CardText, PopupFrame, TierChip, type PopAt, type Tier } from "./popup";
 import { useReaderLoading, type Guess } from "./recognizer";
 import { useVideoHub } from "./video-hub";
 import s from "./remote-ui.module.css";
-import { useTapTiming, type TapTiming } from "./tap-timing";
+import { markTapStage, useTapTiming, type TapTiming } from "./tap-timing";
 
 export type TrayState = {
   seat: number; ownerName: string; status: "reading" | "guesses" | "empty";
@@ -23,6 +25,8 @@ export type TrayState = {
   best?: boolean;
   /** An explicit correction always exposes the candidate list and search. */
   correction?: boolean;
+  /** The player asked to choose or search (no read missed): the full tray, also in the DuelCam Activity. */
+  manual?: boolean;
   /** "hand": the chosen card is added to the hand, not placed on the board. */
   /** The card this read just added to the board. "Wrong card?" can take it off again. */
   placedRef?: string;
@@ -31,6 +35,19 @@ export type TrayState = {
 import type { FeedbackSource } from "./recognizer";
 /** `feedback` names how a person chose this card; set only for an explicit choice, so it can be saved as a training sample. */
 export type Pick = { cardId: number; name: string; via: "click" | "typed" | "voice"; feedback?: FeedbackSource };
+
+/** DuelCam Activity: a small pill at the bottom right for a read in progress or a read that found nothing. */
+function CompactToast({ kind, label, timing, onHover, children }: { kind: "reading" | "empty"; label: string; timing?: TapTiming; onHover?: (on: boolean) => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  // Stay above the bottom bar, so the pill never covers Undo and the turn buttons.
+  useLayoutEffect(() => {
+    const rail = document.querySelector('[data-testid="rail"]')?.getBoundingClientRect();
+    if (box.current && rail && rail.top > window.innerHeight / 2) box.current.style.bottom = `${Math.round(window.innerHeight - rail.top) + 10}px`;
+    markTapStage(timing, "frame");
+  }, [timing]);
+  return <div ref={box} className={s.readToast} data-testid="recognition-tray" data-compact-toast={kind} data-layer="tray" role="group" aria-label={label} aria-busy={kind === "reading"}
+    onPointerEnter={() => onHover?.(true)} onPointerLeave={() => onHover?.(false)}>{children}</div>;
+}
 
 /**
  * The popup for a card that was clicked on a feed and needs a choice. It shows the large card,
@@ -42,6 +59,11 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   deckIds: number[];
 }) {
   const loading = useReaderLoading();
+  const activitySlot = useActivityTableSlot();
+  const activity = !!activitySlot || inActivity();
+  /** "Search" on the "No card found" pill opens the full tray. */
+  const [expanded, setExpanded] = useState(false); const [toastHover, setToastHover] = useState(false);
+  const closeRef = useRef(onClose); closeRef.current = onClose;
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<{ query: string; guesses: Guess[] } | null>(null);
   const [, tick] = useState(0);
@@ -135,6 +157,24 @@ export function RecognitionTray({ tray, deckIds, inDeck, onPick, onClose, onRemo
   const info = current ? cardInfo(current.cardId) : undefined;
   const askName = offDeckTop && cursor === null && !found ? `The reader thinks this is ${nameOf(base[0]!)}, but that card is not in your deck list. Pick the right card below or search.` : "";
   useTapTiming(tray.tapStarted, !found && !!(current?.name || info?.name || askName), !found && !!info);
+  /** A read that found nothing, with nothing for the player to decide. */
+  const nothingFound = activity && tray.status === "empty" && !expanded && !tray.faceDown && !askName && !list.length && !query
+    && !tray.manual && !tray.intent && !tray.correction && !tray.placedRef && !tray.notInDecklist;
+  useEffect(() => {
+    if (!nothingFound || toastHover) return;
+    const timer = setTimeout(() => closeRef.current(), 2400);
+    return () => clearTimeout(timer);
+  }, [nothingFound, toastHover]);
+  useEffect(() => { if (expanded) input.current?.focus({ preventScroll: true }); }, [expanded]);
+  if (activity && tray.status === "reading") return <CompactToast kind="reading" label="Reading card" timing={tray.tapStarted}>
+    <span role="status" tabIndex={-1} data-autofocus="">{loading ? "The card reader is loading…" : "Reading card…"}</span>
+    <button type="button" className={s.readToastX} aria-label="Cancel read" onClick={onClose}><Icon name="x" /></button>
+  </CompactToast>;
+  if (nothingFound) return <CompactToast kind="empty" label="No card found" onHover={setToastHover}>
+    <span role="status" tabIndex={-1} data-autofocus="" title={tray.note || undefined}>No card found</span>
+    <button type="button" className={s.readToastBtn} onClick={() => setExpanded(true)}>Search</button>
+    <button type="button" className={s.readToastX} aria-label="Close without choosing" onClick={onClose}><Icon name="x" /></button>
+  </CompactToast>;
   if (tray.status === "reading") return <PopupFrame at={tray.at} dock={dock} layer="tray" timing={tray.tapStarted} label="Reading card" testid="recognition-tray" busy className={`${s.bigTray} ${s.noArt}`}>
     <button type="button" className={`${s.ibtn} ${s.bclose}`} aria-label="Cancel read" onClick={onClose}><Icon name="x" /></button>
     <div className={s.bmain}><p role="status" className={s.bname}>{loading ? "The card reader is loading…" : "Reading card…"}</p></div>
