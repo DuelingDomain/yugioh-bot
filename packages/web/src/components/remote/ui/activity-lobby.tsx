@@ -2,12 +2,13 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom, RemoteSeat, RemoteVisibility } from "@yugidraft/shared/remote";
-import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Layers, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FlaskConical, Layers, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { cx, SheetButton, sheetButtonClass, sheetPage, SheetSegmented } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import room_ from "@/components/duel/room-lobby.module.css";
 import type { ActivityTableSlot } from "@/lib/activity/table-slot";
+import { ACTIVITY_DISCLAIMER, PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import type { RemoteTournamentLink } from "@/lib/remote-tournament-link";
 import { COLORS } from "./model";
 import type { RoomController } from "./use-remote-room";
@@ -103,6 +104,17 @@ function SeatCard({ room, seat, mine, editable, decks, busy, step, operation, re
   </li>;
 }
 
+/** A player alone at the table opens a solo demo in one click (the same action as More → Solo demo). */
+function SoloDemoButton({ start }: { start: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const open = () => { setBusy(true); setProblem(""); void start().catch((e: unknown) => setProblem(e instanceof Error ? e.message : "Could not start the solo demo.")).finally(() => setBusy(false)); };
+  return <div className={g.soloDemo}>
+    <SheetButton kind="quiet" size="sm" block disabled={busy} onClick={open} data-testid="lobby-solo-demo" title="You play every seat"><FlaskConical size={14} strokeWidth={1.6} aria-hidden />Try solo demo</SheetButton>
+    {problem ? <p className={ui.alert} role="alert">{problem}</p> : null}
+  </div>;
+}
+
 /** The Match rules dialog: the rules form (and Who may watch on a voice table). Escape or Close shuts it. */
 function RulesDialog({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
@@ -143,7 +155,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
     savedMatchTime > 0 ? remoteMatchTimeLabel(savedMatchTime) : "No timer", `${current.settings.startingLP} LP`].filter(Boolean).join(" · ");
   return <div className={cx(sheetPage, g.page)} data-testid="remote-lobby-room" data-greenroom="">
     <header className={g.head}>
-      <h1 className={g.title}>{room.solo ? "Solo test" : "Remote table"}</h1>
+      <h1 className={g.title}>{room.solo ? "Solo demo" : "Remote table"}</h1>
       <p className={g.chips}>
         {tournament ? <a className={cx(ui.chip, r.tourneyChip)} href={`/tournament/${encodeURIComponent(tournament.tournamentSlug)}`} data-testid="lobby-tournament" title="Back to the tournament">Tournament · {tournament.tournamentName}</a> : null}
         <span className={cx(ui.chip, ui.chipAccent)}>{remoteFormatName(current.id)}</span>
@@ -190,7 +202,8 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
             <ChevronRight size={15} aria-hidden />
           </button>
         </div>
-        <LobbyActions className={g.cta} greenroom ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose} />
+        <LobbyActions className={g.cta} greenroom ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
+          after={!room.solo && room.seats.length <= 1 && activity.startSoloDemo ? <SoloDemoButton start={activity.startSoloDemo} /> : null} />
       </aside>
     </div>
 
@@ -198,5 +211,10 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
       <LobbyRulesForm ctl={ctl} room={room} rules={rules} host={host} tournament={!!tournament} heading={false} className={g.rulesForm}
         before={voice ? <VoiceWatchSetting activity={activity} room={room} host={host} busy={busy} /> : null} onApplied={closeRules} />
     </RulesDialog> : null}
+
+    <footer className={g.footer} data-testid="activity-lobby-footer">
+      {ACTIVITY_DISCLAIMER}
+      {" "}<a href={PRIVACY_URL}>Privacy</a>{" · "}<a href={TERMS_URL}>Terms</a>
+    </footer>
   </div>;
 }

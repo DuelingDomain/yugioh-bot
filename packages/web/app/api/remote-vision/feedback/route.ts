@@ -1,3 +1,4 @@
+import { NextResponse } from 'next/server';
 import { requireRemoteActor } from '@/lib/remote-duels';
 import { requireWebAccess } from '@/lib/web-access';
 import { readJsonBody } from '@/lib/bug-reports/read-body';
@@ -8,6 +9,8 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 export async function GET() {
   const actor=await requireRemoteActor();if(!actor.ok)return actor.response;
+  // DuelCam never collects: the same shape as a website answer with collection off.
+  if(actor.source==='discord_activity')return NextResponse.json({enabled:false,askedAt:null,collectionEnabled:false},{headers:{'cache-control':'private, no-store'}});
   return feedbackJson(feedbackService().preference(actor.userId));
 }
 export async function PATCH(request:Request) {

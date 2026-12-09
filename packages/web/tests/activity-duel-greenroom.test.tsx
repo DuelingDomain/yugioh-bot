@@ -204,6 +204,24 @@ it("does not show the Tap mode strip under my own camera in DuelCam", () => {
   expect(screen.queryByTestId("tap-off-banner")).toBeNull();
 });
 
+it("never mounts the recognition feedback setting in a DuelCam duel", async () => {
+  duel({ activity: true });
+  await act(async () => undefined);
+  expect(screen.queryByTestId("feedback-consent")).toBeNull();
+  expect(document.querySelector('a[href="/settings/account"]')).toBeNull();
+  const calls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+  expect(calls.some(url => url.includes("/api/remote-vision/feedback"))).toBe(false);
+  expect(calls.some(url => url.endsWith("/recording"))).toBe(false);
+  expect(screen.getByTestId("remote-table").textContent).not.toMatch(/workaround|bypass|unlock|scrape/i);
+});
+
+it("puts a short fan-made note under Privacy and Terms in More", () => {
+  duel({ activity: true });
+  fireEvent.click(screen.getByTestId("activity-more"));
+  expect(screen.getByTestId("activity-menu-disclaimer")).toHaveTextContent(/unofficial fan-made/i);
+  expect(screen.getByTestId("activity-solo")).toHaveTextContent("Solo demo");
+});
+
 it("keeps the website duel screen as before", () => {
   duel({ activity: false });
   expect(screen.getByTestId("remote-table")).not.toHaveAttribute("data-activity");
@@ -219,6 +237,7 @@ it("keeps the website duel screen as before", () => {
   expect(screen.getByTestId("camera-on-feed")).toBeInTheDocument();
   expect(screen.queryByTestId("seat-controls")).toBeNull();
   expect(screen.getByTestId("seat-1").querySelector("[data-safety-row]")).toBeInTheDocument();
+  expect(screen.getByTestId("feedback-consent")).toBeInTheDocument();
 });
 
 it("keeps the Tap mode strip under my own camera on the website", () => {

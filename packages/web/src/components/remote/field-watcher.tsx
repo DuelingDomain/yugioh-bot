@@ -157,7 +157,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const recognition=useRecognitionBackend();
   // Test recording (REMOTE_RECORD_USERS, decided by the server): saves this table camera for offline recognition tests.
   const recordingCalibration=useRef<RecordingCalibration|undefined>(undefined);
-  const recording=useTestRecording({enabled:!!room.recordingEnabled&&ownsSource&&hub.cameraOn&&room.status==='active'&&!room.state.ended,slug:room.slug,video,backend:recognition.backend??undefined,calibrationRef:recordingCalibration});
+  const recording=useTestRecording({enabled:!!room.recordingEnabled&&ownsSource&&hub.cameraOn&&room.status==='active'&&!room.state.ended&&!activityUi,slug:room.slug,video,backend:recognition.backend??undefined,calibrationRef:recordingCalibration});
   const debugBackend=()=>{const loss=gpuLossReason();return `${recognition.backend==='webgpu'?'GPU':recognition.backend?'CPU':'reader'}${recognition.note?` (${recognition.note})`:''}${loss?` · GPU lost ${new Date(loss.at).toLocaleTimeString()}: ${loss.reason}`:''}`;};
   const newRefs=useRef(new WeakMap<FieldEvent,string>()),heldSetSightings=useRef(new Map<number,number>());
   // The timer has a track snapshot. Keep the last recognition evidence per cell for its revision.
