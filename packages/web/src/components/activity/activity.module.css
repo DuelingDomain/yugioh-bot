@@ -45,7 +45,7 @@
   color: #efe7d5; font-size: 13.5px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
 }
 @media (max-width: 720px) { .label { display: none; } .kbd { display: none; } }
-/* The table bar is full on medium frames: Invite and More keep their icon and hotkey, like Card and Log. */
+/* The table bar is full on medium frames: Invite and More keep their icon and hotkey, like Log and Settings. */
 @media (max-width: 1500px) { .bar .label { display: none; } }
 /* The menu never runs out of a narrow frame. */
 .menu { max-width: calc(100vw - 24px); }
