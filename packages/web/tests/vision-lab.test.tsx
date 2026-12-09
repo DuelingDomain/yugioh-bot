@@ -2399,6 +2399,57 @@ it('keeps the track through a local read and an authoritative named placement',a
   fixture.setTwins([]);expect(forget).toHaveBeenCalledExactlyOnceWith('physical-typed');
  }finally{fixture.dispose();}
 });
+it.each(['auto-undo','player Undo','player removal'] as const)('blocks a placed card after its %s only when the player took it off',async removal=>{
+ const rollback=removal==='auto-undo';
+ let nudge=rollback;
+ const fixture:Awaited<ReturnType<typeof typedWatcherFixture>>=await typedWatcherFixture(zoneEntries[0],'S3',[],'placed',undefined,async proposal=>{
+  // The track changes once, while the placement is on its way to the server.
+  if(nudge&&proposal.type==='twin.place'){nudge=false;Object.assign(fixture.track,{revision:1});}
+ });
+ const watch=state.fieldWatch.watch;
+ watch.forget.mockImplementation((id:string)=>{watch.snapshot.tracks=watch.snapshot.tracks.filter((t:{id:string})=>t.id!==id);watch.getTrack=()=>undefined;});
+ const placed=()=>fixture.room().state.seats[0].twin;
+ try{
+  fixture.refreshAfterPosts();
+  await fixture.emit();
+  if(!rollback){
+   await waitFor(()=>expect(placed()).toHaveLength(1));
+   const actionId=fixture.room().state.undo!.actionId;
+   // Sent past the local queue (a second device): no local correction hold covers the card.
+   await act(async()=>{await fixture.post(removal==='player Undo'
+    ?{type:'undo',actorSeat:0,targetActionId:actionId,cam:{sentAt:1,by:'player',ui:'undo'}}
+    :{type:'twin.remove',actorSeat:0,seat:0,cardRef:'physical-typed'});});
+  }
+  await waitFor(()=>expect(watch.forget).toHaveBeenCalled());
+  expect(placed()).toEqual([]);
+  if(rollback){
+   expect(fixture.post).toHaveBeenCalledWith(expect.objectContaining({type:'undo',cam:expect.objectContaining({ui:'auto-undo'})}),expect.anything());
+   expect(watch.forget).toHaveBeenCalledExactlyOnceWith('physical-typed',{suppress:false});
+   // The card still rests in S3: the next read of it places it again.
+   const again=fixture.addTrack({id:'physical-again',revision:0});
+   await fixture.emit({track:{...again}});
+   await waitFor(()=>expect(placed()).toEqual([expect.objectContaining({ref:'physical-again',zone:'spell-trap',slot:3})]));
+  }else expect(watch.forget).toHaveBeenCalledExactlyOnceWith('physical-typed');
+ }finally{fixture.dispose();}
+});
+it.each(['auto-undo','player Undo'] as const)('holds a flipped card after its %s only when the player undid it',async undo=>{
+ const old={ref:'undone-flip',zone:'spell-trap',slot:4,cardId:41420027,name:'Solemn Judgment',faceUp:true,position:'attack'};
+ const fixture=await typedWatcherFixture(zoneEntries[0],'S4',[old],'moved');
+ try{
+  fixture.refreshAfterPosts();
+  await act(async()=>{await fixture.post({type:'twin.flip',actorSeat:0,seat:0,cardRef:old.ref,faceUp:false,source:'auto'});});
+  const targetActionId=fixture.room().state.undo!.actionId;
+  await act(async()=>{await fixture.post({type:'undo',actorSeat:0,targetActionId,cam:{sentAt:1,by:undo==='auto-undo'?'camera':'player',ui:undo==='auto-undo'?'auto-undo':'undo'}});});
+  expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({ref:old.ref,faceUp:true})]);
+  fixture.post.mockClear();
+  // The real card now rests face-down: the camera follows it unless the player holds the face.
+  Object.assign(fixture.track,{faceDown:true,cardId:undefined,revision:1,setEvidence:committedBack});
+  await fixture.emit({type:'flipped'});
+  if(undo==='auto-undo')await waitFor(()=>expect(fixture.post).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'twin.flip',cardRef:old.ref,faceUp:false}),expect.anything()));
+  else expect(fixture.post).not.toHaveBeenCalled();
+  expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({ref:old.ref,faceUp:undo!=='auto-undo'})]);
+ }finally{fixture.dispose();}
+});
 it('publishes a named card in its observed slot with one write',async()=>{
  const fixture=await typedWatcherFixture(cards[0],'M4');
  try{

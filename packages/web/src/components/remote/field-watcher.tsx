@@ -504,7 +504,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(e.seq<=undoSeq.current)continue;
       if((e.action.type==='twin.flip'||e.action.type==='twin.move'&&e.action.faceUp!==undefined)&&e.action.seat===seat&&e.action.source!=='auto'){holdFace(e.action.cardRef);continue;}
       if(e.action.type==='twin.control'&&e.action.toSeat===seat){holdForPlayer(e.action.cardRef);continue;}
-      if(e.action.type!=='undo')continue;
+      // The camera's own rollback is not the player's Undo: it holds no card.
+      if(e.action.type!=='undo'||e.action.actorSeat===seat&&e.action.cam?.by==='camera'&&e.action.cam?.ui==='auto-undo')continue;
       const targetId=e.action.targetActionId,entry=undoCards.current.get(targetId);
       const action=entry?.action??events.find(x=>x.id===targetId||(x.action as {idempotencyKey?:string}).idempotencyKey===targetId)?.action;
       // The card goes back to its hand ref. The camera can still show its retired Set ref.
@@ -1954,6 +1955,21 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     },500);
     return()=>clearInterval(timer);
   },[room.slug,seat,watch.enabled]);
+  /** True when `ref` left the board after `since` only because the camera undid its own placement (the card changed during the save). A player's Undo or removal in the same update wins. */
+  function rolledBackPlacement(ref:string,since:number):boolean {
+    let rolledBack=false;
+    for(const {seq,action} of room.events??[]){
+      if(seq<=since)continue;
+      if(action.type==='twin.remove'&&action.source!=='auto'&&action.seat===seat&&action.cardRef===ref)return false;
+      if(action.type!=='undo')continue;
+      const id=action.targetActionId;
+      const target=undoCards.current.get(id)?.action??room.events.find(e=>e.id===id||(e.action as {idempotencyKey?:string}).idempotencyKey===id)?.action;
+      if(target?.type!=='twin.place'||target.seat!==seat||target.card.ref!==ref)continue;
+      if(action.actorSeat!==seat||action.cam?.by!=='camera'||action.cam?.ui!=='auto-undo')return false;
+      rolledBack=true;
+    }
+    return rolledBack;
+  }
   useEffect(()=>{
     const active=new Set(watch.snapshot.tracks.filter(t=>t.state==='prompt'&&!t.removed).map(t=>`${t.id}:${t.revision??0}`));
     for(const key of prompted.current)if(!active.has(key))prompted.current.delete(key);
@@ -1984,7 +2000,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       forgetPhysical(ref);
       if(!removedFromPile&&!correctionsFor(current.current.room,seat).has(ref)){
         const track=watch.getTracks().find(t=>(bindings.current.get(t.id)??t.id)===ref);
-        watch.forget(track?.id??ref);
+        // Our own rollback is no removal by the player: the card still on the mat must read and place again.
+        if(rolledBackPlacement(ref,previous.seq))watch.forget(track?.id??ref,{suppress:false});
+        else watch.forget(track?.id??ref);
       }
     }
     // Consume the exemption only after the server removal is observed, or after
