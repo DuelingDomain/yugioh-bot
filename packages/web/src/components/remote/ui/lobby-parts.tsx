@@ -25,9 +25,10 @@ function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom }: { room:
 }
 
 /** Ready, Start, the hint under them, and Leave seat / Leave table / Close table. The website lobby and DuelCam share it. */
-export function LobbyActions({ ctl, room, host, voice, blocked, canStart, canClose, guests, confirmClose, setConfirmClose, className, greenroom = false }: {
+export function LobbyActions({ ctl, room, host, voice, blocked, canStart, canClose, guests, confirmClose, setConfirmClose, className, greenroom = false, after }: {
   ctl: RoomController; room: RemoteRoom; host: boolean; voice: boolean; blocked: boolean; canStart: boolean; canClose: boolean; guests: number;
   confirmClose: boolean; setConfirmClose: (on: boolean) => void; className?: string; /** DuelCam: short hints. */ greenroom?: boolean;
+  /** DuelCam: a secondary action right under Ready and Start. */ after?: React.ReactNode;
 }) {
   const { operation, busy } = ctl;
   const me = room.seats.find(seat => seat.seat === room.mySeat);
@@ -40,6 +41,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, canStart, canClo
         Start table<Swords size={17} strokeWidth={1.6} aria-hidden />
       </SheetButton> : null}
     </div>
+    {after}
     {blocked ? <p className={r.startHint}>Fix the deck problems, or choose No deck, to get ready.</p>
       : !host ? <p className={r.startHint}>Waiting for the host to start the table.</p>
       : !canStart ? <p className={r.startHint}>{greenroom

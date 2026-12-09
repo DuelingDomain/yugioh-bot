@@ -18,6 +18,11 @@ import { changeVoiceTable, setWantsToWatch } from "./instance-client";
 import { HEARTBEAT_MS, useActivityPresence } from "./presence";
 
 const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}`;
+/** Creates a solo demo table (1v1, you play every seat) and opens it. Rejects with a plain message. */
+async function openSoloDemo(push: (path: string) => void) {
+  try { push(tablePath((await createRemoteRoom({ seatCount: 2, solo: true, format: "normal" })).slug)); }
+  catch (error) { throw new Error(error instanceof Error && error.message ? error.message : "Could not start the solo demo."); }
+}
 
 /**
  * A table inside DuelCam: the website's RemoteTableScreen, plus what only the Activity has (ActivityTableSlot): Invite through
@@ -56,7 +61,8 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
     setSeatCount: async (seatCount: SeatCount) => { await changeVoiceTable(slug, { seatCount }); },
     setVisibility: async (visibility: RemoteVisibility) => { await changeVoiceTable(slug, { visibility }); },
     rememberWatching: (on: boolean) => { setWantsToWatch(session.instanceId, on); void refresh(); },
-  }), [voiceTable, slug, session, refresh]);
+    startSoloDemo: () => openSoloDemo(path => router.push(path)),
+  }), [voiceTable, slug, session, refresh, router]);
 
   return <ActivityTableSlotContext.Provider value={slot}>
     <RemoteTableScreen slug={slug} hybridEnabled={hybridEnabled} />
@@ -98,7 +104,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave }: {
   const go = (path: string) => { setOpen(false); router.push(path); };
   const solo = async () => {
     setBusy(true); setProblem("");
-    try { go(tablePath((await createRemoteRoom({ seatCount: 2, solo: true, format: "normal" })).slug)); }
+    try { await openSoloDemo(go); }
     catch (error) { setProblem(error instanceof Error ? error.message : "Could not start the solo demo."); }
     finally { setBusy(false); }
   };
@@ -137,6 +143,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave }: {
         <span aria-hidden>·</span>
         <button type="button" role="menuitem" className={a.legalItem} onClick={() => { setOpen(false); session.openExternal(TERMS_URL); }} data-testid="activity-terms">Terms</button>
       </div>
+      <p className={a.note} data-testid="activity-menu-disclaimer">Unofficial fan-made companion. Not affiliated with Konami, Discord, or YGOPRODeck.</p>
     </div> : null}
     {problem ? <p className={a.note} role="alert">{problem}</p> : null}
   </div>;

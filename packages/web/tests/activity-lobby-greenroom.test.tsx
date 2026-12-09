@@ -32,6 +32,7 @@ const ctl = { operation: vi.fn(async () => true), busy: false, realtime: "Connec
 const slot: ActivityTableSlot = {
   voiceTable: true, Actions: () => <div data-testid="activity-actions" />, openInvite: vi.fn(async () => true),
   setSeatCount: vi.fn(async () => undefined), setVisibility: vi.fn(async () => undefined), rememberWatching: vi.fn(),
+  startSoloDemo: vi.fn(async () => undefined),
 };
 const activityLobby = () => render(<ActivityTableSlotContext.Provider value={slot}><RemoteLobbyRoom room={room} ctl={ctl} /></ActivityTableSlotContext.Provider>);
 
@@ -163,6 +164,35 @@ it("ignores the W and P hotkeys while a dialog or dock popover is open", async (
   expect(phoneCalls()).toBe(1);
 });
 
+it("gives a lone DuelCam player Try solo demo, the fan-made disclaimer and Privacy and Terms", async () => {
+  activityLobby();
+  await act(async () => undefined);
+  const demo = screen.getByTestId("lobby-solo-demo");
+  expect(demo).toHaveTextContent("Try solo demo");
+  // Right under Ready and Start, in the same action panel.
+  expect(screen.getByTestId("start").compareDocumentPosition(demo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await act(async () => { fireEvent.click(demo); });
+  expect(slot.startSoloDemo).toHaveBeenCalledTimes(1);
+  const footer = screen.getByTestId("activity-lobby-footer");
+  expect(footer).toHaveTextContent("Dueling Domain is an unofficial fan-made tabletop companion. Not affiliated with or endorsed by Konami, Discord, or YGOPRODeck.");
+  expect(within(footer).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "https://duelingdomain.com/privacy");
+  expect(within(footer).getByRole("link", { name: "Terms" })).toHaveAttribute("href", "https://duelingdomain.com/terms");
+  // The camera hero: a no-camera hint and plain platform words.
+  expect(screen.getByTestId("activity-no-camera-hint")).toHaveTextContent("No camera? Choose No camera below to explore the virtual board.");
+  const page = screen.getByTestId("remote-lobby-room");
+  expect(page.textContent).not.toMatch(/workaround|bypass|unlock|scrape|Discord does not let/i);
+  expect(page.textContent).not.toMatch(/Solo test/);
+  for (const button of page.querySelectorAll("button")) expect(button.className).not.toMatch(/gold/i);
+});
+
+it("hides Try solo demo once another player sits down", async () => {
+  const full = { ...room, seats: [...room.seats, { seat: 1, userId: 17, bot: false, displayName: "Guest", ready: false }] } as unknown as RemoteRoom;
+  render(<ActivityTableSlotContext.Provider value={slot}><RemoteLobbyRoom room={full} ctl={ctl} /></ActivityTableSlotContext.Provider>);
+  await act(async () => undefined);
+  expect(screen.queryByTestId("lobby-solo-demo")).toBeNull();
+  expect(screen.getByTestId("activity-lobby-footer")).toBeInTheDocument();
+});
+
 it("keeps the website lobby unchanged", async () => {
   render(<RemoteLobbyRoom room={room} ctl={ctl} />);
   await act(async () => undefined);
@@ -173,4 +203,6 @@ it("keeps the website lobby unchanged", async () => {
   expect(screen.getByTestId("apply-rules")).toBeInTheDocument();
   expect(screen.queryByTestId("activity-deck-toggle")).toBeNull();
   expect(screen.queryByTestId("activity-camera-dock")).toBeNull();
+  expect(screen.queryByTestId("lobby-solo-demo")).toBeNull();
+  expect(screen.queryByTestId("activity-lobby-footer")).toBeNull();
 });

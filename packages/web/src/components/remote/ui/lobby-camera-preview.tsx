@@ -547,7 +547,8 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         <p>Tip: in Discord&apos;s link window, tick <b>Trust this domain</b> to skip that window next time.</p>
         {opened ? <p aria-hidden>{seconds > 0 ? `The link works for ${seconds} s.` : "The link expired. Open it again."}</p> : null}
       </> : rememberedOpen ? <p>Its camera window is open. The video shows here in a few seconds.</p>
-        : <p>Point a camera at your play mat. Your webcam opens in your browser and shows here.</p>}
+        : <><p>Point a camera at your play mat. Your webcam opens in your browser and shows here.</p>
+          <p data-testid="activity-no-camera-hint">No camera? Choose No camera below to explore the virtual board.</p></>}
       {error ? <p className={s.err} role="alert">{error}</p> : null}
     </StageHero>
     {forgetRow ? <DockSlot name="device">{forgetRow}</DockSlot> : null}
@@ -565,7 +566,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         <p className={ui.hint}>Its camera window is open. The video shows here in a few seconds.</p>
       </> : <>
         <p className={s.lead}>Use your webcam</p>
-        <p className={ui.hint}>Discord does not let Activities use the camera. Your webcam opens in your browser, outside Discord, and shows here at once. No code to type.</p>
+        <p className={ui.hint}>Your webcam opens in your browser and shows here. No code to type.</p>
       </>}
       <div className={s.actions}>
         <SheetButton size="sm" kind={waiting || rememberedOpen ? "secondary" : "primary"} disabled={busy || room.status === "ended"} onClick={() => void openCompanion()} data-testid="activity-use-webcam">

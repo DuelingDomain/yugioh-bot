@@ -22,6 +22,8 @@ export type ActivityTableSlot = {
   openInvite?: () => Promise<boolean>;
   setSeatCount: (seatCount: SeatCount) => Promise<void>;
   setVisibility: (visibility: RemoteVisibility) => Promise<void>;
+  /** Opens a new solo demo table (the player plays every seat), the same as More → Solo demo. Rejects with a plain message. */
+  startSoloDemo?: () => Promise<void>;
   /** The person left their seat on purpose (true) or took one (false): a DuelCam open after leaving lets them watch, not sit. */
   rememberWatching: (on: boolean) => void;
 };
