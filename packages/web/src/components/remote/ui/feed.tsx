@@ -640,7 +640,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
         if (!onCardMenu || !source || event.shiftKey) return;
         const p = point(event.clientX, event.clientY); if (p) onCardMenu(seat, p, lastPointer.current === "mouse", { anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect() });
       }}
-      data-testid={`feed-${seat}`} data-remote-seat={seat}
+      data-testid={`feed-${seat}`} data-remote-seat={seat} data-pip-cam={seat} data-pip-name={name}
       style={{ cursor: !source ? "default" : hover >= 0 ? "pointer" : "crosshair" }}>
       {source ? <video ref={video} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
         <Icon name="cam" /><span>{emptyText}</span>{emptyAction}
