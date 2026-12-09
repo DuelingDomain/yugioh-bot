@@ -1,0 +1,35 @@
+/* Remote Duels: the short view transition of `runMatChange` (mat-transition.ts). The names exist only while html[data-mat-vt]
+   is set, so no other page change is captured. Board: the camera and the LP ledge move and resize, the board slides in
+   (down, 230 ms, ease-out) or out (up, 200 ms). Overlay: the camera picture fades to the new one (170 ms). Seats 0 and 1
+   only: the virtual board exists only at a 1v1 table. */
+html[data-mat-vt] [data-testid="feed-col-0"] > :first-child { view-transition-name: mat-cam-0; }
+html[data-mat-vt] [data-testid="feed-col-1"] > :first-child { view-transition-name: mat-cam-1; }
+html[data-mat-vt="board"] [data-testid="fwrap-0"] { view-transition-name: mat-board-0; }
+html[data-mat-vt="board"] [data-testid="fwrap-1"] { view-transition-name: mat-board-1; }
+html[data-mat-vt="board"] [data-testid="lp-0"] { view-transition-name: mat-lp-0; }
+html[data-mat-vt="board"] [data-testid="lp-1"] { view-transition-name: mat-lp-1; }
+
+html[data-mat-vt]::view-transition-group(*) { animation-duration: 230ms; animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+html[data-mat-vt]::view-transition-old(*),
+html[data-mat-vt]::view-transition-new(*) { animation-duration: 230ms; animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+html[data-mat-vt="overlay"]::view-transition-group(*),
+html[data-mat-vt="overlay"]::view-transition-old(*),
+html[data-mat-vt="overlay"]::view-transition-new(*) { animation-duration: 170ms; }
+
+/* The camera picture keeps its shape while its box resizes: it is cut, never stretched. */
+html[data-mat-vt]::view-transition-old(mat-cam-0), html[data-mat-vt]::view-transition-new(mat-cam-0),
+html[data-mat-vt]::view-transition-old(mat-cam-1), html[data-mat-vt]::view-transition-new(mat-cam-1) { height: 100%; object-fit: cover; }
+
+/* The board opens: it slides down a little from under the camera and fades in. It closes: the reverse, a little faster. */
+html[data-mat-vt="board"]::view-transition-new(mat-board-0):only-child,
+html[data-mat-vt="board"]::view-transition-new(mat-board-1):only-child { animation: mat-board-in 230ms cubic-bezier(.22, 1, .36, 1) both; }
+html[data-mat-vt="board"]::view-transition-old(mat-board-0):only-child,
+html[data-mat-vt="board"]::view-transition-old(mat-board-1):only-child { animation: mat-board-out 200ms cubic-bezier(.4, 0, 1, 1) both; }
+@keyframes mat-board-in { from { opacity: 0; transform: translateY(-12px) scaleY(.94); transform-origin: 50% 0; } to { opacity: 1; transform: none; } }
+@keyframes mat-board-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-12px) scaleY(.94); transform-origin: 50% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-mat-vt]::view-transition-group(*),
+  html[data-mat-vt]::view-transition-old(*),
+  html[data-mat-vt]::view-transition-new(*) { animation: none !important; }
+}

@@ -56,7 +56,7 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
    */
   trim?: boolean;
   /** DuelCam: Surrender and Quit match for the More menu. */ leave?: ActivityLeave;
-  /** DuelCam: the playmat zones on my webcam (G). Absent on the website and when I have no seat. */ zones?: { on: boolean; onToggle: () => void };
+  /** DuelCam: the zone overlay on my webcam (G). Absent on the website and when I have no seat. */ zones?: { on: boolean; onToggle: () => void };
 }) {
   // DuelCam: Invite and More in the table bar. Null on the website.
   const activity = useActivityTableSlot();
@@ -68,13 +68,10 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
     {matchTimer === undefined ? <DuelTimer startedAt={startedAt} endedAt={endedAt} /> : matchTimer}
     {adminWatchers.length ? <span className={s.adminBadge} role="status" data-testid="admin-watching-badge" title="An admin can see this table as a spectator. Hidden cards stay hidden.">Admin watching · {adminWatchers.join(", ")}</span> : null}
     <span className={s.sp} />
-    {/* DuelCam: two compact Green Room switches, Field and Zones. The website keeps its Virtual board button. */}
-    {trim && onView ? <button type="button" className={`${s.tb} ${s.gtog}`} aria-pressed={!webcamOnly} data-testid="view-board" aria-label="Virtual field" aria-keyshortcuts="W" onClick={() => onView(!webcamOnly)}
-      title={webcamOnly ? "Show virtual field (W)" : "Hide virtual field (W)"}>
-      <Icon name="layers" /><span className={s.lbl}>Field</span><i className={s.gdot} aria-hidden="true" /></button> : null}
-    {trim && zones ? <button type="button" className={`${s.tb} ${s.gtog}`} aria-pressed={zones.on} data-testid="top-zones-toggle" aria-label="Playmat zones" aria-keyshortcuts="G" onClick={zones.onToggle}
-      title={zones.on ? "Hide playmat zones (G)" : "Show playmat zones (G)"}>
-      <Icon name="grid" /><span className={s.lbl}>Zones</span><i className={s.gdot} aria-hidden="true" /></button> : null}
+    {/* DuelCam: the Overlay switch (zone grid on my camera) when it is not in my seat header. The virtual board follows Auto-detect, so it has no switch here. */}
+    {trim && zones ? <button type="button" className={`${s.tb} ${s.gtog}`} aria-pressed={zones.on} data-testid="top-zones-toggle" aria-label="Overlay" aria-keyshortcuts="G" onClick={zones.onToggle}
+      title={zones.on ? "Hide the zone overlay on your camera (G)" : "Show the zone overlay on your camera (G)"}>
+      <Icon name="grid" /><span className={s.lbl}>Overlay</span><kbd>G</kbd><i className={s.gdot} aria-hidden="true" /></button> : null}
     {!trim && onView ? <button type="button" className={`${s.tb} ${s.boardtog}`} aria-pressed={!webcamOnly} data-testid="view-board" aria-label={`Virtual board, beta: ${webcamOnly ? "off" : "on"}`} onClick={() => onView(!webcamOnly)}
       title={webcamOnly ? "Show the virtual board under each webcam, beta (W)" : "Hide the virtual board. The webcams get the space (W)"}>
       <Icon name="layers" /><span className={s.lbl}>Virtual board</span> <span className={s.vbeta}>Beta</span> <i className={s.swMini} aria-hidden="true" /><b className={`${s.boardst} ${s.srOnly}`}>{webcamOnly ? "OFF" : "ON"}</b></button> : null}

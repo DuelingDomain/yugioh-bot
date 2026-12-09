@@ -137,8 +137,8 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
   </Row> : null;
   // DuelCam Activity: the zone rows show in Tap mode too, so zones can always be turned on, set up and styled.
   const zoneRows = auto || activity ? <>
-    <Row label="Show zone grid" keys="G" note={zonesOn ? "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
-      <Switch on={zonesOn} onChange={setZonesOn} label="Show zone grid" testId="zone-grid-toggle" /></Row>
+    <Row label={activity ? "Overlay" : "Show zone grid"} keys="G" note={zonesOn ? activity ? "The zone grid shows on your camera." : "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
+      <Switch on={zonesOn} onChange={setZonesOn} label={activity ? "Overlay" : "Show zone grid"} testId="zone-grid-toggle" /></Row>
     {/* DuelCam: Fit and Adjust opened the same screen, so one row opens it. */}
     {activity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Set up zones</button></Row>
