@@ -7,6 +7,7 @@ import { installActivityBearer, setActivityBearer, setActivityReauth } from "@/l
 import { setActivityRuntime } from "@/lib/activity/runtime";
 import { ACTIVITY_DISCLAIMER, PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
+import { ActivityPipMode } from "./pip-mode";
 import { ActivityPresence } from "./presence";
 
 export type ActivitySession = {
@@ -84,6 +85,7 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
   const router = useRouter();
   const [session, setSession] = useState<ActivitySession | null>(null);
   const [problem, setProblem] = useState("");
+  const [sdkReady, setSdkReady] = useState<DiscordSDK | null>(null);
   const started = useRef(false);
   const running = useRef(false);
   const sdkRef = useRef<DiscordSDK | null>(null);
@@ -129,6 +131,7 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
         const openExternal = (url: string) => { void ready.commands.openExternalLink({ url: new URL(url, publicOrigin).href }).catch(() => undefined); };
         setActivityRuntime({ publicOrigin, openExternal, navigate: (path, options) => options?.replace ? router.replace(path) : router.push(path) });
         const openInvite = () => ready.commands.openInviteDialog().then(() => true, () => false);
+        setSdkReady(ready);
         setSession({ instanceId: ready.instanceId, channelId: ready.channelId, guildId: ready.guildId, user: signedIn.user, openExternal, openInvite, publicOrigin });
       } catch (error) {
         setProblem(signInProblemText(error));
@@ -170,8 +173,8 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
     <p role="status" className="text-sm text-text-secondary">{problem || "Connecting to Discord…"}</p>
     {problem ? <SheetButton kind="secondary" size="sm" onClick={() => void start()} data-testid="activity-retry">Try again</SheetButton> : null}
   </main>;
-  // The presence heartbeat runs on every Activity page (see presence.ts).
-  return <ActivityContext.Provider value={session}><ActivityPresence />{children}</ActivityContext.Provider>;
+  // The presence heartbeat runs on every Activity page (see presence.ts). The PiP switch follows Discord's layout mode.
+  return <ActivityContext.Provider value={session}><ActivityPresence />{sdkReady ? <ActivityPipMode sdk={sdkReady} /> : null}{children}</ActivityContext.Provider>;
 }
 
 /** The disclaimer line for the Activity's own pages (launch pad and list), with the Privacy and Terms links (the shell's
