@@ -220,11 +220,59 @@ it("never mounts the recognition feedback setting in a DuelCam duel", async () =
   expect(screen.getByTestId("remote-table").textContent).not.toMatch(/workaround|bypass|unlock|scrape/i);
 });
 
-it("puts a short fan-made note under Privacy and Terms in More", () => {
+it("keeps the DuelCam duel More menu short: table code with Copy, Open on Dueling Domain, Surrender, Privacy, Terms and the fan-made note", async () => {
+  openExternal.mockClear();
+  const writeText = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   duel({ activity: true });
   fireEvent.click(screen.getByTestId("activity-more"));
-  expect(screen.getByTestId("activity-menu-disclaimer")).toHaveTextContent(/unofficial fan-made/i);
-  expect(screen.getByTestId("activity-solo")).toHaveTextContent("Solo demo");
+  const menu = screen.getByTestId("activity-menu");
+  const slug = within(menu).getByTestId("activity-table-code").textContent?.match(/tap-\d+/)?.[0] ?? "";
+  expect(slug).toMatch(/^tap-\d+$/);
+  const link = `https://app.example/duels/remote/${slug}`;
+  const copy = within(menu).getByTestId("activity-copy-code");
+  await act(async () => { fireEvent.click(copy); });
+  expect(writeText).toHaveBeenCalledWith(link);
+  expect(copy).toHaveTextContent("Copied");
+  expect(within(menu).getByTestId("surrender-button")).toHaveTextContent("Surrender");
+  expect(within(menu).getByTestId("activity-privacy")).toBeInTheDocument();
+  expect(within(menu).getByTestId("activity-terms")).toBeInTheDocument();
+  expect(within(menu).getByTestId("activity-menu-disclaimer")).toHaveTextContent(/unofficial fan-made/i);
+  // No new solo demo, join by code or lists in a running duel.
+  expect(within(menu).queryByTestId("activity-solo")).toBeNull();
+  expect(within(menu).queryByTestId("activity-join-code")).toBeNull();
+  expect(menu.textContent).not.toMatch(/My tables and history|This voice channel|workaround|bypass|unlock|scrape/i);
+  fireEvent.click(within(menu).getByTestId("activity-open-site"));
+  expect(openExternal).toHaveBeenCalledWith(link);
+  expect(screen.queryByTestId("activity-menu")).toBeNull();
+});
+
+it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overlay HUD, without the seat header switches", () => {
+  duel({ activity: true, source: true });
+  fireEvent.click(screen.getByTestId("settings-button"));
+  const cards = screen.getByTestId("settings-cards");
+  expect(within(cards).getByTestId("settings-card-camera")).toHaveTextContent("Camera Source");
+  expect(within(screen.getByTestId("settings-card-camera")).getByTestId("phone-pairing")).toHaveTextContent(/Webcam.*Phone.*Manual/);
+  expect(within(cards).getByTestId("settings-card-playmat")).toHaveTextContent("Playmat Setup");
+  expect(within(screen.getByTestId("settings-card-playmat")).getByTestId("zone-grid-adjust")).toHaveTextContent("Set up zones");
+  expect(within(cards).getByTestId("settings-card-overlay")).toHaveTextContent("Overlay HUD");
+  expect(within(screen.getByTestId("settings-card-overlay")).getByTestId("mat-overlay-opacity")).toBeInTheDocument();
+  // Auto-detect, Board, Zones and the camera switch are one click away in my seat header: not here again.
+  for (const id of ["camera-switch", "board-switch", "board-row", "card-detection", "zone-grid-toggle", "zone-grid-row", "settings-search"]) expect(screen.queryByTestId(id)).toBeNull();
+  expect(cards.textContent).not.toMatch(/workaround|bypass|unlock|scrape/i);
+  const css = readFileSync(join(__dirname, "../src/components/remote/ui/table-drawer.module.css"), "utf8");
+  for (const rule of css.split("\n").filter(line => /\.(bento|bentoBtn|linkBtn)\b/.test(line))) expect(rule).not.toMatch(/gold|#e8b94f|232 185 79/i);
+});
+
+it("keeps the website Settings drawer as before", () => {
+  duel({ activity: false, source: true });
+  fireEvent.click(screen.getByTestId("settings-button"));
+  expect(screen.queryByTestId("settings-cards")).toBeNull();
+  expect(screen.getByTestId("settings-search")).toBeInTheDocument();
+  expect(screen.getByTestId("camera-switch")).toBeInTheDocument();
+  expect(screen.getByTestId("board-switch")).toBeInTheDocument();
+  expect(screen.getByTestId("card-detection")).toBeInTheDocument();
+  expect(within(screen.getByTestId("camera-source")).getByTestId("phone-pairing")).toHaveTextContent("No camera (manual)");
 });
 
 it("keeps the website duel screen as before", () => {

@@ -84,7 +84,7 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
       <Icon name="card" /><span className={s.lbl}>Card</span></button>
     <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={logOpen} aria-label="Log" title="Log: what happened at this table" data-layer-opener data-testid="log-button" onClick={e => onLog(e.currentTarget)}>
       <Icon name="log" /><span className={s.lbl}>Log</span><span className={`${s.nb} ${logDot ? s.on : ""}`} /></button>
-    {activity ? <activity.Actions variant="bar" leave={leave} /> : null}
+    {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} /> : null}
     {/* The one Settings button: camera, voice, sound and display. The comma key opens it too. */}
     <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Settings" aria-keyshortcuts="," title="Settings (press ,)" data-layer-opener data-testid="settings-button" onClick={e => onSettings(e.currentTarget)}>
       <Icon name="gear" /><span className={s.lbl}>Settings</span></button>
