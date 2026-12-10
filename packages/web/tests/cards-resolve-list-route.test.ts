@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrate } from "@yugidraft/shared/db";
+import { resetCardFetchBackoff } from "@yugidraft/shared/services";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 const { auth, getDb } = vi.hoisted(() => ({ auth: vi.fn(), getDb: vi.fn() }));
@@ -13,11 +14,39 @@ vi.mock("@/lib/session-identity", async () => {
 });
 vi.mock("@/lib/db", () => ({ getDb }));
 
+import { POST as resolvePost } from "../app/api/cards/resolve/route";
+
 let db: Database.Database;
 let engineDirectory: string;
 let upstream: Mock<typeof globalThis.fetch>;
 let before: ReturnType<typeof cubeRows>;
-const resolve = async (body: unknown) => (await import("../app/api/cards/resolve/route")).POST(
+let seedSnapshot: Buffer | undefined;
+function getSeedSnapshot(): Buffer {
+  if (!seedSnapshot) {
+    const template = new Database(":memory:");
+    try {
+      migrate(template);
+      seedFixtureUsers(template, ["owner", "someone-else"]);
+      const insert = template.prepare(`insert into card_catalog (ygoprodeck_id,name,type,frame_type,effect_text,image_url,image_url_small,card_sets_json,cached_at)
+        values (?,?,?,?, 'Effect text.', 'image', 'small', '[]', 't')`);
+      insert.run(1, "Dark Hole", "Spell Card", "spell");
+      insert.run(2, "Shooting Star Dragon", "Synchro Monster", "synchro");
+      insert.run(3, "Artifact Moralltach", "Effect Monster", "effect");
+      template.exec(`insert into cubes (guild_id,name,created_by_user_id,config_json)
+        values ('guild-1','Existing',${fixtureUserId("someone-else")},'{"customCardIds":[1,1],"draftType":"booster"}');
+        insert into cube_cards (cube_id,catalog_card_id,pool,max_copies) values (1,1,'main',7)`);
+      for (const table of ["cubes", "cube_cards"]) for (const op of ["insert", "update", "delete"]) {
+        template.exec(`create trigger forbid_${table}_${op} before ${op} on ${table}
+          begin select raise(ABORT, 'Resolve must not write cubes'); end`);
+      }
+      seedSnapshot = template.serialize();
+    } finally {
+      template.close();
+    }
+  }
+  return seedSnapshot;
+}
+const resolve = async (body: unknown) => resolvePost(
   new Request("http://localhost/api/cards/resolve", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }),
@@ -32,7 +61,7 @@ function seed(id: number, name: string, type = "Spell Card", frame = "spell") {
 }
 
 beforeEach(() => {
-  vi.resetModules();
+  resetCardFetchBackoff();
   // An empty temporary directory makes the default engine map deterministic.
   engineDirectory = mkdtempSync(join(tmpdir(), "list-import-empty-engine-"));
   vi.stubEnv("DUEL_DATA_DIR", engineDirectory);
@@ -41,19 +70,8 @@ beforeEach(() => {
   auth.mockResolvedValue({ user: { id: String(fixtureUserId("owner")), discordUserId: fixtureDiscordId("owner") } });
   upstream = vi.fn(async () => Response.json({ error: "No card matching your query was found" }, { status: 400 }));
   vi.stubGlobal("fetch", upstream);
-  db = new Database(":memory:"); migrate(db); seedFixtureUsers(db, ["owner", "someone-else"]); getDb.mockReturnValue(db);
-  seed(1, "Dark Hole");
-  seed(2, "Shooting Star Dragon", "Synchro Monster", "synchro");
-  seed(3, "Artifact Moralltach", "Effect Monster", "effect");
-  db.exec(`insert into cubes (guild_id,name,created_by_user_id,config_json)
-    values ('guild-1','Existing',${fixtureUserId("someone-else")},'{"customCardIds":[1,1],"draftType":"booster"}');
-    insert into cube_cards (cube_id,catalog_card_id,pool,max_copies) values (1,1,'main',7)`);
+  db = new Database(getSeedSnapshot()); getDb.mockReturnValue(db);
   before = cubeRows();
-  // Every test guards all cube writes, including accidental no-op updates.
-  for (const table of ["cubes", "cube_cards"]) for (const op of ["insert", "update", "delete"]) {
-    db.exec(`create trigger forbid_${table}_${op} before ${op} on ${table}
-      begin select raise(ABORT, 'Resolve must not write cubes'); end`);
-  }
 });
 afterEach(() => {
   try { expect(cubeRows()).toEqual(before); }
