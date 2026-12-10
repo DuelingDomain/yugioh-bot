@@ -165,24 +165,34 @@ export class PhoneCamera {
       const c=await this.exchange(pair?{pair}:code?{code}:{device},gen);
       history.replaceState(null,"",location.pathname);
       this.valid(gen);
-      // LiveKit (website viewers) and the relay (Discord Activities) join side by side; one of them is enough.
+      // LiveKit (website viewers) and the relay (Discord Activities) join side by side; proceed as soon as either connects.
       this.startWs(c);
       let roomError:unknown;
-      const [joined,relayed]=await Promise.all([
-        this.room.connect(c.url,c.token,{autoSubscribe:false}).then(()=>true,e=>{roomError=e;return false;}),
-        this.wsPublisher!.whenConnected(),
-      ]);
+      const lk=this.room.connect(c.url,c.token,{autoSubscribe:false}).then(()=>true,e=>{roomError=e;return false;});
+      const ws=this.wsPublisher!.whenConnected();
+      const ready=await new Promise<{joined:boolean;relayed:boolean}>(resolve=>{
+        let lkDone=false,wsDone=false,joined=false,relayed=false,settled=false;
+        const done=()=>{if(!settled){settled=true;resolve({joined,relayed});}};
+        void lk.then(ok=>{lkDone=true;joined=ok;if(ok||wsDone)done();});
+        void ws.then(ok=>{wsDone=true;relayed=ok;if(ok||lkDone)done();});
+      });
       this.valid(gen);
-      if(!joined && !relayed){
+      if(!ready.joined && !ready.relayed){
         this.wsPublisher?.dispose();this.wsPublisher=undefined;
         throw roomError instanceof Error?roomError:new Error("Could not connect");
       }
-      if(this.state.mode==="video"){await this.startCamera();this.valid(gen);if(joined)await this.publish();}
+      if(this.state.mode==="video"){await this.startCamera();this.valid(gen);if(ready.joined)await this.publish();}
       await this.status();
       this.valid(gen);await this.acquireWake();this.valid(gen);if(!this.options.desktop)void this.batteryHint();
       this.startRenewal();
-      // The relay carries the camera now; keep trying LiveKit for website viewers.
-      if(!joined){if(this.retry)clearTimeout(this.retry);this.retry=setTimeout(()=>void this.reconnect(),3000);}
+      // If the relay connected before LiveKit finished, publish once LiveKit lands or retry if it fails.
+      if(!ready.joined){
+        void lk.then(async ok=>{
+          if(gen!==this.sessionGeneration || this.closed)return;
+          if(ok){if(this.state.mode==="video" && this.camera)await this.publish().catch(()=>undefined);await this.status();}
+          else{if(this.retry)clearTimeout(this.retry);this.retry=setTimeout(()=>void this.reconnect(),3000);}
+        });
+      }
       this.patch({connection:this.connectionLabel()});
     }catch(e){if(gen===this.sessionGeneration&&!this.closed)this.patch({error:e instanceof Error?e.message:"Could not connect",problem:cameraProblemOf(e)});}
     finally{this.working=false;this.patch({busy:false});}

@@ -212,7 +212,7 @@ export class WsVideoPublisher {
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined; }
     const Impl = this.options.WebSocketImpl ?? WebSocket;
     let ws: WebSocket;
-    try { ws = new Impl(this.url()); } catch { this.scheduleReconnect(); return; }
+    try { ws = new Impl(this.url()); } catch { this.settle(false); this.scheduleReconnect(); return; }
     ws.binaryType = "arraybuffer";
     this.ws = ws; this.authed = false;
     this.options.onState?.("connecting");
@@ -305,7 +305,7 @@ export class WsVideoPublisher {
     // 1) MediaStreamTrackProcessor: keeps running in a hidden or occluded tab, where rVFC stops and timers slow to 1/s.
     //    It reads a clone, so cancelling it never stops the camera that LiveKit publishes.
     const Processor = (globalThis as unknown as { MediaStreamTrackProcessor?: TrackProcessorCtor }).MediaStreamTrackProcessor;
-    const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined;
+    const track = typeof MediaStream !== "undefined" && video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined;
     if (Processor && track && track.readyState === "live") {
       let clone: MediaStreamTrack | undefined;
       try {
