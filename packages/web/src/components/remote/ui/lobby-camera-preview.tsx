@@ -17,7 +17,7 @@ import { LobbyZonesStep } from "./lobby-zones-step";
 import { LobbyZonesView } from "./lobby-zones-view";
 import { PreviewGrid } from "./lobby-preview-grid";
 import { MatOverlayControls } from "./mat-overlay-controls";
-import { useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
+import { useFieldDebugEnabled, useFieldDeveloper, writeGridPref } from "@/lib/remote/zone-grid";
 import { defaultSideFor } from "@/lib/remote/zone-grid";
 import { FieldCalibrationControl } from "../field-calibration";
 import { FIELD_CAMERA_CONSTRAINTS, markCameraReady, readSavedCamera, saveCamera } from "./camera-choice";
@@ -784,6 +784,11 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const chooseDetection=(on:boolean)=>{
     setAutoDetect(on);
     saveTapChoice(on?"keep":"switch",playerId);
+    // DuelCam: toggling Auto-detect in the lobby also syncs the saved virtual board and playmat zones preferences.
+    if (greenroom || inActivity()) {
+      try { localStorage.setItem(`dd-remote-webcam-only:v1:${playerId ?? "local"}`, on ? "0" : "1"); } catch { /* storage blocked */ }
+      writeGridPref(true, on, playerId);
+    }
   };
   const [issued, setIssued] = useState<{ code: string; token: string; expiresAt: number } | null>(null);
   // A code made by the Phone choice belongs to that visit only: a later Phone choice makes a new one.
