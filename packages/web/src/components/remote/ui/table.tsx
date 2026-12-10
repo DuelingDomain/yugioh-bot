@@ -51,7 +51,7 @@ import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-set
 import { markTapStart, type TapTiming } from "./tap-timing";
 import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, readerLoading, tapReadLimitMs, tapWasRetried, type FeedbackSource, type Guess, type PeekAnswer } from "./recognizer";
 import { SeatControls } from "./seat-controls";
-import { runMatChange, rememberOverlayBeforeAuto, takeOverlayBeforeAuto } from "./mat-transition";
+import { runMatChange, rememberOverlayBeforeAuto, takeOverlayBeforeAuto, forgetOverlayBeforeAuto } from "./mat-transition";
 import { SeatPanel } from "./seat-panel";
 import { CameraSafetyProvider } from "./camera-safety";
 import type { RescanResult } from "@/lib/remote/video-protocol";
@@ -672,7 +672,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     if (!activityUi || autoDetect === undefined) return;
     const was = autoWas.current; autoWas.current = autoDetect;
     if (was === autoDetect) return;
-    if (was === undefined) { setBoardOpen(autoDetect); return; }
+    // First known value: off means no Auto-detect session is running, so a saved overlay state from an old one is stale.
+    if (was === undefined) { setBoardOpen(autoDetect); if (!autoDetect) forgetOverlayBeforeAuto(playerId); return; }
     runMatChange("board", () => {
       if (autoDetect) { rememberOverlayBeforeAuto(readGridPref(true, playerId), playerId); writeGridPref(true, true, playerId); }
       else writeGridPref(true, takeOverlayBeforeAuto(playerId), playerId);
@@ -680,10 +681,14 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     });
   }, [activityUi, autoDetect, playerId]);
   /** The Overlay switch (seat header, top bar and G): the zone grid on my camera, with a short fade in DuelCam. A change while Auto-detect is on is what Auto-detect off keeps. */
+  // The value a running fade will write: two fast toggles flip this value, not the saved one that the fade has not written yet.
+  const overlayPending = useRef<boolean | null>(null);
   const toggleOverlay = useCallback(() => {
-    const next = !readGridPref(true, playerId);
+    const next = !(overlayPending.current ?? readGridPref(true, playerId));
     if (activityUi && autoDetect) rememberOverlayBeforeAuto(next, playerId, true);
-    if (activityUi) runMatChange("overlay", () => writeGridPref(true, next, playerId)); else writeGridPref(true, next, playerId);
+    if (!activityUi) { writeGridPref(true, next, playerId); return; }
+    overlayPending.current = next;
+    runMatChange("overlay", () => { writeGridPref(true, next, playerId); if (overlayPending.current === next) overlayPending.current = null; });
   }, [activityUi, autoDetect, playerId]);
   /** A bot, manual or Scan mode seat has no camera to read: its board twin is the only view of its cards, so it stays on at a 1v1 table. So does every board while a zone click is the next step (token, give control).
    *  In the DuelCam Activity the virtual board is off by default on every seat, bots too: only the player's switch (or a zone click) shows it.
@@ -2478,7 +2483,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             tapMiss={tray?.status === "empty" && tray.seat === seat && layers.layer === "tray" ? tray.tapMiss : undefined} holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
             twin={twin} deckRegistered={!!(registration?.deckRegistered??registration?.deck)} deckListSizes={deck?{deck:deck.main.length,extra:deck.extra.length}:undefined} info={info} extraZones={extraZones} facing={facing(seat)} boardSeats={state.seats} owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
             selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined} targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
-            warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} controls={ownControls && seat === mySeat ? <SeatControls overlay={zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined} onSettings={() => openSettings("detection")} /> : undefined} boardOff={boardOff(seat) ? {} : undefined}
+            warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} controls={ownControls && seat === mySeat ? <SeatControls overlay={zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined} onSettings={() => openSettings("camera")} /> : undefined} boardOff={boardOff(seat) ? {} : undefined}
             onZoneCard={onZoneCard} onTapPile={(seat, zone) => { cancelRead(); openPile(seat, zone, null); }} onCamPick={onCamPick} hoverTip={hoverTip} onHoverEnd={clearCamHover} onCardMenu={onCardMenu}
             tokenSlots={tokens.placing && !state.seats[seat]?.eliminated ? tokens.openSlots(seat) : control.giveSlots(seat)} onActivate={(key, card) => { if (tokens.placeAt(seat, key, card) || control.giveAt(seat, key, card)) return; if (picking && card && seat !== picking.seat && (card.zone === "monster" || card.zone === "extra-monster")) void declare(seat, card.ref); else if (!picking && (solo || seat === mySeat) && !isPile(key) && card && !card.token && live && !state.seats[seat]?.eliminated) openSubject(card, "board", undefined, true); else if (!picking && (solo || seat === mySeat) && !isPile(key)) openZonePicker(seat,key); else if (!picking && !card && (/^m[1-5]$/.test(key) || control.canGive && /^s[1-5]$/.test(key))) openZonePicker(seat,key,undefined,true,false,true); else if (card) openSubject(card); }}
             onAttack={(_key, card) => startAttack(seat, card)} onInspect={card => openSubject(card)} onPile={(zone, opener) => openPile(seat, zone, opener)} onDeck={(solo || seat === mySeat) && surrenderable(seat) ? el => { setDeckAt({ seat, rect: el.getBoundingClientRect() }); layers.toggle("deck", el); } : undefined} live={live} drag={fieldDrag(seat)} onPlate={() => { if (plate) void declare(seat); }}

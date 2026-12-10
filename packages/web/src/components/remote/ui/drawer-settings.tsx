@@ -24,6 +24,7 @@ import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
+import { rememberOverlayBeforeAuto } from "./mat-transition";
 import d from "./table-drawer.module.css";
 
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
@@ -129,6 +130,8 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   useEffect(() => { if (auto) setAdvanced(true); }, [auto]);
   const playerId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
   const [zonesOn, setZonesOn] = useGridPreference(playerId, true);
+  // DuelCam: a change while Auto-detect is on is also what Auto-detect off keeps (same as the Overlay switch in my seat header).
+  const setOverlay = (on: boolean) => { if (activity && auto) rememberOverlayBeforeAuto(on, playerId, true); setZonesOn(on); };
   const [opponentsOn, setOpponentsOn] = useGridPreference(playerId, false);
   const hub = useVideoHub();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
@@ -142,7 +145,7 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   // DuelCam Activity: the zone rows show in Tap mode too, so zones can always be turned on, set up and styled.
   const zoneRows = auto || activity ? <>
     <Row label={activity ? "Overlay" : "Show zone grid"} keys="G" note={zonesOn ? activity ? "The zone grid shows on your camera." : "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
-      <Switch on={zonesOn} onChange={setZonesOn} label={activity ? "Overlay" : "Show zone grid"} testId="zone-grid-toggle" /></Row>
+      <Switch on={zonesOn} onChange={setOverlay} label={activity ? "Overlay" : "Show zone grid"} testId="zone-grid-toggle" /></Row>
     {/* DuelCam: Fit and Adjust opened the same screen, so one row opens it. */}
     {activity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Set up zones</button></Row>

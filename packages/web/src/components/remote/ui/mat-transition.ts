@@ -18,6 +18,10 @@ export function rememberOverlayBeforeAuto(on: boolean, playerId?: number, replac
   try { if (replace || localStorage.getItem(overlayKey(playerId)) === null) localStorage.setItem(overlayKey(playerId), on ? "1" : "0"); }
   catch { /* storage blocked: Auto-detect off turns the overlay off */ }
 }
+/** Auto-detect is off when the table opens: no session is running, so forget a value left by an old one. */
+export function forgetOverlayBeforeAuto(playerId?: number) {
+  try { localStorage.removeItem(overlayKey(playerId)); } catch { /* storage blocked */ }
+}
 /** Auto-detect turns off: the overlay state from before Auto-detect, or off when it is not known. Forgets it. */
 export function takeOverlayBeforeAuto(playerId?: number): boolean {
   try { const stored = localStorage.getItem(overlayKey(playerId)); localStorage.removeItem(overlayKey(playerId)); return stored === "1"; } catch { return false; }

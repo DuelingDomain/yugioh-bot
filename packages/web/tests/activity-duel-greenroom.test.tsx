@@ -92,7 +92,7 @@ it("opens the DuelCam virtual field and my overlay with Auto-detect, webcam-firs
   const detect = (enabled: boolean) => act(() => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
   // A stored board choice from the old Board switch does not open the board.
   localStorage.setItem("dd-remote-webcam-only:v1:1", "0");
-  act(() => writeGridPref(true, false, 1));
+  act(() => writeGridPref(true, true, 1));
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
   detect(true);
@@ -108,9 +108,15 @@ it("opens the DuelCam virtual field and my overlay with Auto-detect, webcam-firs
   fireEvent.click(screen.getByTestId("view-toggle-1"));
   expect(seat).toHaveAttribute("data-view", "field");
   expect(seat).not.toHaveAttribute("data-split");
-  // Auto-detect off: the board closes and the overlay goes back to off, as it was before Auto-detect.
+  // Auto-detect off: the board closes and the overlay goes back to on, as it was before Auto-detect.
   detect(false);
   expect(seat).toHaveAttribute("data-wc");
+  expect(readGridPref(true, 1)).toBe(true);
+  // With the overlay off before Auto-detect: on turns it on, off turns it off again.
+  act(() => writeGridPref(true, false, 1));
+  detect(true);
+  expect(readGridPref(true, 1)).toBe(true);
+  detect(false);
   expect(readGridPref(true, 1)).toBe(false);
 });
 

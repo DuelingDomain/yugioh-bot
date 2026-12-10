@@ -1426,6 +1426,11 @@
 .devClip:disabled{cursor:default;opacity:.7}
 .devClip:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 @container feed (max-width:280px){.ctagText{display:none}.watcherStatusSlot{max-width:calc(100cqw - 54px)}}
+/* A narrow feed with the Rescan and Camera buttons: the FIELD CAM word goes first, and the status badges stay on one line (cut with "…", never
+   under the buttons). */
+@container feed (max-width:560px){.cams:has(.rescanBtn) .ctagText{display:none}}
+.feedTagRow .statusRow{flex-wrap:nowrap;overflow:hidden}
+.feedTagRow .statusRow>*{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* On a narrow own camera the Rescan and Camera buttons take the room, so the name goes and the Tap to identify chip stays whole. */
 @container feed (max-width:470px){.cams:has(.rescanBtn) .ctagText{display:none}}
 .cams:has(.camq) .feedTagRow{right:110px}
@@ -2364,7 +2369,7 @@
 .app[data-activity] .sh .nm{flex:0 1 auto;min-width:56px}
 .app[data-activity] .sh .sctl{flex:none}
 @container seat (max-width:900px){.app[data-activity] .sinline{display:none}.app[data-activity] .smore{display:inline-flex;padding:0 11px}.app[data-activity] .smore .slbl{display:none}.app[data-activity] .sh .tag.you{display:none}.app[data-activity] :is(.spill,.tb.gtog) kbd{display:none}}
-@container seat (max-width:760px){.app[data-activity] .sh .hlt{display:none}.app[data-activity] .sh .micI{display:none}.app[data-activity] .sh:has(.sctl){flex-wrap:wrap;row-gap:6px;min-height:90px}.app[data-activity] .sh .sctl{order:20;flex:1 0 100%}.app[data-activity]:has(.sctl) .seat:not([data-mine]) .sh{min-height:90px}}
+@container seat (max-width:760px){.app[data-activity] .sh .hlt{display:none}.app[data-activity] .sh .micI{display:none}.app[data-activity] .sh:has(.sctl){flex-wrap:wrap;align-content:flex-start;row-gap:6px;min-height:90px}.app[data-activity] .sh .sctl{order:20;flex:1 0 100%}.app[data-activity]:has(.sctl) .seat:not([data-mine]) .sh{flex-wrap:wrap;align-content:flex-start;min-height:90px}}
 /* At 900 px and less the seat is no size container (container:none), so the same rules follow the screen width. */
 @media (max-width:900px){.app[data-activity] .sinline{display:none}.app[data-activity] .smore{display:inline-flex;padding:0 11px}.app[data-activity] .smore .slbl{display:none}.app[data-activity] .sh .tag.you{display:none}.app[data-activity] .sh .micI{display:none}.app[data-activity] :is(.spill,.tb.gtog) kbd{display:none}}
 @media (max-width:760px){.app[data-activity] .sh .hlt{display:none}.app[data-activity] .sh:has(.sctl){flex-wrap:wrap;row-gap:6px}.app[data-activity] .sh .sctl{order:20;flex:1 0 100%}}
