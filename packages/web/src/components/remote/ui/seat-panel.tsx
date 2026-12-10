@@ -221,7 +221,7 @@ export function SeatPanel(p: SeatPanelProps) {
         {p.boardOff && !p.you && !p.activity ? <TapBoardNote underLp /> : null}
         {targeting ? null : cardList}
         <div className={s.fboard}>
-        <div className={s.fwrap} data-testid={`fwrap-${p.seat}`}>
+        <div className={s.fwrap} data-testid={`fwrap-${p.seat}`} data-mat={`board-${p.seat}`}>
           <div className={s.holo}>
             <i className={`${s.corner} ${s.a}`} /><i className={`${s.corner} ${s.b}`} /><i className={`${s.corner} ${s.c}`} /><i className={`${s.corner} ${s.d}`} />
             <button type="button" ref={p.plateRef} className={`${s.fplate} ${p.pickPlate ? s.pick : ""}`} tabIndex={p.pickPlate ? 0 : -1} data-plate={p.seat} onClick={p.onPlate}
@@ -233,7 +233,7 @@ export function SeatPanel(p: SeatPanelProps) {
         </div>
         </div>
         {p.hand ? <HandStrip seat={p.seat} name={p.name} hand={compact ? { ...p.hand, tray: true, trail: piles, quietEmpty: p.activity } : p.activity ? { ...p.hand, quietEmpty: true } : p.hand} /> : null}
-        <div className={s.lp} data-testid={`lp-${p.seat}`}>
+        <div className={s.lp} data-testid={`lp-${p.seat}`} data-mat={`lp-${p.seat}`}>
           {p.thinkingSince !== undefined ? <div className={s.thinkrow}><ThinkingChip since={p.thinkingSince} seat={p.seat} who={p.name} /></div> : null}
           <div className={s.lpmain}>
             <span className={s.lpl}>LP</span>

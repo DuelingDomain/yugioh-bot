@@ -1426,6 +1426,11 @@
 .devClip:disabled{cursor:default;opacity:.7}
 .devClip:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 @container feed (max-width:280px){.ctagText{display:none}.watcherStatusSlot{max-width:calc(100cqw - 54px)}}
+/* A narrow feed with the Rescan and Camera buttons: the FIELD CAM word goes first, and the status badges stay on one line (cut with "…", never
+   under the buttons). */
+@container feed (max-width:560px){.cams:has(.rescanBtn) .ctagText{display:none}}
+.feedTagRow .statusRow{flex-wrap:nowrap;overflow:hidden}
+.feedTagRow .statusRow>*{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* On a narrow own camera the Rescan and Camera buttons take the room, so the name goes and the Tap to identify chip stays whole. */
 @container feed (max-width:470px){.cams:has(.rescanBtn) .ctagText{display:none}}
 .cams:has(.camq) .feedTagRow{right:110px}
@@ -2294,14 +2299,15 @@
   .app[data-activity] .pilePrev{overflow:visible}
 }
 
-/* DuelCam top bar: Field and Zones, two compact Green Room switches (navy at rest, violet when on, never gold). The website keeps .boardtog. */
-.app[data-activity] .tb.gtog{height:30px;gap:6px;padding:0 10px 0 9px;border-radius:999px;border-color:var(--line2);background:rgb(14 22 41/.7);color:var(--ink3)}
-.app[data-activity] .tb.gtog svg{width:15px;height:15px}
-.app[data-activity] .tb.gtog:hover{border-color:var(--line3);color:var(--ink);background:rgb(26 39 70/.85)}
-.app[data-activity] .tb.gtog[aria-pressed=true]{border-color:var(--vio-line);background:rgb(109 82 245/.18);color:var(--pen-ink)}
-.app[data-activity] .tb.gtog[aria-pressed=true]:hover{background:rgb(109 82 245/.26)}
+/* DuelCam top bar (3-way and 4-way): the Overlay switch, the same look as the seat header switches (border when off, filled violet when on, never gold). The website keeps .boardtog. */
+.app[data-activity] .tb.gtog{height:36px;gap:7px;padding:0 12px;border-radius:10px;border-color:rgb(148 163 214/.5);background:rgb(14 22 41/.85);color:var(--ink2)}
+.app[data-activity] .tb.gtog svg{width:16px;height:16px}
+.app[data-activity] .tb.gtog:hover{border-color:rgb(148 163 214/.75);color:var(--ink);background:rgb(26 39 70/.95)}
+.app[data-activity] .tb.gtog[aria-pressed=true]{border-color:#8f7aff;background:var(--vio);color:#fff}
+.app[data-activity] .tb.gtog[aria-pressed=true]:hover{background:#5d43e6}
+.app[data-activity] .tb.gtog[aria-pressed=true] kbd{color:#fff;border-color:rgb(255 255 255/.45);background:rgb(0 0 0/.2)}
 .gdot{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:rgb(148 163 214/.35);box-shadow:inset 0 0 0 1px rgb(148 163 214/.25);transition:background .15s,box-shadow .15s}
-.app[data-activity] .tb.gtog[aria-pressed=true] .gdot{background:var(--vio2);box-shadow:0 0 6px rgb(143 122 255/.8)}
+.app[data-activity] .tb.gtog[aria-pressed=true] .gdot{background:#fff;box-shadow:0 0 6px rgb(255 255 255/.7)}
 @media (max-width:900px){.app[data-activity] .tb.gtog .lbl{display:inline}}
 @media (max-width:400px){.app[data-activity] .top .tb.gtog .lbl{display:none}}
 @media (prefers-reduced-motion:reduce){.gdot{transition:none}}
@@ -2323,29 +2329,50 @@
 .readToastBtn:focus-visible,.readToastX:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.readToast{animation:none}}
 
-/* DuelCam, my seat header: Auto-detect, Board, Zones, GPU / CPU and Settings, right above my camera. Navy and violet, no gold. */
-.sctl{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0}
-.spill{display:inline-flex;align-items:center;gap:6px;flex:none;height:26px;padding:0 10px 0 9px;border-radius:999px;border:1px solid var(--line2);background:rgb(14 22 41/.7);color:var(--ink3);white-space:nowrap;cursor:pointer;font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
-.spill svg{width:14px;height:14px;flex:none}
-.spill:hover{border-color:var(--line3);color:var(--ink);background:rgb(26 39 70/.85)}
-.spill:focus-visible{outline:2px solid var(--vio2);outline-offset:1px}
-.spill[aria-pressed=true]{border-color:var(--vio-line);background:rgb(109 82 245/.18);color:var(--pen-ink)}
-.spill[aria-pressed=true]:hover{background:rgb(109 82 245/.26)}
-.spill[aria-pressed=true] .gdot{background:var(--vio2);box-shadow:0 0 6px rgb(143 122 255/.8)}
-.spill.sgear{padding:0;width:26px;justify-content:center}
+/* DuelCam, my seat header: Auto-detect, Overlay, GPU / CPU and Settings, right above my camera. Navy and violet, no gold.
+   36 px switches with words. Off: a clear border and an empty ring. On: filled violet, white words and a check (AA contrast). */
+.sctl{display:inline-flex;align-items:center;gap:8px;flex:0 1 auto;min-width:0}
+.sinline{display:inline-flex;align-items:center;gap:8px}
+.spill{display:inline-flex;align-items:center;gap:7px;flex:none;height:36px;padding:0 12px;border-radius:10px;border:1px solid rgb(148 163 214/.5);background:rgb(14 22 41/.85);color:var(--ink2);white-space:nowrap;cursor:pointer;font:700 calc(13*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;transition:background-color .15s,border-color .15s,color .15s}
+.spill svg{width:16px;height:16px;flex:none}
+.spill:hover{border-color:rgb(148 163 214/.75);color:var(--ink);background:rgb(26 39 70/.95)}
+.spill:focus-visible{outline:2px solid var(--vio2);outline-offset:2px}
+.spill kbd{padding:2px 5px;font-size:calc(11*var(--u))}
+.spill[aria-pressed=true]{border-color:#8f7aff;background:var(--vio);color:#fff}
+.spill[aria-pressed=true]:hover{background:#5d43e6;color:#fff}
+.spill[aria-pressed=true] kbd{color:#fff;border-color:rgb(255 255 255/.45);background:rgb(0 0 0/.2)}
+.smark{display:inline-grid;place-items:center;width:16px;height:16px;flex:none;border-radius:50%;border:1.5px solid rgb(148 163 214/.7)}
+.smark svg{width:11px;height:11px;stroke-width:3.2}
+.spill[aria-pressed=true] .smark{border-color:#fff;background:#fff;color:var(--vio)}
+.spill.sgear{padding:0 10px}
 .spill .sms{color:var(--ink3);font-weight:600}
+.smore{display:none}
+.smenu{position:fixed;inset:auto;margin:0;display:none;flex-direction:column;gap:4px;min-width:240px;padding:6px;border-radius:12px;border:1px solid rgb(148 163 214/.4);background:#0c1324;box-shadow:0 12px 32px rgb(0 0 0/.55);color:var(--ink2)}
+.smenu:popover-open{display:flex}
+.smenu button{display:flex;align-items:center;gap:10px;min-height:40px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:#eceaf4;text-align:left;cursor:pointer;font:600 14px/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
+.smenu button svg{width:16px;height:16px;flex:none}
+.smenu button>span{flex:1 1 auto}
+.smenu button em{font-style:normal;color:#b8bccd;font-size:12px}
+.smenu button:hover,.smenu button:focus-visible{background:rgb(109 82 245/.22);outline:none}
+.smenu button[data-engine=cpu] .edot{background:#cbbfff;box-shadow:0 0 6px rgb(210 199 255/.55)}
 .edot{display:inline-block;width:7px;height:7px;flex:none;border-radius:50%;background:var(--em);box-shadow:0 0 6px rgb(79 209 155/.7)}
 .spill[data-engine=cpu] .edot{background:var(--pen-ink);box-shadow:0 0 6px rgb(210 199 255/.55)}
-/* Enlarge field / Camera view: the same navy pill in DuelCam. */
-.app[data-activity] .sh .vtog{height:26px;padding:0 10px;border-radius:999px;border-color:var(--line2);background:rgb(14 22 41/.7);color:var(--ink3);font-size:calc(12*var(--u))}
-.app[data-activity] .sh .vtog:hover{border-color:var(--line3);color:var(--ink);background:rgb(26 39 70/.85)}
+@media (prefers-reduced-motion:reduce){.spill{transition:none}}
+/* Enlarge field / Camera view: the same 36 px switch in DuelCam. */
+.app[data-activity] .sh{min-height:48px}
+.app[data-activity] .sh .vtog{height:36px;padding:0 12px;border-radius:10px;border-color:rgb(148 163 214/.5);background:rgb(14 22 41/.85);color:var(--ink2);font-size:calc(13*var(--u))}
+.app[data-activity] .sh .vtog:hover{border-color:rgb(148 163 214/.75);color:var(--ink);background:rgb(26 39 70/.95)}
 .app[data-activity] .sh .vtog:focus-visible{outline-color:var(--vio2)}
-/* The name keeps room on a narrow Discord frame; the pills drop their words first (names stay in aria-label and title). */
+/* The name keeps room on a narrow Discord frame. The switch words stay: first the key hints go and GPU / CPU and Settings move into More (More
+   shows only its icon); on a seat of 760 px or less my switches take their own row under the name, and the opponent's header gets the same
+   height, so both cameras start at the same line. */
 .app[data-activity] .sh .nm{flex:0 1 auto;min-width:56px}
-@container seat (max-width:900px){.app[data-activity] .sctl .slbl{display:none}.app[data-activity] .spill:not(.sgear){padding:0 8px}.app[data-activity] .sh .tag.you{display:none}}
-@container seat (max-width:620px){.app[data-activity] .sh .vtog{padding:0 7px;font-size:calc(11*var(--u))}.app[data-activity] .sh .micI{display:none}}
+.app[data-activity] .sh .sctl{flex:none}
+@container seat (max-width:900px){.app[data-activity] .sinline{display:none}.app[data-activity] .smore{display:inline-flex;padding:0 11px}.app[data-activity] .smore .slbl{display:none}.app[data-activity] .sh .tag.you{display:none}.app[data-activity] :is(.spill,.tb.gtog) kbd{display:none}}
+@container seat (max-width:760px){.app[data-activity] .sh .hlt{display:none}.app[data-activity] .sh .micI{display:none}.app[data-activity] .sh:has(.sctl){flex-wrap:wrap;align-content:flex-start;row-gap:6px;min-height:90px}.app[data-activity] .sh .sctl{order:20;flex:1 0 100%}.app[data-activity]:has(.sctl) .seat:not([data-mine]) .sh{flex-wrap:wrap;align-content:flex-start;min-height:90px}}
 /* At 900 px and less the seat is no size container (container:none), so the same rules follow the screen width. */
-@media (max-width:900px){.app[data-activity] .sctl .slbl{display:none}.app[data-activity] .spill:not(.sgear){padding:0 8px}.app[data-activity] .sh .tag.you{display:none}.app[data-activity] .sh .vtog{padding:0 7px;font-size:calc(11*var(--u))}.app[data-activity] .sh .micI{display:none}}
+@media (max-width:900px){.app[data-activity] .sinline{display:none}.app[data-activity] .smore{display:inline-flex;padding:0 11px}.app[data-activity] .smore .slbl{display:none}.app[data-activity] .sh .tag.you{display:none}.app[data-activity] .sh .micI{display:none}.app[data-activity] :is(.spill,.tb.gtog) kbd{display:none}}
+@media (max-width:760px){.app[data-activity] .sh .hlt{display:none}.app[data-activity] .sh:has(.sctl){flex-wrap:wrap;row-gap:6px}.app[data-activity] .sh .sctl{order:20;flex:1 0 100%}}
 /* A revealed card in the tray: the full two-line chip, never cut at the top. */
 .app[data-activity] .seat[data-wc] .htlist{height:auto;min-height:36px;align-items:center}
 .app[data-activity] .seat[data-wc] .hcard{height:auto;min-height:34px;padding:3px 8px 3px 3px}

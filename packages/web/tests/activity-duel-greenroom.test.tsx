@@ -76,32 +76,31 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.getAllByRole("list", { name: /phases/i })).toHaveLength(1);
   expect(screen.queryByTestId("phase-track-0")).toBeNull();
   expect(screen.queryByTestId("phase-track-1")).toBeNull();
-  // No logo link out of a running duel, no "Remote Duel" crumb. The Board pill in my seat header and W both switch the board.
+  // No logo link out of a running duel, no "Remote Duel" crumb. No Board switch: the virtual board follows Auto-detect, so W does nothing here.
   expect(screen.queryByRole("link", { name: /Leave the table/ })).toBeNull();
   expect(screen.queryByText("Remote Duel")).toBeNull();
   expect(within(dock).queryByRole("button", { name: "My field" })).toBeNull();
-  const field = screen.getByTestId("view-board");
-  expect(screen.getByTestId("seat-0").querySelector("header")).toContainElement(field);
-  expect(field).toHaveAttribute("aria-pressed", "false");
-  expect(field).toHaveAttribute("title", "Show virtual board (W)");
-  expect(field).toHaveTextContent("Board");
+  expect(screen.queryByTestId("view-board")).toBeNull();
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
   fireEvent.keyDown(document.body, { key: "w" });
-  expect(seat).not.toHaveAttribute("data-wc");
-  expect(field).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(field);
   expect(seat).toHaveAttribute("data-wc");
-  expect(field).toHaveAttribute("title", "Show virtual board (W)");
 });
 
-it("turns my playmat zones on with the DuelCam virtual field and opens the field webcam-first (64 %)", () => {
-  duel({ activity: true });
-  act(() => writeGridPref(true, false, 1));
-  expect(readGridPref(true, 1)).toBe(false);
-  fireEvent.click(screen.getByTestId("view-board"));
-  expect(readGridPref(true, 1)).toBe(true);
+it("opens the DuelCam virtual field and my overlay with Auto-detect, webcam-first (64 %), and closes them again with Auto-detect off", () => {
+  duel({ activity: true, source: true });
+  const detect = (enabled: boolean) => act(() => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
+  // A stored board choice from the old Board switch does not open the board.
+  localStorage.setItem("dd-remote-webcam-only:v1:1", "0");
+  act(() => writeGridPref(true, true, 1));
   const seat = screen.getByTestId("seat-1");
+  expect(seat).toHaveAttribute("data-wc");
+  detect(true);
+  expect(readGridPref(true, 1)).toBe(true);
+  expect(seat).not.toHaveAttribute("data-wc");
+  // A camera or phone change hides the detection for a moment: the board stays open and the overlay is not touched.
+  act(() => publishFieldScan({ seat: null, enabled: false, loaded: false, scanning: false, ready: false }));
+  detect(true);
   expect(seat).not.toHaveAttribute("data-wc");
   expect(seat).toHaveAttribute("data-split");
   expect(Number(seat.style.getPropertyValue("--split"))).toBeCloseTo(0.64, 2);
@@ -109,6 +108,16 @@ it("turns my playmat zones on with the DuelCam virtual field and opens the field
   fireEvent.click(screen.getByTestId("view-toggle-1"));
   expect(seat).toHaveAttribute("data-view", "field");
   expect(seat).not.toHaveAttribute("data-split");
+  // Auto-detect off: the board closes and the overlay goes back to on, as it was before Auto-detect.
+  detect(false);
+  expect(seat).toHaveAttribute("data-wc");
+  expect(readGridPref(true, 1)).toBe(true);
+  // With the overlay off before Auto-detect: on turns it on, off turns it off again.
+  act(() => writeGridPref(true, false, 1));
+  detect(true);
+  expect(readGridPref(true, 1)).toBe(true);
+  detect(false);
+  expect(readGridPref(true, 1)).toBe(false);
 });
 
 it("toggles my playmat zones from my DuelCam seat header in Tap mode, with G too", () => {
@@ -119,10 +128,11 @@ it("toggles my playmat zones from my DuelCam seat header in Tap mode, with G too
   const zones = screen.getByTestId("top-zones-toggle");
   expect(screen.getByTestId("seat-0").querySelector("header")).toContainElement(zones);
   expect(zones).toHaveAttribute("aria-pressed", "true");
-  expect(zones).toHaveAttribute("title", "Hide playmat zones (G)");
+  expect(zones).toHaveAttribute("title", "Hide the zone overlay on your camera (G)");
+  expect(zones).toHaveTextContent("Overlay");
   fireEvent.click(zones);
   expect(zones).toHaveAttribute("aria-pressed", "false");
-  expect(zones).toHaveAttribute("title", "Show playmat zones (G)");
+  expect(zones).toHaveAttribute("title", "Show the zone overlay on your camera (G)");
   expect(readGridPref(true, 1)).toBe(false);
   fireEvent.keyDown(document.body, { key: "g" });
   expect(zones).toHaveAttribute("aria-pressed", "true");
@@ -160,16 +170,17 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(auto).toHaveAttribute("aria-pressed", "false");
   expect(within(mine).getByTestId("seat-gpu-cpu")).toBeInTheDocument();
   expect(within(mine).getByTestId("seat-settings")).toBeInTheDocument();
-  // Auto-detect on also shows the virtual board and turns my zones on.
-  act(() => writeGridPref(true, false, 1));
+  // The pill switches Auto-detect; the virtual board has no switch of its own.
+  expect(within(mine).queryByTestId("view-board")).toBeNull();
+  const setDetection = vi.fn();
+  act(() => publishFieldScan({ seat: 0, enabled: false, loaded: true, scanning: false, ready: true, setDetection }));
   fireEvent.click(auto);
-  expect(screen.getByTestId("view-board")).toHaveAttribute("aria-pressed", "true");
-  expect(readGridPref(true, 1)).toBe(true);
-  // Auto-detect off hides both the virtual board and my zones again.
-  act(() => publishFieldScan({ seat: 0, enabled: true, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
+  expect(setDetection).toHaveBeenCalledWith(true);
+  // Off goes through the same switch; the table follows the detection state.
+  const setOff = vi.fn();
+  act(() => publishFieldScan({ seat: 0, enabled: true, loaded: true, scanning: false, ready: true, setDetection: setOff }));
   fireEvent.click(auto);
-  expect(screen.getByTestId("view-board")).toHaveAttribute("aria-pressed", "false");
-  expect(readGridPref(true, 1)).toBe(false);
+  expect(setOff).toHaveBeenCalledWith(false);
   fireEvent.click(within(mine).getByTestId("seat-settings"));
   expect(screen.getByTestId("remote-table")).toHaveAttribute("data-open-layer", "log");
   // The opponent's Hide and Report: in their header, no row under their camera.

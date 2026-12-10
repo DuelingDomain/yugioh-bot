@@ -17,7 +17,8 @@ import { LobbyZonesStep } from "./lobby-zones-step";
 import { LobbyZonesView } from "./lobby-zones-view";
 import { PreviewGrid } from "./lobby-preview-grid";
 import { MatOverlayControls } from "./mat-overlay-controls";
-import { useFieldDebugEnabled, useFieldDeveloper, writeGridPref } from "@/lib/remote/zone-grid";
+import { readGridPref, useFieldDebugEnabled, useFieldDeveloper, writeGridPref } from "@/lib/remote/zone-grid";
+import { rememberOverlayBeforeAuto, takeOverlayBeforeAuto } from "./mat-transition";
 import { defaultSideFor } from "@/lib/remote/zone-grid";
 import { FieldCalibrationControl } from "../field-calibration";
 import { FIELD_CAMERA_CONSTRAINTS, markCameraReady, readSavedCamera, saveCamera } from "./camera-choice";
@@ -784,10 +785,12 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const chooseDetection=(on:boolean)=>{
     setAutoDetect(on);
     saveTapChoice(on?"keep":"switch",playerId);
-    // DuelCam: toggling Auto-detect in the lobby also syncs the saved virtual board and playmat zones preferences.
+    // DuelCam: Auto-detect in the lobby does what it does at the table. On remembers the overlay and turns it on; off puts the overlay back as it
+    // was before Auto-detect (off when not known). The saved board choice follows too (the DuelCam table opens the board from Auto-detect itself).
     if (greenroom || inActivity()) {
       try { localStorage.setItem(`dd-remote-webcam-only:v1:${playerId ?? "local"}`, on ? "0" : "1"); } catch { /* storage blocked */ }
-      writeGridPref(true, on, playerId);
+      if (on) { rememberOverlayBeforeAuto(readGridPref(true, playerId), playerId); writeGridPref(true, true, playerId); }
+      else writeGridPref(true, takeOverlayBeforeAuto(playerId), playerId);
     }
   };
   const [issued, setIssued] = useState<{ code: string; token: string; expiresAt: number } | null>(null);

@@ -24,6 +24,7 @@ import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
+import { rememberOverlayBeforeAuto } from "./mat-transition";
 import d from "./table-drawer.module.css";
 
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
@@ -129,6 +130,8 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   useEffect(() => { if (auto) setAdvanced(true); }, [auto]);
   const playerId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
   const [zonesOn, setZonesOn] = useGridPreference(playerId, true);
+  // DuelCam: a change while Auto-detect is on is also what Auto-detect off keeps (same as the Overlay switch in my seat header).
+  const setOverlay = (on: boolean) => { if (activity && auto) rememberOverlayBeforeAuto(on, playerId, true); setZonesOn(on); };
   const [opponentsOn, setOpponentsOn] = useGridPreference(playerId, false);
   const hub = useVideoHub();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
@@ -141,8 +144,8 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   </Row> : null;
   // DuelCam Activity: the zone rows show in Tap mode too, so zones can always be turned on, set up and styled.
   const zoneRows = auto || activity ? <>
-    <Row label="Show zone grid" keys="G" note={zonesOn ? "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
-      <Switch on={zonesOn} onChange={setZonesOn} label="Show zone grid" testId="zone-grid-toggle" /></Row>
+    <Row label={activity ? "Overlay" : "Show zone grid"} keys="G" note={zonesOn ? activity ? "The zone grid shows on your camera." : "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
+      <Switch on={zonesOn} onChange={setOverlay} label={activity ? "Overlay" : "Show zone grid"} testId="zone-grid-toggle" /></Row>
     {/* DuelCam: Fit and Adjust opened the same screen, so one row opens it. */}
     {activity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Set up zones</button></Row>
@@ -335,6 +338,7 @@ export type DrawerSettingsProps = {
   /** Null when the table has no voice. */ voice: DrawerVoice | null;
   /** My camera and the admin gate (the same object as the webcam menu gets). */ setup: CameraMenuSetup;
   /** The one virtual board switch for my screen (1v1 only: absent on a 3-way or 4-way table). The W key and the top bar button do the same. */ board?: { on: boolean; onChange: (on: boolean) => void };
+  /** DuelCam 1v1 or solo: my seat header has the mat switches (Auto-detect, Overlay, GPU / CPU). */ seatControls?: boolean;
   /** Scroll to this section when it changes (`n` makes a repeat of the same section count). */ jump?: { id: string; n: number } | null; /** Closes the drawer (Fit and Adjust use it on a phone, so the calibration view shows). */ onClose?: () => void; /** The scroll is done: the table forgets the jump, so a later open of the tab starts at the top. */ onJumped?: () => void;
 };
 
@@ -346,7 +350,7 @@ const SECTION_LABELS: Record<string, string> = { camera: "Camera", board: "Board
  * The search box hides the rows that do not match; the chips jump to a section. Hotkeys show next to the rows that have one.
  * The webcam "Camera" menu keeps only quick actions (camera on/off, scan, read, freeze, token).
  */
-export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump, onJumped, onClose }: DrawerSettingsProps) {
+export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatControls, jump, onJumped, onClose }: DrawerSettingsProps) {
   const hub = useVideoHub();
   const hoverFreeze = useHoverFreeze();
   const phone = hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop");
@@ -354,9 +358,9 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
   // DuelCam Activity: the browser companion sends the video, so the in-frame camera lock has nothing to lock.
   const [companion] = useState(companionCameraMode);
   const playing = room.mySeat >= 0;
-  // DuelCam 1v1 or solo, my own seat (the table gives `board` only when not 3-way or 4-way): my seat header has Auto-detect,
-  // Board, Zones and GPU/CPU, so the page shows three cards (Camera Source, Playmat Setup, Overlay HUD) without those switches.
-  const grouped = inActivity && playing && !!board;
+  // DuelCam 1v1 or solo, my own seat: my seat header has Auto-detect, Overlay and GPU/CPU (the board follows Auto-detect),
+  // so the page shows three cards (Camera Source, Playmat Setup, Overlay HUD) without those switches.
+  const grouped = inActivity && playing && !!seatControls;
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState<string[]>([]);
   const [none, setNone] = useState(false);
