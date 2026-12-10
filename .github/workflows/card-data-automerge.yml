@@ -1,0 +1,46 @@
+name: Card data auto-merge
+
+# Merges bot-made card-data PRs (chore/format-staples-*, chore/effect-tags) after
+# their Test run passes. Runs the default-branch copy of this file and script and
+# never checks out PR code. The merge uses ENGINE_DATA_PR_TOKEN on purpose: a
+# GITHUB_TOKEN merge does not start the push Test on main, so Deploy would not run.
+# chore/engine-data-update is NOT included: engine data stays a human review.
+# Runbook: docs/runbooks/card-data-automerge.md
+
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: card-data-automerge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch')
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (startsWith(github.event.workflow_run.head_branch, 'chore/format-staples-') || github.event.workflow_run.head_branch == 'chore/effect-tags')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Merge the passed card-data PR and close superseded ones
+        env:
+          GH_TOKEN: ${{ secrets.ENGINE_DATA_PR_TOKEN }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: node scripts/ci/card-data-automerge.mjs
