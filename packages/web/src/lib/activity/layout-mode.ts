@@ -12,10 +12,20 @@
 export const LAYOUT_MODE = { UNHANDLED: -1, FOCUSED: 0, PIP: 1, GRID: 2 } as const;
 
 /**
- * The viewport fallback. A PiP popout is low (about 220 px); a phone in portrait is narrow but tall, and a phone in
- * landscape is wider than 480 px, so neither matches.
+ * The viewport fallback: both sizes must be small. A PiP popout is about 400 x 220 px. A phone with its keyboard open is
+ * low but wider than 560 px in landscape and taller than 300 px in portrait, so it does not match.
  */
-export const COMPACT_VIEWPORT_QUERY = "(max-height: 300px), (max-width: 480px) and (max-height: 400px)";
+export const COMPACT_VIEWPORT_QUERY = "(max-width: 560px) and (max-height: 300px)";
+
+/**
+ * True when the viewport fallback may switch to compact. Never while a text field has focus (an open keyboard shrinks
+ * the frame). On a touch screen the frame must also be clearly smaller than the screen, as a popout is.
+ */
+export function fallbackAllowsCompact({ matches, typing, touch, innerWidth, screenWidth }:
+  { matches: boolean; typing: boolean; touch: boolean; innerWidth: number; screenWidth: number }): boolean {
+  if (!matches || typing) return false;
+  return !touch || innerWidth < 0.75 * screenWidth;
+}
 
 /** The table page of a live table (/discord/remote/:slug). Replays, lists and the launch pad keep their normal layout. */
 export const isActivityTablePath = (path: string | null) => !!path && /^\/discord\/remote\/[A-Za-z0-9_-]{1,100}\/?$/.test(path);
