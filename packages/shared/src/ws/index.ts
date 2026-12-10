@@ -7,3 +7,4 @@ export * from "./admin-spectate-token.js";
 
 export * from "./remote-token.js";
 export * from "./remote-phone-token.js";
+export * from "./remote-video-protocol.js";

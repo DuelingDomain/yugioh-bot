@@ -1,4 +1,5 @@
 import { registerRemoteEventHandlers } from "./remote-events.js";
+import { attachRemoteVideoRelay } from "./remote-video-relay.js";
 import { createRemoteAccessReader } from "@yugidraft/shared/services";
 import Database from "better-sqlite3";
 import { createServiceReporter } from "@yugidraft/shared/health";
@@ -94,6 +95,15 @@ if (remoteAccess && remoteEvents) {
   }, 1000); matchTimer.unref();
   sweep();
   httpServer.on("close", () => { clearInterval(timer); clearInterval(matchTimer); remoteAccess.close(); });
+  // Binary video relay on /remote-video for Discord Activities, where WebRTC is off. Socket.IO keeps /socket.io/.
+  if (WS_INTERNAL_SECRET) {
+    const videoRelay = attachRemoteVideoRelay(httpServer, {
+      secret: WS_INTERNAL_SECRET, canRead: remoteAccess.canRead, checkPhoneActive: claims => remoteAccess.phonePairActive(claims),
+    });
+    httpServer.on("close", () => { void videoRelay.close(); });
+  } else {
+    log("warn", "[ws] WS_INTERNAL_SECRET not set - remote video relay disabled");
+  }
 }
 
 httpServer.listen(WS_PORT, () => {
