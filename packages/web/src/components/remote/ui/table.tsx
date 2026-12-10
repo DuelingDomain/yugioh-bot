@@ -663,21 +663,27 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const [zonesOn] = useGridPreference(playerId, true);
   // DuelCam 1v1 or solo, my own seat: the mat switches sit in my seat header (SeatControls), not in the top bar. A 3-way or 4-way table keeps Zones in the top bar (my seat can be a small tile).
   const ownControls = activityUi && mySeat >= 0 && !multi;
-  // DuelCam: Auto-detect on (the seat pill or Settings) opens the virtual board and turns my zone overlay on; Auto-detect off closes the board and
-  // puts the overlay back as it was before Auto-detect (off when not known). A restored setting (page load) opens or closes the board with no animation.
+  // DuelCam: Auto-detect on (the seat pill, Settings or the lobby) opens the virtual board and turns my zone overlay on; Auto-detect off closes the board and
+  // puts the overlay back as it was before Auto-detect (off when not known). The first known value (page load) opens or closes the board with no animation.
+  // A camera or phone change can hide the detection for one render (undefined): that is no change.
   const autoWas = useRef(autoDetect);
   useEffect(() => {
+    if (!activityUi || autoDetect === undefined) return;
     const was = autoWas.current; autoWas.current = autoDetect;
-    if (!activityUi || was === autoDetect) return;
-    if (was === undefined || autoDetect === undefined) { setBoardOpen(autoDetect === true); return; }
+    if (was === autoDetect) return;
+    if (was === undefined) { setBoardOpen(autoDetect); return; }
     runMatChange("board", () => {
       if (autoDetect) { rememberOverlayBeforeAuto(readGridPref(true, playerId), playerId); writeGridPref(true, true, playerId); }
       else writeGridPref(true, takeOverlayBeforeAuto(playerId), playerId);
       setBoardOpen(autoDetect);
     });
   }, [activityUi, autoDetect, playerId]);
-  /** The Overlay switch (seat header, top bar and G): the zone grid on my camera, with a short fade. */
-  const toggleOverlay = useCallback(() => runMatChange("overlay", () => writeGridPref(true, !readGridPref(true, playerId), playerId)), [playerId]);
+  /** The Overlay switch (seat header, top bar and G): the zone grid on my camera, with a short fade in DuelCam. A change while Auto-detect is on is what Auto-detect off keeps. */
+  const toggleOverlay = useCallback(() => {
+    const next = !readGridPref(true, playerId);
+    if (activityUi && autoDetect) rememberOverlayBeforeAuto(next, playerId, true);
+    if (activityUi) runMatChange("overlay", () => writeGridPref(true, next, playerId)); else writeGridPref(true, next, playerId);
+  }, [activityUi, autoDetect, playerId]);
   /** A bot, manual or Scan mode seat has no camera to read: its board twin is the only view of its cards, so it stays on at a 1v1 table. So does every board while a zone click is the next step (token, give control).
    *  In the DuelCam Activity the virtual board is off by default on every seat, bots too: only the player's switch (or a zone click) shows it.
    *  A 3-way or 4-way table shows no virtual board, except my own seat with no webcam at all (there is nothing else to show) and a token or give target whose zones are not on the camera. A bot there shows the no-camera panel and its list of cards. */
@@ -1757,7 +1763,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // Thinking, OK and E need a live duel; E also works before a card is placed.
   const think = signalShown ? thinkNow : null; const ok = signalShown ? okNow : null;
   const activate = live && (solo || mySeat >= 0) && !room.spectator ? activateNow : null;
-  const latest = useRef({ chip, cancelChip, doUndo, picking, ptt, toggleView, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }); latest.current = { chip, cancelChip, doUndo, picking, ptt, toggleView, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }; escapeBusy.current = !!(chip || picking || activateRow);
+  const latest = useRef({ chip, cancelChip, doUndo, picking, ptt, toggleView, toggleOverlay, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }); latest.current = { chip, cancelChip, doUndo, picking, ptt, toggleView, toggleOverlay, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }; escapeBusy.current = !!(chip || picking || activateRow);
   useEffect(() => {
     function down(event: KeyboardEvent) {
       const L = latest.current;
@@ -1789,7 +1795,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       // S scans the field like the button beside the board. A confirm prompt or a modal dialog keeps the key (open popups set the layer above).
       if ((event.key === "s" || event.key === "S") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) { if (rescanField(mySeat)) event.preventDefault(); return; }
       // G shows or hides the zone grid on my own webcam (the same switch as "Show zone grid" in the camera "..." menu). Without my camera it does nothing.
-      if ((event.key === "g" || event.key === "G") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !modal) { if (currentZoneGrid().ownSeat !== null && (activityUi || !tapToIdentifyNow(mySeat))) { event.preventDefault(); toggleOverlay(); } return; }
+      if ((event.key === "g" || event.key === "G") && !event.repeat && !event.shiftKey && !event.defaultPrevented && !modal) { if (currentZoneGrid().ownSeat !== null && (activityUi || !tapToIdentifyNow(mySeat))) { event.preventDefault(); L.toggleOverlay(); } return; }
       // W switches between Both and Webcam only (the focused element keeps Enter and Space).
       if ((event.key === "w" || event.key === "W") && !event.repeat) { event.preventDefault(); L.toggleView(); return; }
       // Enter confirms the chip only when nothing else took the key: a focused field cell, feed or button handles Enter itself.
@@ -2417,11 +2423,11 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><div ref={appRef} className={`${duelFontClasses} ${s.app}`} data-drawer={layers.layer === "log" ? drawerTab : layers.layer === "insp" ? "insp" : undefined} data-mode={mode} data-handui={handUiOpen ? "1" : undefined} data-wc={webcamOnly ? "1" : undefined} data-testid="remote-table" data-activity={activityUi ? "" : undefined} data-open-layer={layers.layer ?? undefined} data-status={room.status} data-open-chain-link={respondTo?.event.id} {...cardMenu}>
     <a className={s.skip} href="#stage">Skip to the table</a>
     <div className={s.shell}>
-      <TopBar crumb={`Table ${room.slug.slice(0, 8)}`} startedAt={room.startedAt} endedAt={room.endedAt} tournament={tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : null} chip={`${formatLabel} · ${solo ? "Solo test" : `${seatCount} players`}${room.spectatorCount ? ` · ${room.spectatorCount} watching` : ""}`} adminWatchers={(room.adminWatchers ?? []).map(watcher => watcher.name)} cardOpen={layers.layer === "insp"} logOpen={layers.layer === "log" && drawerTab === "log"} logDot={unread} settingsOpen={layers.layer === "log" && drawerTab === "settings"} onSettings={el => toggleDrawerTab("settings", el)} health={{ q: worstQ, text: healthSummary }} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
+      <TopBar crumb={`Table ${room.slug.slice(0, 8)}`} startedAt={room.startedAt} endedAt={room.endedAt} tournament={tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : null} chip={`${formatLabel} · ${solo ? activityUi ? "Solo demo" : "Solo test" : `${seatCount} players`}${room.spectatorCount ? ` · ${room.spectatorCount} watching` : ""}`} adminWatchers={(room.adminWatchers ?? []).map(watcher => watcher.name)} cardOpen={layers.layer === "insp"} logOpen={layers.layer === "log" && drawerTab === "log"} logDot={unread} settingsOpen={layers.layer === "log" && drawerTab === "settings"} onSettings={el => toggleDrawerTab("settings", el)} health={{ q: worstQ, text: healthSummary }} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
         onCard={el => layers.toggle("insp", el)} onLog={el => toggleDrawerTab("log", el)}
         webcamOnly={webcamOnly} onView={multi || autoBoard ? undefined : setWebcamOnly} trim={activityUi}
         zones={activityUi && !ownControls && zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined}
-        leave={inActivity ? { onSurrender: canSurrender ? el => openLeave("game", el) : undefined, onQuit: canQuit ? el => openLeave("match", el) : undefined } : undefined}
+        leave={inActivity && room.status !== "ended" ? { onSurrender: canSurrender ? el => openLeave("game", el) : undefined, onQuit: canQuit ? el => openLeave("match", el) : undefined } : undefined}
         matchTimer={match.clock?.minutes || setTimer ? <span className={s.topTimers}>
           {!match.clock?.minutes || match.clock.offAt !== undefined ? <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} /> : null}
           <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
@@ -2502,7 +2508,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     </div>
 
     {/* Loads the saved feedback choice when the table mounts (the admin capture switch needs it before any drawer opens) and shows the first-time consent as a small card, not in the drawer. */}
-    {!solo ? <div className={s.consentCard} data-testid="feedback-consent"><VisionFeedbackSetting promptOnly loadOnly onChange={onFeedbackPref} /></div> : null}
+    {!solo && !inActivity ? <div className={s.consentCard} data-testid="feedback-consent"><VisionFeedbackSetting promptOnly loadOnly onChange={onFeedbackPref} /></div> : null}
     <IdleBanner closesAt={room.status === "active" && room.idleWarningAt !== null ? room.lastEventAt + REMOTE_IDLE_CLOSE_MS : null} now={serverNow()} onStay={() => void remoteApi(`/${room.slug}/activity`, {}).catch(() => {})} />
     <TableDrawer open={layers.layer === "log"} sticky={!activityUi} tab={drawerTab} onTab={setDrawerTab} onClose={() => layers.close("log")} admin={showAdmin}
       log={{ turns: logTurns, voiceFilter: voiceRecognition, color: seat => COLORS[seat] ?? "var(--ink)", onCard: previewLogCard, onAddToDeck: (seat, id) => void addToDeck(seat, id), adding: false,
@@ -2511,8 +2517,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         order: players.map(p => ({ seat: p.seat, name: p.name, color: p.color, turn: p.seat === turnShown, lp: lpOf(p.seat), note: p.seat === turnShown ? "Turn" : p.seat === nextSeat ? "Next" : "" })),
         feeds: healthRows.map(row => ({ ...row, color: row.color, mode: isTournamentTable(room) && row.seat !== mySeat ? stateMode(room.state, row.seat) ?? "unknown" : undefined })), extras,
         declare: declareResult,
-        extra: !solo && !adminAccess ? <VisionFeedbackSetting promptOnly onChange={onFeedbackPref} /> : undefined }}
-      settings={<SettingsTab room={room} onClose={() => layers.close("log")} matchTimeControl={matchTimeControl} setup={cameraSetup} jump={settingsJump} onJumped={() => setSettingsJump(null)} board={!multi && !autoBoard ? { on: !webcamOnly, onChange: on => setWebcamOnly(!on) } : undefined}
+        extra: !solo && !adminAccess && !inActivity ? <VisionFeedbackSetting promptOnly onChange={onFeedbackPref} /> : undefined }}
+      settings={<SettingsTab room={room} onClose={() => layers.close("log")} matchTimeControl={matchTimeControl} setup={cameraSetup} jump={settingsJump} onJumped={() => setSettingsJump(null)} board={!multi && !autoBoard ? { on: !webcamOnly, onChange: on => setWebcamOnly(!on) } : undefined} seatControls={ownControls}
         voice={voiceRecognition ? { mics: mic.devices, micId: mic.micId, onMic: mic.pickMic, ptt, onPtt: on => { setPtt(on); setHeld(false); }, recognition: voiceRecognition,
           method: <VoiceControls method={voice.method} onMethod={method => { setProposal(null); voice.pickMethod(method); }} logging={room.voiceDiagnosticsEnabled === true && !muted && live} last={diagnostics.last} recentIds={diagnostics.recentIds} onMark={diagnostics.mark} /> } : null} />}
       adminPanel={<AdminTab room={room} isAdmin={adminAccess === true} />} />
@@ -2557,7 +2563,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
         onName: (card, cardId, cardName) => void act({ type: "card.identified", actorSeat: solo ? pile.seat : mySeat, seat: pile.seat, cardId, name: cardName, source: "typed", cardRef: card.ref }),
         onRemove: card => void act({ type: "twin.remove", actorSeat: solo ? pile.seat : mySeat, seat: pile.seat, cardRef: card.ref, cam: playerStamp("popup-remove") }),
       } : {})} /> : null}
-    {layers.layer === "card" && subject ? <CardPopover subject={subject} info={subjectInfo} at={popAt} warning={deckFlag(room, subject.seat)?.message} actions={shownActions} onClose={() => layers.close("card")} /> : null}
+    {layers.layer === "card" && subject ? <CardPopover subject={subject} info={subjectInfo} at={popAt} warning={deckFlag(room, subject.seat)?.message} actions={shownActions} onClose={() => layers.close("card")} activity={activityUi} /> : null}
     {tray ? <RecognitionTray dock={seatDocks[tray.seat] ?? null} key={readCounter.current} tray={tray} deckIds={deckIdsOf(room, tray.seat)} aiAllowed={aiAllowed} onClose={closeTray} onRemovePlaced={ref => { void act({ type: "twin.remove", actorSeat: solo ? tray.seat : mySeat, seat: tray.seat, cardRef: ref, cam: playerStamp("popup-remove") }); closeTray(); setSubject(null); }} saying={false}
       inDeck={id => { const flag = flagFor(tray.seat, id); return flag === null ? null : !flag; }} onPick={pick => {
         if (tray.intent === "hand-activation") {

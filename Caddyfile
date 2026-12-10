@@ -103,6 +103,10 @@ Allow: /
     handle /socket.io/* {
         reverse_proxy ws:3001
     }
+    # Binary WebSocket video relay for verified Discord Activities (no WebRTC there).
+    handle /remote-video {
+        reverse_proxy ws:3001
+    }
     # Health check for the maintenance page. It asks web for a public static file
     # and answers 200 only when web itself answered 2xx. No retry hold, so a down
     # web fails at once. A failure lands in the JSON branch of handle_errors below,
@@ -155,7 +159,7 @@ Allow: /
             method GET HEAD
             header Accept *text/html*
             not header Sec-Fetch-Dest empty
-            not path /socket.io/* /ingest/*
+            not path /socket.io/* /remote-video /ingest/*
         }
         handle @document {
             root * /srv/maintenance

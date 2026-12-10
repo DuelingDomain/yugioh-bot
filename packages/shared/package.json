@@ -109,6 +109,11 @@
       "source": "./src/ws/talk.ts",
       "default": "./dist/ws/talk.js"
     },
+    "./ws/remote-video-protocol": {
+      "types": "./dist/ws/remote-video-protocol.d.ts",
+      "source": "./src/ws/remote-video-protocol.ts",
+      "default": "./dist/ws/remote-video-protocol.js"
+    },
     "./scoring": {
       "types": "./dist/scoring/index.d.ts",
       "source": "./src/scoring/index.ts",

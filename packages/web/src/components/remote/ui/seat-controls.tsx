@@ -59,10 +59,10 @@ export function SeatControls({ overlay, onSettings }: SeatControlsProps) {
     </span>
     <button type="button" ref={more} className={`${s.spill} ${s.smore}`} popoverTarget={menuId} aria-label="More: GPU / CPU and Settings" title="More: GPU / CPU and Settings" data-testid="seat-more">
       <Icon name="dots" /><span className={s.slbl}>More</span></button>
-    <div ref={menu} id={menuId} popover="auto" className={s.smenu} role="menu" aria-label="More mat switches" data-testid="seat-more-menu">
-      <button type="button" role="menuitem" data-engine={onCpu ? "cpu" : "gpu"} data-testid="seat-more-gpu-cpu" onClick={() => { engine(); closeMenu(); }}>
+    <div ref={menu} id={menuId} popover="auto" className={s.smenu} role="group" aria-label="More mat switches" data-testid="seat-more-menu">
+      <button type="button" data-engine={onCpu ? "cpu" : "gpu"} data-testid="seat-more-gpu-cpu" onClick={() => { engine(); closeMenu(); }}>
         <i className={s.edot} aria-hidden="true" /><span>{`Card recognition: ${onCpu ? "CPU" : "GPU"}${ms}`}</span><em>{`Use ${onCpu ? "GPU" : "CPU"}`}</em></button>
-      <button type="button" role="menuitem" data-testid="seat-more-settings" onClick={() => { closeMenu(); onSettings(); }}>
+      <button type="button" data-testid="seat-more-settings" onClick={() => { closeMenu(); onSettings(); }}>
         <Icon name="gear" /><span>Settings</span><kbd>,</kbd></button>
     </div>
   </span>;

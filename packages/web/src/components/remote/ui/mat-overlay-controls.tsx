@@ -39,12 +39,12 @@ function SkinSwatch({ id }: { id: MatOverlaySkinId }) {
  * DuelCam playmat overlay settings: opacity and the overlay style.
  * Browser-local presentation only. Future styles show as Locked with "Coming soon".
  */
-export function MatOverlayControls({ compact = false }: { compact?: boolean }) {
+export function MatOverlayControls({ compact = false, chips = false }: { compact?: boolean; /** Settings card: the styles as one row of small chips; a locked style shows only its lock icon (Coming soon in its name). */ chips?: boolean }) {
   const skin = useMatOverlaySkin(), opacity = useMatOverlayOpacity();
   const pct = Math.round(opacity * 100);
   const id = useId(), opacityId = `${id}-opacity`, styleId = `${id}-style`;
   const fill = { "--fill": `${((pct - MIN) / (MAX - MIN)) * 100}%` } as CSSProperties;
-  return <div className={css.root} data-compact={compact || undefined} data-testid="mat-overlay-controls">
+  return <div className={css.root} data-compact={compact || undefined} data-chips={chips || undefined} data-testid="mat-overlay-controls">
     <div className={css.field}>
       <div className={css.head}>
         <label className={css.label} htmlFor={opacityId}>Overlay opacity</label>
@@ -64,8 +64,8 @@ export function MatOverlayControls({ compact = false }: { compact?: boolean }) {
             title={locked ? `${item.label} · Locked · Coming soon` : item.label} onClick={() => { if (!locked) setMatOverlaySkin(item.id); }}>
             <SkinSwatch id={item.id} />
             <span className={css.skinName}>{item.label}</span>
-            {locked ? <span className={css.lockTag}><Lock size={11} strokeWidth={2.2} aria-hidden="true" /><span className={css.srOnly}>Locked · </span>Coming soon</span>
-              : active ? <span className={css.activeTag}>Active</span> : null}
+            {locked ? <span className={css.lockTag}><Lock size={11} strokeWidth={2.2} aria-hidden="true" /><span className={css.srOnly}>Locked · </span>{chips ? <span className={css.srOnly}>Coming soon</span> : "Coming soon"}</span>
+              : active && !chips ? <span className={css.activeTag}>Active</span> : null}
           </button>;
         })}
       </div>

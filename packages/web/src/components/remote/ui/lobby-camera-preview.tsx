@@ -5,6 +5,7 @@ import { inActivity, publicOrigin } from "@/lib/activity/runtime";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Camera, Check, ExternalLink, Keyboard, LoaderCircle, Maximize2, Mic, MonitorUp, RefreshCw, ScanLine, Smartphone, TriangleAlert } from "lucide-react";
 import useSWR from "swr";
+import { ConnectionState } from "livekit-client";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
 import { cx, SheetButton, SheetSegmented, sheetRoot } from "@/components/duel/sheet-ui";
@@ -16,7 +17,8 @@ import { LobbyZonesStep } from "./lobby-zones-step";
 import { LobbyZonesView } from "./lobby-zones-view";
 import { PreviewGrid } from "./lobby-preview-grid";
 import { MatOverlayControls } from "./mat-overlay-controls";
-import { useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
+import { readGridPref, useFieldDebugEnabled, useFieldDeveloper, writeGridPref } from "@/lib/remote/zone-grid";
+import { rememberOverlayBeforeAuto, takeOverlayBeforeAuto } from "./mat-transition";
 import { defaultSideFor } from "@/lib/remote/zone-grid";
 import { FieldCalibrationControl } from "../field-calibration";
 import { FIELD_CAMERA_CONSTRAINTS, markCameraReady, readSavedCamera, saveCamera } from "./camera-choice";
@@ -498,35 +500,54 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
     <button type="button" className={s.textButton} disabled={busy} onClick={() => void forget()} data-testid="activity-forget-pcs">Forget</button>
   </p> : null;
 
-  if (pair?.paired && green) return <div className={g.fill} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
+  // The browser camera reaches this panel through table video. While table video joins or is down, say so; do not blame the camera page.
+  const connecting = hub.connection === ConnectionState.Connecting || hub.connection === ConnectionState.Reconnecting || hub.connection === ConnectionState.SignalReconnecting;
+  const videoDown = hub.connection === ConnectionState.Disconnected || hub.connection === "off";
+  const liveError = error || (!source ? hub.error : "");
+  const lostState = source ? "live" : connecting ? "connecting" : "lost";
+  const lostTitle = connecting ? "Connecting to your camera…" : videoDown ? "Table video disconnected" : "No video from your browser";
+  const lostBody = connecting ? "Joining table video. Your camera will appear in a moment."
+    : videoDown ? "Could not reach table video. Press Reconnect to try again."
+    : "The camera page is closed or its camera stopped. Press Reconnect.";
+  const lostIcon = (size: number) => connecting ? <LoaderCircle size={size} className={s.spin} aria-hidden /> : <TriangleAlert size={size} strokeWidth={1.5} aria-hidden />;
+  // Reconnect joins table video again when it is down. With table video up, the camera page itself is gone, so open it again.
+  async function reconnect() {
+    if (!videoDown && !connecting) { await openCompanion(); return; }
+    setBusy(true); setError("");
+    try { await hub.receivePhone(); await hub.refreshPhones(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not reach table video"); }
+    finally { setBusy(false); }
+  }
+
+  if (pair?.paired && green) return <div className={g.fill} data-testid="activity-webcam-panel" data-state={lostState}>
     {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={DESKTOP_COMPANION_CAMERA_KEY} camKind="webcam" autoDetect={autoDetect && pair.mode !== "scan"} source="Webcam" onRead={found => { if (found) setRead(true); }} />
-      : <StageHero icon={<TriangleAlert size={26} strokeWidth={1.5} />} title="No video from your browser"><p>The camera page is closed or its camera stopped. Press Reconnect.</p></StageHero>}
+      : <StageHero icon={lostIcon(26)} title={lostTitle}><p>{lostBody}</p></StageHero>}
     <DockSlot name="live">
-      <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy} onClick={() => void openCompanion()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
+      <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy || connecting} onClick={() => void reconnect()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
       <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void stop()} data-testid="activity-stop-webcam">Stop</SheetButton>
     </DockSlot>
-    {error ? <DockSlot name="status"><p className={s.err} role="alert">{error}</p></DockSlot> : null}
+    {liveError ? <DockSlot name="status"><p className={s.err} role="alert">{liveError}</p></DockSlot> : null}
     <DockSlot name="device"><p className={ui.hint}>Keep the camera window open. It can stay behind Discord.</p>{forgetRow}</DockSlot>
   </div>;
-  if (pair?.paired) return <div className={s.stage} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
+  if (pair?.paired) return <div className={s.stage} data-testid="activity-webcam-panel" data-state={lostState}>
     <div className={s.viewCol}>
       {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={DESKTOP_COMPANION_CAMERA_KEY} camKind="webcam" autoDetect={autoDetect && pair.mode !== "scan"} onRead={found => { if (found) setRead(true); }} />
         : <div className={s.view} style={{ "--ar": "1.7778" } as React.CSSProperties}><div className={s.veil}><div className={s.veilBody}>
-          <TriangleAlert size={20} strokeWidth={1.5} aria-hidden /><p className={s.lead}>No video from your browser</p>
-          <p className={ui.hint}>The camera page is closed or its camera stopped.</p></div></div></div>}
+          {lostIcon(20)}<p className={s.lead}>{lostTitle}</p>
+          <p className={ui.hint}>{lostBody}</p></div></div></div>}
     </div>
     <div className={s.controls}>
       <div className={s.row}>
         <span className={cx(ui.label, s.rowLabel)}><MonitorUp size={13} strokeWidth={1.6} className={s.inkIcon} aria-hidden /> Webcam in your browser</span>
-        <p className={s.phoneStatus} role="status">{source ? hub.health(seat).label : "Camera lost"}</p>
-        <p className={ui.hint}>{source ? "Keep the camera window open. It can stay behind Discord." : "Press Reconnect to open the camera page again."}</p>
+        <p className={s.phoneStatus} role="status">{source ? hub.health(seat).label : connecting ? "Connecting…" : videoDown ? "Table video disconnected" : "Camera lost"}</p>
+        <p className={ui.hint}>{source ? "Keep the camera window open. It can stay behind Discord." : connecting ? "Your camera will appear in a moment." : videoDown ? "Press Reconnect to join table video again." : "Press Reconnect to open the camera page again."}</p>
         <div className={s.actions}>
-          <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy} onClick={() => void openCompanion()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
+          <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy || connecting} onClick={() => void reconnect()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
           <SheetButton size="sm" kind="secondary" disabled={busy} onClick={() => void stop()} data-testid="activity-stop-webcam">Stop camera</SheetButton>
         </div>
       </div>
       {forgetRow}
-      {error ? <p className={s.err} role="alert">{error}</p> : null}
+      {liveError ? <p className={s.err} role="alert">{liveError}</p> : null}
     </div>
   </div>;
 
@@ -547,7 +568,8 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         <p>Tip: in Discord&apos;s link window, tick <b>Trust this domain</b> to skip that window next time.</p>
         {opened ? <p aria-hidden>{seconds > 0 ? `The link works for ${seconds} s.` : "The link expired. Open it again."}</p> : null}
       </> : rememberedOpen ? <p>Its camera window is open. The video shows here in a few seconds.</p>
-        : <p>Point a camera at your play mat. Your webcam opens in your browser and shows here.</p>}
+        : <><p>Point a camera at your play mat. Your webcam opens in your browser and shows here.</p>
+          <p data-testid="activity-no-camera-hint">No camera? Choose No camera below to explore the virtual board.</p></>}
       {error ? <p className={s.err} role="alert">{error}</p> : null}
     </StageHero>
     {forgetRow ? <DockSlot name="device">{forgetRow}</DockSlot> : null}
@@ -565,7 +587,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         <p className={ui.hint}>Its camera window is open. The video shows here in a few seconds.</p>
       </> : <>
         <p className={s.lead}>Use your webcam</p>
-        <p className={ui.hint}>Discord does not let Activities use the camera. Your webcam opens in your browser, outside Discord, and shows here at once. No code to type.</p>
+        <p className={ui.hint}>Your webcam opens in your browser and shows here. No code to type.</p>
       </>}
       <div className={s.actions}>
         <SheetButton size="sm" kind={waiting || rememberedOpen ? "secondary" : "primary"} disabled={busy || room.status === "ended"} onClick={() => void openCompanion()} data-testid="activity-use-webcam">
@@ -763,6 +785,13 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const chooseDetection=(on:boolean)=>{
     setAutoDetect(on);
     saveTapChoice(on?"keep":"switch",playerId);
+    // DuelCam: Auto-detect in the lobby does what it does at the table. On remembers the overlay and turns it on; off puts the overlay back as it
+    // was before Auto-detect (off when not known). The saved board choice follows too (the DuelCam table opens the board from Auto-detect itself).
+    if (greenroom || inActivity()) {
+      try { localStorage.setItem(`dd-remote-webcam-only:v1:${playerId ?? "local"}`, on ? "0" : "1"); } catch { /* storage blocked */ }
+      if (on) { rememberOverlayBeforeAuto(readGridPref(true, playerId), playerId); writeGridPref(true, true, playerId); }
+      else writeGridPref(true, takeOverlayBeforeAuto(playerId), playerId);
+    }
   };
   const [issued, setIssued] = useState<{ code: string; token: string; expiresAt: number } | null>(null);
   // A code made by the Phone choice belongs to that visit only: a later Phone choice makes a new one.

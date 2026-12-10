@@ -5,6 +5,7 @@ import { FIELD_TRACKS_TOPIC, FieldTrackCache } from "./field-track-cache";
 import { CAMERA_PUBLISH, lowPlayoutDelay } from "./video-profile";
 import { PEER_VISION_TOPIC, PeerVisionCache } from "./peer-vision";
 import { PEER_PREVIEW_TOPIC, peerPreviews } from "./peer-preview";
+import { WsVideoViewer, isWebRtcAvailable, type WsVideoViewerState } from "./ws-video-viewer";
 
 export type SpectatorVideoSnapshot = { connection: ConnectionState; feeds: { seat: number; video: RemoteVideoTrack }[]; error: string; /** Another tab of this person holds the video: only a click takes it back, else the two tabs would remove each other for ever. */ needsClick?: boolean };
 /** A spectator asks for the same top simulcast layer as a seated player (`CAMERA_PUBLISH.receiverLayer`). LiveKit alone falls back to a lower layer when the network cannot carry it. Adaptive stream stays off so a small tile does not pick a lower layer. */
@@ -36,6 +37,12 @@ export class SpectatorVideo {
   private timer?: ReturnType<typeof setTimeout>;
   private reads = new Map<string, { owner: number; resolve: (answer: RecognitionAnswer) => void; timer: ReturnType<typeof setTimeout> }>();
   private lastRead = -Infinity;
+  /**
+   * Verified Discord Activities set `RTCPeerConnection = null`: the cameras then come over the WebSocket relay. Decided once, in the
+   * browser; false wherever WebRTC exists. The relay gives spectators video only: no field outlines, reader chips or reads.
+   */
+  private readonly wsMode = typeof window !== "undefined" && !isWebRtcAvailable();
+  private wsViewer?: WsVideoViewer;
   constructor(private options: { slug: string; guildId: string; members: VideoMember[] }) {
     const sync = () => this.sync();
     this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
@@ -104,6 +111,7 @@ export class SpectatorVideo {
     this.snapshot = { ...this.snapshot, ...value }; for (const listener of this.listeners) listener();
   }
   private sync() {
+    if (this.wsMode) { this.syncWs(); return; }
     const feeds = new Map<number, { seat: number; video: RemoteVideoTrack; phone: boolean }>();
     for (const participant of this.room.remoteParticipants.values()) {
       const seat = this.seatOf(participant), phone = participant.identity.startsWith("remote-phone-");
@@ -119,7 +127,47 @@ export class SpectatorVideo {
     this.patch({ connection: this.room.state, feeds: [...feeds.values()].map(({ seat, video }) => ({ seat, video })) });
     this.tracks.retain(new Set(feeds.keys()));
   }
+  /** Relay feeds with a picture, for seats whose camera owner still holds the seat in the HTTP roster. */
+  private syncWs() {
+    const viewer = this.wsViewer;
+    const feeds = viewer?.connected ? viewer.feeds().flatMap(feed => {
+      const owner = viewer.publisher(feed.seat)?.userId;
+      const seated = this.options.members.some(m => m.seat === feed.seat && m.userId !== null && (owner === undefined || m.userId === owner));
+      return seated && feed.video ? [{ seat: feed.seat, video: feed.video as RemoteVideoTrack }] : [];
+    }) : [];
+    const connection = viewer?.state === "connected" ? ConnectionState.Connected : viewer?.state === "connecting" ? ConnectionState.Connecting : ConnectionState.Disconnected;
+    this.patch({ connection, feeds });
+    this.tracks.retain(new Set(feeds.map(feed => feed.seat)));
+  }
+  private wsState(state: WsVideoViewerState, error?: string) {
+    if (state === "connected") { this.attempts = 0; this.patch({ error: "", needsClick: false }); }
+    else if (error) this.patch({ error });
+    this.sync();
+  }
+  /** Receive only over the relay. After the first connect the viewer reconnects by itself; a failed first connect retries like LiveKit's. */
+  private async connectWs() {
+    if (this.closed || this.wsViewer) return;
+    const viewer: WsVideoViewer = new WsVideoViewer({
+      slug: this.options.slug,
+      onChanged: () => { if (this.wsViewer === viewer) this.sync(); },
+      onState: (state, error) => { if (this.wsViewer === viewer) this.wsState(state, error); },
+      onError: error => { if (this.wsViewer === viewer) this.patch({ error: error.message }); },
+    });
+    this.wsViewer = viewer;
+    try {
+      await viewer.connect();
+      if (this.closed || this.wsViewer !== viewer) { viewer.dispose(); return; }
+      if (!viewer.connected) throw new Error("Video is unavailable");
+      this.wsState("connected");
+    } catch (error) {
+      if (this.wsViewer === viewer) { this.wsViewer = undefined; this.sync(); }
+      viewer.dispose();
+      if (this.closed) return;
+      this.patch({ error: error instanceof Error ? error.message : "Video is unavailable" }); this.later();
+    }
+  }
   async connect() {
+    if (this.wsMode) return this.connectWs();
     if (this.closed || this.room.state !== ConnectionState.Disconnected) return;
     try {
       const response = await fetch(`/api/remote/${encodeURIComponent(this.options.slug)}/livekit`, { method: "POST", cache: "no-store" });
@@ -136,5 +184,5 @@ export class SpectatorVideo {
     this.timer = setTimeout(() => void this.connect(), Math.min(30_000, 2000 * 2 ** this.attempts++));
   }
   retry() { clearTimeout(this.timer); this.attempts = 0; this.patch({ needsClick: false }); void this.connect(); }
-  dispose() { clearTimeout(this.timer); this.closed = true; for (const read of this.reads.values()) { clearTimeout(read.timer); read.resolve(NO_ANSWER); } this.reads.clear(); this.listeners.clear(); this.tracks.clear(); this.vision.clear(); void this.room.disconnect(); }
+  dispose() { clearTimeout(this.timer); this.closed = true; for (const read of this.reads.values()) { clearTimeout(read.timer); read.resolve(NO_ANSWER); } this.reads.clear(); this.listeners.clear(); this.tracks.clear(); this.vision.clear(); const viewer = this.wsViewer; this.wsViewer = undefined; viewer?.dispose(); void this.room.disconnect(); }
 }

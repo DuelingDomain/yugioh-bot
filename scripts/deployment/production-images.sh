@@ -114,14 +114,23 @@ case "$operation" in
       docker image inspect "$(image_reference "$service")" >/dev/null 2>&1 || need_download=1
     done
     [ "$need_download" = 0 ] || check_free_disk
+    pull_pids=
     for service in $services; do
       image=$(image_reference "$service")
       if docker image inspect "$image" >/dev/null 2>&1; then
         echo "Using local digest for $service"
       else
-        docker pull --platform=linux/arm64 "$image"
+        docker pull --platform=linux/arm64 "$image" &
+        pull_pids="$pull_pids $!"
       fi
-      verify_image "$image"
+    done
+    pull_failed=0
+    for pid in $pull_pids; do
+      wait "$pid" || pull_failed=1
+    done
+    [ "$pull_failed" -eq 0 ] || exit 1
+    for service in $services; do
+      verify_image "$(image_reference "$service")"
     done
     # Keep a SHA bookkeeping tag until this image leaves :latest and :prev.
     # Digest-only pulls have no tag, so scoped tag pruning could not find them later.
