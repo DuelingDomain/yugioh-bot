@@ -165,6 +165,11 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   fireEvent.click(auto);
   expect(screen.getByTestId("view-board")).toHaveAttribute("aria-pressed", "true");
   expect(readGridPref(true, 1)).toBe(true);
+  // Auto-detect off hides both the virtual board and my zones again.
+  act(() => publishFieldScan({ seat: 0, enabled: true, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
+  fireEvent.click(auto);
+  expect(screen.getByTestId("view-board")).toHaveAttribute("aria-pressed", "false");
+  expect(readGridPref(true, 1)).toBe(false);
   fireEvent.click(within(mine).getByTestId("seat-settings"));
   expect(screen.getByTestId("remote-table")).toHaveAttribute("data-open-layer", "log");
   // The opponent's Hide and Report: in their header, no row under their camera.
