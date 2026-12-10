@@ -13,7 +13,7 @@ vi.mock("@discord/embedded-app-sdk", () => ({
     commands = { authorize, authenticate: async () => undefined, openExternalLink: vi.fn(async () => undefined), openInviteDialog: async () => undefined };
   },
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), usePathname: () => "/discord" }));
 vi.mock("../src/components/activity/presence", () => ({ ActivityPresence: () => null }));
 
 import { ActivityShell, signInProblemText } from "../src/components/activity/activity-shell";
