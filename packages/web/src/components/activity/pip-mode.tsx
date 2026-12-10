@@ -23,6 +23,7 @@ export function ActivityPipMode({ sdk }: { sdk: DiscordSDK }) {
   const path = usePathname();
   const [mode, setMode] = useState<number | null>(null);
   const [small, setSmall] = useState(false);
+  const [frameWidth, setFrameWidth] = useState(0);
 
   useEffect(() => {
     const listener = (event: { layout_mode: number }) => setMode(event.layout_mode);
@@ -34,25 +35,34 @@ export function ActivityPipMode({ sdk }: { sdk: DiscordSDK }) {
   useEffect(() => {
     const query = window.matchMedia(COMPACT_VIEWPORT_QUERY);
     const touch = window.matchMedia("(pointer: coarse)");
-    const update = () => setSmall(fallbackAllowsCompact({ matches: query.matches, typing: isTypingTarget(document.activeElement),
-      touch: touch.matches, innerWidth: window.innerWidth, screenWidth: window.screen.width }));
+    // Only a focused text field on a touch screen can mean an open on-screen keyboard.
+    const update = () => {
+      const typing = touch.matches && document.hasFocus() && isTypingTarget(document.activeElement);
+      setSmall(fallbackAllowsCompact({ matches: query.matches, typing, touch: touch.matches, innerWidth: window.innerWidth, screenWidth: window.screen.width }));
+      setFrameWidth(window.innerWidth);
+    };
+    // Focus moving from one field to the next gives focusout then focusin: wait for the new focus before deciding.
+    const left = (event: FocusEvent) => { if (!isTypingTarget(event.relatedTarget)) update(); };
     update();
     query.addEventListener("change", update); window.addEventListener("resize", update);
-    document.addEventListener("focusin", update); document.addEventListener("focusout", update);
+    window.addEventListener("focus", update); window.addEventListener("blur", update);
+    document.addEventListener("focusin", update); document.addEventListener("focusout", left);
     return () => {
       query.removeEventListener("change", update); window.removeEventListener("resize", update);
-      document.removeEventListener("focusin", update); document.removeEventListener("focusout", update);
+      window.removeEventListener("focus", update); window.removeEventListener("blur", update);
+      document.removeEventListener("focusin", update); document.removeEventListener("focusout", left);
     };
   }, []);
 
-  const compact = isActivityTablePath(path) && isCompactLayout(mode, small);
+  const compact = isActivityTablePath(path) && isCompactLayout(mode, small, frameWidth);
   useEffect(() => {
     if (!compact) return;
     const root = document.documentElement;
     root.setAttribute(PIP_ATTR, "");
-    // Table hotkeys (Space, T, G, ...) do nothing while only the cameras show.
+    // Table hotkeys (Space, T, G, ...) do nothing while only the cameras show. Key-up still passes, so a held key
+    // (push-to-talk V) is released.
     const block = (event: KeyboardEvent) => event.stopImmediatePropagation();
-    window.addEventListener("keydown", block, true); window.addEventListener("keyup", block, true);
+    window.addEventListener("keydown", block, true);
     // Mark the tiles' ancestors and the main lobby preview from JS (no CSS :has()), again when the page changes.
     let frame = 0;
     const mark = () => {
@@ -73,7 +83,7 @@ export function ActivityPipMode({ sdk }: { sdk: DiscordSDK }) {
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pip-cam"] });
     return () => {
       observer.disconnect(); cancelAnimationFrame(frame);
-      window.removeEventListener("keydown", block, true); window.removeEventListener("keyup", block, true);
+      window.removeEventListener("keydown", block, true);
       for (const attr of [ANC_ATTR, MAIN_ATTR]) for (const node of document.querySelectorAll(`[${attr}]`)) node.removeAttribute(attr);
       root.removeAttribute(EMPTY_ATTR); root.removeAttribute(PIP_ATTR);
     };
