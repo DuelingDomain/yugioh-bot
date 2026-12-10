@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { serverNow } from "./api";
 import { Icon } from "./icons";
+import { CARD_BUTTON_UI } from "./hidden-controls";
 import { PHASES, PHASE_LONG, PHASE_SHORT, phaseIndex } from "./model";
 import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import s from "./remote-ui.module.css";
@@ -80,8 +81,9 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
       <Icon name="layers" /><span className={s.lbl}>Virtual board</span> <span className={s.vbeta}>Beta</span> <i className={s.swMini} aria-hidden="true" /><b className={`${s.boardst} ${s.srOnly}`}>{webcamOnly ? "OFF" : "ON"}</b></button> : null}
     <button type="button" className={`${s.tb} ${s.tbStatus} ${health.q === "warn" ? s.warnc : health.q === "bad" ? s.badc : ""}${quietHealth ? ` ${s.tbQuiet}` : ""}`} aria-haspopup="dialog" aria-expanded={healthOpen} aria-label={`Feeds: ${health.text}`} title={health.text} data-layer-opener data-testid="health-chip" onClick={e => onHealth(e.currentTarget)}>
       <span className={`${s.hdot} ${health.q === "warn" ? s.warn : health.q === "bad" ? s.bad : health.q === "off" ? s.off : ""}`} /><span className={quietHealth ? s.srOnly : undefined}>{health.text}</span></button>
-    <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={cardOpen} data-layer-opener data-testid="card-button" onClick={e => onCard(e.currentTarget)}>
-      <Icon name="card" /><span className={s.lbl}>Card</span></button>
+    {/* Hidden for now (see hidden-controls.ts). */}
+    {CARD_BUTTON_UI ? <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={cardOpen} data-layer-opener data-testid="card-button" onClick={e => onCard(e.currentTarget)}>
+      <Icon name="card" /><span className={s.lbl}>Card</span></button> : null}
     <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={logOpen} aria-label="Log" title="Log: what happened at this table" data-layer-opener data-testid="log-button" onClick={e => onLog(e.currentTarget)}>
       <Icon name="log" /><span className={s.lbl}>Log</span><span className={`${s.nb} ${logDot ? s.on : ""}`} /></button>
     {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} /> : null}
