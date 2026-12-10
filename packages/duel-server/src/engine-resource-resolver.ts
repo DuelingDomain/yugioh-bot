@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -58,8 +58,16 @@ export interface ResourceOptions {
   multiScriptsDirectory?: string;
 }
 
+const fileHashCache = new Map<string, { sig: string; hash: string }>();
 function hashFile(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
+  const info = statSync(path);
+  const sig = `${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
+  const cached = fileHashCache.get(path);
+  if (cached?.sig === sig) return cached.hash;
+  const hash = createHash("sha256").update(readFileSync(path)).digest("hex");
+  if (fileHashCache.size >= 256) fileHashCache.clear();
+  fileHashCache.set(path, { sig, hash });
+  return hash;
 }
 
 /** Hash actual files, not manifest claims. Used uncached by the worker as the exact creation gate. */

@@ -144,7 +144,13 @@ export function registerRemoteEventHandlers(io: TypedServer, opts: {
       const list = claims.seat === null ? spectators : members;
       socket.data.remote = claims;
       const patch = payload?.patch === 1;
-      if (patch) patchCapable.add(socket.id);
+      if (patch) {
+        patchCapable.add(socket.id);
+        // Reset the shared viewer baseline so the newly joined socket receives a full sync snapshot
+        // on the next broadcast instead of a delta whose fromSeq predates its local state.
+        const viewerKey = claims.seat === null ? SPECTATOR_VIEWER : `user:${claims.userId}`;
+        lastSent.get(remoteSocketRoom(claims.guildId, claims.slug))?.delete(viewerKey);
+      }
       socket.join(claims.seat === null && patch ? remotePatchSpectatorRoom(claims.guildId, claims.slug) : room);
       if (!list.has(room)) list.set(room, new Set());
       list.get(room)!.add(socket);

@@ -12,16 +12,22 @@ export function createImageCacheCleanup({ imageCacheDir }: { imageCacheDir: stri
       if (missing(error)) return [];
       throw error;
     }
+    const filesOnly = entries.filter(entry => entry.isFile() && !entry.name.endsWith(".tmp"));
     const result: Array<{ path: string; size: number; mtimeMs: number }> = [];
-    for (const entry of entries) {
-      if (!entry.isFile() || entry.name.endsWith(".tmp")) continue;
-      const path = join(imageCacheDir, entry.name);
-      try {
-        const info = await stat(path);
-        result.push({ path, size: info.size, mtimeMs: info.mtimeMs });
-      } catch (error) {
-        if (!missing(error)) throw error;
-      }
+    const BATCH = 32;
+    for (let i = 0; i < filesOnly.length; i += BATCH) {
+      const chunk = filesOnly.slice(i, i + BATCH);
+      const stats = await Promise.all(chunk.map(async entry => {
+        const path = join(imageCacheDir, entry.name);
+        try {
+          const info = await stat(path);
+          return { path, size: info.size, mtimeMs: info.mtimeMs };
+        } catch (error) {
+          if (!missing(error)) throw error;
+          return null;
+        }
+      }));
+      for (const item of stats) if (item) result.push(item);
     }
     return result;
   }
