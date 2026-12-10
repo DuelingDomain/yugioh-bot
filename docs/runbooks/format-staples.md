@@ -13,7 +13,7 @@ Same as effect tagging: Monday, Wednesday, Friday 07:30 UTC, on matching pushes 
 ## What it changes
 
 - Files `packages/shared/data/staples/usage.json` and `decks.json`. Nothing else.
-- A new branch `chore/format-staples-<base>-<hash>` and a PR. The job never overwrites a branch and never merges.
+- A new branch `chore/format-staples-<base>-<hash>` and a PR. The job never overwrites a branch. [Card data auto-merge](card-data-automerge.md) merges the PR after Test passes and closes older staples PRs.
 - Artifact `format-staples`.
 
 ## Depends on
@@ -38,7 +38,7 @@ STAPLES_BASE_SHA=$(git rev-parse HEAD) prlimit --core=0 node scripts/staples/pub
 gh pr list -R DuelingDomain/yugioh-bot --search "format staples in:title"
 ```
 
-The PR changes only the two data files. Merge when Test is green.
+The PR changes only the two data files. It merges by itself when Test is green (see [card data auto-merge](card-data-automerge.md)).
 
 ## When it fails
 
@@ -47,7 +47,7 @@ The PR changes only the two data files. Merge when Test is green.
 | `Resource not accessible by personal access token` at `gh workflow run test.yml` | Add Actions write to `ENGINE_DATA_PR_TOKEN`. Seen 10-24. PR #469 was made before the error. |
 | `Base advanced; next refresh will retry` | Normal. Main moved. |
 | `Artifact branch already exists` | Normal. Same data already has a PR. |
-| Many old `chore/format-staples-*` branches | Close the old PRs and delete the branches. |
+| Many old open `chore/format-staples-*` PRs | Auto-merge closes them when a newer one passes Test. If they stay open, check the [auto-merge runs](card-data-automerge.md#check-it-worked). |
 
 ## Cost/limits
 
