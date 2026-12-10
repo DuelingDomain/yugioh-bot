@@ -18,7 +18,7 @@ Jobs: `validate` (offline tests) then `tag` then `publish`. `staples` runs apart
 
 ## What it changes
 
-- Branch and PR `chore/effect-tags` (tags).
+- Branch and PR `chore/effect-tags` (tags). [Card data auto-merge](card-data-automerge.md) merges it after Test passes, unless a person edited it or the bridge quality gate failed.
 - Branch and PR `chore/format-staples-<sha>-<hash>` (staples).
 - Budget ledger: file `ledger.json` on git branch `state/effect-tagging`.
 - Artifacts `effect-tagging-report`, `format-staples`.
@@ -73,6 +73,8 @@ Open the run summary. It shows spend for this run and this month.
 | `publish`/`staples`: `not permitted to create or approve pull requests` | PAT missing | Fixed by PR #468. Check the secret. |
 | `staples`: `Resource not accessible by personal access token` on `gh workflow run test.yml` | PAT has no Actions write | Add Actions: Read and write to the token. The PR is still created. |
 | `tag` skipped, notice about key | `ANTHROPIC_API_KEY` missing | Set the secret. |
+| Warning `Genesys points list not verified` and an open `needs-info` issue "Genesys points list changed" | A new set added Genesys points on YGOPRODeck. The bundled list does not know them. | The run stays green. It does not publish tags or bridges (paid tags stay in the ledger). Bridge judgements still publish. Do [Checking a list update](../architecture/card-data/genesys-points.md#checking-a-list-update). The next verified run closes the issue. |
+| `CardDataError: Invalid Genesys points snapshot: unverified points mapping` in `rebuild-bridges.ts` | Old workflow without the check above (all runs 11-23 to 12-10) | Fixed: list of 2026-12-04 verified, and the check defers instead of failing. |
 | Budget refused | Over $2 per run or $10 per month | Wait for next month, or see the design doc. Do not edit the ledger by hand. |
 
 Run health: scheduled runs failed 10-21 to 10-24. Run 40114637829 (10-24, push) failed on the missing ledger. Run 40114645212 (dispatch) was still running at check time.

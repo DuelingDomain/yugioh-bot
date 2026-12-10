@@ -5,9 +5,18 @@ import type { GenesysPointsList } from "../duels/genesys.js";
 import { CardDataError } from "./card-fetch.js";
 
 export const GENESYS_POINTS_SOURCE_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php?format=genesys&misc=yes";
-export const GENESYS_LIST_EFFECTIVE_DATE = "2026-10-05";
-// SHA-256 of Konami's 750 [name, nonzero points] pairs, sorted by name.
-const VERIFIED_POINTS_HASH = "e2f9c29e9589771fd6f613c4b9d617ce86529f1d5aed548e97c7ed19d490977b";
+// Each entry is one official Konami table, checked by a person against the copied
+// name-to-points fixture: SHA-256 of the sorted [name, nonzero points] pairs.
+// Add a new entry (newest last) when Konami publishes points; never edit an old one.
+const VERIFIED_LISTS: ReadonlyArray<{ effectiveDate: string; hash: string }> = [
+  // 750 cards: Genesys 1st Anniversary update (tests/fixtures/genesys-official-2026-10-05.json).
+  { effectiveDate: "2026-10-05", hash: "e2f9c29e9589771fd6f613c4b9d617ce86529f1d5aed548e97c7ed19d490977b" },
+  // 785 cards: + Magnificent Maestros (23, legal 2026-11-13) and Glorious Victors (12, legal 2026-12-04)
+  // initial points; no existing card changed (tests/fixtures/genesys-official-2026-12-04.json).
+  { effectiveDate: "2026-12-04", hash: "367e49001bc467eb79adeda306547a8401a4f14f51ffd26fa71b860c0a2f46fb" },
+];
+/** Effective date of the newest verified official list. */
+export const GENESYS_LIST_EFFECTIVE_DATE = VERIFIED_LISTS[VERIFIED_LISTS.length - 1].effectiveDate;
 const BASELINE_CARD_COUNT = 14_615;
 const VERIFIED_CARD_COUNT_RATIO = 0.995;
 /** Read-only official-table checks must decode a bounded smaller dump before its revision is known. */
@@ -91,15 +100,16 @@ export function parseGenesysPointsSnapshot(payload: unknown, options: GenesysSna
     invalid("unverified points mapping does not match GENESYS_LIST_REVISION");
   }
   const previouslyVerified = snapshot.revision === options.previousList?.revision;
+  const bundled = VERIFIED_LISTS.find(list => snapshot.revision === `tcg-sha256-${list.hash}`);
   const effectiveDate = options.effectiveDate
-    ?? (previouslyVerified ? options.previousList!.effectiveDate : GENESYS_LIST_EFFECTIVE_DATE);
+    ?? (previouslyVerified ? options.previousList!.effectiveDate : bundled?.effectiveDate ?? GENESYS_LIST_EFFECTIVE_DATE);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate) || !Number.isFinite(Date.parse(effectiveDate))
     || new Date(effectiveDate).toISOString().slice(0, 10) !== effectiveDate) invalid("invalid list effective date");
   // A lost points field and a real list change are indistinguishable in this API.
   // Only publish an unfamiliar mapping after an operator checks the new official
   // table and supplies its exact revision and newer effective date. Ordinary cron ticks
   // keep the verified list on any such change instead of guessing zeroes.
-  const verifiedBaseline = snapshot.revision === `tcg-sha256-${VERIFIED_POINTS_HASH}`;
+  const verifiedBaseline = bundled !== undefined;
   if ((!verifiedBaseline && !previouslyVerified
     && (effectiveDate <= GENESYS_LIST_EFFECTIVE_DATE || options.expectedRevision !== snapshot.revision))
     || (options.previousList && (effectiveDate < options.previousList.effectiveDate

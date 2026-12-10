@@ -9,9 +9,16 @@ data, invalid values, pagination, shrinking responses and unverified point chang
 leave the last successful snapshot unchanged. Cards absent from an accepted new
 snapshot become unknown (`NULL`).
 
-The verified 2026-10-05 list contains 750 nonzero identities in a 14,615-card
-response. Automatic sync verifies the entire nonzero name/points mapping against
-its SHA-256, normalizing the two documented spelling differences. The revision is
+`VERIFIED_LISTS` in `genesys-points.ts` holds every verified official list, newest
+last. The 2026-10-05 list has 750 nonzero identities in a 14,615-card response.
+The 2026-12-04 list has 785: it adds the initial points of Magnificent Maestros
+(23 cards, [Konami](https://yugiohblog.konami.com/2026/genesys/magnificent-maestros-points-update/))
+and Glorious Victors (12 cards, [Konami](https://yugiohblog.konami.com/2026/genesys/glorious-victors-points-update/))
+and changes no existing points. Each list has a copied name-to-points fixture in
+`packages/shared/tests/fixtures/genesys-official-<date>.json`. Automatic sync
+verifies the entire nonzero name/points mapping against the SHA-256 of one of these
+lists, normalizing the two documented spelling differences. A bundled list publishes
+with its own date and replaces an older list without env overrides. The revision is
 `tcg-sha256-<hash>`; adding zero cards or artworks does not change the list revision.
 Every publication rechecks current metadata inside its transaction to prevent a
 late older response from replacing a newer list.
@@ -26,7 +33,7 @@ Both run immediately and weekly; worker shutdown drains the job before closing t
 | --- | --- |
 | `GENESYS_SYNC_CRON` | `0 6 * * 0` (Sunday 06:00) |
 | `GENESYS_SYNC_TIMEZONE` | `UTC` |
-| `GENESYS_LIST_EFFECTIVE_DATE` | Verified list date, initially `2026-10-05` |
+| `GENESYS_LIST_EFFECTIVE_DATE` | Date of the matching bundled list (newest `2026-12-04`) |
 | `GENESYS_LIST_REVISION` | Bundled verified revision, or previously committed mapping |
 
 The shared job coalesces overlapping ticks, reports failures, retries on the next
@@ -47,6 +54,18 @@ The exit code is nonzero for missing cards, unexpected pointed cards, different
 points, malformed data or fetch failure. The two verified spellings are reported
 and allowed; other unmatched names appear under missing/unexpected cards.
 
+The checker uses the newest bundled fixture by default.
+
+Preferred fix (each new set): add the new official cards to a new fixture
+`genesys-official-<legal date>.json` (copy the previous one, keep YGOPRODeck's
+` - ` spelling; Konami's blog shows it as an en dash), run the checker with
+`--official` on that file, and add `{ effectiveDate, hash }` from the printed
+revision as the last `VERIFIED_LISTS` entry. Put the Konami source URLs in the
+commit message. The effect-tagging `tag` job checks the list before the bridge
+rebuild. An unverified list gives a warning and one `needs-info` issue and
+defers effect/bridge publication until this fix is on `main`.
+
+Emergency fix without a code change (worker only):
 YGOPRODeck does not provide the official effective date. An unfamiliar mapping
 therefore fails closed. After the checker succeeds against the new official table,
 set **both** `GENESYS_LIST_EFFECTIVE_DATE` to that newer official date and

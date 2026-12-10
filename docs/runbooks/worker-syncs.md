@@ -56,7 +56,7 @@ Logs show the last sync. A failed sync keeps the old data and tries again at the
 | Sign | Action |
 |---|---|
 | New set not in the catalog | Check worker logs for ygoprodeck errors. Wait for the next cron. |
-| Genesys points unchanged | The sync refuses unverified changes. Read the doc, then update the checked list pin. |
+| Genesys points unchanged | The sync refuses unverified changes (each new set). Read the doc, then add the new list to `VERIFIED_LISTS`. The worker and the effect-tagging job use the same check. |
 | Disk full | Lower `CARD_IMAGE_CACHE_MAX_BYTES`, restart worker. See [VM upkeep](vm-upkeep.md). |
 
 Health: cannot be checked from the repo.

@@ -156,6 +156,7 @@ One page per automated job. [runbooks/README.md](runbooks/README.md) has the sta
 | [runbooks/engine-data-update.md](runbooks/engine-data-update.md) | Engine data update |
 | [runbooks/effect-tagging.md](runbooks/effect-tagging.md) | Effect tagging |
 | [runbooks/format-staples.md](runbooks/format-staples.md) | Format staples |
+| [runbooks/card-data-automerge.md](runbooks/card-data-automerge.md) | Card data auto-merge |
 | [runbooks/ghcr-cleanup.md](runbooks/ghcr-cleanup.md) | GHCR image cleanup |
 | [runbooks/worker-timers.md](runbooks/worker-timers.md) | Worker timers |
 | [runbooks/worker-syncs.md](runbooks/worker-syncs.md) | Card set, Genesys and image cache syncs |

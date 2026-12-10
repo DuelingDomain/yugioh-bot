@@ -97,8 +97,10 @@ jobs:
     timeout-minutes: 30
     # Paid tagging updates the budget-ledger branch with compare-and-swap.
     # The keyless free release fill does not write repository refs or use a token.
+    # Issues write: one needs-info issue tracks an unverified Genesys points list.
     permissions:
       contents: write
+      issues: write
     outputs:
       changed: ${{ steps.result.outputs.changed }}
       base_sha: ${{ needs.validate.outputs.base_sha }}
@@ -144,12 +146,63 @@ jobs:
         if: ${{ !inputs.dry_run && !inputs.initialize_ledger && !inputs.initialize_bridge_ledger }}
         continue-on-error: true
         run: prlimit --core=0 -- npm run effects:fill-releases -- --output "$EFFECT_ARTIFACT_DIR"
+      # Each new set adds Genesys points that a person must check against Konami's
+      # table. Until then, defer effect/bridge publication instead of failing the
+      # whole run; accepted tags stay in the ledger and publish on a later run.
+      - name: Check the Genesys points list is a verified official list
+        id: genesys
+        run: prlimit --core=0 -- npx tsx scripts/effects/check-genesys-list.ts --save "$RUNNER_TEMP/genesys-metadata.json"
+      - name: Open or update the Genesys verification issue
+        if: steps.genesys.outputs.verified == 'false' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.genesys.outputs.revision }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='Genesys points list changed: check the new Konami table'
+          body="$(printf '%s\n' \
+            "The effect-tagging run found an unverified Genesys points mapping on YGOPRODeck: \`$REVISION\`." \
+            '' \
+            'Effect tags and bridges are not published until this is fixed. Old points stay in use (worker sync also keeps them).' \
+            '' \
+            'To fix: compare the new cards with the official Konami Genesys points posts (https://yugiohblog.konami.com/category/genesys/), add the exact table as a new fixture and a new entry in VERIFIED_LISTS in packages/shared/src/services/genesys-points.ts.' \
+            'Steps: docs/architecture/card-data/genesys-points.md#checking-a-list-update' \
+            '' \
+            "Run: $RUN_URL")"
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label needs-info --search "in:title \"$title\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "Still unverified: \`$REVISION\`. Run: $RUN_URL"
+          else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label needs-info --body "$body"; fi
+      - name: Close the Genesys verification issue after a verified list
+        if: steps.genesys.outputs.verified == 'true' && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.genesys.outputs.revision }}
+        run: |
+          set -euo pipefail
+          title='Genesys points list changed: check the new Konami table'
+          for number in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label needs-info --search "in:title \"$title\"" --json number --jq '.[].number'); do
+            gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment "The bundled verified list now matches YGOPRODeck (\`$REVISION\`)."
+          done
       - name: Validate and apply only candidate data/pin constants in disposable checkout
         id: effect_result
+        env:
+          GENESYS_VERIFIED: ${{ steps.genesys.outputs.verified }}
         run: |
           if [ ! -f "$EFFECT_ARTIFACT_DIR/update.json" ]; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          if [ "$GENESYS_VERIFIED" != 'true' ]; then
+            # Keep only the candidate identity; bridge judgements may still stage on their own.
+            prlimit --core=0 -- node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const path = join(process.env.EFFECT_ARTIFACT_DIR, 'update.json');
+          const { version, baseSha, baseVersion } = JSON.parse(readFileSync(path, 'utf8'));
+          writeFileSync(path, JSON.stringify({ version, changed: false, baseSha, baseVersion, files: [] }, null, 2) + '\n');
+          JS
+            echo '::notice::Effect candidate deferred until the Genesys points list is verified.'
           fi
           prlimit --core=0 -- node --input-type=module <<'JS'
           import { copyFileSync } from 'node:fs';
@@ -170,7 +223,7 @@ jobs:
       - name: Rebuild and evaluate directed bridges after tagging
         if: steps.effect_result.outputs.changed == 'true'
         run: |
-          prlimit --core=0 -- npx tsx scripts/effects/rebuild-bridges.ts --engine-directory "$DUEL_DATA_DIR"
+          prlimit --core=0 -- npx tsx scripts/effects/rebuild-bridges.ts --engine-directory "$DUEL_DATA_DIR" --metadata "$RUNNER_TEMP/genesys-metadata.json"
           prlimit --core=0 -- npm run build --workspace=packages/shared
           prlimit --core=0 -- npx tsx scripts/effects/evaluate-bridges.ts --check
           prlimit --core=0 -- npx tsx scripts/effects/stage-bridges.ts --output "$EFFECT_ARTIFACT_DIR" --kind effects
