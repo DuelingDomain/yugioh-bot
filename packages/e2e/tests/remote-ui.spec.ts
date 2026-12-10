@@ -120,17 +120,10 @@ test.describe("remote duels screen, solo", () => {
     const opponent = (await first.json()).events.at(-1);
     await expect(page.getByTestId("remote-table")).toHaveAttribute("data-open-chain-link", opponent.id);
 
-    // The Respond chip names the open link and opens the Hand effect row; the row finds any card.
-    await expect(page.getByTestId("respond-chip")).toContainText(/Respond to .+ \(Chain 1\)/);
-    await expect(page.getByTestId("respond-seconds")).toHaveText(/^\d+s$/);
-    await page.getByTestId("respond-chip").click();
-    await expect(page.getByTestId("hand-effect-picker")).toBeVisible();
+    // The Respond chip and the Hand effect row are hidden for now (HAND_EFFECT_UI): the player sends the hand activation, and the table answers the open link.
     await expect(page.getByTestId("respond-chip")).toHaveCount(0);
-    const search = page.getByRole("textbox", { name: "Search any card" });
-    await search.fill("Mystical Space Typhoon");
-    await expect(page.getByTestId("hand-effect-results").getByRole("button", { name: /Mystical Space Typhoon/ })).toBeVisible();
-    await search.press("Enter");
-    await expect(page.getByTestId("hand-effect-picker")).toHaveCount(0);
+    const sent = await postAction(context.request, path, { type: "effect.activated", actorSeat: 0, source: { cardId: 5318639 }, fromHand: true });
+    expect(sent.ok(), await sent.text()).toBe(true);
     await expect(page.getByTestId("hand-activation")).toContainText("Mystical Space Typhoon");
     const activated = await room();
     const activation = activated.events.findLast((event: { action: { fromHand?: boolean } }) => event.action.fromHand);
@@ -152,28 +145,16 @@ test.describe("remote duels screen, solo", () => {
     expect(undone.events.findLast((event: { action: { type: string } }) => event.action.type === "undo").action.alsoUndid).toEqual([activation.id]);
   });
 
-  test("the H key and the Hand effect button open the row, Escape closes it, and the empty row says what to do", async ({ page, context }) => {
+  test("the Card button, the Hand effect button, the H key and the Respond chip stay hidden", async ({ page, context }) => {
     const slug = await soloTable(context.request, 2, true);
     await page.goto(`/duels/remote/${slug}`);
     await expect(page.getByTestId("remote-table")).toBeVisible();
-    const button = page.getByTestId("hand-effect-button");
-    await expect(button).toBeVisible();
+    await expect(page.getByTestId("ok-button")).toBeVisible();
+    await expect(page.getByTestId("card-button")).toHaveCount(0);
+    await expect(page.getByTestId("hand-effect-button")).toHaveCount(0);
     await expect(page.getByTestId("respond-chip")).toHaveCount(0);
     await page.keyboard.press("h");
-    await expect(page.getByTestId("hand-effect-picker")).toBeVisible();
-    // The row says one of two things: the empty hint, or at least one hand trap. It never shows nothing.
-    await expect(page.getByTestId("hand-effect-empty").or(page.getByTestId("hand-effect-card").first())).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Search any card" })).toBeFocused();
-    await page.keyboard.press("Escape");
     await expect(page.getByTestId("hand-effect-picker")).toHaveCount(0);
-    await expect(button).toBeFocused();
-    await expect(button).toHaveAttribute("aria-expanded", "false");
-    await button.click();
-    await expect(page.getByTestId("hand-effect-picker")).toBeVisible();
-    await page.getByRole("textbox", { name: "Search any card" }).fill("Mystical Space Typhoon");
-    await page.getByTestId("hand-effect-results").getByRole("button", { name: /Mystical Space Typhoon/ }).click();
-    await expect(page.getByTestId("hand-activation")).toContainText("Mystical Space Typhoon");
-    await expect(page.getByTestId("toasts")).toContainText("→ GY", { timeout: 15_000 });
   });
 
   test("Scan field now sits in the webcam Camera menu, the Rescan button and the S or Shift+R key run it", async ({ page, context }) => {
@@ -381,9 +362,6 @@ test.describe("remote duels screen, solo", () => {
     await expect(lp).toContainText(String(before));
     await page.getByTestId("log-button").click();
     await expect(page.getByTestId("log-drawer")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await page.getByTestId("card-button").click();
-    await expect(page.getByTestId("inspector")).toBeVisible();
     await page.keyboard.press("Escape");
     await shot(page, "1v1-1920-played");
   });

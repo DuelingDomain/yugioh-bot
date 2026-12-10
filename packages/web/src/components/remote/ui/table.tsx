@@ -59,6 +59,7 @@ import { RemoteFx } from "./remote-fx";
 import { HandActivation } from "./hand-activation";
 import { HAND_EFFECT_KEYS, HandEffectPicker, RespondChip, type HandEffectCard } from "./hand-effect";
 import fx from "./hand-effect.module.css";
+import { HAND_EFFECT_UI } from "./hidden-controls";
 import { isPushedLayer, useLayers } from "./use-layers";
 import { remoteApi, serverNow } from "./api";
 import { useRemoteRoom, type RoomController } from "./use-remote-room";
@@ -1864,7 +1865,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // ---- hand effect row (H, the bar button, or the Respond chip) ----
   const [handRow, setHandRow] = useState<{ seat: number } | null>(null);
   const handSeat = mySeat >= 0 ? mySeat : signalSeat;
-  const handShown = signalShown && !room.spectator && maySignal(state, handSeat);
+  // HAND_EFFECT_UI off hides the bar button, the H key, the row and the Respond chip (they all follow handShown).
+  const handShown = HAND_EFFECT_UI && signalShown && !room.spectator && maySignal(state, handSeat);
   useEffect(() => { if (handRow && (!live || tableBlocked || !handShown || (layers.layer && !(layers.layer === "log" && isPushedLayer("log"))))) setHandRow(null); }, [handRow, live, tableBlocked, handShown, layers.layer]);
   if (handRow) escapeBusy.current = true;
   handRowOpen.current = !!handRow;
@@ -2110,7 +2112,8 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     ...(subject && subjectCard?.ownerSeat !== undefined && !state.seats[subjectCard.ownerSeat]?.eliminated && control.may(subject.seat) ? { control: { label: "Return control", onClick: () => { control.giveBack(subject.seat, subjectCard); } } } : {}),
     ...(subject && subjectCard && subject.seat === mySeat && !subjectCard.token && control.canGive && ["monster", "extra-monster", "spell-trap"].includes(subjectCard.zone) ? { give: { label: "Give to opponent", onClick: () => { if (control.give(subjectCard)) { layers.close(); setSubject(null); } } } } : {}),
     ...(live && (solo || mySeat >= 0) ? { onAddToHand: () => searchForHand(solo ? (subject?.seat ?? mySeat) : mySeat) } : {}),
-    ...(live && maySignal(state, mySeat) ? { onActivateFromHand: () => searchForHandActivation(mySeat) } : {}),
+    // The "Activate from hand…" tiles of the card popup and the inspector drawer. Hidden while HAND_EFFECT_UI is off.
+    ...(HAND_EFFECT_UI && live && maySignal(state, mySeat) ? { onActivateFromHand: () => searchForHandActivation(mySeat) } : {}),
     undo: cardUndo,
     ...(subject && subjectCard?.materials?.length ? { materials: subjectCard.materials.flatMap(ref => {
       const material = state.seats[subject.seat]?.twin.find(c => c.ref === ref); if (!material) return [];
