@@ -6,7 +6,8 @@ import { Icon } from "../ui/icons";
 import { useVideoHub } from "../ui/video-hub";
 import { companionCameraMode, useCompanionCamera } from "../ui/companion-camera";
 import s from "./phone.module.css";
-export function PhonePairing({room}:{room:RemoteRoom}){
+/** `short` (DuelCam Settings card): one-word labels Webcam | Phone | Manual and Stop; the card header shows the status. Names and testids stay. */
+export function PhonePairing({room,short=false}:{room:RemoteRoom;short?:boolean}){
   const hub=useVideoHub();const [open,setOpen]=useState(false);const [pair,setPair]=useState<{code:string;token:string;expiresAt:number}|null>(null);
   const [qr,setQr]=useState("");const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [now,setNow]=useState(Date.now());
   const trigger=useRef<HTMLButtonElement>(null);const dialog=useRef<HTMLDivElement>(null);
@@ -25,19 +26,19 @@ export function PhonePairing({room}:{room:RemoteRoom}){
   async function manual(){setBusy(true);setError("");try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"manual"})});if(!response.ok)throw new Error((await response.json()).error);await hub.disableCamera();await hub.refreshPhones();if(!room.solo)await hub.receivePhone();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const mode=hub.manual(room.mySeat)?"manual":phone?"phone":"webcam";
   const webcamLabel=companion?"Webcam (browser)":"Use webcam";
-  const pick=(id:string,label:string,icon:"cam"|"phone"|"hand",on:()=>void,extra?:Record<string,string>)=><button type="button" role="radio" aria-checked={mode===id} className={`${s.cbtn} ${s.mode} ${mode===id?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={on} aria-label={label} title={label} {...extra}><Icon name={icon} /><span data-lbl>{label}</span></button>;
-  return <div className={s.pairing} data-testid="phone-pairing" onClick={e=>e.stopPropagation()}>
+  const pick=(id:string,label:string,icon:"cam"|"phone"|"hand",on:()=>void,extra?:Record<string,string>,shown=label)=><button type="button" role="radio" aria-checked={mode===id} className={`${s.cbtn} ${s.mode} ${mode===id?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={on} aria-label={label} title={label} {...extra}><Icon name={icon} /><span data-lbl>{shown}</span></button>;
+  return <div className={s.pairing} data-testid="phone-pairing" data-short={short||undefined} onClick={e=>e.stopPropagation()}>
     <div className={s.modes} role="radiogroup" aria-label="Camera source">
-      {pick("webcam",webcamLabel,"cam",companion?()=>{if(!browser.pair)void browser.open();}:()=>{setBusy(true);setError("");void hub.useWebcam().finally(()=>setBusy(false));},{"data-testid":"webcam-camera"})}
-      <button ref={trigger} type="button" role="radio" aria-checked={mode==="phone"} className={`${s.cbtn} ${s.mode} ${mode==="phone"?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={()=>void issue()} data-testid="pair-phone" aria-label={pairLabel} title={pairLabel}><Icon name="phone" /><span data-lbl>{pairLabel}</span></button>
-      {pick("manual","No camera (manual)","hand",()=>void manual(),{"data-testid":"manual-camera"})}
+      {pick("webcam",webcamLabel,"cam",companion?()=>{if(!browser.pair)void browser.open();}:()=>{setBusy(true);setError("");void hub.useWebcam().finally(()=>setBusy(false));},{"data-testid":"webcam-camera"},short?"Webcam":webcamLabel)}
+      <button ref={trigger} type="button" role="radio" aria-checked={mode==="phone"} className={`${s.cbtn} ${s.mode} ${mode==="phone"?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={()=>void issue()} data-testid="pair-phone" aria-label={pairLabel} title={pairLabel}><Icon name="phone" /><span data-lbl>{short?"Phone":pairLabel}</span></button>
+      {pick("manual","No camera (manual)","hand",()=>void manual(),{"data-testid":"manual-camera"},short?"Manual":"No camera (manual)")}
     </div>
     {phone?<button type="button" className={s.cbtn} disabled={busy} onClick={()=>void revoke()} data-testid="revoke-phone" aria-label="Revoke phone" title="Revoke phone"><Icon name="x" /><span data-lbl>Revoke phone</span></button>:null}
-    {phone?.paired?<span className={s.paired}>Phone paired</span>:null}
+    {phone?.paired&&!short?<span className={s.paired}>Phone paired</span>:null}
     {companion&&browser.pair?<>
       <button type="button" className={s.cbtn} disabled={busy||browser.busy} onClick={()=>void browser.open()} data-testid="browser-webcam-reconnect" aria-label="Reconnect webcam" title="Reconnect webcam"><Icon name="cam" /><span data-lbl>Reconnect</span></button>
-      <button type="button" className={s.cbtn} disabled={busy||browser.busy} onClick={()=>void browser.stop()} data-testid="browser-webcam-stop" aria-label="Stop camera" title="Stop camera"><Icon name="x" /><span data-lbl>Stop camera</span></button>
-      <span className={s.paired}>{browser.live?"Webcam (browser) connected":browser.pair.paired?"Camera lost":"Waiting for your browser…"}</span>
+      <button type="button" className={s.cbtn} disabled={busy||browser.busy} onClick={()=>void browser.stop()} data-testid="browser-webcam-stop" aria-label="Stop camera" title="Stop camera"><Icon name="x" /><span data-lbl>{short?"Stop":"Stop camera"}</span></button>
+      {short?null:<span className={s.paired}>{browser.live?"Webcam (browser) connected":browser.pair.paired?"Camera lost":"Waiting for your browser…"}</span>}
     </>:null}
     {browser.error?<span role="alert">{browser.error}</span>:null}
     {error?<span role="alert">{error}</span>:null}

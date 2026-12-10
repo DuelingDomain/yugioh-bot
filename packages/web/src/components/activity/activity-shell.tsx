@@ -1,11 +1,12 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { DiscordSDK, patchUrlMappings } from "@discord/embedded-app-sdk";
 import { installActivityBearer, setActivityBearer, setActivityReauth } from "@/lib/activity/bearer-fetch";
 import { setActivityRuntime } from "@/lib/activity/runtime";
-import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
+import { ACTIVITY_DISCLAIMER, PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
+import { SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
 import { ActivityPresence } from "./presence";
 
 export type ActivitySession = {
@@ -31,6 +32,21 @@ const SIGN_IN_ERRORS: Record<string, string> = {
   rate_limited: "Too many sign-ins. Try again in a minute.",
 };
 
+const CANCELLED = "Sign-in was cancelled. Click Try again when ready.";
+const NOT_FINISHED = "Sign-in did not finish. Click Try again.";
+const OUTSIDE_DISCORD = "Open DuelCam from a Discord voice channel (Activities). This page works only inside Discord.";
+
+/** A sign-in message written for the player (never a raw Discord RPC or server error). */
+class SignInProblem extends Error {}
+
+/** The player's text for a failed sign-in. Discord's OAuth cancel (RPC error 4002, or "cancel"/"denied") is not a fault. */
+export function signInProblemText(error: unknown): string {
+  const raw = error && typeof error === "object" ? error as { code?: unknown; message?: unknown } : {};
+  const text = `${typeof raw.message === "string" ? raw.message : typeof error === "string" ? error : ""} ${String(raw.code ?? "")}`;
+  if (raw.code === 4002 || /cancel|denied|4002/i.test(text)) return CANCELLED;
+  return error instanceof SignInProblem && error.message ? error.message : NOT_FINISHED;
+}
+
 /**
  * Discord puts its launch values (frame_id, instance_id, ...) in the query of the first page, and the SDK reads them
  * from the URL. Client navigation drops the query, so a reload inside the Activity would lose them: keep a copy in the
@@ -54,7 +70,7 @@ async function signIn(sdk: DiscordSDK, clientId: string) {
   const response = await fetch("/api/discord/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
   const body = await response.json().catch(() => ({})) as { error?: string; access_token?: string; sessionToken?: string; expiresAt?: number; user?: { id: number; displayName: string } };
   if (!response.ok || !body.sessionToken || !body.access_token || !body.user || !body.expiresAt) {
-    throw new Error(SIGN_IN_ERRORS[body.error ?? ""] ?? `Sign-in failed (HTTP ${response.status}).`);
+    throw new SignInProblem(SIGN_IN_ERRORS[body.error ?? ""] ?? `Sign-in failed (HTTP ${response.status}).`);
   }
   return body as Required<typeof body>;
 }
@@ -69,44 +85,63 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
   const [session, setSession] = useState<ActivitySession | null>(null);
   const [problem, setProblem] = useState("");
   const started = useRef(false);
+  const running = useRef(false);
+  const sdkRef = useRef<DiscordSDK | null>(null);
+  const mapped = useRef(false);
+  const refresh = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  useEffect(() => {
-    if (started.current) return; started.current = true;
-    let refresh: ReturnType<typeof setTimeout> | undefined;
-    void (async () => {
+  // Starts the SDK (once it is ready, it is kept) and signs in. Try again runs it again after a failure or a cancel.
+  const start = useCallback(async () => {
+    if (running.current) return; running.current = true;
+    setProblem("");
+    try {
       restoreLaunchQuery();
-      let sdk: DiscordSDK;
-      try {
-        sdk = new DiscordSDK(clientId);
-        await withTimeout(sdk.ready(), 10_000);
-      } catch {
-        setProblem("Open DuelCam from a Discord voice channel (Activities). This page works only inside Discord.");
-        return;
+      let sdk = sdkRef.current;
+      if (!sdk) {
+        try {
+          sdk = new DiscordSDK(clientId);
+          await withTimeout(sdk.ready(), 10_000);
+          sdkRef.current = sdk;
+        } catch {
+          setProblem(OUTSIDE_DISCORD);
+          return;
+        }
       }
+      const ready = sdk;
       // Other hosts are reachable only through Discord's proxy. LiveKit signaling goes through the /livekit URL Mapping.
-      if (livekitHost) patchUrlMappings([{ prefix: "/livekit", target: livekitHost }], { patchFetch: true, patchWebSocket: true, patchXhr: true, patchSrcAttributes: false });
+      if (livekitHost && !mapped.current) {
+        mapped.current = true;
+        patchUrlMappings([{ prefix: "/livekit", target: livekitHost }], { patchFetch: true, patchWebSocket: true, patchXhr: true, patchSrcAttributes: false });
+      }
       try {
-        const signedIn = await signIn(sdk, clientId);
+        const signedIn = await signIn(ready, clientId);
         installActivityBearer(signedIn.sessionToken);
         // A request that gets 401 (session ended, key changed) signs in again silently once and retries.
-        setActivityReauth(() => signIn(sdk, clientId).then(next => next.sessionToken, () => null));
+        setActivityReauth(() => signIn(ready, clientId).then(next => next.sessionToken, () => null));
         // Sign in again 10 minutes before the session ends; a failure keeps the old token until it expires.
         const renew = (expiresAt: number) => {
-          refresh = setTimeout(() => void signIn(sdk, clientId).then(next => { setActivityBearer(next.sessionToken); renew(next.expiresAt); }).catch(() => renew(Date.now() + 11 * 60_000)),
+          clearTimeout(refresh.current);
+          refresh.current = setTimeout(() => void signIn(ready, clientId).then(next => { setActivityBearer(next.sessionToken); renew(next.expiresAt); }).catch(() => renew(Date.now() + 11 * 60_000)),
             Math.max(60_000, expiresAt - Date.now() - 10 * 60_000));
         };
         renew(signedIn.expiresAt);
-        await sdk.commands.authenticate({ access_token: signedIn.access_token }).catch(() => undefined);
-        const openExternal = (url: string) => { void sdk.commands.openExternalLink({ url: new URL(url, publicOrigin).href }).catch(() => undefined); };
+        await ready.commands.authenticate({ access_token: signedIn.access_token }).catch(() => undefined);
+        const openExternal = (url: string) => { void ready.commands.openExternalLink({ url: new URL(url, publicOrigin).href }).catch(() => undefined); };
         setActivityRuntime({ publicOrigin, openExternal, navigate: (path, options) => options?.replace ? router.replace(path) : router.push(path) });
-        const openInvite = () => sdk.commands.openInviteDialog().then(() => true, () => false);
-        setSession({ instanceId: sdk.instanceId, channelId: sdk.channelId, guildId: sdk.guildId, user: signedIn.user, openExternal, openInvite, publicOrigin });
+        const openInvite = () => ready.commands.openInviteDialog().then(() => true, () => false);
+        setSession({ instanceId: ready.instanceId, channelId: ready.channelId, guildId: ready.guildId, user: signedIn.user, openExternal, openInvite, publicOrigin });
       } catch (error) {
-        setProblem(error instanceof Error && error.message ? error.message : "Sign-in failed.");
+        setProblem(signInProblemText(error));
       }
-    })();
-    return () => { clearTimeout(refresh); };
-    // The shell signs in once per document.
+    } finally { running.current = false; }
+  }, [clientId, livekitHost, publicOrigin, router]);
+
+  useEffect(() => {
+    if (started.current) return; started.current = true;
+    void start();
+    const timer = refresh;
+    return () => { clearTimeout(timer.current); };
+    // The shell signs in once per document (Try again starts it again).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -125,14 +160,15 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
       if (same && anchor.target !== "_blank" && (url.pathname === "/discord" || url.pathname.startsWith("/discord/"))) router.push(`${url.pathname}${url.search}${url.hash}`);
       else session.openExternal(same ? `${url.pathname}${url.search}${url.hash}` : url.href);
     };
-    document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
+    // Capture phase: a stopPropagation() inside a dialog or popover never keeps a link inside the Discord frame.
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
   }, [session, router]);
 
-  if (!session) return <main className="mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-4 px-4 text-center">
+  if (!session) return <main className={`${sheetRoot} mx-auto flex min-h-dvh max-w-xl flex-col items-center justify-center gap-4 px-4 text-center`}>
     <p className="text-xs uppercase tracking-widest text-text-secondary">Dueling Domain · DuelCam</p>
     <p role="status" className="text-sm text-text-secondary">{problem || "Connecting to Discord…"}</p>
-    {problem ? <a className="text-xs text-text-secondary underline" href={`/discord/diagnostics${typeof window === "undefined" ? "" : window.location.search}`}>Run the Activity check</a> : null}
+    {problem ? <SheetButton kind="secondary" size="sm" onClick={() => void start()} data-testid="activity-retry">Try again</SheetButton> : null}
   </main>;
   // The presence heartbeat runs on every Activity page (see presence.ts).
   return <ActivityContext.Provider value={session}><ActivityPresence />{children}</ActivityContext.Provider>;
@@ -142,7 +178,7 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
  * click handler opens them outside Discord). */
 export function ActivityFooter() {
   return <footer className="mt-auto pt-6 text-xs text-text-secondary">
-    Dueling Domain is an unofficial fan-made tabletop companion. It is not affiliated with or endorsed by Konami, Discord or YGOPRODeck.
+    {ACTIVITY_DISCLAIMER}
     {" "}<a className="underline-offset-2 hover:text-text-primary hover:underline" href={PRIVACY_URL}>Privacy</a>
     {" · "}<a className="underline-offset-2 hover:text-text-primary hover:underline" href={TERMS_URL}>Terms</a>
   </footer>;

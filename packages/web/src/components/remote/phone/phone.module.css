@@ -11,3 +11,5 @@
 /* Opaque dark option lists: Chrome, Edge and Firefox on Windows otherwise paint a white list. */
 .phone select{color-scheme:dark}
 .phone select option,.phone select optgroup{background:#140d26;color:var(--ink)}
+/* DuelCam Settings card (short): one row segmented pill Webcam | Phone | Manual, violet active segment, small action pills. */
+.pairing[data-short]{gap:8px}.pairing[data-short]>.modes{flex-direction:row;border:1px solid #283254;border-radius:999px;background:#10152b}.pairing[data-short]>.modes>button{flex:1 1 0;justify-content:center;height:30px;min-height:30px;padding:0 8px;border-radius:999px;font-size:12.5px}.pairing[data-short]>.modes>button+button{border-top:0}.pairing[data-short]>.modes>button.modeOn{background:#7c5cff;color:#fff;font-weight:600;box-shadow:none}.pairing[data-short]>button{border-color:#283254;border-radius:999px;background:#10152b;min-height:26px;padding:3px 10px;font-size:12px}.pairing[data-short]>button:hover:not(:disabled){border-color:#7c5cff}

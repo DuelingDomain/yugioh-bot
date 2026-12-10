@@ -13,6 +13,8 @@ export type SeatControlsProps = {
   zones?: { on: boolean; onToggle: () => void };
   /** Auto-detect turned on: the table also shows the virtual board and the zones. */
   onAutoOn: () => void;
+  /** Auto-detect turned off: the table also hides the virtual board and the zones. */
+  onAutoOff?: () => void;
   onSettings: () => void;
 };
 
@@ -20,15 +22,15 @@ export type SeatControlsProps = {
  * DuelCam: the everyday switches for my own mat, in my seat header right above my camera.
  * Auto-detect, Board, Zones, GPU / CPU and Settings. Navy and violet pills, no gold.
  */
-export function SeatControls({ board, zones, onAutoOn, onSettings }: SeatControlsProps) {
+export function SeatControls({ board, zones, onAutoOn, onAutoOff, onSettings }: SeatControlsProps) {
   const detection = useCardDetection();
   const { recognition, onCpu } = useRecognitionGpuStatus();
   const auto = !!detection?.autoDetect;
   const ms = recognition.ms ? ` · ${recognition.ms} ms` : "";
   return <span className={s.sctl} role="group" aria-label="My mat" data-testid="seat-controls">
     {detection ? <button type="button" className={s.spill} aria-pressed={auto} data-testid="seat-auto-detect" aria-label="Auto-detect"
-      title={auto ? "Auto-detect is on. Click to use Tap to identify" : "Turn on Auto-detect. The virtual board and zones turn on too"}
-      onClick={() => { const next = !auto; detection.set(next); if (next) onAutoOn(); }}>
+      title={auto ? "Auto-detect is on. Click to use Tap to identify and hide the virtual board and zones" : "Turn on Auto-detect. The virtual board and zones turn on too"}
+      onClick={() => { const next = !auto; detection.set(next); if (next) onAutoOn(); else onAutoOff?.(); }}>
       <Icon name="scan" /><span className={s.slbl}>Auto-detect</span><i className={s.gdot} aria-hidden="true" /></button> : null}
     {board ? <button type="button" className={s.spill} aria-pressed={board.on} data-testid="view-board" aria-label="Virtual board" aria-keyshortcuts="W"
       title={board.on ? "Hide virtual board (W)" : "Show virtual board (W)"} onClick={() => board.onChange(!board.on)}>

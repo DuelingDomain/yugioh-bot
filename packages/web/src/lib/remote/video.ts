@@ -21,6 +21,33 @@ import { PEER_VISION_INTERVAL_MS, PEER_VISION_REFRESH_MS, PEER_VISION_TOPIC, Pee
 import { watchSendHealth } from './send-health';
 import { PEER_PREVIEW_TOPIC, peerPreviews, releasePeerPreviewTransport, setPeerPreviewTransport } from './peer-preview';
 import { recognitionGeneration } from '@/components/remote/ui/recognition-backend';
+import { PHONE_TOPIC } from "./phone-protocol";
+import { REMOTE_VIDEO_ROOM_SEAT } from "@yugidraft/shared/ws/remote-video-protocol";
+import { WsVideoViewer, isWebRtcAvailable, unwrapDataBytes, wrapDataBytes, type WsVideoData, type WsVideoViewerState } from "./ws-video-viewer";
+
+/**
+ * The part of a LiveKit `Room` that `DesktopPhoneLink` uses, for a table whose video comes over the WebSocket relay. Phones are
+ * data-only there (never in `remoteParticipants`): the link finds them in its pairing roster, by the relay-authenticated pair id.
+ * Its messages go to the player's own camera only (the relay's default destination for a viewer's own seat).
+ */
+class WsPhoneRoom {
+  readonly remoteParticipants = new Map<string, never>();
+  private handlers = new Map<string, Set<(...args: never[]) => unknown>>();
+  constructor(private viewer: () => WsVideoViewer | undefined) {}
+  get state() { return this.viewer()?.connected ? ConnectionState.Connected : ConnectionState.Disconnected; }
+  on(event: string, handler: (...args: never[]) => unknown) {
+    let set = this.handlers.get(event); if (!set) this.handlers.set(event, set = new Set()); set.add(handler); return this;
+  }
+  off(event: string, handler: (...args: never[]) => unknown) { this.handlers.get(event)?.delete(handler); return this; }
+  emit(event: string, ...args: unknown[]) { for (const handler of [...this.handlers.get(event) ?? []]) (handler as (...args: unknown[]) => unknown)(...args); }
+  readonly localParticipant = {
+    publishData: async (bytes: Uint8Array, options: { topic?: string }) => {
+      const viewer = this.viewer();
+      if (!viewer?.connected) throw new Error("Table video is not connected");
+      await viewer.sendData(options.topic ?? PHONE_TOPIC, JSON.parse(new TextDecoder().decode(bytes)));
+    },
+  };
+}
 
 export type VideoFeed = { seat: number; video?: LocalVideoTrack | RemoteVideoTrack; audio?: RemoteAudioTrack; quality: ConnectionQuality; muted: boolean; phone?: boolean; mode?: string };
 export type VideoSnapshot = {
@@ -47,7 +74,7 @@ export class RemoteVideo {
   private epoch = 0;
   private starting = false;
   private closed = false;
-  private pagehide = () => { void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
+  private pagehide = () => { this.closeWs(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
   private fieldTracks=new FieldTrackCache();
   /** Rescan requests between seats. Data channel only: no game action, so baseSeq never moves. */
   private rescan: RescanChannel;
@@ -62,13 +89,23 @@ export class RemoteVideo {
   private visionBusy = false;
   private visionTimer?: ReturnType<typeof setInterval>;
   private snapshot: VideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], devices: [], cameraId: "", microphone: false, error: "", videoRate: readVideoRate() };
+  /**
+   * Verified Discord Activities set `RTCPeerConnection = null`: table video then comes over the WebSocket relay, receive only.
+   * Decided once, in the browser. False everywhere WebRTC exists, and then nothing below about the relay runs.
+   */
+  private readonly wsMode = typeof window !== "undefined" && !isWebRtcAvailable();
+  private wsViewer?: WsVideoViewer;
+  private wsPhoneRoom?: WsPhoneRoom;
+  /** Seats with a relay camera, and the phone identity each was announced with to the phone link. */
+  private wsSeats = new Map<number, string | undefined>();
   constructor(private options: { slug: string; guildId: string; seat: number; members: VideoMember[]; recognize?: RecognizeRawFeed; ownerBusy?: () => boolean;
     readPhone?: (canvas: HTMLCanvasElement, point: {x:number;y:number}, signal: AbortSignal) => Promise<PhoneReading>;
     onPhoneScan?: (scan: PhoneScan | null) => void; onPhonePresence?: () => void;
     /** Another seat asked this client to Scan field. Answer `off` when Auto-detect is not watching. */ onRescan?: (from: number) => RescanReply }) {
     this.rescan = new RescanChannel(this.options.seat, async (message, destination) => {
       const member = this.options.members.find(p => p.seat === destination && p.userId !== null);
-      if (!member || this.room.state !== ConnectionState.Connected) throw new Error("That player is not connected");
+      if (!member || !this.live()) throw new Error("That player is not connected");
+      if (this.wsViewer) { await this.wsSend(RESCAN_TOPIC, new TextEncoder().encode(JSON.stringify(message)), destination); return; }
       await this.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(message)), { reliable: true, topic: RESCAN_TOPIC, destinationIdentities: [`remote-user-${member.userId}`] });
     }, from => this.options.onRescan?.(from) ?? "off");
     // Send leave immediately. The Disconnected handler owns camera stop after resetting its controls.
@@ -80,7 +117,8 @@ export class RemoteVideo {
     };
     // beforeunload can be cancelled. Leave only when pagehide confirms the departure.
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.pagehide);
-    this.phone = new DesktopPhoneLink(this.room, { ...options, read: options.readPhone, onScan: options.onPhoneScan, changed: () => { if (this.phone.busy) this.abortSpectatorRead(); this.sync(); } });
+    if (this.wsMode) this.wsPhoneRoom = new WsPhoneRoom(() => this.wsViewer);
+    this.phone = new DesktopPhoneLink(this.wsPhoneRoom ? this.wsPhoneRoom as unknown as Room : this.room, { ...options, read: options.readPhone, onScan: options.onPhoneScan, changed: () => { if (this.phone.busy) this.abortSpectatorRead(); this.sync(); } });
     this.room.on(RoomEvent.ParticipantConnected, () => { this.options.onPhonePresence?.(); this.visionSent = undefined; });
     const sync = () => this.sync();
     this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
@@ -115,23 +153,56 @@ export class RemoteVideo {
       const from = participant ? this.seatOf(participant) : this.options.members.find(member =>
         member.userId !== null && identity === `remote-user-${member.userId}`)?.seat;
       if (from === undefined) return;
-      if (topic === PEER_VISION_TOPIC) { if (from !== this.options.seat) this.vision.receive(from, bytes); return; }
-      // A board preview of the sender's own seat. The seat is the sender's, never a field of the packet. Display only.
-      if (topic === PEER_PREVIEW_TOPIC) { if (from !== this.options.seat) peerPreviews.receive(bytes, from); return; }
-      try {
-        const value = JSON.parse(new TextDecoder().decode(bytes));
-        if(topic===FIELD_TRACKS_TOPIC){this.fieldTracks.receive(from,value,{keepBacks:true});return;}
-        if(topic===FIELD_BACKS_TOPIC){this.fieldTracks.receiveBacks(from,value);return;}
-        if(topic===RESCAN_TOPIC){void this.rescan.receive(from,value);return;}
-        if(!this.channel)return;
-        if (topic === PENDING_TOPIC) this.channel.announce(from, value.requestId, value.feedOwnerSeat);
-        else if (topic === RECOGNITION_TOPIC) void this.channel.receive(from, value).catch(error => this.fail(error));
-      } catch { /* Invalid data is ignored, never executed or persisted. */ }
+      this.receiveData(from, topic, bytes);
     });
     this.room.on(RoomEvent.MediaDevicesChanged, () => void this.refreshDevices().catch(error => this.fail(error)));
   }
+  /** One data message from another seated player. `from` is the seat bound to the transport-authenticated sender, never to the message. */
+  private receiveData(from: number, topic: string | undefined, bytes: Uint8Array) {
+    if (topic === PEER_VISION_TOPIC) { if (from !== this.options.seat) this.vision.receive(from, bytes); return; }
+    // A board preview of the sender's own seat. The seat is the sender's, never a field of the packet. Display only.
+    if (topic === PEER_PREVIEW_TOPIC) { if (from !== this.options.seat) peerPreviews.receive(bytes, from); return; }
+    try {
+      const value = JSON.parse(new TextDecoder().decode(bytes));
+      if(topic===FIELD_TRACKS_TOPIC){this.fieldTracks.receive(from,value,{keepBacks:true});return;}
+      if(topic===FIELD_BACKS_TOPIC){this.fieldTracks.receiveBacks(from,value);return;}
+      if(topic===RESCAN_TOPIC){void this.rescan.receive(from,value);return;}
+      if(!this.channel)return;
+      if (topic === PENDING_TOPIC) this.channel.announce(from, value.requestId, value.feedOwnerSeat);
+      else if (topic === RECOGNITION_TOPIC) void this.channel.receive(from, value).catch(error => this.fail(error));
+    } catch { /* Invalid data is ignored, never executed or persisted. */ }
+  }
+  /** True while table video is up: the LiveKit room, or the WebSocket relay in a verified Discord Activity. */
+  private live() { return this.wsMode ? !!this.wsViewer?.connected : this.room.state === ConnectionState.Connected; }
+  /**
+   * Sends one data message over the relay. `destination` undefined (room wide) or several players go to every other seated player
+   * (seat 255); the relay never gives player data to spectators. The own seat is never a destination: there it means the own camera.
+   */
+  private async wsSend(topic: string, bytes: Uint8Array, destination?: number) {
+    const viewer = this.wsViewer;
+    if (!viewer?.connected) throw new Error("Table video is not connected");
+    if (destination === this.options.seat) return;
+    await viewer.sendData(topic, wrapDataBytes(bytes), destination ?? REMOTE_VIDEO_ROOM_SEAT);
+  }
+  /** A DATA message from the relay. Camera messages go to the phone link; player messages to the same handler as LiveKit's. */
+  private receiveWs(message: WsVideoData) {
+    if (message.fromRole === "publisher") {
+      // The phone link checks the pair id against its pairing roster and acts only on the own seat's camera, as for LiveKit.
+      if (message.topic !== PHONE_TOPIC || !message.fromPairId) return;
+      const bytes = new TextEncoder().encode(JSON.stringify(message.payload ?? null));
+      this.wsPhoneRoom?.emit(RoomEvent.DataReceived, bytes, undefined, undefined, PHONE_TOPIC, undefined, `remote-phone-${message.fromPairId}`);
+      return;
+    }
+    const from = message.fromSeat;
+    if (message.fromRole !== "viewer" || from === null || from === this.options.seat) return;
+    // Same binding as LiveKit's: the relay-authenticated sender must hold that seat in the current HTTP roster.
+    if (!this.options.members.some(member => member.seat === from && member.userId !== null && member.userId === message.fromUserId)) return;
+    const bytes = unwrapDataBytes(message.payload);
+    if (!bytes || bytes.byteLength > 8192) return;
+    this.receiveData(from, message.topic, bytes);
+  }
   /** Board previews of my own changes go out to everyone at the table (players and spectators), reliable, one tiny packet each. */
-  private sendPreview = (bytes: Uint8Array<ArrayBuffer>) => { void this.room.localParticipant.publishData(bytes, { reliable: true, topic: PEER_PREVIEW_TOPIC }).catch(() => undefined); };
+  private sendPreview = (bytes: Uint8Array<ArrayBuffer>) => { if (this.wsViewer) { void this.wsSend(PEER_PREVIEW_TOPIC, bytes).catch(() => undefined); return; } void this.room.localParticipant.publishData(bytes, { reliable: true, topic: PEER_PREVIEW_TOPIC }).catch(() => undefined); };
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   getSnapshot = () => this.snapshot;
   /** Raw camera capture, before any SFU encoding, available at its actual native resolution. */
@@ -145,6 +216,7 @@ export class RemoteVideo {
   }
   setMembers(members: VideoMember[]) { this.options.members = members; this.voice.sync(); }
   private sync() {
+    if (this.wsMode) { this.syncWs(); return; }
     const feeds: VideoFeed[] = [];
     const local = this.room.localParticipant;
     if (this.camera && this.room.state !== ConnectionState.Disconnected) feeds.push({ seat: this.options.seat, video: this.camera, quality: local.connectionQuality, muted: this.camera.isMuted });
@@ -169,6 +241,99 @@ export class RemoteVideo {
     for(const phone of this.phone.dataOnlyFeeds())feeds.push({...phone,phone:true,quality:local.connectionQuality,muted:false});
     this.patch({ feeds: feeds.filter(f => f.phone || !feeds.some(p => p.phone && p.seat === f.seat)) });
     this.fieldTracks.retain(new Set(this.snapshot.feeds.filter(f=>f.video&&!f.muted).map(f=>f.seat)));
+  }
+  /** Relay feeds: one per seat camera whose owner still holds the seat in the HTTP roster. */
+  private syncWs() {
+    const viewer = this.wsViewer;
+    const feeds = viewer?.connected ? viewer.feeds().filter(feed => {
+      const owner = viewer.publisher(feed.seat)?.userId;
+      return this.options.members.some(member => member.seat === feed.seat && member.userId !== null && (owner === undefined || member.userId === owner));
+    }) : [];
+    this.patch({ feeds });
+    this.fieldTracks.retain(new Set(feeds.filter(f => f.video && !f.muted).map(f => f.seat)));
+  }
+  /** Relay roster or first picture changed: tell the phone link about cameras that came or went, then show the feeds. */
+  private wsRosterChanged() {
+    const viewer = this.wsViewer;
+    if (!viewer) return;
+    const identityOf = (seat: number, pairId: string | undefined) => {
+      const id = pairId ?? this.phone.phones.find(p => p.seat === seat && p.paired)?.id;
+      return id ? `remote-phone-${id}` : undefined;
+    };
+    const now = new Map(viewer.publishers().map(p => [p.seat, identityOf(p.seat, p.pairId)] as const));
+    // A seat that left, or a new camera on the same seat: the old identity disconnects first.
+    for (const [seat, identity] of [...this.wsSeats]) {
+      if (now.has(seat) && now.get(seat) === identity) continue;
+      this.wsSeats.delete(seat);
+      if (identity) this.wsPhoneRoom?.emit(RoomEvent.ParticipantDisconnected, { identity });
+    }
+    for (const [seat, identity] of now) {
+      if (this.wsSeats.has(seat) && this.wsSeats.get(seat) === identity) continue;
+      this.wsSeats.set(seat, identity);
+      // As LiveKit's ParticipantConnected: the phone roster may need a refresh, the vision chip goes again, and the own camera hears "ready".
+      this.options.onPhonePresence?.(); this.visionSent = undefined;
+      this.wsPhoneRoom?.emit(RoomEvent.ParticipantConnected, { identity });
+    }
+    this.sync();
+  }
+  private wsState(state: WsVideoViewerState, error?: string) {
+    if (state === "connected") {
+      this.patch({ connection: ConnectionState.Connected, signalLost: false });
+      setPeerPreviewTransport(this.sendPreview);
+      if (!this.visionTimer) { this.visionTimer = setInterval(() => void this.sendVision(), PEER_VISION_INTERVAL_MS); void this.sendVision(); }
+      this.wsPhoneRoom?.emit(RoomEvent.Connected);
+      this.sync();
+      return;
+    }
+    // The relay dropped. "connecting": it reconnects by itself with a fresh token, as LiveKit resumes its signal link.
+    releasePeerPreviewTransport(this.sendPreview);
+    this.fieldTracks.clear(); this.vision.clear(); this.stopVisionTimer();
+    if (state === "connecting") { this.patch({ connection: ConnectionState.Reconnecting, signalLost: true }); this.sync(); return; }
+    this.closeWs();
+    this.patch({ connection: ConnectionState.Disconnected, feeds: [], signalLost: false });
+    if (error) this.fail(new Error(error));
+  }
+  /** Closes the relay viewer and everything that lives with it. Nothing happens on the LiveKit path, where there is no viewer. */
+  private closeWs() {
+    const viewer = this.wsViewer;
+    if (!viewer) return;
+    this.wsViewer = undefined;
+    viewer.dispose();
+    for (const identity of this.wsSeats.values()) if (identity) this.wsPhoneRoom?.emit(RoomEvent.ParticipantDisconnected, { identity });
+    this.wsSeats.clear();
+    releasePeerPreviewTransport(this.sendPreview);
+    this.fieldTracks.clear(); this.vision.clear(); this.stopVisionTimer();
+    this.channel?.close(); this.channel = undefined; this.spectatorReads?.close(); this.spectatorReads = undefined; this.scans.abort();
+  }
+  /** Receive-only table video over the relay: the same flow as `connect`, with no LiveKit room and no own camera publish. */
+  private async connectWs() {
+    if (this.closed || this.starting) return;
+    this.starting = true; const epoch = ++this.epoch;
+    this.patch({ error: "", connection: ConnectionState.Connecting });
+    try {
+      this.closeWs();
+      let opened = false;
+      const viewer: WsVideoViewer = new WsVideoViewer({
+        slug: this.options.slug,
+        onChanged: () => { if (this.wsViewer === viewer && opened) this.wsRosterChanged(); },
+        onData: message => { if (this.wsViewer === viewer) this.receiveWs(message); },
+        onState: (state, error) => { if (this.wsViewer === viewer && opened) this.wsState(state, error); },
+        onError: error => this.fail(error),
+      });
+      this.wsViewer = viewer;
+      await viewer.connect();
+      if (this.closed || epoch !== this.epoch || this.wsViewer !== viewer) { if (this.wsViewer === viewer) this.closeWs(); else viewer.dispose(); return; }
+      if (!viewer.connected) throw new Error("Table video is unavailable");
+      if (viewer.seat !== this.options.seat) throw new Error("Video membership changed; reload the table");
+      opened = true;
+      this.openChannels();
+      this.patch({ microphone: false });
+      this.wsState("connected");
+      this.wsRosterChanged();
+    } catch (error) {
+      this.closeWs();
+      if (epoch === this.epoch) { this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false }); this.fail(error); }
+    } finally { this.starting = false; }
   }
   private async refreshDevices() {
     const devices = await Room.getLocalDevices("videoinput", false);
@@ -199,6 +364,8 @@ export class RemoteVideo {
     return promise;
   }
   async connect(deviceId = this.snapshot.cameraId, capture = true) {
+    // No WebRTC (verified Discord Activity): receive the table over the relay. An own webcam is published by the camera companion there.
+    if (this.wsMode) return this.connectWs();
     if (this.closed || this.starting) return;
     this.starting = true; const epoch = ++this.epoch;
     this.patch({ error: "", connection: ConnectionState.Connecting });
@@ -272,62 +439,69 @@ export class RemoteVideo {
       await this.publishCamera(camera);
       if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); await this.room.disconnect(); return; }
       }
-      this.scans = new AbortController();
-      /** What this client's reader says about a click on its own feed: for a seated player's request and for a spectator's. */
-      const answer = async (request: RecognitionRequest): Promise<RecognitionAnswer> => {
-        this.abortSpectatorRead(); // The owner's read never waits behind a spectator's.
-        const cached=!request.force?this.trackedAt(this.options.seat,request.x,request.y):undefined;
-        if(cached)return {candidates:[{cardId:cached.cardId,name:cached.name??`Card ${cached.cardId}`,score:0}],tier:'sure',faceDown:false,covered:false};
-        if (this.phone.forSeat(this.options.seat)) {
-          const result = await this.phone.read(request.x, request.y, this.scans.signal);
-          if (result.reader !== "vision") return NO_ANSWER;
-          return { candidates: result.guesses.map(g => ({ ...g, score: Math.max(0, Math.min(1, g.score ?? 0)) })), tier: result.tier ?? "low match", faceDown: !!result.faceDown, covered: !!result.covered };
-        }
-        if (!this.rawLocalTrack || !this.options.recognize) return NO_ANSWER; // Attach @yugidraft/vision here via options.recognize.
-        return this.options.recognize({ track: this.rawLocalTrack, request, signal: this.scans.signal });
-      };
-      /**
-       * A spectator's read: only the published top camera, the same pixels spectators already receive. It never starts the
-       * phone (a phone read or scan can see a hand or deck card the video never showed), and it never runs while the owner has any read.
-       */
-      const spectatorAnswer = async (request: RecognitionRequest): Promise<RecognitionAnswer> => {
-        if (this.phone.forSeat(this.options.seat) || this.phone.busy) return NO_ANSWER;
-        const cached = this.trackedAt(this.options.seat, request.x, request.y);
-        if (cached) return { candidates: [{ cardId: cached.cardId, name: cached.name ?? `Card ${cached.cardId}`, score: 0 }], tier: 'sure', faceDown: false, covered: false };
-        const track = this.rawLocalTrack;
-        if (!track || !this.options.recognize) return NO_ANSWER;
-        const limit = new AbortController(), timer = setTimeout(() => limit.abort(), 6_000);
-        this.spectatorLimit = limit;
-        try { return await this.options.recognize({ track, request, spectator: true, signal: AbortSignal.any([this.scans.signal, limit.signal]) }); }
-        catch (error) { if (limit.signal.aborted) return NO_ANSWER; throw error; }
-        finally { clearTimeout(timer); if (this.spectatorLimit === limit) this.spectatorLimit = undefined; }
-      };
-      this.channel = new RecognitionChannel(this.options.seat, async (message, destination, announcement) => {
-        const member = this.options.members.find(p => p.seat === destination && p.userId !== null);
-        const identity = member ? `remote-user-${member.userId}` : undefined;
-        if (destination !== undefined && !identity) throw new Error("The feed owner is disconnected");
-        const data = announcement ? { requestId: message.requestId, feedOwnerSeat: "feedOwnerSeat" in message ? message.feedOwnerSeat : undefined } : message;
-        const bytes = new TextEncoder().encode(JSON.stringify(data));
-        if (bytes.byteLength > 8192) throw new Error("Recognition message is too large");
-        // Never to the whole room: hidden spectators are in it, and a read answer is for the players only.
-        const seated = this.options.members.flatMap(p => p.userId !== null && p.seat !== this.options.seat ? [`remote-user-${p.userId}`] : []);
-        if (!identity && !seated.length) return;
-        await this.room.localParticipant.publishData(bytes, { reliable: true, topic: announcement ? PENDING_TOPIC : RECOGNITION_TOPIC,
-          destinationIdentities: identity ? [identity] : seated });
-      }, answer, (message, fromSeat) => this.patch({ result: { fromSeat, message } }), Date.now,
-        owner => this.phone.forSeat(owner) ? 60_000 : 10_000);
-      this.spectatorReads = new SpectatorReadResponder(this.options.seat, async (result, identity) => {
-        if (this.room.state !== ConnectionState.Connected) return;
-        const bytes = new TextEncoder().encode(JSON.stringify(result));
-        if (bytes.byteLength > 8192) return;
-        // To the one spectator who asked. Never the room.
-        await this.room.localParticipant.publishData(bytes, { reliable: true, topic: SPECTATOR_READ_TOPIC, destinationIdentities: [identity] });
-      }, spectatorAnswer, () => this.phone.busy || !!this.options.ownerBusy?.());
+      this.openChannels();
       this.patch({ connection: this.room.state, microphone: false }); this.sync(); if (REMOTE_TABLE_TALK) void this.voice.start(); await this.refreshDevices();
     } catch (error) {
       await this.stopCamera(this.camera); this.camera = undefined; this.readyTrack = undefined; await this.voice.stop(); await this.room.disconnect();
       if (epoch === this.epoch) { this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false }); this.fail(error); }
     } finally { this.starting = false; }
+  }
+  /** The read channels of a connected table: recognition between seats and spectator reads. The LiveKit room and the relay both use it. */
+  private openChannels() {
+    this.scans = new AbortController();
+    /** What this client's reader says about a click on its own feed: for a seated player's request and for a spectator's. */
+    const answer = async (request: RecognitionRequest): Promise<RecognitionAnswer> => {
+      this.abortSpectatorRead(); // The owner's read never waits behind a spectator's.
+      const cached=!request.force?this.trackedAt(this.options.seat,request.x,request.y):undefined;
+      if(cached)return {candidates:[{cardId:cached.cardId,name:cached.name??`Card ${cached.cardId}`,score:0}],tier:'sure',faceDown:false,covered:false};
+      if (this.phone.forSeat(this.options.seat)) {
+        const result = await this.phone.read(request.x, request.y, this.scans.signal);
+        if (result.reader !== "vision") return NO_ANSWER;
+        return { candidates: result.guesses.map(g => ({ ...g, score: Math.max(0, Math.min(1, g.score ?? 0)) })), tier: result.tier ?? "low match", faceDown: !!result.faceDown, covered: !!result.covered };
+      }
+      if (!this.rawLocalTrack || !this.options.recognize) return NO_ANSWER; // Attach @yugidraft/vision here via options.recognize.
+      return this.options.recognize({ track: this.rawLocalTrack, request, signal: this.scans.signal });
+    };
+    /**
+     * A spectator's read: only the published top camera, the same pixels spectators already receive. It never starts the
+     * phone (a phone read or scan can see a hand or deck card the video never showed), and it never runs while the owner has any read.
+     */
+    const spectatorAnswer = async (request: RecognitionRequest): Promise<RecognitionAnswer> => {
+      if (this.phone.forSeat(this.options.seat) || this.phone.busy) return NO_ANSWER;
+      const cached = this.trackedAt(this.options.seat, request.x, request.y);
+      if (cached) return { candidates: [{ cardId: cached.cardId, name: cached.name ?? `Card ${cached.cardId}`, score: 0 }], tier: 'sure', faceDown: false, covered: false };
+      const track = this.rawLocalTrack;
+      if (!track || !this.options.recognize) return NO_ANSWER;
+      const limit = new AbortController(), timer = setTimeout(() => limit.abort(), 6_000);
+      this.spectatorLimit = limit;
+      try { return await this.options.recognize({ track, request, spectator: true, signal: AbortSignal.any([this.scans.signal, limit.signal]) }); }
+      catch (error) { if (limit.signal.aborted) return NO_ANSWER; throw error; }
+      finally { clearTimeout(timer); if (this.spectatorLimit === limit) this.spectatorLimit = undefined; }
+    };
+    this.channel = new RecognitionChannel(this.options.seat, async (message, destination, announcement) => {
+      const member = this.options.members.find(p => p.seat === destination && p.userId !== null);
+      const identity = member ? `remote-user-${member.userId}` : undefined;
+      if (destination !== undefined && !identity) throw new Error("The feed owner is disconnected");
+      const data = announcement ? { requestId: message.requestId, feedOwnerSeat: "feedOwnerSeat" in message ? message.feedOwnerSeat : undefined } : message;
+      const bytes = new TextEncoder().encode(JSON.stringify(data));
+      if (bytes.byteLength > 8192) throw new Error("Recognition message is too large");
+      // Never to the whole room: hidden spectators are in it, and a read answer is for the players only.
+      const seated = this.options.members.flatMap(p => p.userId !== null && p.seat !== this.options.seat ? [`remote-user-${p.userId}`] : []);
+      if (!identity && !seated.length) return;
+      // The relay never gives player data to spectators: seat 255 is every other seated player.
+      if (this.wsViewer) { await this.wsSend(announcement ? PENDING_TOPIC : RECOGNITION_TOPIC, bytes, identity ? destination : undefined); return; }
+      await this.room.localParticipant.publishData(bytes, { reliable: true, topic: announcement ? PENDING_TOPIC : RECOGNITION_TOPIC,
+        destinationIdentities: identity ? [identity] : seated });
+    }, answer, (message, fromSeat) => this.patch({ result: { fromSeat, message } }), Date.now,
+      owner => this.phone.forSeat(owner) ? 60_000 : 10_000);
+    this.spectatorReads = new SpectatorReadResponder(this.options.seat, async (result, identity) => {
+      // Spectators cannot send over the relay, so no spectator read reaches a relay table.
+      if (this.wsViewer || this.room.state !== ConnectionState.Connected) return;
+      const bytes = new TextEncoder().encode(JSON.stringify(result));
+      if (bytes.byteLength > 8192) return;
+      // To the one spectator who asked. Never the room.
+      await this.room.localParticipant.publishData(bytes, { reliable: true, topic: SPECTATOR_READ_TOPIC, destinationIdentities: [identity] });
+    }, spectatorAnswer, () => this.phone.busy || !!this.options.ownerBusy?.());
   }
   private spectatorLimit?: AbortController;
   /** Stops a spectator's read in progress: the owner's reads, queue jobs and phone actions come first. */
@@ -474,15 +648,16 @@ export class RemoteVideo {
   /** At most one stats read and one message per 3 s, and only when a value moved meaningfully (or every 5 s, for a player who joined later). */
   private async sendVision() {
     const report = this.visionReport;
-    if (!report || this.closed || this.visionBusy || this.room.state !== ConnectionState.Connected || Date.now() - this.visionTried < PEER_VISION_INTERVAL_MS - 200) return;
+    if (!report || this.closed || this.visionBusy || !this.live() || Date.now() - this.visionTried < PEER_VISION_INTERVAL_MS - 200) return;
     this.visionBusy = true; this.visionTried = Date.now();
     try {
       const next: PeerVision = { backend: report.backend, detect: report.detect, ...(report.ms === undefined ? {} : { ms: roundMs(report.ms) }), ...await this.sentVideo().catch(() => ({})) };
       const now = Date.now();
       if (!peerVisionChanged(this.visionSent, next) && now - this.visionAt < PEER_VISION_REFRESH_MS) return;
-      if (this.closed || this.room.state !== ConnectionState.Connected) return;
-      // Room wide: spectators see it too. It is the same public summary the player sees on their own feed.
-      await this.room.localParticipant.publishData(encodePeerVision(next), { reliable: true, topic: PEER_VISION_TOPIC });
+      if (this.closed || !this.live()) return;
+      // Room wide: spectators see it too. It is the same public summary the player sees on their own feed. (The relay gives it to players only.)
+      if (this.wsViewer) await this.wsSend(PEER_VISION_TOPIC, encodePeerVision(next));
+      else await this.room.localParticipant.publishData(encodePeerVision(next), { reliable: true, topic: PEER_VISION_TOPIC });
       this.visionSent = next; this.visionAt = now;
     } catch { /* A chip is not worth an error: the next tick tries again. */ }
     finally { this.visionBusy = false; }
@@ -512,19 +687,20 @@ export class RemoteVideo {
     this.patch({ cameraId: await camera.getDeviceId() ?? deviceId }); this.sync();
   }
   async setMicrophone(enabled: boolean) {
-    if (!REMOTE_TABLE_TALK) return;
+    // Table talk is LiveKit audio: there is none without WebRTC.
+    if (!REMOTE_TABLE_TALK || this.wsMode) return;
     await this.voice.setMicrophone(enabled);
     if (this.closed) { await this.voice.stop(); return; }
     this.patch({ microphone: enabled });
   }
-  trackedAt(seat:number,x:number,y:number) {return this.room.state===ConnectionState.Connected?this.fieldTracks.hit(seat,x,y):undefined;}
-  trackedCalibration(seat:number){return this.room.state===ConnectionState.Connected?this.fieldTracks.calibration(seat):undefined;}
-  trackedTap(seat:number){return this.room.state===ConnectionState.Connected&&this.fieldTracks.tap(seat);}
-  trackedCards(seat:number){return this.room.state===ConnectionState.Connected?this.fieldTracks.snapshot(seat):[];}
+  trackedAt(seat:number,x:number,y:number) {return this.live()?this.fieldTracks.hit(seat,x,y):undefined;}
+  trackedCalibration(seat:number){return this.live()?this.fieldTracks.calibration(seat):undefined;}
+  trackedTap(seat:number){return this.live()&&this.fieldTracks.tap(seat);}
+  trackedCards(seat:number){return this.live()?this.fieldTracks.snapshot(seat):[];}
   subscribeFieldTracks=(listener:()=>void)=>this.fieldTracks.subscribe(listener);
-  trackedBacks(seat:number){return this.room.state===ConnectionState.Connected?this.fieldTracks.backs(seat):emptyBacks;}
+  trackedBacks(seat:number){return this.live()?this.fieldTracks.backs(seat):emptyBacks;}
   async publishFieldTracks(message:RemoteFieldTracks) {
-    if(this.room.state!==ConnectionState.Connected)return;
+    if(!this.live())return;
     this.fieldTracks.receive(this.options.seat,message);
     // Room wide means spectators too, so Set card outlines never go in this message.
     const {backs,...open}=message;
@@ -533,17 +709,21 @@ export class RemoteVideo {
     // the same small packet budget used by recognition messages.
     if(bytes.byteLength>8192)bytes=new TextEncoder().encode(JSON.stringify({...open,cards:open.cards.map(({name:_,...card})=>card)}));
     if(bytes.byteLength>8192)throw new Error('Field snapshot is too large');
-    await this.room.localParticipant.publishData(bytes,{reliable:true,topic:FIELD_TRACKS_TOPIC});
+    // Over the relay both messages go to the other seated players only (seat 255): it never gives player data to spectators.
+    if(this.wsViewer)await this.wsSend(FIELD_TRACKS_TOPIC,bytes);
+    else await this.room.localParticipant.publishData(bytes,{reliable:true,topic:FIELD_TRACKS_TOPIC});
     // The field watcher sends again each second, so a player who joins or reloads has the outlines within a second. An empty list clears them.
     const seated=this.options.members.flatMap(p=>p.userId!==null&&p.seat!==this.options.seat?[`remote-user-${p.userId}`]:[]);
     if(!seated.length||(!backs?.length&&!this.backsSent))return;
     this.backsSent=!!backs?.length;
-    await this.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({type:'field.tracks',cards:[],backs:backs??[]})),{reliable:true,topic:FIELD_BACKS_TOPIC,destinationIdentities:seated});
+    const backsBytes=new TextEncoder().encode(JSON.stringify({type:'field.tracks',cards:[],backs:backs??[]}));
+    if(this.wsViewer){await this.wsSend(FIELD_BACKS_TOPIC,backsBytes);return;}
+    await this.room.localParticipant.publishData(backsBytes,{reliable:true,topic:FIELD_BACKS_TOPIC,destinationIdentities:seated});
   }
   /** Asks another seat's client to run its own Scan field. Resolves with its answer, or `limited` / `unavailable`. */
-  requestRescan(seat: number): Promise<RescanResult> { return this.room.state === ConnectionState.Connected ? this.rescan.request(seat) : Promise.resolve("unavailable"); }
+  requestRescan(seat: number): Promise<RescanResult> { return this.live() ? this.rescan.request(seat) : Promise.resolve("unavailable"); }
   requestRecognition(seat: number, x = 0.5, y = 0.5, force=false) {
-    if (!this.channel || this.room.state !== ConnectionState.Connected) return Promise.reject(new Error("Connect table video first"));
+    if (!this.channel || !this.live()) return Promise.reject(new Error("Connect table video first"));
     return this.channel.request(seat, x, y,undefined,force);
   }
   startAudio() { return this.voice.startAudio(); }
@@ -552,6 +732,7 @@ export class RemoteVideo {
     this.phone.reset();
     this.fieldTracks.clear();
     ++this.epoch; this.channel?.close(); this.channel = undefined; this.scans.abort();
+    this.closeWs();
     await this.stopCamera(this.camera); this.camera = undefined; this.readyTrack = undefined; await this.voice.stop(); await this.room.disconnect();
     this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false, result: undefined });
   }

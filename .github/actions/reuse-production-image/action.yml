@@ -38,6 +38,15 @@ runs:
         digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE:inputs-$INPUTS_HASH" 2>/dev/null |
           python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])' 2>/dev/null) || { echo "No image for these inputs yet; build."; exit 0; }
         printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || exit 0
+        # Verify architecture and inputs label match before reusing (prevents mismatched or tampered tags).
+        docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$digest" 2>/dev/null |
+          python3 -c '
+        import json, sys
+        image = json.load(sys.stdin)
+        labels = image.get("config", {}).get("Labels", {})
+        sys.exit(not (image.get("os") == "linux" and image.get("architecture") == "arm64"
+                      and labels.get("dev.duelingdomain.inputs") == sys.argv[1]))
+        ' "$INPUTS_HASH" || { echo "Candidate image metadata does not match inputs hash; build."; exit 0; }
         echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
     - name: Find the web source maps of that image

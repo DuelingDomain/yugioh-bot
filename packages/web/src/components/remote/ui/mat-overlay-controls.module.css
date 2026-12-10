@@ -30,3 +30,13 @@
 .activeTag { padding: 2px 7px; border-radius: 99px; background: rgb(109 82 245 / .25); color: #cbbfff; font-size: 11px; font-weight: 500; }
 .lockTag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; border: 1px solid rgb(134 140 163 / .3); color: #a9aec2; font-size: 11px; white-space: nowrap; }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* DuelCam Settings card (chips): the styles in one wrapping row of small pills. Violet when active, a lock on a locked one. */
+.root[data-chips] .skins { display: flex; flex-wrap: wrap; gap: 6px; }
+.root[data-chips] .skin { width: auto; grid-template-columns: 18px auto auto; gap: 6px; min-height: 30px; padding: 3px 10px 3px 5px; border-radius: 999px; border-color: #283254; background: #10152b; font-size: 12px; }
+.root[data-chips] .skin[aria-pressed="true"] { border-color: #7c5cff; background: rgb(124 92 255 / .22); box-shadow: none; }
+.root[data-chips] .swatch { width: 18px; height: 18px; }
+.root[data-chips] .lockTag { padding: 0; border: 0; }
+.root[data-chips] .slider::-webkit-slider-runnable-track { background: linear-gradient(90deg, #7c5cff var(--fill), rgb(134 140 163 / .28) var(--fill)); }
+.root[data-chips] .slider::-moz-range-progress { background: #7c5cff; }
+.root[data-chips] .slider::-webkit-slider-thumb { border-color: #7c5cff; }

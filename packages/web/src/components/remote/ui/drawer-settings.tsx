@@ -35,7 +35,7 @@ function Row({ label, note, children, stack = false, testId, keys, keys2 }: { la
  * "Remember this PC" control for the website settings too: the player's remembered camera PCs (DuelCam webcam companion)
  * and one Forget button. Nothing shows when none are remembered or the Activity is off (the API answers 404).
  */
-function RememberedPcsRow() {
+function RememberedPcsRow({ compact = false }: { compact?: boolean }) {
   const [devices, setDevices] = useState<{ id: string; label: string }[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -49,6 +49,10 @@ function RememberedPcsRow() {
     try { const response = await fetch("/api/remote/camera-devices", { method: "DELETE" }); if (response.ok) { clearDevice(); setDevices([]); } }
     finally { setBusy(false); }
   };
+  // DuelCam Camera Source card: one quiet footer line.
+  if (compact) return <p className={d.bentoFoot} data-row="" data-testid="remembered-pcs-row">
+    {devices.length === 1 ? <>Remembered PC: <b>{devices[0].label}</b></> : <>Remembered PCs: <b>{devices.length}</b></>}{" · "}
+    <button type="button" className={d.linkBtn} disabled={busy} data-testid="remembered-pcs-forget" onClick={() => void forget()}>{devices.length > 1 ? "Forget all" : "Forget"}</button></p>;
   return <Row label="Remembered PCs" testId="remembered-pcs-row" note={devices.length === 1 ? `${devices[0].label} starts your DuelCam camera by itself.` : `${devices.length} PCs start your DuelCam camera by themselves.`}>
     <button type="button" className={d.mini} disabled={busy} data-testid="remembered-pcs-forget" onClick={() => void forget()}>{devices.length > 1 ? "Forget all PCs" : "Forget this PC"}</button></Row>;
 }
@@ -116,7 +120,7 @@ const closeOnPhone = (onClose?: () => void) => { if (onClose && typeof window !=
  * Detection. Tap to identify is the default and needs no setup. Advanced holds the switch to Auto-detect, the card reader,
  * and, only while Auto-detect is on, the zone grid options and the Set card checks.
  */
-function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: boolean; onClose?: () => void }) {
+function DetectionSection({ room, phone, onClose, grouped = false }: { room: RemoteRoom; phone: boolean; onClose?: () => void; /** DuelCam 1v1/solo cards: the mode and the zone rows are in my seat header and the Playmat card. */ grouped?: boolean }) {
   const activity = !!useActivityTableSlot() || inActivity();
   const detection = useCardDetection(), grid = useZoneGrid();
   const watcherError = useFieldWatcherError();
@@ -152,8 +156,8 @@ function DetectionSection({ room, phone, onClose }: { room: RemoteRoom; phone: b
   // DuelCam Activity: the everyday choices (detection mode, then the zone grid tools while Auto-detect is on) show at once.
   // Advanced keeps only the technical rows (model, GPU, Set card checks) and stays closed until the player opens it.
   if (activity) return <Group id="detection" title="Detection">
-    {detectionRow ?? <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />}
-    {zoneRows}
+    {grouped ? null : detectionRow ?? <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />}
+    {grouped ? null : zoneRows}
     {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
       <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
     <details className={d.det} data-testid="drawer-detection-advanced">
@@ -207,6 +211,45 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
   </>;
 }
 
+/** One DuelCam settings card: navy surface, a small title. `id` is the jump target. */
+const Bento = ({ id, title, children }: { id: string; title: string; children: ReactNode }) =>
+  <section className={d.bento} data-sec={id} data-title={title} data-testid={`settings-card-${id}`}><h3>{title}</h3>{children}</section>;
+
+/** Camera Source card: status, Webcam | Phone | Manual, Reconnect and Stop, the remembered PC. No on/off switch: the source picker and Stop do it. */
+function CameraSourceCard({ room }: { room: RemoteRoom }) {
+  const hub = useVideoHub();
+  const [companion] = useState(companionCameraMode);
+  const browser = useCompanionCamera(room);
+  const phone = hub.phones.find(item => item.seat === room.mySeat && item.kind !== "desktop");
+  const [source, status, on]: [string, string, boolean] = hub.manual(room.mySeat) ? ["Manual", "No camera", false]
+    : phone ? ["Phone", phone.paired ? "Connected" : "Waiting for your phone", !!phone.paired]
+    : companion ? ["Webcam", browser.live ? "Connected" : browser.pair ? (browser.pair.paired ? "Camera lost" : "Waiting for your browser") : "Off", !!browser.live]
+    : ["Webcam", hub.starting ? "Starting" : hub.cameraOn ? "Connected" : "Off", hub.cameraOn];
+  const choose = !companion && hub.cameraOn && hub.devices.length > 1;
+  return <Bento id="camera" title="Camera Source">
+    <p className={d.bentoStatus} role="status" data-testid="camera-source-status"><i data-on={on || undefined} aria-hidden="true" />{source}<small>· {status}</small></p>
+    <div data-testid="camera-source"><PhonePairing room={room} short /></div>
+    {choose ? <Row label="Which camera"><ThemedSelect variant="menu" label="Which camera" hideLabel testId="camera-choice" value={hub.cameraId}
+      choices={hub.devices.map(device => ({ value: device.deviceId, label: device.label || "Camera" }))} onChange={value => void hub.selectCamera(value)} /></Row> : null}
+    <VideoRateRow />
+    {!companion && hub.cameraLock ? <CameraLockRow lock={hub.cameraLock} /> : null}
+    <RememberedPcsRow compact />
+  </Bento>;
+}
+
+/** Playmat Setup card: direction (facing you or overhead), flip, a sideways mat, and Set up zones (the zone studio). */
+function PlaymatCard({ onClose }: { onClose?: () => void }) {
+  const hub = useVideoHub(), grid = useZoneGrid();
+  const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
+  const canZones = hasCamera && !!grid.calibrate;
+  return <Bento id="playmat" title="Playmat Setup">
+    {hasCamera && grid.setCalibration ? <FieldOrientationSettings compact calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} />
+      : <p className={d.bentoNote}>Turn your camera on to set the playmat direction and zones.</p>}
+    <button type="button" className={d.bentoBtn} disabled={!canZones} data-testid="zone-grid-adjust" onClick={() => { grid.calibrate?.(); closeOnPhone(onClose); }}>
+      <Icon name="grid" />Set up zones</button>
+  </Bento>;
+}
+
 /** Admin and developer tools, last. Each tool keeps the gate it had before: developer list, admin, recording users. */
 function AdminSection({ setup }: { setup: CameraMenuSetup }) {
   const { room, isAdmin } = setup;
@@ -250,7 +293,7 @@ function AdminSection({ setup }: { setup: CameraMenuSetup }) {
       <button type="button" className={d.mini} data-testid="field-clip-upload" disabled={sending} onClick={() => void sendClip()}>{sending ? "Sending…" : "Send clip"}</button></Row> : null}
     {clip ? <Hint role="status"><span data-testid="field-clip-note" title={clip.detail}>{clip.text}{clip.detail ? ` ${clip.detail}` : ""}</span></Hint> : null}
     {recording ? <Row label="Test recording" note={REMOTE_RECORDING_NOTICE}><RecordingBadge /></Row> : null}
-    {isAdmin ? <div className={d.pad} data-row=""><VisionFeedbackSetting onChange={setup.onFeedbackPref} /></div> : null}
+    {isAdmin && !activity ? <div className={d.pad} data-row=""><VisionFeedbackSetting onChange={setup.onFeedbackPref} /></div> : null}
     {isAdmin ? <Row label="Field diagnostics"><b className={d.ro} data-testid="field-diagnostics">{setup.collecting ? "collecting" : "off"}</b></Row> : null}
   </Group>;
 }
@@ -311,6 +354,9 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
   // DuelCam Activity: the browser companion sends the video, so the in-frame camera lock has nothing to lock.
   const [companion] = useState(companionCameraMode);
   const playing = room.mySeat >= 0;
+  // DuelCam 1v1 or solo, my own seat (the table gives `board` only when not 3-way or 4-way): my seat header has Auto-detect,
+  // Board, Zones and GPU/CPU, so the page shows three cards (Camera Source, Playmat Setup, Overlay HUD) without those switches.
+  const grouped = inActivity && playing && !!board;
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState<string[]>([]);
   const [none, setNone] = useState(false);
@@ -360,6 +406,11 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
       </nav>
     </div> : null}
     <div ref={body}>
+      {grouped ? <div className={d.bentoGrid} data-testid="settings-cards">
+        <CameraSourceCard room={room} />
+        <PlaymatCard onClose={onClose} />
+        <Bento id="overlay" title="Overlay HUD"><MatOverlayControls chips /></Bento>
+      </div> : <>
       <Group id="camera" title="Camera">
         {playing ? <CameraRows room={room} setup={setup} /> : null}
         <Row label="Camera source" stack testId="camera-source"><PhonePairing room={room} /></Row>
@@ -369,8 +420,8 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, jump,
       {board ? <Group id="board" title="Board">
         <Row label={<>Virtual board <span className={d.beta}>BETA</span></>} keys="W" note="Shows or hides the virtual board under both webcams. The board keeps running. Remembered for you." testId="board-row">
           <Switch on={board.on} onChange={board.onChange} label="Virtual board" testId="board-switch" /></Row>
-      </Group> : null}
-      <DetectionSection room={room} phone={phone} onClose={onClose} />
+      </Group> : null}</>}
+      <DetectionSection room={room} phone={phone} onClose={onClose} grouped={grouped} />
       <Group id="cards" title="Cards">
         <Row label="Freeze while hovering a card" note="Freezes the frame when the pointer rests on a camera."><Switch on={hoverFreeze} onChange={writeHoverFreeze} label="Freeze while hovering a card" testId="hover-freeze" /></Row>
         {inActivity ? <Hint><kbd className={d.key}>S</kbd> Rescan · <kbd className={d.key}>R</kbd> Read board · <kbd className={d.key}>F</kbd> Freeze picture</Hint> : <>
