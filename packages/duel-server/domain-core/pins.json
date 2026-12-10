@@ -15,7 +15,7 @@
   },
   "cardScripts": {
     "repository": "https://github.com/ProjectIgnis/CardScripts",
-    "commit": "6812e76928dc2e89c6dc471b0e69e57d4523c0f1"
+    "commit": "a3435ec19c3681338f66a964697f21e72db0de59"
   },
   "emscripten": {
     "image": "docker.io/emscripten/emsdk:4.0.9",
