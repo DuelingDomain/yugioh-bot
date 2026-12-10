@@ -134,7 +134,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
       <button type="button" className={s.feedButton} disabled={reading} aria-label={`Test card reader on ${name}'s camera`} data-testid={`lobby-phone-feed-${seat}`}
         onPointerDown={event => { if (event.button === 0 && event.isPrimary) void read(event.clientX, event.clientY); }}
         onClick={event => { if (event.detail === 0) void read(); }}>
-        <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted
+        <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted data-pip-cam={remote ? undefined : "lobby"}
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
       {autoDetect ? <PreviewGrid calibration={calibration} format={formatOf(room)} kind={camKind} ratio={ratio} activity={green}/> : null}
@@ -156,7 +156,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
       <button type="button" className={s.feedButton} disabled={reading} aria-label={`Test card reader on ${name}'s camera`} data-testid={`lobby-phone-feed-${seat}`}
         onPointerDown={event => { if (event.button === 0 && event.isPrimary) void read(event.clientX, event.clientY); }}
         onClick={event => { if (event.detail === 0) void read(); }}>
-        <video ref={video} className={s.video} autoPlay playsInline muted
+        <video ref={video} className={s.video} autoPlay playsInline muted data-pip-cam={remote ? undefined : "lobby"}
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
       {room&&autoDetect?<PreviewGrid calibration={calibration} format={formatOf(room)} kind={camKind} ratio={ratio}/>:null}
@@ -371,7 +371,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
 
   const view = <div className={cx(s.view, green && g.view)} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties} data-found={check === "found" || undefined}
         data-expandable={live || undefined} onClick={live ? () => setChecking(true) : undefined}>
-        <video ref={attach} className={cx(s.video, green && g.video)} autoPlay muted playsInline data-testid="lobby-cam-video"
+        <video ref={attach} className={cx(s.video, green && g.video)} autoPlay muted playsInline data-testid="lobby-cam-video" data-pip-cam={live ? "lobby" : undefined}
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setSize({ w: el.videoWidth, h: el.videoHeight }); }} />
         {live&&autoDetect&&(calibrated||layoutChanged)?<PreviewGrid calibration={calibration} format={formatOf(room)} kind="webcam" guess={!calibrated} ratio={ratio} activity={green}/>:null}
         {outlines.length ? <svg className={s.outlines} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>

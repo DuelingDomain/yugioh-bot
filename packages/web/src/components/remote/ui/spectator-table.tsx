@@ -120,7 +120,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   return <div className={s.feedcol} data-testid={`feed-col-${seat}`} style={{ "--vr": ratio } as CSSProperties}>
     <div className={s.cams} role="group" aria-label={`${name}'s field camera. Click a public card to see it.`} data-testid={`feed-${seat}`} data-layer-asked={video.layerName} {...(reportable ? { [SAFETY_SEAT_ATTR]: seat } : {})}>
       {track ? <div className={s.feedTagRow}><SpectatorVisionChip video={video} seat={seat} name={name} /></div> : null}
-      <div className={s.fcam} style={{ cursor: "default" }} onClick={click}>
+      <div className={s.fcam} style={{ cursor: "default" }} onClick={click} data-pip-cam={seat} data-pip-name={name}>
         {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
           <span>{online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…"}</span></div>}
         {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} /> : null}

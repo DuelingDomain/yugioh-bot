@@ -6,14 +6,17 @@ import { afterEach, expect, it, vi } from "vitest";
 // Discord's OAuth dialog: the first authorize is cancelled (RPC error object), the second one succeeds.
 const authorize = vi.hoisted(() => vi.fn());
 vi.mock("@discord/embedded-app-sdk", () => ({
+  Events: { ACTIVITY_LAYOUT_MODE_UPDATE: "ACTIVITY_LAYOUT_MODE_UPDATE" },
   patchUrlMappings: vi.fn(),
   DiscordSDK: class {
     instanceId = "i-1"; channelId = "c-1"; guildId = "g-1";
     ready = async () => undefined;
+    subscribe = vi.fn(async () => undefined);
+    unsubscribe = vi.fn(async () => undefined);
     commands = { authorize, authenticate: async () => undefined, openExternalLink: vi.fn(async () => undefined), openInviteDialog: async () => undefined };
   },
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }), usePathname: () => "/discord" }));
 vi.mock("../src/components/activity/presence", () => ({ ActivityPresence: () => null }));
 
 import { ActivityShell, signInProblemText } from "../src/components/activity/activity-shell";
