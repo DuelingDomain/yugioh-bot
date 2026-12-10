@@ -33,6 +33,7 @@ export function ActivityPipMode({ sdk }: { sdk: DiscordSDK }) {
   }, [sdk]);
 
   useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
     const query = window.matchMedia(COMPACT_VIEWPORT_QUERY);
     const touch = window.matchMedia("(pointer: coarse)");
     // Only a focused text field on a touch screen can mean an open on-screen keyboard.
