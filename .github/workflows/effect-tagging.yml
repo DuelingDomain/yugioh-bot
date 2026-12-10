@@ -153,7 +153,8 @@ jobs:
         id: genesys
         run: prlimit --core=0 -- npx tsx scripts/effects/check-genesys-list.ts --save "$RUNNER_TEMP/genesys-metadata.json"
       - name: Open or update the Genesys verification issue
-        if: steps.genesys.outputs.verified == 'false' && !inputs.dry_run
+        if: steps.genesys.outputs.status == 'unverified' && !inputs.dry_run
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ steps.genesys.outputs.revision }}
@@ -174,7 +175,8 @@ jobs:
           if [ -n "$number" ]; then gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "Still unverified: \`$REVISION\`. Run: $RUN_URL"
           else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label needs-info --body "$body"; fi
       - name: Close the Genesys verification issue after a verified list
-        if: steps.genesys.outputs.verified == 'true' && !inputs.dry_run
+        if: steps.genesys.outputs.status == 'verified' && !inputs.dry_run
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ steps.genesys.outputs.revision }}
@@ -187,22 +189,28 @@ jobs:
       - name: Validate and apply only candidate data/pin constants in disposable checkout
         id: effect_result
         env:
-          GENESYS_VERIFIED: ${{ steps.genesys.outputs.verified }}
+          GENESYS_STATUS: ${{ steps.genesys.outputs.status }}
         run: |
           if [ ! -f "$EFFECT_ARTIFACT_DIR/update.json" ]; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$GENESYS_VERIFIED" != 'true' ]; then
-            # Keep only the candidate identity; bridge judgements may still stage on their own.
+          if [ "$GENESYS_STATUS" != 'verified' ]; then
+            # Validate the full candidate first so a broken candidate still fails, then
+            # keep only its identity; bridge judgements may still stage on their own.
+            # report.md is the PR body: say that tags/bridges are not in this PR.
             prlimit --core=0 -- node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs';
+          import { existsSync, readFileSync, writeFileSync } from 'node:fs';
           import { join } from 'node:path';
-          const path = join(process.env.EFFECT_ARTIFACT_DIR, 'update.json');
-          const { version, baseSha, baseVersion } = JSON.parse(readFileSync(path, 'utf8'));
+          import { validateEffectCandidate } from './scripts/ci/publish-effect-tags.mjs';
+          const output = process.env.EFFECT_ARTIFACT_DIR, path = join(output, 'update.json');
+          const { version, baseSha, baseVersion, changed } = validateEffectCandidate(process.cwd(), output);
           writeFileSync(path, JSON.stringify({ version, changed: false, baseSha, baseVersion, files: [] }, null, 2) + '\n');
+          const report = join(output, 'report.md');
+          const note = `> **Deferred:** ${changed ? 'validated effect tags, release months and bridges are' : 'effect data is'} not in this publication because the Genesys points list is ${process.env.GENESYS_STATUS}. Accepted tags stay in the ledger and publish after the list is verified.\n\n`;
+          writeFileSync(report, note + (existsSync(report) ? readFileSync(report, 'utf8') : ''));
           JS
-            echo '::notice::Effect candidate deferred until the Genesys points list is verified.'
+            echo "::notice::Effect candidate deferred: Genesys points list is $GENESYS_STATUS."
           fi
           prlimit --core=0 -- node --input-type=module <<'JS'
           import { copyFileSync } from 'node:fs';

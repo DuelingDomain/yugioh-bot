@@ -13,7 +13,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BRIDGE_FILES } from "./bridge-artifacts.mjs";
+import { BRIDGE_FILES, BRIDGE_PIN_FILE } from "./bridge-artifacts.mjs";
 import { BRIDGE_JUDGEMENT_FILE } from "./bridge-judgements.mjs";
 import { EFFECT_FILES } from "./publish-effect-tags.mjs";
 
@@ -21,6 +21,11 @@ export const BOT = { name: "github-actions[bot]", email: "41898282+github-action
 export const STAPLES_PREFIX = "chore/format-staples-";
 export const EFFECT_BRANCH = "chore/effect-tags";
 export const STOP_LABEL = "no-automerge";
+const EFFECT_PIN_FILE = "packages/shared/src/cards/effects/artifact.ts";
+/** Source files that may change only in their 64-hex pin values. */
+export const PIN_FILES = new Set([EFFECT_PIN_FILE, BRIDGE_PIN_FILE]);
+/** Allowed file statuses; removals, renames, copies and mode-only changes never auto-merge. */
+const FILE_STATUSES = new Set(["modified", "added"]);
 const STAPLES_FILES = ["packages/shared/data/staples/usage.json", "packages/shared/data/staples/bridge-observations.json"];
 
 /** Which allow-list applies to a branch, or null when the branch never auto-merges. */
@@ -46,10 +51,11 @@ export function automergeBlocker({ repository, headSha, pr, commits, files }) {
   if (pr.base?.ref !== "main") return "base is not main";
   if (pr.head?.repo?.full_name !== repository) return "head is in another repository";
   if (pr.head.sha !== headSha) return "PR head moved after this Test run";
-  if ((pr.labels ?? []).some(label => label.name === STOP_LABEL)) return `label ${STOP_LABEL}`;
+  if (hasStopLabel(pr)) return `label ${STOP_LABEL}`;
   // stage-bridges marks a failed bridge quality gate in the body; a person must decide.
   if (/do not merge/i.test(pr.body ?? "")) return "PR body says do not merge";
   if (!Array.isArray(commits) || commits.length === 0) return "no commits";
+  if (commits.length !== pr.commits) return `listed ${commits.length} of ${pr.commits} commits`;
   for (const commit of commits) {
     const { author, committer } = commit.commit ?? {};
     if (author?.name !== BOT.name || author?.email !== BOT.email || committer?.name !== BOT.name || committer?.email !== BOT.email) {
@@ -57,16 +63,62 @@ export function automergeBlocker({ repository, headSha, pr, commits, files }) {
     }
   }
   if (!Array.isArray(files) || files.length === 0) return "no changed files";
+  if (files.length !== pr.changed_files) return `listed ${files.length} of ${pr.changed_files} changed files`;
   const allowed = allowedFiles(kind);
   const outside = files.filter(file => !allowed.has(file.filename) || (file.previous_filename && !allowed.has(file.previous_filename)));
   if (outside.length) return `changes files outside the ${kind} allow-list: ${outside.map(file => file.filename).join(", ")}`;
+  const status = files.find(file => !FILE_STATUSES.has(file.status) || file.previous_filename);
+  if (status) return `file ${status.filename} has status ${status.status}`;
   return null;
+}
+
+export function hasStopLabel(pull) { return (pull.labels ?? []).some(label => label.name === STOP_LABEL); }
+
+/** Only the quoted 64-hex pin values may differ between base and head. */
+export function onlyPinsDiffer(before, after) {
+  const mask = text => text.replace(/"[a-f0-9]{64}"/g, '"<pin>"');
+  return typeof before === "string" && typeof after === "string" && mask(before) === mask(after);
+}
+
+/** Null when every Test run for the head commit completed with success; else the reason. */
+export function testRunsBlocker(runs) {
+  if (!runs.length) return "no Test run for the head commit";
+  const bad = runs.find(run => run.status !== "completed" || run.conclusion !== "success");
+  return bad ? `Test run ${bad.id} is ${bad.status === "completed" ? bad.conclusion : bad.status}` : null;
 }
 
 /** Open staples PRs other than `number`, split by age. Newer PRs replace older ones. */
 export function staplesSiblings(openPulls, repository, number) {
-  const staples = openPulls.filter(pull => cardDataKind(pull.head?.ref) === "staples" && pull.head?.repo?.full_name === repository && pull.base?.ref === "main");
+  // A draft or stopped PR cannot replace an older one: it may never merge.
+  const staples = openPulls.filter(pull => cardDataKind(pull.head?.ref) === "staples" && pull.head?.repo?.full_name === repository && pull.base?.ref === "main"
+    && !pull.draft && !hasStopLabel(pull));
   return { older: staples.filter(pull => pull.number < number), newer: staples.filter(pull => pull.number > number) };
+}
+
+/** Head tree modes must be regular files (100644); pin files may change only pin values. */
+export function fileContentBlocker({ repository, headSha, pr, files, api, raw }) {
+  const trees = new Map();
+  const tree = sha => { if (!trees.has(sha)) trees.set(sha, api(`repos/${repository}/git/trees/${sha}`).tree); return trees.get(sha); };
+  const root = api(`repos/${repository}/git/commits/${headSha}`).tree.sha;
+  for (const file of files) {
+    const parts = file.filename.split("/");
+    let entry, sha = root;
+    for (const part of parts) {
+      entry = tree(sha).find(item => item.path === part);
+      if (!entry) return `file ${file.filename} is missing in the head tree`;
+      sha = entry.sha;
+    }
+    if (entry.type !== "blob" || entry.mode !== "100644") return `file ${file.filename} has mode ${entry.mode}`;
+  }
+  const pins = files.filter(file => PIN_FILES.has(file.filename));
+  if (pins.length) {
+    const base = api(`repos/${repository}/compare/${pr.base.sha}...${headSha}`).merge_base_commit.sha;
+    for (const file of pins) {
+      if (file.status !== "modified") return `pin file ${file.filename} has status ${file.status}`;
+      if (!onlyPinsDiffer(raw(file.filename, base), raw(file.filename, headSha))) return `pin file ${file.filename} changes more than pin values`;
+    }
+  }
+  return null;
 }
 
 export function runAutomerge({ env = process.env, gh = (...args) => execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }) } = {}) {
@@ -85,8 +137,16 @@ export function runAutomerge({ env = process.env, gh = (...args) => execFileSync
   const pages = path => api(path, "--paginate", "--slurp").flat();
   const commits = pages(`repos/${repository}/pulls/${number}/commits?per_page=100`);
   const files = pages(`repos/${repository}/pulls/${number}/files?per_page=100`);
+  const skip = reason => { log(`Skip #${number}: ${reason}`); return { status: "skipped", reason }; };
   const blocker = automergeBlocker({ repository, headSha, pr, commits, files });
-  if (blocker) { log(`Skip #${number}: ${blocker}`); return { status: "skipped", reason: blocker }; }
+  if (blocker) return skip(blocker);
+  const contentBlocker = fileContentBlocker({ repository, headSha, pr, files, api, raw: (path, ref) => gh("api", "-H", "Accept: application/vnd.github.raw", `repos/${repository}/contents/${path}?ref=${ref}`) });
+  if (contentBlocker) return skip(contentBlocker);
+  // Every Test run for this commit (PR and dispatch) must be finished and green.
+  const runs = api(`repos/${repository}/actions/runs?head_sha=${headSha}&per_page=100`).workflow_runs
+    .filter(run => run.path === ".github/workflows/test.yml");
+  const runsBlocker = testRunsBlocker(runs);
+  if (runsBlocker) return skip(runsBlocker);
   const runUrl = env.RUN_URL ?? "";
   let older = [];
   if (cardDataKind(branch) === "staples") {
@@ -105,8 +165,11 @@ export function runAutomerge({ env = process.env, gh = (...args) => execFileSync
     "--body", `${pr.title}\n\nAuto-merged after Test passed: ${runUrl}`);
   log(`Merged #${number} (${branch} @ ${headSha.slice(0, 8)})`);
   for (const pull of older) {
-    gh("pr", "close", String(pull.number), "--repo", repository, "--comment", `Superseded by #${number}, which was merged after Test passed. Closed by card-data auto-merge.`);
-    log(`Closed #${pull.number}: superseded by #${number}`);
+    // Another branch's run may close the same PR at the same time; the merge already happened.
+    try {
+      gh("pr", "close", String(pull.number), "--repo", repository, "--comment", `Superseded by #${number}, which was merged after Test passed. Closed by card-data auto-merge.`);
+      log(`Closed #${pull.number}: superseded by #${number}`);
+    } catch (error) { console.log(`::warning::Could not close superseded #${pull.number}: ${error instanceof Error ? error.message : error}`); }
   }
   return { status: "merged", number, closed: older.map(pull => pull.number) };
 }
