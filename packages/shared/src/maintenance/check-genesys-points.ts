@@ -35,7 +35,7 @@ export function compareGenesysPoints(cards: readonly GenesysPointsCard[], offici
 async function main() {
   const { values } = parseArgs({ options: { official: { type: "string" }, "api-snapshot": { type: "string" } } });
   const official = JSON.parse(readFileSync(values.official
-    ?? new URL("../../tests/fixtures/genesys-official-2026-10-05.json", import.meta.url), "utf8")) as Record<string, number>;
+    ?? new URL("../../tests/fixtures/genesys-official-2026-12-04.json", import.meta.url), "utf8")) as Record<string, number>;
   if (!official || typeof official !== "object" || Array.isArray(official)
     || Object.keys(official).length === 0 || Object.values(official).some(points => !Number.isSafeInteger(points) || points <= 0)) {
     throw new Error("Invalid official Genesys table (expected name-to-positive-points JSON)");

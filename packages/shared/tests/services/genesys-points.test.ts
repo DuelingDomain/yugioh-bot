@@ -80,6 +80,21 @@ describe("Genesys points snapshots", () => {
     expect(parseGenesysPointsSnapshot(payload)).toMatchObject({ revision: first.revision, effectiveDate: "2026-10-05" });
   });
 
+  it("publishes the next bundled verified list over the older one without overrides", async () => {
+    const { catalog, payload } = setup();
+    const first = await catalog.syncGenesysPoints();
+    const current = JSON.parse(readFileSync(new URL("../fixtures/genesys-official-2026-12-04.json", import.meta.url), "utf8")) as Record<string, number>;
+    const added = Object.keys(current).filter(name => !(name in official));
+    const next = completeSnapshot();
+    next.data.push(...added.map((name, index) => ({ ...sourceCard(20_001 + index, current[name]), name })));
+    payload(next);
+    expect(await catalog.syncGenesysPoints()).toMatchObject({
+      revision: "tcg-sha256-367e49001bc467eb79adeda306547a8401a4f14f51ffd26fa71b860c0a2f46fb", effectiveDate: "2026-12-04" });
+    payload(completeSnapshot());
+    await expect(catalog.syncGenesysPoints()).rejects.toThrow(/Genesys/);
+    expect(first.effectiveDate).toBe("2026-10-05");
+  });
+
   it("rejects a response smaller than the last published source catalog", async () => {
     const { catalog, payload } = setup();
     const grown = completeSnapshot();
