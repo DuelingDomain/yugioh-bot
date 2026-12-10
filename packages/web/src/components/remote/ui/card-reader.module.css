@@ -1,0 +1,48 @@
+/* DuelCam Activity card reader (design G). Only the Activity table renders it; the website keeps the tile popup of card-pop.module.css.
+   A compact card in the bottom-right corner, just above the bottom bar, so both webcam mats stay visible. Navy surfaces and violet accents only. */
+.reader{position:fixed;right:16px;bottom:max(68px,calc(var(--dock,62px) + 6px));z-index:45;display:flex;gap:12px;align-items:flex-start;
+  width:min(490px,calc(100vw - 32px));max-height:calc(100dvh - var(--hdr,44px) - max(68px,calc(var(--dock,62px) + 6px)) - 12px);padding:12px;overflow-x:hidden;overflow-y:auto;
+  border:1px solid rgb(124 92 255/.34);border-radius:12px;background:rgb(17 22 42/.97);color:#e8ecf8;
+  box-shadow:0 0 0 1px rgb(148 163 214/.08),0 20px 50px rgb(0 0 0/.65);font-family:var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
+.left{display:flex;flex:none;flex-direction:column;align-items:center;gap:8px;width:96px}
+.art{width:92px}
+.reader .art>*{--aw:92px;width:92px;aspect-ratio:421/614;border-radius:6px;box-shadow:0 8px 20px rgb(0 0 0/.5)}
+.back{display:block;width:92px;aspect-ratio:421/614;border-radius:6px;border:1px dashed rgb(148 163 214/.3);background:#181f38}
+
+/* Counters under the picture: [ − 0 + ]. */
+.counters{display:flex;align-items:center;justify-content:space-between;width:92px;height:28px;padding:0 2px;border:1px solid rgb(148 163 214/.22);border-radius:999px;background:#181f38}
+.counters button{display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;background:transparent;color:#e8ecf8;font:700 15px/1 system-ui,sans-serif;cursor:pointer}
+.counters button:hover:not(:disabled){background:rgb(124 92 255/.22)}
+.counters button:disabled{opacity:.35;cursor:default}
+.counters output{min-width:18px;text-align:center;font:800 14px/1 var(--font-duel-display),Oxanium,sans-serif;font-variant-numeric:tabular-nums}
+
+.right{display:flex;flex:1;flex-direction:column;gap:8px;min-width:0}
+.head{display:flex;align-items:flex-start;gap:8px}
+.title{flex:1;min-width:0}
+.name{margin:0;color:#fff;font-size:16px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+.meta{margin:2px 0 0;color:#a9b0c8;font-size:12px;line-height:1.35}
+.zone{display:inline-block;margin-left:6px;padding:0 6px;border:1px solid rgb(148 163 214/.28);border-radius:4px;color:#cbd1e4;font-size:11px;font-weight:700;line-height:16px;vertical-align:1px}
+.retry{padding:0 6px;border:1px solid rgb(148 163 214/.28);border-radius:4px;background:#181f38;color:#e8ecf8;font:inherit;cursor:pointer}
+
+/* Icon-only tools: 28 px navy pills, a violet ring on hover and focus. */
+.tools{display:flex;flex:none;gap:4px}
+.tool{display:grid;place-items:center;width:28px;height:28px;padding:0;border:1px solid rgb(148 163 214/.2);border-radius:8px;background:#181f38;color:#b8bccd;cursor:pointer}
+.tool svg{width:15px;height:15px}
+.tool:hover{color:#fff;border-color:#7c5cff;box-shadow:0 0 0 2px rgb(124 92 255/.28)}
+.tool[aria-expanded=true]{color:#fff;border-color:#7c5cff;background:rgb(124 92 255/.2)}
+.tool:focus-visible,.counters button:focus-visible,.text:focus-visible{outline:2px solid #7c5cff;outline-offset:2px}
+
+/* The full card text: normal and medium cards fit without a scrollbar; very long texts scroll in place. */
+.text{margin:0;max-height:240px;overflow-y:auto;overscroll-behavior:contain;padding-right:4px;color:#e8ecf8;font-size:13px;line-height:1.48;white-space:pre-line;scrollbar-width:thin;scrollbar-color:#7c5cff transparent}
+
+/* Card actions: folded by default. */
+.strip{margin-top:0;padding-top:8px;border-top:1px solid rgb(148 163 214/.14)}
+.strip[hidden]{display:none}
+
+/* Touch: bigger targets. */
+@media(pointer:coarse){.tool{width:36px;height:36px}.counters{height:34px}.counters button{width:30px;height:30px}}
+/* Phone and narrow frames: centered at the bottom, above the two-row bottom bar. */
+@media(max-width:900px){.reader{bottom:calc(112px + env(safe-area-inset-bottom));max-height:calc(100dvh - 160px)}}
+@media(max-width:559px){.reader{left:50%;right:auto;transform:translateX(-50%);width:calc(100vw - 16px);gap:10px;padding:10px}.left{width:76px}.art,.reader .art>*,.back,.counters{width:72px}.reader .art>*{--aw:72px}}
+@media (prefers-reduced-motion:no-preference){.reader{animation:readerIn .16s ease-out both}.tool{transition:border-color .12s,box-shadow .12s,color .12s}}
+@keyframes readerIn{from{opacity:0;translate:0 6px}to{opacity:1;translate:0 0}}

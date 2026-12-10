@@ -1,11 +1,11 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cardCode, type TwinCard, type ZoneKey } from "./model";
-import { cardArt, hasBattleStats, isLinkInfo, useCardStatus, type CardInfo } from "./catalog";
+import { cardArt, hasBattleStats, isLinkInfo, isMonsterInfo, useCardStatus, type CardInfo } from "./catalog";
 import { Icon, type IconName } from "./icons";
-import { useTapTiming, type TapTiming } from "./tap-timing";
-import { BigArt, CardText, PopupFrame, TierChip, type PopAt, type Tier } from "./popup";
+import { markTapStage, useTapTiming, type TapTiming } from "./tap-timing";
+import { BigArt, CardText, cardFacts, PopupFrame, TierChip, type PopAt, type Tier } from "./popup";
 import notice from "../field-watcher-ui.module.css";
 import s from "./remote-ui.module.css";
 import z from "./zone-rules.module.css";
@@ -14,6 +14,7 @@ import type { QuickMove } from "./quick-moves";
 import { CountersRow } from "./counters-row";
 import { CounterTile, Slot, Tile, TileBlock, useTileKeys } from "./card-pop";
 import pop from "./card-pop.module.css";
+import rd from "./card-reader.module.css";
 
 /** Where the person opened this card. A camera click offers webcam actions, and the board, a pile and the hand have their own controls. */
 export type CardSource = "camera" | "board" | "pile" | "hand";
@@ -296,11 +297,105 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
   </PopupFrame>;
 }
 
-/** The card popup. Every card of the table (feed, board, pile) opens the same tile popup. */
-export function CardPopover({ subject, info, at, warning, actions, onClose }: {
-  subject: Subject; info: CardInfo | undefined; at: PopAt; warning?: string; actions: CardActions; onClose: () => void;
+/** One small icon button in the DuelCam card reader header. The tooltip and the accessible name say what it does. */
+function ReaderTool({ icon, label, onClick, testid, pressed, hotkey, controls }: { icon: IconName; label: string; onClick: () => void; testid?: string; pressed?: boolean; hotkey?: string; controls?: string }) {
+  const tip = hotkey ? `${label} (${hotkey})` : label;
+  return <button type="button" className={rd.tool} onClick={onClick} title={tip} aria-label={label} data-testid={testid} aria-keyshortcuts={hotkey}
+    aria-expanded={pressed === undefined ? undefined : pressed} aria-controls={controls}><Icon name={icon} /></button>;
+}
+
+/** One facts line: "Lv4 · WIND · Winged Beast / Effect · ATK 100 / DEF 600". */
+function readerMeta(info: CardInfo) {
+  const { facts, combat } = cardFacts(info);
+  const typed = isMonsterInfo(info) && info.race ? facts.replace(/[^·]+$/, part => ` ${info.race} / ${part.trim()}`) : facts;
+  return [typed.replace(/^Level (\d+)/, "Lv$1"), combat].filter(Boolean).join(" · ");
+}
+
+/**
+ * DuelCam Activity card reader (design G): a compact card in the bottom-right corner, above the bottom bar, so both webcam mats stay visible.
+ * The picture with the counters on the left; the name, one facts line, small icon tools and the full card text on the right.
+ * The board actions are folded under "Card actions" (their keys still work). A press outside, a right click anywhere, or Esc closes it.
+ */
+function CardReader({ subject, info: given, warning, actions, onClose }: {
+  subject: Subject; info: CardInfo | undefined; warning?: string; actions: CardActions; onClose: () => void;
+}) {
+  const status = useCardStatus(subject.cardId || undefined); const info = given ?? status.info;
+  const full = subject.from !== "camera", known = subject.cardId > 0, readOnly = !!actions.readOnly;
+  const name = known ? info?.name ?? subject.name ?? `Card ${subject.cardId}` : full ? subject.name ?? "Face-down card" : "Unknown card";
+  const [open, setOpen] = useState(false);
+  const stripId = useId();
+  const readAgain = readOnly ? undefined : actions.onReadAgain;
+  const wrong = readOnly || !actions.onWrong || !(known || full || actions.edit) ? undefined : actions.onWrong;
+  const peek = readOnly ? undefined : actions.onPeek;
+  const counters = readOnly ? undefined : actions.counters;
+  useTileKeys({ z: readAgain });
+  useLayoutEffect(() => { markTapStage(subject.tapStarted, "frame"); }, [subject.tapStarted]);
+  // A right click anywhere (the mat, a card, the reader itself) only closes the reader: no browser menu and no card menu behind it.
+  // The right button's press is held back too, so it does not close the reader first and then open the card menu under the pointer.
+  const close = useRef(onClose); close.current = onClose;
+  useEffect(() => {
+    const press = (event: PointerEvent) => { if (event.button === 2) { event.preventDefault(); event.stopPropagation(); } };
+    const menu = (event: MouseEvent) => { event.preventDefault(); event.stopPropagation(); close.current(); };
+    window.addEventListener("pointerdown", press, true); window.addEventListener("contextmenu", menu, true);
+    return () => { window.removeEventListener("pointerdown", press, true); window.removeEventListener("contextmenu", menu, true); };
+  }, []);
+  // The header and the counters own these; the folded strip keeps the rest (and their keys).
+  const folded: CardActions = { ...actions, counters: undefined, onReadAgain: undefined, onWrong: undefined, onPeek: undefined, onPin: undefined, replacement: undefined };
+  const hasFolded = !readOnly && Boolean(
+    folded.quick?.length || folded.onActivate || folded.control || folded.give || folded.edit
+    || folded.onForgetHand || folded.onChooseSet || folded.onFlag || folded.onAddToHand
+    || folded.onActivateFromHand || folded.onMore || folded.onReveal
+    || folded.canAdd || (subject.from === "pile" && folded.canAttack)
+    || folded.undo || folded.attach?.options.length || folded.materials?.length || folded.zoneCheck
+    || (full && subject.addErrors?.length && subject.notInDecklist)
+  );
+  const zone = actions.where;
+  const factsLine = known ? (info ? readerMeta(info) : status.failed ? "Could not load this card." : "Loading card…") : "Not identified yet.";
+  return <div className={rd.reader} data-layer="card" data-reader="" data-camera-click={subject.tapStarted ? "" : undefined} role="dialog" aria-label={`${name}, card reader`} data-testid="card-popover">
+    <div className={rd.left}>
+      <div className={rd.art}>{known ? <BigArt id={subject.cardId} label={name} timing={subject.tapStarted} /> : <i className={rd.back} aria-hidden="true" />}</div>
+      {counters ? <div className={rd.counters} role="group" aria-label="Counters" data-testid="counters-row">
+        <button type="button" disabled={counters.count <= 0} onClick={() => counters.onChange(-1)} aria-label="Remove one counter" title="Remove one counter" data-testid="counters-minus">{"−"}</button>
+        <output aria-live="polite" data-testid="counters-count" title="Counters on this card">{counters.count}</output>
+        <button type="button" disabled={counters.count >= 99} onClick={() => counters.onChange(1)} aria-label="Add one counter" title="Add one counter" data-testid="counters-plus">+</button>
+      </div> : null}
+    </div>
+    <div className={rd.right}>
+      <div className={rd.head}>
+        <div className={rd.title}>
+          <h2 className={rd.name} data-testid="popover-name">{name}</h2>
+          <p className={rd.meta} data-testid="card-reader-meta">{factsLine}{zone ? <span className={rd.zone} title="Zone of this card">{zone}</span> : null}
+            {known && !info && status.failed ? <> <button type="button" className={rd.retry} onClick={status.retry} data-testid="card-load-retry">Try again</button></> : null}</p>
+        </div>
+        <div className={rd.tools} role="toolbar" aria-label="Card tools">
+          {readAgain ? <ReaderTool icon="refresh" label="Read again" hotkey="Z" onClick={readAgain} testid="card-read-again" /> : null}
+          {peek ? <ReaderTool icon="scan" label={known ? "Look at this card" : "Read this card"} onClick={peek} testid="card-peek" /> : null}
+          {wrong ? <ReaderTool icon="eye" label="Wrong card? Search for the right one" onClick={wrong} testid="card-menu-wrong" /> : null}
+          {hasFolded ? <ReaderTool icon="dots" label={open ? "Hide card actions" : "Card actions"} onClick={() => setOpen(on => !on)} testid="card-reader-actions" pressed={open} controls={stripId} /> : null}
+          {actions.onPin ? <ReaderTool icon="pin" label="Pin to inspector" onClick={actions.onPin} testid="pin-inspector" /> : null}
+          <ReaderTool icon="x" label="Close card (Esc)" onClick={onClose} testid="card-reader-close" />
+        </div>
+      </div>
+      <IdentChips subject={subject} actions={actions} warning={warning} />
+      {actions.replacement ? <div className={`${notice.theme} ${notice.notice} ${notice.docked}`} role="group" aria-label="Different card here?" data-testid="tap-different-field-card">
+        Different card here? {actions.replacement.name}{" "}
+        <button type="button" onClick={actions.replacement.onReplace}>Replace</button>{" "}
+        <button type="button" onClick={actions.replacement.onKeep}>Keep</button>
+      </div> : null}
+      {known && info?.effectText ? <p className={rd.text} tabIndex={0} aria-label="Card text" data-autofocus="" data-testid="card-reader-text">{info.effectText}</p> : null}
+      {hasFolded ? <div id={stripId} className={`${pop.stack} ${rd.strip}`} hidden={!open} data-testid="card-reader-strip">
+        <CardTiles subject={subject} info={info} actions={folded} onClose={onClose} focusFirst={false} />
+      </div> : null}
+    </div>
+  </div>;
+}
+
+/** The card popup. Every card of the table (feed, board, pile) opens the same tile popup; the DuelCam Activity (`activity`) opens the corner card reader instead. */
+export function CardPopover({ subject, info, at, warning, actions, onClose, activity }: {
+  subject: Subject; info: CardInfo | undefined; at: PopAt; warning?: string; actions: CardActions; onClose: () => void; activity?: boolean;
 }) {
   useTapTiming(subject.tapStarted, subject.cardId > 0 && !!(info?.name || subject.name), !!info);
+  if (activity) return <CardReader key={`${subject.seat}:${subject.ref ?? subject.cardId}:${subject.from}`} subject={subject} info={info} warning={warning} actions={actions} onClose={onClose} />;
   return <CardTilePopup subject={subject} info={info} at={at} warning={warning} actions={actions} onClose={onClose} />;
 }
 
