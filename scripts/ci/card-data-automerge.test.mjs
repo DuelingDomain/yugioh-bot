@@ -4,19 +4,39 @@ import { BOT, runAutomerge } from "./card-data-automerge.mjs";
 
 const repository = "Org/repo", sha = "a".repeat(40);
 const branch = n => `chore/format-staples-${String(n).padStart(8, "0")}-deadbeef`;
-const pull = (number, ref = branch(number), extra = {}) => ({ number, state: "open", draft: false, title: "chore(cards): refresh measured format staples", body: "Refresh", labels: [],
-  base: { ref: "main" }, head: { ref, sha, repo: { full_name: repository } }, ...extra });
+const staples = ["packages/shared/data/staples/usage.json", "packages/shared/data/staples/bridge-observations.json"];
+const pin = "packages/shared/src/cards/effects/artifact.ts";
 const botCommit = { sha: "b".repeat(40), commit: { author: { ...BOT }, committer: { ...BOT } } };
-const files = [{ filename: "packages/shared/data/staples/usage.json" }, { filename: "packages/shared/data/staples/bridge-observations.json" }];
+const pull = (number, ref = branch(number), extra = {}) => ({ number, state: "open", draft: false, title: "chore(cards): data", body: "Refresh", labels: [],
+  commits: 1, changed_files: 2, base: { ref: "main", sha: "c".repeat(40) }, head: { ref, sha, repo: { full_name: repository } }, ...extra });
+const changed = paths => paths.map(filename => ({ filename, status: "modified" }));
+const source = value => `export const CARD_EFFECT_ARTIFACT_VERSION = "${value.repeat(64)}";\nexport const OTHER = 1;\n`;
 
-function fakeGh({ pr, commits = [botCommit], changed = files, open = [pr] }) {
-  const calls = [];
+/** Fake gh: a nested tree built from paths, Test runs and pin file contents. */
+function fakeGh({ pr, commits = [botCommit], files = changed(staples), open = [pr], runs = [{ id: 1, path: ".github/workflows/test.yml", status: "completed", conclusion: "success" }],
+  modes = {}, contents = {} }) {
+  const calls = [], trees = new Map([["root", []]]);
+  for (const file of files) {
+    const parts = file.filename.split("/");
+    let dir = "root";
+    parts.forEach((part, index) => {
+      const leaf = index === parts.length - 1, id = parts.slice(0, index + 1).join("/");
+      if (!trees.get(dir).some(entry => entry.path === part)) trees.get(dir).push({ path: part, sha: id, type: leaf ? "blob" : "tree", mode: leaf ? modes[file.filename] ?? "100644" : "040000" });
+      if (!leaf && !trees.has(id)) trees.set(id, []);
+      dir = id;
+    });
+  }
   const gh = (...args) => {
     calls.push(args);
     if (args[0] !== "api") return "";
     const path = args.at(-1);
+    if (args.includes("Accept: application/vnd.github.raw")) return contents[path.includes(`ref=${sha}`) ? "head" : "base"];
+    if (path.includes("/actions/runs")) return JSON.stringify({ workflow_runs: runs });
+    if (path.includes("/git/commits/")) return JSON.stringify({ tree: { sha: "root" } });
+    if (path.includes("/git/trees/")) return JSON.stringify({ tree: trees.get(path.split("/git/trees/")[1]) });
+    if (path.includes("/compare/")) return JSON.stringify({ merge_base_commit: { sha: "d".repeat(40) } });
     if (path.includes("/commits")) return JSON.stringify([commits]);
-    if (path.includes("/files")) return JSON.stringify([changed]);
+    if (path.includes("/files")) return JSON.stringify([files]);
     if (path.includes("head=")) return JSON.stringify([pr]);
     if (/pulls\/\d+$/.test(path)) return JSON.stringify(pr);
     return JSON.stringify([open]);
@@ -24,27 +44,38 @@ function fakeGh({ pr, commits = [botCommit], changed = files, open = [pr] }) {
   return { gh, calls };
 }
 
-test("merges only a bot-made card-data PR with the PAT, closes older staples PRs, and skips human or foreign changes", () => {
+test("merges only a checked bot-made card-data PR with the PAT and closes superseded staples PRs", () => {
   const env = { GITHUB_REPOSITORY: repository, HEAD_BRANCH: branch(20), HEAD_SHA: sha, GH_TOKEN: "pat" };
   const pr = pull(20);
-  const ok = fakeGh({ pr, open: [pull(10), pr] });
+  const ok = fakeGh({ pr, open: [pull(10), pr, pull(30, branch(30), { draft: true }), pull(31, branch(31), { labels: [{ name: "no-automerge" }] })] });
   assert.deepEqual(runAutomerge({ env, gh: ok.gh }), { status: "merged", number: 20, closed: [10] });
   const merge = ok.calls.find(args => args[0] === "pr" && args[1] === "merge");
   assert.ok(merge.includes("--match-head-commit") && merge.includes(sha) && merge.includes("--merge"));
   assert.ok(ok.calls.some(args => args[0] === "pr" && args[1] === "close" && args[2] === "10"));
 
-  const newer = fakeGh({ pr, open: [pr, pull(30)] });
-  assert.deepEqual(runAutomerge({ env, gh: newer.gh }), { status: "superseded", number: 20, by: 30 });
+  const newer = fakeGh({ pr, open: [pr, pull(32)] });
+  assert.deepEqual(runAutomerge({ env, gh: newer.gh }), { status: "superseded", number: 20, by: 32 });
   assert.ok(!newer.calls.some(args => args[1] === "merge"));
 
-  const human = fakeGh({ pr, commits: [botCommit, { sha: "c".repeat(40), commit: { author: { name: "Owner", email: "o@example.test" }, committer: { ...BOT } } }] });
-  assert.equal(runAutomerge({ env, gh: human.gh }).status, "skipped");
-  const foreign = fakeGh({ pr, changed: [...files, { filename: ".github/workflows/deploy.yml" }] });
-  assert.match(runAutomerge({ env, gh: foreign.gh }).reason, /outside the staples allow-list/);
-  const stopped = fakeGh({ pr: pull(20, branch(20), { labels: [{ name: "no-automerge" }] }) });
-  assert.equal(runAutomerge({ env, gh: stopped.gh }).status, "skipped");
-  const gate = fakeGh({ pr: pull(20, "chore/effect-tags", { body: "**Draft: bridge quality gate failed. Do not merge until fixed.**" }) });
-  assert.match(runAutomerge({ env: { ...env, HEAD_BRANCH: "chore/effect-tags" }, gh: gate.gh }).reason, /do not merge/);
+  const skipped = (options, pattern, extraEnv = {}) => {
+    const result = runAutomerge({ env: { ...env, ...extraEnv }, gh: fakeGh({ pr, ...options }).gh });
+    assert.equal(result.status, "skipped"); assert.match(result.reason, pattern);
+  };
+  skipped({ commits: [botCommit, { sha: "e".repeat(40), commit: { author: { name: "Owner", email: "o@example.test" }, committer: { ...BOT } } }], pr: pull(20, branch(20), { commits: 2 }) }, /not from the publish bot/);
+  skipped({ pr: pull(20, branch(20), { commits: 3 }) }, /listed 1 of 3 commits/);
+  skipped({ files: [...changed(staples), { filename: ".github/workflows/deploy.yml", status: "modified" }], pr: pull(20, branch(20), { changed_files: 3 }) }, /outside the staples allow-list/);
+  skipped({ files: [{ filename: staples[0], status: "removed" }, { filename: staples[1], status: "modified" }] }, /status removed/);
+  skipped({ modes: { [staples[0]]: "120000" } }, /mode 120000/);
+  skipped({ runs: [{ id: 1, path: ".github/workflows/test.yml", status: "completed", conclusion: "success" }, { id: 2, path: ".github/workflows/test.yml", status: "in_progress", conclusion: null }] }, /Test run 2 is in_progress/);
+  skipped({ pr: pull(20, branch(20), { labels: [{ name: "no-automerge" }] }) }, /no-automerge/);
+
+  const effects = pull(20, "chore/effect-tags", { changed_files: 1 });
+  const effectEnv = { HEAD_BRANCH: "chore/effect-tags" };
+  skipped({ pr: pull(20, "chore/effect-tags", { body: "**Draft: bridge quality gate failed. Do not merge.**", changed_files: 1 }), files: changed([pin]) }, /do not merge/, effectEnv);
+  skipped({ pr: effects, files: changed([pin]), contents: { base: source("1"), head: source("2").replace("OTHER = 1", "OTHER = 2") } }, /more than pin values/, effectEnv);
+  const pinOnly = fakeGh({ pr: effects, files: changed([pin]), open: [effects], contents: { base: source("1"), head: source("2") } });
+  assert.equal(runAutomerge({ env: { ...env, ...effectEnv }, gh: pinOnly.gh }).status, "merged");
+
   for (const other of ["chore/engine-data-update", "feat/x"]) assert.equal(runAutomerge({ env: { ...env, HEAD_BRANCH: other }, gh: () => { throw new Error("no gh call"); } }).status, "skipped");
   assert.throws(() => runAutomerge({ env: { ...env, GH_TOKEN: "" }, gh: ok.gh }), /ENGINE_DATA_PR_TOKEN/);
 });

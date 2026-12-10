@@ -15,10 +15,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: card-data-automerge
-  cancel-in-progress: false
-
 jobs:
   merge:
     if: >-
@@ -28,15 +24,18 @@ jobs:
       && (startsWith(github.event.workflow_run.head_branch, 'chore/format-staples-') || github.event.workflow_run.head_branch == 'chore/effect-tags')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Job level, so Test runs on other branches do not take the group. One group per
+    # branch: a pending run for one PR never replaces the pending run of another PR.
+    concurrency:
+      group: card-data-automerge-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: scripts/ci
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
+      # The runner's Node is enough: the script uses only builtins and gh.
       - name: Merge the passed card-data PR and close superseded ones
         env:
           GH_TOKEN: ${{ secrets.ENGINE_DATA_PR_TOKEN }}
