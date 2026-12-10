@@ -228,12 +228,37 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [controller, sharing, visionDetect]);
   const rosterKey = JSON.stringify(phones);
   useEffect(() => { controller?.phone.setRoster(JSON.parse(rosterKey),JSON.parse(members)); },[controller,rosterKey,members]);
+  // A seat with a phone, or with no camera, still joins table video receive-only to see the other seats.
+  // In the Activity (companion camera) every table joins at once, so the browser camera shows as soon as it publishes.
+  const shouldReceive = !!controller && (phoneWanted || manual(mySeat) || phones.some(p=>p.paired) || companion);
+  // A failed join (network, proxy, ICE) or a later drop tries again: at once, then after 1.5 s, 3 s, 6 s and 8 s.
+  const receiveAttempt = useRef(0);
+  // What the player wants from table video. Only "receive" joins and retries by itself; a stopped camera or a webcam session is left alone.
+  const receiveModeRef = useRef<"idle" | "receive" | "webcam" | "stopped">("idle");
+  const prevShouldReceiveRef = useRef(false);
+  // A failed join can go Connecting -> Disconnected in one render batch. Then snap.connection does not change, so this tick runs the retry effect again.
+  const [retryTick, setRetryTick] = useState(0);
+  useEffect(() => { receiveModeRef.current = "idle"; prevShouldReceiveRef.current = false; receiveAttempt.current = 0; }, [controller]);
   useEffect(() => {
-    // A seat with a phone, or with no camera, still joins table video receive-only to see the other seats.
-    // A solo table with a companion camera joins at once, so a camera that moves here shows as soon as it publishes.
-    if(controller && (phoneWanted || manual(mySeat) || phones.some(p=>p.paired) || (solo && companionCameraMode())) && controller.getSnapshot().connection===ConnectionState.Disconnected)
-      void controller.connect("",false);
-  },[controller,phoneWanted,rosterKey,manual,mySeat,solo]);
+    if (!controller) return;
+    const rose = shouldReceive && !prevShouldReceiveRef.current;
+    prevShouldReceiveRef.current = shouldReceive;
+    if (!shouldReceive) { receiveAttempt.current = 0; if (receiveModeRef.current === "receive") receiveModeRef.current = "idle"; return; }
+    if (rose && (receiveModeRef.current === "idle" || phoneWanted || manual(mySeat))) receiveModeRef.current = "receive";
+    if (receiveModeRef.current !== "receive") return;
+    if (snap.connection === ConnectionState.Connected) { receiveAttempt.current = 0; return; }
+    if (snap.connection !== ConnectionState.Disconnected) return;
+    let cancelled = false;
+    const join = () => {
+      void controller.connect("",false).finally(() => {
+        if (!cancelled && receiveModeRef.current === "receive" && controller.getSnapshot().connection === ConnectionState.Disconnected) setRetryTick(t => t + 1);
+      });
+    };
+    const attempt = receiveAttempt.current;
+    if (attempt === 0) { receiveAttempt.current = 1; join(); return () => { cancelled = true; }; }
+    const timer = setTimeout(() => { receiveAttempt.current = attempt + 1; join(); }, Math.min(8_000, 1_500 * 2 ** (attempt - 1)));
+    return () => { cancelled = true; clearTimeout(timer); };
+  },[controller,shouldReceive,phoneWanted,manual,mySeat,snap.connection,retryTick]);
   useEffect(() => { if(phoneScan && !phones.some(p=>p.id===phoneScan.pairId))setPhoneScan(null); },[rosterKey,phoneScan]);
   useEffect(() => () => { ++localEpoch.current; const media = localRef.current; localRef.current = null; if (media) void Promise.all(media.getVideoTracks().map(releaseCameraLock)).then(() => media.getTracks().forEach(t => t.stop())); disposeRecognizer(); }, []);
 
@@ -273,11 +298,11 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [controller]);
 
   const enableCamera = useCallback(() => guard(async () => {
-    if(phoneWanted){await controller?.connect("",false);return;}
+    if(phoneWanted){receiveModeRef.current="receive";await controller?.connect("",false);return;}
     const response=await fetch(`/api/remote/${roomRef.current.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"webcam"})});
     if(!response.ok)throw new Error("Could not select webcam mode");
     await roster.mutate();
-    if(localOnly)await startLocal(localCamera);else await controller?.connect(await savedCameraIfPresent());
+    if(localOnly)await startLocal(localCamera);else{receiveModeRef.current="webcam";await controller?.connect(await savedCameraIfPresent());}
   }), [guard, localOnly, phoneWanted, startLocal, localCamera, controller,roster.mutate]);
   const useWebcam = useCallback(() => guard(async () => {
     const slug = roomRef.current.slug;
@@ -286,9 +311,9 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const response = await fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) });
     if (!response.ok) throw new Error("Could not select webcam mode");
     await roster.mutate();
-    if (solo) await startLocal(localCamera); else await controller?.connect(await savedCameraIfPresent());
+    if (solo) await startLocal(localCamera); else { receiveModeRef.current = "webcam"; await controller?.connect(await savedCameraIfPresent()); }
   }), [guard, phones, solo, startLocal, localCamera, controller, roster.mutate]);
-  const disableCamera = useCallback(() => guard(async () => { if (localOnly) await stopLocal(); else await controller?.stop(); }), [guard, localOnly, stopLocal, controller]);
+  const disableCamera = useCallback(() => guard(async () => { receiveModeRef.current = "stopped"; if (localOnly) await stopLocal(); else await controller?.stop(); }), [guard, localOnly, stopLocal, controller]);
   const selectCamera = useCallback((id: string) => guard(() => localOnly ? startLocal(id) : controller ? controller.selectCamera(id) : Promise.resolve()), [guard, localOnly, startLocal, controller]);
   const setVideoRate = useCallback((rate: VideoRate) => { if (controller) void controller.setVideoRate(rate); else saveVideoRate(rate); }, [controller]);
   const retryVideo = useCallback(() => { void controller?.retryVideo(); }, [controller]);
@@ -434,7 +459,13 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const value = useMemo<Hub>(() => ({
     solo, rosterReady, phones, phoneScan, manual, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
     requestRescan: seat => controller && !localOnly ? controller.requestRescan(seat) : Promise.resolve<RescanResult>("unavailable"),
-    receivePhone: async () => { await stopLocal(); await controller?.connect("",false); },
+    receivePhone: async () => {
+      await stopLocal(); receiveModeRef.current = "receive"; receiveAttempt.current = 1;
+      if (!controller) return;
+      // A failed join here must also start the retry loop, even when its state changes come in one render batch.
+      try { await controller.connect("",false); }
+      finally { if (receiveModeRef.current === "receive" && controller.getSnapshot().connection === ConnectionState.Disconnected) setRetryTick(t => t + 1); }
+    },
     answerPhoneScan: note => {if(phoneScan)controller?.phone.answer(phoneScan.id,note);},
     clearPhoneScan: note => {if(phoneScan)controller?.phone.answer(phoneScan.id,note ?? "Scan cancelled. Try again when ready.");setPhoneScan(null);},
     connection: localOnly ? (local ? "local" : "off") : snap.connection, cameraOn: localOnly ? !!local : connected, cpuConstrained: !localOnly && !!snap.cpuConstrained, videoRate: snap.videoRate ?? readVideoRate(), videoRateAvailable: !localOnly && connected && !phones.some(p => p.seat === roomRef.current.mySeat), setVideoRate, sendFailed: !localOnly && !!snap.sendFailed, retryVideo, cpuStillLimited, starting: starting || snap.connection === ConnectionState.Connecting || snap.connection === ConnectionState.Reconnecting,

@@ -5,6 +5,7 @@ import { inActivity, publicOrigin } from "@/lib/activity/runtime";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Camera, Check, ExternalLink, Keyboard, LoaderCircle, Maximize2, Mic, MonitorUp, RefreshCw, ScanLine, Smartphone, TriangleAlert } from "lucide-react";
 import useSWR from "swr";
+import { ConnectionState } from "livekit-client";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
 import { cx, SheetButton, SheetSegmented, sheetRoot } from "@/components/duel/sheet-ui";
@@ -498,35 +499,54 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
     <button type="button" className={s.textButton} disabled={busy} onClick={() => void forget()} data-testid="activity-forget-pcs">Forget</button>
   </p> : null;
 
-  if (pair?.paired && green) return <div className={g.fill} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
+  // The browser camera reaches this panel through table video. While table video joins or is down, say so; do not blame the camera page.
+  const connecting = hub.connection === ConnectionState.Connecting || hub.connection === ConnectionState.Reconnecting || hub.connection === ConnectionState.SignalReconnecting;
+  const videoDown = hub.connection === ConnectionState.Disconnected || hub.connection === "off";
+  const liveError = error || (!source ? hub.error : "");
+  const lostState = source ? "live" : connecting ? "connecting" : "lost";
+  const lostTitle = connecting ? "Connecting to your camera…" : videoDown ? "Table video disconnected" : "No video from your browser";
+  const lostBody = connecting ? "Joining table video. Your camera will appear in a moment."
+    : videoDown ? "Could not reach table video. Press Reconnect to try again."
+    : "The camera page is closed or its camera stopped. Press Reconnect.";
+  const lostIcon = (size: number) => connecting ? <LoaderCircle size={size} className={s.spin} aria-hidden /> : <TriangleAlert size={size} strokeWidth={1.5} aria-hidden />;
+  // Reconnect joins table video again when it is down. With table video up, the camera page itself is gone, so open it again.
+  async function reconnect() {
+    if (!videoDown && !connecting) { await openCompanion(); return; }
+    setBusy(true); setError("");
+    try { await hub.receivePhone(); await hub.refreshPhones(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not reach table video"); }
+    finally { setBusy(false); }
+  }
+
+  if (pair?.paired && green) return <div className={g.fill} data-testid="activity-webcam-panel" data-state={lostState}>
     {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={DESKTOP_COMPANION_CAMERA_KEY} camKind="webcam" autoDetect={autoDetect && pair.mode !== "scan"} source="Webcam" onRead={found => { if (found) setRead(true); }} />
-      : <StageHero icon={<TriangleAlert size={26} strokeWidth={1.5} />} title="No video from your browser"><p>The camera page is closed or its camera stopped. Press Reconnect.</p></StageHero>}
+      : <StageHero icon={lostIcon(26)} title={lostTitle}><p>{lostBody}</p></StageHero>}
     <DockSlot name="live">
-      <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy} onClick={() => void openCompanion()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
+      <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy || connecting} onClick={() => void reconnect()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
       <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void stop()} data-testid="activity-stop-webcam">Stop</SheetButton>
     </DockSlot>
-    {error ? <DockSlot name="status"><p className={s.err} role="alert">{error}</p></DockSlot> : null}
+    {liveError ? <DockSlot name="status"><p className={s.err} role="alert">{liveError}</p></DockSlot> : null}
     <DockSlot name="device"><p className={ui.hint}>Keep the camera window open. It can stay behind Discord.</p>{forgetRow}</DockSlot>
   </div>;
-  if (pair?.paired) return <div className={s.stage} data-testid="activity-webcam-panel" data-state={source ? "live" : "lost"}>
+  if (pair?.paired) return <div className={s.stage} data-testid="activity-webcam-panel" data-state={lostState}>
     <div className={s.viewCol}>
       {source ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={DESKTOP_COMPANION_CAMERA_KEY} camKind="webcam" autoDetect={autoDetect && pair.mode !== "scan"} onRead={found => { if (found) setRead(true); }} />
         : <div className={s.view} style={{ "--ar": "1.7778" } as React.CSSProperties}><div className={s.veil}><div className={s.veilBody}>
-          <TriangleAlert size={20} strokeWidth={1.5} aria-hidden /><p className={s.lead}>No video from your browser</p>
-          <p className={ui.hint}>The camera page is closed or its camera stopped.</p></div></div></div>}
+          {lostIcon(20)}<p className={s.lead}>{lostTitle}</p>
+          <p className={ui.hint}>{lostBody}</p></div></div></div>}
     </div>
     <div className={s.controls}>
       <div className={s.row}>
         <span className={cx(ui.label, s.rowLabel)}><MonitorUp size={13} strokeWidth={1.6} className={s.inkIcon} aria-hidden /> Webcam in your browser</span>
-        <p className={s.phoneStatus} role="status">{source ? hub.health(seat).label : "Camera lost"}</p>
-        <p className={ui.hint}>{source ? "Keep the camera window open. It can stay behind Discord." : "Press Reconnect to open the camera page again."}</p>
+        <p className={s.phoneStatus} role="status">{source ? hub.health(seat).label : connecting ? "Connecting…" : videoDown ? "Table video disconnected" : "Camera lost"}</p>
+        <p className={ui.hint}>{source ? "Keep the camera window open. It can stay behind Discord." : connecting ? "Your camera will appear in a moment." : videoDown ? "Press Reconnect to join table video again." : "Press Reconnect to open the camera page again."}</p>
         <div className={s.actions}>
-          <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy} onClick={() => void openCompanion()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
+          <SheetButton size="sm" kind={source ? "secondary" : "primary"} disabled={busy || connecting} onClick={() => void reconnect()} data-testid="activity-reconnect-webcam"><RefreshCw size={14} aria-hidden /> Reconnect</SheetButton>
           <SheetButton size="sm" kind="secondary" disabled={busy} onClick={() => void stop()} data-testid="activity-stop-webcam">Stop camera</SheetButton>
         </div>
       </div>
       {forgetRow}
-      {error ? <p className={s.err} role="alert">{error}</p> : null}
+      {liveError ? <p className={s.err} role="alert">{liveError}</p> : null}
     </div>
   </div>;
 
