@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Events, type DiscordSDK } from "@discord/embedded-app-sdk";
 import { isTypingTarget } from "@/lib/typing-target";
@@ -24,6 +24,7 @@ export function ActivityPipMode({ sdk }: { sdk: DiscordSDK }) {
   const [mode, setMode] = useState<number | null>(null);
   const [small, setSmall] = useState(false);
   const [frameWidth, setFrameWidth] = useState(0);
+  const reportedPip = useRef(false);
 
   useEffect(() => {
     const listener = (event: { layout_mode: number }) => setMode(event.layout_mode);
@@ -56,6 +57,11 @@ export function ActivityPipMode({ sdk }: { sdk: DiscordSDK }) {
   }, []);
 
   const compact = isActivityTablePath(path) && isCompactLayout(mode, small, frameWidth);
+  useEffect(() => {
+    if (!compact || reportedPip.current) return;
+    reportedPip.current = true;
+    void fetch("/api/remote/telemetry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feature: "pip_mode" }) }).catch(() => undefined);
+  }, [compact]);
   useEffect(() => {
     if (!compact) return;
     const root = document.documentElement;

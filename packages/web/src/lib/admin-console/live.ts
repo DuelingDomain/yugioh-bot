@@ -1,11 +1,11 @@
 import type Database from "better-sqlite3";
 import { PENDING_DRAFT_MAX_AGE_MS, safeAvatarUrl } from "@yugidraft/shared/admin";
 import { DUEL_WAITING_IDLE_TIMEOUT_MS } from "@yugidraft/shared/duels";
-import { DUEL_LIVE_IDLE_AFTER_MS, TEST_BOT_DISCORD_PREFIX } from "@yugidraft/shared/services";
+import { DUEL_LIVE_IDLE_AFTER_MS, REMOTE_IDLE_CLOSE_MS, TEST_BOT_DISCORD_PREFIX } from "@yugidraft/shared/services";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { failed, notConfigured, ok, type SectionLoader } from "./section";
-import type { LiveData, LiveDraft, LiveDuel, LiveDuelFormat, LiveSeat } from "./types";
+import type { LiveData, LiveDraft, LiveDuel, LiveDuelFormat, LiveRemoteTable, LiveSeat } from "./types";
 
 export const FORMAT_LABEL: Record<LiveDuelFormat, string> = { "1v1": "1v1 duel", tag: "Tag duel", ffa3: "3-way duel", ffa4: "4-way duel" };
 const PRACTICE_BOT_NAME = "Practice Bot";
@@ -154,6 +154,52 @@ function liveDrafts(db: Database.Database, guild: string, now: number): LiveDraf
   });
 }
 
+type RemoteRow = {
+  id: number; slug: string; source: string; discord_instance_id: string | null; discord_guild_id: string | null;
+  status: "lobby" | "active"; seat_count: number; solo: number; visibility: "public" | "private";
+  created_at: number; started_at: number | null; last_event_at: number;
+};
+type RemoteSeatRow = { table_id: number; display_name: string; user_id: number | null; image_url: string | null; is_bot: number };
+
+function liveRemoteTables(db: Database.Database, guild: string, now: number): LiveRemoteTable[] {
+  const rows = db.prepare(`
+    select id, slug, source, discord_instance_id, discord_guild_id, status, seat_count, solo, visibility, created_at, started_at, last_event_at
+    from remote_tables
+    where guild_id = ? and status in ('lobby', 'active') and last_event_at > ?
+    order by id desc limit ?`).all(guild, now - REMOTE_IDLE_CLOSE_MS, MAX_ROWS) as RemoteRow[];
+  if (rows.length === 0) return [];
+  const ids = JSON.stringify(rows.map((r) => r.id));
+  const seatRows = db.prepare(`
+    select rs.table_id, rs.display_name, rs.user_id, u.image_url, 0 as is_bot, rs.seat
+    from remote_seats rs left join users u on u.id = rs.user_id
+    where rs.table_id in (select value from json_each(?))
+    union all
+    select rb.table_id, rb.display_name, null as user_id, null as image_url, 1 as is_bot, rb.seat
+    from remote_bot_seats rb
+    where rb.table_id in (select value from json_each(?))
+    order by table_id, seat`).all(ids, ids) as RemoteSeatRow[];
+  const byTable = new Map<number, LiveSeat[]>();
+  for (const s of seatRows) {
+    const list = byTable.get(s.table_id) ?? [];
+    list.push({ name: s.display_name, avatarUrl: s.is_bot ? null : safeAvatarUrl(s.image_url), bot: s.is_bot === 1, userId: s.is_bot ? null : s.user_id });
+    byTable.set(s.table_id, list);
+  }
+  return rows.map((r): LiveRemoteTable => ({
+    slug: r.slug,
+    source: r.source === "discord_activity" || r.discord_instance_id !== null ? "discord_activity" : "web",
+    status: r.status,
+    seatCount: r.seat_count,
+    solo: r.solo === 1,
+    visibility: r.visibility,
+    discordGuildId: r.discord_guild_id,
+    startedAt: r.status === "active" ? (r.started_at ?? r.created_at) : null,
+    createdAt: r.created_at,
+    lastEventAt: r.last_event_at,
+    seats: byTable.get(r.id) ?? [],
+    href: `/remote/${r.slug}`,
+  }));
+}
+
 /**
  * Open duel tables and drafts from the shared SQLite file, scoped to the configured guild. "Live" means the
  * duel is persisted as `active`; lobbies are listed too with status "lobby". Replay forks and active
@@ -174,6 +220,7 @@ export const loadLive: SectionLoader<"live"> = async ({ now }) => {
     };
     const data: LiveData = {
       duels: liveDuels(db, guild, now).sort(byAge), drafts: liveDrafts(db, guild, now).sort(byAge),
+      remoteTables: liveRemoteTables(db, guild, now).sort(byAge),
     };
     return ok(data, now);
   } catch {

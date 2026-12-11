@@ -38,7 +38,10 @@ const boundsOf = (guild: string, range: DuelRangeInfo, includeBots: boolean): Bo
 
 const emptyEndings = (): DuelEndingCounts => ({ win: 0, surrender: 0, timeout: 0, idle: 0, interrupted: 0, draw: 0, cancelled: 0, running: 0 });
 const emptyPeriod = (): DuelPeriodStats => ({
-  total: 0, byFormat: { "1v1": 0, ffa3: 0, ffa4: 0, tag: 0, remote: 0 }, byCardFormat: { domain: 0, genesys: 0, genesysDomain: 0, normal: 0 },
+  total: 0, byFormat: { "1v1": 0, ffa3: 0, ffa4: 0, tag: 0, remote: 0 },
+  byChannel: { engine: 0, duelcam: 0, duelcamSolo: 0, webRemote: 0, webSolo: 0 },
+  signupsBySource: { discord: 0, web: 0 },
+  byCardFormat: { domain: 0, genesys: 0, genesysDomain: 0, normal: 0 },
   endings: emptyEndings(), players: { unique: 0, new: 0, returning: 0 }, avgTurns: null, avgMinutes: null, practice: 0, test: 0,
   signups: 0, waitlistJoins: 0, bugReports: 0, replayChecksFailed: 0,
 });
@@ -83,15 +86,17 @@ function engineStarts(db: Database.Database, b: Bounds, curTo: string): number[]
   return rows.map((row) => row.ms);
 }
 
-type RemoteGroup = { p: 0 | 1; has_bot: number; n: number };
+type RemoteGroup = { p: 0 | 1; has_bot: number; is_discord: number; solo: number; n: number };
 function remoteGroups(db: Database.Database, guild: string, range: DuelRangeInfo): RemoteGroup[] {
   return db.prepare(`
     select case when t.started_at >= @curFromMs then 1 else 0 end as p,
-      exists(select 1 from remote_bot_seats rb where rb.table_id = t.id) as has_bot, count(*) as n
+      exists(select 1 from remote_bot_seats rb where rb.table_id = t.id) as has_bot,
+      case when t.source = 'discord_activity' or t.discord_instance_id is not null then 1 else 0 end as is_discord,
+      t.solo as solo, count(*) as n
     from remote_tables t
     where t.guild_id = @guild and t.started_at is not null and t.started_at >= @from and t.started_at < @to
       and (t.started_at >= @curFromMs or t.started_at < @prevToMs)
-    group by p, has_bot`).all({ guild, curFromMs: range.fromMs, prevToMs: range.previous.toMs, from: range.previous.fromMs, to: range.toMs }) as RemoteGroup[];
+    group by p, has_bot, is_discord, t.solo`).all({ guild, curFromMs: range.fromMs, prevToMs: range.previous.toMs, from: range.previous.fromMs, to: range.toMs }) as RemoteGroup[];
 }
 
 function remoteStarts(db: Database.Database, guild: string, range: DuelRangeInfo, all: boolean): number[] {
@@ -141,6 +146,7 @@ export function loadDuelStats(db: Database.Database, guild: string, range: DuelR
     else if (g.has_bot === 1) period.practice += g.n;
     if (!includeBots && (g.is_test === 1 || g.has_bot === 1)) continue;
     period.total += g.n;
+    period.byChannel!.engine += g.n;
     const format = g.format === "tag" || g.format === "ffa3" || g.format === "ffa4" ? g.format : "1v1";
     period.byFormat[format] += g.n;
     const domain = g.mode === "domain";
@@ -155,6 +161,14 @@ export function loadDuelStats(db: Database.Database, guild: string, range: DuelR
     if (!includeBots && g.has_bot === 1) continue;
     period.total += g.n;
     period.byFormat.remote += g.n;
+    if (g.is_discord === 1) {
+      if (g.solo === 1) period.byChannel!.duelcamSolo += g.n;
+      else period.byChannel!.duelcam += g.n;
+    } else if (g.solo === 1) {
+      period.byChannel!.webSolo += g.n;
+    } else {
+      period.byChannel!.webRemote += g.n;
+    }
   }
   periods.forEach((period, i) => {
     period.avgTurns = sums[i].turnsN > 0 ? sums[i].turns / sums[i].turnsN : null;
@@ -173,6 +187,8 @@ export function loadDuelStats(db: Database.Database, guild: string, range: DuelR
   const spans: [DuelPeriodStats, number, number][] = [[current, range.fromMs, range.toMs], [previous, range.previous.fromMs, range.previous.toMs]];
   for (const [period, from, to] of spans) {
     period.signups = countIn(db, "select count(*) as n from users where first_sign_in_at >= @from and first_sign_in_at < @to", {}, from, to);
+    const discordSignups = countIn(db, "select count(*) as n from users where first_sign_in_at >= @from and first_sign_in_at < @to and clerk_user_id is null and activity_seen_at is not null", {}, from, to);
+    period.signupsBySource = { discord: discordSignups, web: Math.max(0, period.signups - discordSignups) };
     period.waitlistJoins = countIn(db, `select count(*) as n from join_request_notifications
       where kind = 'join' and julianday(attempted_at) >= julianday(@fromIso) and julianday(attempted_at) < julianday(@toIso)`, {}, from, to);
     period.bugReports = countIn(db, `select count(*) as n from bug_reports

@@ -1,5 +1,6 @@
 import { clerkClient } from "@clerk/nextjs/server";
 import { recordProductEvent } from "@yugidraft/shared/analytics";
+import { recordPresence } from "@yugidraft/shared/presence";
 import { createPlayerService, createUserService } from "@yugidraft/shared/services";
 import { getDb } from "./db";
 import { isDiscordActivityEnabled, signActivitySession } from "./discord-activity-token";
@@ -59,12 +60,13 @@ export function linkActivityUser(profile: DiscordProfile, guildId: string, now =
       if (!players.findByGuildAndUser(guildId, user.id)) players.findOrCreate(guildId, user.id, user.displayName);
     } else {
       user = users.findById(players.findOrCreateByDiscord(guildId, profile.id, profile.displayName).userId)!;
-      recordProductEvent(db, "account_created", user.id);
+      recordProductEvent(db, "account_created", user.id, { source: "discord_activity" });
     }
     // The marker that admits this person to Remote Duels where no session exists (ws, SFU sweep, phones). See isRemoteDuelAccount.
     db.prepare("update users set activity_seen_at=? where id=?").run(now, user.id);
+    recordPresence(db, user.id, "/discord", now);
     if (db.prepare("update users set first_sign_in_at=? where id=? and first_sign_in_at is null").run(now, user.id).changes > 0) {
-      recordProductEvent(db, "first_sign_in", user.id);
+      recordProductEvent(db, "first_sign_in", user.id, { source: "discord_activity" });
     }
     return user;
   }).immediate();

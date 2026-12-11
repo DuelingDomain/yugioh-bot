@@ -11,10 +11,12 @@ export const PRESENCE_ROUTES = {
   "/cubes": "Cubes", "/cubes/[id]": "Cube editor", "/leaderboard": "Leaderboard",
   "/player/[id]": "Player profile", "/settings": "Settings", "/settings/account": "Account settings",
   "/settings/bug-reports": "Bug reports", "/settings/card-data": "Card data",
+  "/discord": "DuelCam (Discord)", "/discord/remote/[slug]": "DuelCam table",
+  "/remote": "Remote Duels", "/remote/[slug]": "Remote table",
 } as const;
 export type PresenceRoute = keyof typeof PRESENCE_ROUTES;
 /** Pages where the person sits at a table. Leaving one of them must end "in a duel" / "drafting" at once. */
-export const TABLE_PRESENCE_ROUTES: readonly PresenceRoute[] = ["/duels/[slug]", "/draft/[slug]", "/decks/draft/[slug]"];
+export const TABLE_PRESENCE_ROUTES: readonly PresenceRoute[] = ["/duels/[slug]", "/draft/[slug]", "/decks/draft/[slug]", "/discord/remote/[slug]", "/remote/[slug]"];
 export function isPresenceRoute(value: unknown): value is PresenceRoute {
   return typeof value === "string" && Object.hasOwn(PRESENCE_ROUTES, value);
 }
@@ -26,6 +28,8 @@ export function presenceRoute(pathname: string): PresenceRoute {
     [/^\/draft\/[^/]+$/, "/draft/[slug]"], [/^\/tournament\/[^/]+\/standings$/, "/tournament/[slug]/standings"],
     [/^\/tournament\/[^/]+$/, "/tournament/[slug]"], [/^\/cubes\/[^/]+$/, "/cubes/[id]"],
     [/^\/player\/[^/]+$/, "/player/[id]"], [/^\/settings\/account(?:\/.*)?$/, "/settings/account"],
+    [/^\/discord\/remote\/[^/]+$/, "/discord/remote/[slug]"], [/^\/discord(?:\/.*)?$/, "/discord"],
+    [/^\/remote\/[^/]+$/, "/remote/[slug]"],
   ];
   return patterns.find(([pattern]) => pattern.test(pathname))?.[1] ?? "/app";
 }
