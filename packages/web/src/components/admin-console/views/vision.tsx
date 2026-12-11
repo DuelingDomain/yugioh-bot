@@ -27,9 +27,9 @@ export function VisionView() {
     <div className={styles.visionTable}><table><caption>Accuracy by original tier and day</caption><thead><tr><th>UTC day</th><th>Tier</th><th>Samples</th><th>Top 1</th><th>Top 5</th><th>Sure but wrong</th></tr></thead><tbody>{data.accuracy.map(m=><tr key={`${m.day}:${m.tier}`}><td>{m.day}</td><td>{m.tier}</td><td>{m.total}</td><td>{m.top1}/{m.total} · {percent(m.top1,m.total)}</td><td>{m.top5}/{m.total} · {percent(m.top5,m.total)}</td><td>{m.tier==='sure'?`${m.sureWrong}/${m.total} · ${percent(m.sureWrong,m.total)}`:'—'}</td></tr>)}</tbody></table></div>
     <SectionHead title="Confusion pairs" n={data.confusions.length} />
     <p className={styles.aside}>At least two different players must report a pair. These trigger extra visual checks and stricter certainty.</p>
-    <ul>{data.confusions.map((p,i)=><li key={i}>{p.a} ↔ {p.b} · {p.count} corrections from {p.users} players · {p.gameId} / {p.modelId}</li>)}</ul>
+    {data.confusions.length === 0 ? <p className={styles.empty}>No confusion pairs yet.</p> : <ul className={styles.visionConfusions}>{data.confusions.map((p,i)=><li key={i}><b>{p.a} ↔ {p.b}</b><span>{p.count} corrections from {p.users} players · {p.gameId} / {p.modelId}</span></li>)}</ul>}
     <SectionHead title="Recent confirmations and corrections" n={data.total} aside="Newest 100" />
-    {error?<p role="alert">{error}</p>:null}
+    {error?<Notice tone="warn" title="Update failed">{error}</Notice>:null}
     {!data.samples.length?<p className={styles.empty}>No shared recognition samples yet.</p>:<ul className={styles.visionSamples}>{data.samples.map(sample=><li key={sample.id} className={styles.visionSample}>
       <img src={`/api/admin/console/vision/${sample.id}/crop`} width="78" height="114" loading="lazy" alt={`Warped card crop labelled ${sample.chosenCardId}`} />
       <div><strong>{sample.top5[0]?.cardId===sample.chosenCardId?'Confirmed':'Corrected'}: {sample.top5[0]?.cardId} → {sample.chosenCardId}</strong>

@@ -19,6 +19,7 @@ import { diffView } from "../remote/delta.js";
 import { obsoleteCameraTwinAction, remoteFieldZone } from "../remote/twin-placement.js";
 import type { RemoteHistoryItem, RemoteHistoryOptions, RemoteHistoryPage, RemoteReplay, RemoteReplayStep } from "../remote/history.js";
 import type Database from "better-sqlite3";
+import { recordProductEvent } from "../analytics/index.js";
 import { isOwnerUser } from "../access/owner-access.js";
 import { isRemoteTableRecorded } from "../access/remote-record-users.js";
 import { generateWebSlug } from "../util/web-slug.js";
@@ -38,10 +39,10 @@ export const REMOTE_SPECTATOR_SLOT_MS = 90_000;
 export const REMOTE_ADMIN_WATCH_GRACE_MS = 15_000;
 type TableRow = { tournament_match_id: number | null; detection_default: RemoteDetectionDefault; id: number; slug: string; guild_id: string; game_id: string; seat_count: SeatCount; status: RemoteStatus; solo: number;
   created_by: number | null; privacy_revision: number; best_of: RemoteBestOf | null; last_seq: number; created_at: number; started_at: number | null; ended_at: number | null;
-  last_event_at: number; idle_warning_at: number | null; end_reason: string | null; format_json: string | null; show_cards_set_from_deck: number; visibility: RemoteVisibility; discord_instance_id: string | null; revealed_hand?: RemoteRevealedHand | null; first_player?: RemoteFirstPlayerMode | null };
+  last_event_at: number; idle_warning_at: number | null; end_reason: string | null; format_json: string | null; show_cards_set_from_deck: number; visibility: RemoteVisibility; discord_instance_id: string | null; source: "web" | "discord_activity"; revealed_hand?: RemoteRevealedHand | null; first_player?: RemoteFirstPlayerMode | null };
 type Row = TableRow & { state_json: string };
 // Lists and idle notifications need metadata, never board/undo snapshots or event replay.
-const tableColumns = "tournament_match_id,detection_default,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility,discord_instance_id"
+const tableColumns = "tournament_match_id,detection_default,id,slug,guild_id,game_id,seat_count,status,solo,created_by,privacy_revision,last_seq,created_at,started_at,ended_at,last_event_at,idle_warning_at,end_reason,format_json,show_cards_set_from_deck,visibility,discord_instance_id,source"
   .split(",").map(column => `t.${column}`).join(",") + ",json_extract(t.state_json,'$.match.bestOf') as best_of,json_extract(t.state_json,'$.revealedHand') as revealed_hand,json_extract(t.state_json,'$.firstPlayer') as first_player";
 const REPLAY_CACHE_SIZE = 6;
 /** One small cache per database: the web makes a new service for each request. */
@@ -313,6 +314,13 @@ export function createRemoteDuelService(db: Database.Database, options: {
   function closeIdle(row: TableRow, now: number) {
     append(row, { type: "table.ended", reason: "idle" }, now, null, null, false);
     db.prepare("update remote_tables set status='ended',ended_at=?,end_reason='idle' where id=?").run(now, row.id);
+    if (row.started_at !== null && row.created_by !== null) {
+      recordProductEvent(db, "remote_duel_finished", row.created_by, {
+        source: row.source === "discord_activity" || row.discord_instance_id ? "discord_activity" : "web",
+        solo: row.solo === 1, seatCount: row.seat_count, detection: row.detection_default, endedBy: "idle",
+        durationSeconds: Math.max(0, Math.round((now - row.started_at) / 1000)),
+      });
+    }
     captureRemoteTournamentEvidence(db, row.id, now);
   }
   function assertOpen(row: Row, now: number) {
@@ -323,6 +331,13 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const matchDone = state.match.phase === "done";
     db.prepare("update remote_tables set state_json=?,status=?,ended_at=?,end_reason=? where id=?")
       .run(writeRemoteState(db,row.id,state), matchDone ? "ended" : "active", matchDone ? at : null, matchDone ? left ? "forfeit" : "game" : null, row.id);
+    if (matchDone && row.status !== "ended" && row.started_at !== null && row.created_by !== null) {
+      recordProductEvent(db, "remote_duel_finished", row.created_by, {
+        source: row.source === "discord_activity" || row.discord_instance_id ? "discord_activity" : "web",
+        solo: row.solo === 1, seatCount: row.seat_count, detection: row.detection_default, endedBy: left ? "forfeit" : "game",
+        durationSeconds: Math.max(0, Math.round((at - row.started_at) / 1000)),
+      });
+    }
     if (!matchDone) db.prepare("delete from remote_rematches where table_id=? and new_slug is null").run(row.id);
     if (matchDone && row.tournament_match_id && state.match.winnerSeat != null) createTournamentRemoteResultService(db).propose(row.id,state,at,left);
     else if (matchDone) captureRemoteTournamentEvidence(db, row.id, at);
@@ -484,7 +499,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       });
     },
     pruneSessions(now = Date.now()): void { transaction(() => pruneRemoteSessions(db, now)); },
-    create(input: { tournamentMatchId?: number; detectionDefault?: RemoteDetectionDefault; guildId: string; userId: number; displayName: string; gameId: string; seatCount: SeatCount; bestOf?: RemoteBestOf; solo?: boolean; format?: unknown; rules?: unknown; maxLiveRooms?: number; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; firstPlayer?: RemoteFirstPlayerMode; visibility?: RemoteVisibility; matchTimeMinutes?: unknown;
+    create(input: { tournamentMatchId?: number; detectionDefault?: RemoteDetectionDefault; source?: "web" | "discord_activity"; guildId: string; userId: number; displayName: string; gameId: string; seatCount: SeatCount; bestOf?: RemoteBestOf; solo?: boolean; format?: unknown; rules?: unknown; maxLiveRooms?: number; showCardsSetFromDeck?: boolean; revealedHand?: RemoteRevealedHand; firstPlayer?: RemoteFirstPlayerMode; visibility?: RemoteVisibility; matchTimeMinutes?: unknown;
       /** Ends the host's own empty lobbies in the same transaction, as a new online table does. Called with the slugs it ended, after the create committed. */
       replaceEmptyLobbies?: (slugs: string[]) => void }, now = Date.now()): RemoteRoom {
       const replaced: string[] = [];
@@ -527,9 +542,9 @@ export function createRemoteDuelService(db: Database.Database, options: {
         initial.showCardsSetFromDeck = input.showCardsSetFromDeck ?? true;
         initial.revealedHand = input.revealedHand ?? "until-played";
         initial.firstPlayer = input.firstPlayer ?? "dice";
-        db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id,detection_default) values(?,?,?,?,'lobby',?,?,?,?,?,?,?,?,?,?)")
+        db.prepare("insert into remote_tables(slug,guild_id,game_id,seat_count,status,created_by,state_json,created_at,last_event_at,solo,format_json,show_cards_set_from_deck,visibility,tournament_match_id,detection_default,source) values(?,?,?,?,'lobby',?,?,?,?,?,?,?,?,?,?,?)")
           // The default is private (REMOTE_DEFAULT_VISIBILITY). A solo test table is always private, as a test duel is.
-          .run(slug, input.guildId, input.gameId, input.seatCount, input.userId, JSON.stringify(initial), now, now, Number(input.solo ?? false), JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), input.solo ? "private" : input.visibility ?? REMOTE_DEFAULT_VISIBILITY, input.tournamentMatchId ?? null, input.detectionDefault ?? REMOTE_DETECTION_DEFAULT);
+          .run(slug, input.guildId, input.gameId, input.seatCount, input.userId, JSON.stringify(initial), now, now, Number(input.solo ?? false), JSON.stringify(chosenFormat), Number(initial.showCardsSetFromDeck), input.solo ? "private" : input.visibility ?? REMOTE_DEFAULT_VISIBILITY, input.tournamentMatchId ?? null, input.detectionDefault ?? REMOTE_DETECTION_DEFAULT, input.source ?? "web");
         const row = load(slug, input.guildId);
         db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,0,?,?)").run(row.id, input.userId, displayName);
         append(row, { type: "table.created", gameId: input.gameId, seatCount: input.seatCount, tournament: input.tournamentMatchId != null, bestOf: initial.match.bestOf, solo: input.solo ?? false, format: chosenFormat, showCardsSetFromDeck: initial.showCardsSetFromDeck, revealedHand: initial.revealedHand, firstPlayer: initial.firstPlayer, matchTimeMinutes }, now, input.userId, 0);
@@ -907,6 +922,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (!remoteFirstPending(state.match)) startRemoteMatchClock(state.match, now);
         db.prepare("update remote_tables set status='active',started_at=?,state_json=? where id=?").run(now, writeRemoteState(db,row.id,state), row.id);
         append(row, { type: "table.started", handCounts:1, ...(opening ? { opening } : {}), ...(ownDice ? { ownFirst: 1 as const } : {}) }, now, userId, member(row, userId).seat);
+        recordProductEvent(db, "remote_duel_started", userId, {
+          source: row.source === "discord_activity" || row.discord_instance_id ? "discord_activity" : "web",
+          solo: row.solo === 1, seatCount: row.seat_count, detection: row.detection_default,
+        });
         return room(load(slug, guildId), userId);
       });
     },

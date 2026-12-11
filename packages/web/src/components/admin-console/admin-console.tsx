@@ -232,7 +232,7 @@ export function AdminConsole({ vision = false, tournamentInvites = false }: { vi
         </div>
       </main>
 
-      <nav className={`${styles.tabbar} ${styles.tabbar8}`} style={{ gridTemplateColumns: `repeat(${views.length}, minmax(0, 1fr))` }} aria-label="Admin views">
+      <nav className={`${styles.tabbar} ${styles.tabbarScroll}`} aria-label="Admin views">
         {views.map((v) => (
           <button key={v} type="button" className={styles.tab} aria-current={view === v ? "page" : undefined} onClick={() => go(v)}>
             <Icon name={VIEW_META[v].icon} />{VIEW_META[v].label}{badges.tabs[v] ?? null}

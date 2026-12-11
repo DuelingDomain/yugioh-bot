@@ -5,10 +5,12 @@ import { usePathname } from "next/navigation";
 import type { CaptureResult } from "posthog-js";
 
 function pageRoute(pathname: string): string | null {
-  if (["/access", "/dashboard", "/drafts", "/tournaments", "/tournaments/new", "/cubes"].includes(pathname)) return pathname;
+  if (["/access", "/dashboard", "/drafts", "/tournaments", "/tournaments/new", "/cubes", "/discord", "/remote"].includes(pathname)) return pathname;
   if (/^\/sign-up(?:\/.*)?$/.test(pathname)) return "/sign-up";
   if (/^\/draft\/[^/]+$/.test(pathname)) return "/draft/[slug]";
   if (/^\/duels\/(?!new$|dev-presets$)[^/]+$/.test(pathname)) return "/duels/[slug]";
+  if (/^\/discord\/remote\/[^/]+$/.test(pathname)) return "/discord/remote/[slug]";
+  if (/^\/remote\/[^/]+$/.test(pathname)) return "/remote/[slug]";
   if (/^\/tournament\/[^/]+(?:\/standings)?$/.test(pathname)) return pathname.endsWith("/standings") ? "/tournament/[slug]/standings" : "/tournament/[slug]";
   if (/^\/cubes\/[^/]+$/.test(pathname)) return "/cubes/[id]";
   return null;

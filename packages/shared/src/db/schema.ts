@@ -1962,6 +1962,8 @@ function migrateRemoteDuels(db: Database.Database) {
   addColumnIfMissing(db, "remote_tables", "discord_instance_id", "text");
   addColumnIfMissing(db, "remote_tables", "discord_channel_id", "text");
   addColumnIfMissing(db, "remote_tables", "discord_guild_id", "text");
+  addColumnIfMissing(db, "remote_tables", "source", "text not null default 'web' check (source in ('web','discord_activity'))");
+  db.exec("update remote_tables set source='discord_activity' where discord_instance_id is not null and source='web'");
   db.exec(`create unique index if not exists remote_tables_discord_instance_live_idx
     on remote_tables(discord_instance_id) where discord_instance_id is not null and status != 'ended'`);
   // DuelCam: the verified members of a voice-channel table's Activity instance and when each last checked in. A member may

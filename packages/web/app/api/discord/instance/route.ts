@@ -1,3 +1,5 @@
+import { recordProductEvent } from "@yugidraft/shared/analytics";
+import { recordPresence } from "@yugidraft/shared/presence";
 import { REMOTE_OPEN_FORMATS, RemoteDuelError, remoteAssert, type RemoteVisibility } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import type { ActivityElsewhere, ActivityInstanceTable } from "@/lib/activity/instance-types";
@@ -95,6 +97,8 @@ export async function POST(request: Request) {
     const result = db.transaction(() => {
       const now = Date.now();
       let existing = liveTable(instanceId, actor.guildId, actor.userId);
+      recordPresence(db, actor.userId, existing?.status === "active" ? "/discord/remote/[slug]" : "/discord", now);
+      if (!lookup) recordProductEvent(db, "activity_opened", actor.userId, { inServer: Boolean(check.instance.guildId) });
       const before = existing ? { slug: existing.slug, seatsTaken: existing.seatsTaken } : null;
       // A lobby past the idle close that the sweep has not closed yet: close it, never open a dead table.
       if (existing?.status === "lobby" && actor.remote.closeIdleLobby(existing.slug, actor.guildId, now)) existing = null;
@@ -116,12 +120,12 @@ export async function POST(request: Request) {
         return { ...base, table: liveTable(instanceId, actor.guildId, actor.userId)!, created: false, seated: true };
       }
       // No replaceEmptyLobbies here: opening DuelCam must not close the person's other lobbies (another channel, the website).
-      const room = actor.remote.create({ maxLiveRooms: remoteMaxLiveRooms(), guildId: actor.guildId, userId: actor.userId,
+      const room = actor.remote.create({ maxLiveRooms: remoteMaxLiveRooms(), guildId: actor.guildId, userId: actor.userId, source: "discord_activity",
         displayName: actor.displayName, gameId: "ygo", seatCount: remoteSeatCount(create.seatCount ?? 2), format: create.format ?? REMOTE_OPEN_FORMATS[0], rules: create.rules,
         // A voice-channel table is public by default, so the channel can watch (owner decision: spectators on).
         visibility: (create.visibility as RemoteVisibility | undefined) ?? "public", matchTimeMinutes: create.matchTimeMinutes,
         showCardsSetFromDeck: create.showCardsSetFromDeck as boolean | undefined });
-      db.prepare("update remote_tables set discord_instance_id=?,discord_channel_id=?,discord_guild_id=? where slug=?")
+      db.prepare("update remote_tables set discord_instance_id=?,discord_channel_id=?,discord_guild_id=?,source='discord_activity' where slug=?")
         .run(instanceId, check.instance.channelId, check.instance.guildId, room.slug);
       if (record) actor.remote.instancePresence(room.slug, actor.guildId, actor.userId, now);
       return { ...base, table: liveTable(instanceId, actor.guildId, actor.userId)!, created: true, seated: true };

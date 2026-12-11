@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     // A solo test table started from DuelCam keeps the player's voice-channel lobby alive (and its live camera link unrevoked so the companion hops over).
     const keepLobbies = actor.source === "discord_activity" && body.solo === true;
     let replaced: string[] = [];
-    const room = actor.remote.create({ ...(keepLobbies ? {} : { replaceEmptyLobbies: slugs => { replaced = slugs; } }), maxLiveRooms: remoteMaxLiveRooms(), guildId: actor.guildId, userId: actor.userId, displayName: actor.displayName,
+    const room = actor.remote.create({ ...(keepLobbies ? {} : { replaceEmptyLobbies: slugs => { replaced = slugs; } }), maxLiveRooms: remoteMaxLiveRooms(), guildId: actor.guildId, userId: actor.userId, displayName: actor.displayName, source: actor.source === "discord_activity" ? "discord_activity" : "web",
       gameId: body.gameId, seatCount: remoteSeatCount(body.seatCount), bestOf: bestOf.data, solo: body.solo as boolean | undefined, format: body.format, rules: body.rules, showCardsSetFromDeck: body.showCardsSetFromDeck as boolean | undefined, revealedHand: body.revealedHand as RemoteRevealedHand | undefined, firstPlayer: body.firstPlayer as RemoteFirstPlayerMode | undefined, visibility: body.visibility as RemoteVisibility | undefined, matchTimeMinutes: body.matchTimeMinutes });
     // The open webcam companion finds a new Activity table at once, before the page reads it the first time.
     if (actor.source === "discord_activity") actor.remote.seenFromActivity(room.slug, actor.guildId, actor.userId);

@@ -161,10 +161,26 @@ export interface LiveDraft {
   picksMade?: number;
   picksTotal?: number;
 }
+export interface LiveRemoteTable {
+  slug: string;
+  source: "discord_activity" | "web";
+  status: "lobby" | "active";
+  seatCount: number;
+  solo: boolean;
+  visibility: "public" | "private";
+  discordGuildId: string | null;
+  startedAt: number | null;
+  createdAt: number;
+  lastEventAt: number;
+  seats: LiveSeat[];
+  href: string;
+}
 export interface LiveData {
   /** Live duels = the entries with status "active". */
   duels: LiveDuel[];
   drafts: LiveDraft[];
+  /** Open Remote Duels / Discord DuelCam tables (active and non-idle lobbies). */
+  remoteTables?: LiveRemoteTable[];
 }
 
 /* ---- today (GET /api/admin/console/today; the day is Eastern time) ---- */
@@ -241,10 +257,19 @@ export interface DuelCardFormatCounts { domain: number; genesys: number; genesys
  * draw: completed with no winner. cancelled: the table closed after the start with no result. running: not over yet.
  */
 export interface DuelEndingCounts { win: number; surrender: number; timeout: number; idle: number; interrupted: number; draw: number; cancelled: number; running: number }
+export interface DuelChannelCounts {
+  engine: number;
+  duelcam: number;
+  duelcamSolo: number;
+  webRemote: number;
+  webSolo: number;
+}
 export interface DuelPeriodStats {
   /** Duels that started in the period, Remote tables included. Practice-bot and test duels only when asked for. */
   total: number;
   byFormat: DuelFormatCounts;
+  byChannel?: DuelChannelCounts;
+  signupsBySource?: { discord: number; web: number };
   byCardFormat: DuelCardFormatCounts;
   endings: DuelEndingCounts;
   /** Distinct signed-in people seated in a counted duel. New = their first counted duel is in the period. */

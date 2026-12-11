@@ -97,8 +97,29 @@ export function computeStats(db: Database.Database, guild: string, now: number):
     for (const player of players) mark(draftDay.get(player.draft_id) ?? null, player.user_id);
   }
 
-  for (const row of db.prepare("select id, last_seen_at from users where last_seen_at >= ?").all(fromMs) as { id: number; last_seen_at: number }[]) {
-    mark(easternDayKey(row.last_seen_at), row.id);
+  const remoteTables = db.prepare(`
+    select id, status, started_at, ended_at, end_reason from remote_tables
+    where guild_id = ? and started_at is not null and (started_at >= ? or ended_at >= ?)`).all(guild, fromMs, fromMs) as
+    { id: number; status: string; started_at: number; ended_at: number | null; end_reason: string | null }[];
+  const remoteStartedDay = new Map<number, string>();
+  for (const rt of remoteTables) {
+    const day = easternDayKey(rt.started_at);
+    if (index.has(day)) { remoteStartedDay.set(rt.id, day); bump("duelsStarted", day); }
+    if (rt.status === "ended" && rt.ended_at !== null && (rt.end_reason === "game" || rt.end_reason === "forfeit")) {
+      bump("duelsFinished", easternDayKey(rt.ended_at));
+    }
+  }
+  if (remoteStartedDay.size > 0) {
+    const rSeats = db.prepare(`
+      select table_id, user_id from remote_seats
+      where table_id in (select value from json_each(?))`)
+      .all(JSON.stringify([...remoteStartedDay.keys()])) as { table_id: number; user_id: number }[];
+    for (const seat of rSeats) mark(remoteStartedDay.get(seat.table_id) ?? null, seat.user_id);
+  }
+
+  for (const row of db.prepare("select id, last_seen_at, activity_seen_at from users where last_seen_at >= ? or activity_seen_at >= ?").all(fromMs, fromMs) as { id: number; last_seen_at: number | null; activity_seen_at: number | null }[]) {
+    if (row.last_seen_at !== null && row.last_seen_at >= fromMs) mark(easternDayKey(row.last_seen_at), row.id);
+    if (row.activity_seen_at !== null && row.activity_seen_at >= fromMs) mark(easternDayKey(row.activity_seen_at), row.id);
   }
   series.activeUsers = active.map((set) => set.size);
 

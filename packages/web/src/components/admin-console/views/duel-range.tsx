@@ -180,12 +180,13 @@ function StatsPanel({ stats, loading, bots, onBots }: { stats: DuelStatsData; lo
         <StatRow label="Average minutes" value={c.avgMinutes === null ? "-" : c.avgMinutes.toFixed(1)} cur={c.avgMinutes ?? 0} prev={p.avgMinutes ?? 0} />
       </Block>
 
-      <Block more title="Growth" note="Sign-ups are first web sign-ins. Waitlist joins are requests with a recorded join alert; they are not counted while join alerts are off.">
+      <Block more title="Growth" note="Sign-ups are first web or Discord Activity sign-ins. Waitlist joins are requests with a recorded join alert; they are not counted while join alerts are off.">
         <StatRow label="New sign-ups" cur={c.signups} prev={p.signups} />
+        {c.signupsBySource ? <StatRow label="Discord Activity sign-ups" cur={c.signupsBySource.discord} prev={p.signupsBySource?.discord ?? 0} /> : null}
         <StatRow label="Waitlist joins" cur={c.waitlistJoins} prev={p.waitlistJoins} />
       </Block>
 
-      <Block more title="Problems" note="No engine error counter exists. Errors from Sentry are in the Health view. Replay checks run when a replay opens.">
+      <Block more title="Problems" note="No engine error counter exists. Errors from Sentry are in the Insights view. Replay checks run when a replay opens.">
         <StatRow label="Bug reports filed" cur={c.bugReports} prev={p.bugReports} bad />
         <StatRow label="Replay checks failed" cur={c.replayChecksFailed} prev={p.replayChecksFailed} bad note="Duels whose saved replay did not match the saved board when it was checked." />
       </Block>
