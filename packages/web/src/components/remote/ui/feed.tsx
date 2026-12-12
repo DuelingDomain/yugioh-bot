@@ -5,6 +5,7 @@ import { watchVideoFrames } from "@/lib/remote/video-protocol";
 import type {RemoteFieldCard,TwinCard} from '@yugidraft/shared/remote';
 import {hitTrackedCards} from '@/lib/remote/field-track-cache';
 import { sameObservedCard } from "./model";
+import { loadCards, warmCardArt } from "./catalog";
 import { Icon } from "./icons";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import type { Rect } from "./popup";
@@ -158,6 +159,14 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
   const [frozen, setFrozenState] = useState<Frozen | null>(null);
   const [active, setActive] = useState(-1); const [hover, setHover] = useState(-1); const [selected, setSelected] = useState<string | null>(null);
+  const [liveHover, setLiveHover] = useState<{ key: string; quad: Pt[]; cardId: number } | null>(null);
+  const warmedIds = useRef(new Set<number>());
+  const warmCard = useCallback((cardId: number | undefined) => {
+    if (!cardId || cardId <= 0 || warmedIds.current.has(cardId)) return;
+    warmedIds.current.add(cardId);
+    void loadCards([cardId], { preload: true });
+    warmCardArt([cardId], ["full"]);
+  }, []);
   const [peekLabel, setPeekLabel] = useState<PeekLabel | null>(null); const [board, setBoard] = useState<BoardState | null>(null);
   const peekCache = useRef(new Map<string, PeekLabel>()); const boardRun = useRef<AbortController | null>(null);
   const [hovered, setHovered] = useState(false); const auto = useHoverFreeze(); // Hover freeze is an opt-in mode now (Settings in the table drawer). A click on the live feed is the main way to read a card.
@@ -480,6 +489,18 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     if(phonePointerHandled.current && event.buttons!==0)return;
     const p = point(event.clientX, event.clientY);
     const f = frozenRef.current;
+    if (!f && p && event.pointerType === "mouse") {
+      const tracked = hub.trackedAt(seat, p.x, p.y);
+      if (tracked && tracked.quad?.length === 4) {
+        const key = `${tracked.cardId}:${tracked.quad[0].x.toFixed(3)}:${tracked.quad[0].y.toFixed(3)}`;
+        setLiveHover(old => old?.key === key ? old : { key, quad: tracked.quad, cardId: tracked.cardId });
+        warmCard(tracked.cardId);
+      } else {
+        setLiveHover(old => old ? null : old);
+      }
+    } else if (f) {
+      setLiveHover(old => old ? null : old);
+    }
     if (hoverTip && !f && p && event.pointerType === "mouse") {
       tipPoint.current = p;
       const found = hoverTip(seat, p.x, p.y); const area = cam.current?.getBoundingClientRect();
@@ -501,9 +522,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     if (dwell.current) clearTimeout(dwell.current);
     dwell.current = setTimeout(() => { dwell.current = null; void freeze(false); }, DWELL_MS);
   }
-  const calmHover = useCallback(() => { setTip(null); if (dwell.current) { clearTimeout(dwell.current); dwell.current = null; } }, []);
+  const calmHover = useCallback(() => { setTip(null); setLiveHover(null); if (dwell.current) { clearTimeout(dwell.current); dwell.current = null; } }, []);
   function leave() {
-    onHoverEnd?.(seat); setHovered(false); setHover(-1); setTip(null); if (dwell.current) { clearTimeout(dwell.current); dwell.current = null; }
+    onHoverEnd?.(seat); setHovered(false); setHover(-1); setLiveHover(null); setTip(null); if (dwell.current) { clearTimeout(dwell.current); dwell.current = null; }
     if (frozenRef.current && !frozenRef.current.pinned) unfreeze("Live feed.");
   }
   function key(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -537,7 +558,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     if (!shownId || !frame || !frameCards) { setPeekLabel(null); return; }
     if (shownKind === "face-down") { setPeekLabel({ id: shownId, state: "ready", text: "Set" }); return; }
     const tracked=shownCard&&!shownCovered?hitTrackedCards(frozen?.cached??[],shownCard.cx,shownCard.cy):undefined;
-    if(tracked){setPeekLabel({id:shownId,state:'ready',text:tracked.name??`Card ${tracked.cardId}`,tier:'sure'});return;}
+    if(tracked){warmCard(tracked.cardId);setPeekLabel({id:shownId,state:'ready',text:tracked.name??`Card ${tracked.cardId}`,tier:'sure'});return;}
+    const prereadHit = shownCard && !shownCovered ? preread.current?.hit({ x: shownCard.cx, y: shownCard.cy }) : undefined;
+    if (prereadHit?.identity?.cardId) { warmCard(prereadHit.identity.cardId); setPeekLabel({ id: shownId, state: "ready", text: prereadHit.identity.name ?? `Card ${prereadHit.identity.cardId}`, tier: "sure" }); return; }
     const cached = peekCache.current.get(shownId); if (cached) { setPeekLabel(cached); return; }
     setPeekLabel({ id: shownId, state: "loading", text: "Reading…", covered: shownCovered });
     const controller = new AbortController();
@@ -546,6 +569,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       const toRead = (item: FeedCard) => ({ quad: item.quad, kind: item.kind, confidence: item.confidence, partial: !item.refined, ...(item.covered ? { covered: true } : {}) });
       const answer = await hub.peek(seat, frame, toRead(card), frameCards.map(toRead), controller.signal);
       if (controller.signal.aborted) return;
+      if (answer.status === "ready" && answer.peek.cardId) warmCard(answer.peek.cardId);
       const label: PeekLabel = answer.status === "ready"
         ? { id: shownId, state: answer.peek.name ? "ready" : "none", text: answer.peek.name ?? "Not sure", tier: answer.peek.tier, covered: answer.peek.covered || card.covered }
         : { id: shownId, state: "none", text: "No preview", covered: card.covered };
@@ -641,7 +665,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
         const p = point(event.clientX, event.clientY); if (p) onCardMenu(seat, p, lastPointer.current === "mouse", { anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect() });
       }}
       data-testid={`feed-${seat}`} data-remote-seat={seat} data-pip-cam={seat} data-pip-name={name}
-      style={{ cursor: !source ? "default" : hover >= 0 ? "pointer" : "crosshair" }}>
+      style={{ cursor: !source ? "default" : hover >= 0 || liveHover ? "pointer" : "crosshair" }}>
       {source ? <video ref={video} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
         <Icon name="cam" /><span>{emptyText}</span>{emptyAction}
       </div>}
@@ -653,6 +677,9 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       {source && !frozen && you ? <FirstRunHint camRef={cam} /> : null}
       {!frozen ? <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} /> : null}
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} /> : null}
+      {source && !frozen && liveHover && box ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="live-hover-quads">
+        <polygon points={liveHover.quad.map(pt => `${pt.x},${pt.y}`).join(" ")} className={`${s.qpoly} ${s.qhot}`} data-testid="live-hover-quad" />
+      </svg> : null}
       {frozen && frozen.status === "ready" ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="quads">
         <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1" height="1"><rect width="1" height="1" fill="#fff" />
           {spot ? <polygon points={spot.quad.map(p => `${p.x},${p.y}`).join(" ")} fill="#000" /> : null}</mask></defs>
