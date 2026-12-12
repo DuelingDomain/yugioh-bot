@@ -53,13 +53,14 @@ export async function loadHybridPipeline(
 }
 
 export async function openHybrid(args: ConstructorParameters<typeof RecognitionPipeline>, current: RecognitionPipeline, runtimeBase: string,
-  threads: number | undefined, notify: (note: string) => void, onSessions: (sessions: ModelSession[]) => void) {
+  threads: number | undefined, notify: (note: string) => void, onSessions: (sessions: ModelSession[]) => void,
+  backend: 'auto' | 'wasm' = 'auto', onGpuDeviceLost?: (reason: string) => void) {
   const { pipeline, sessions } = await loadHybridPipeline(args, current, async asset => {
     const response = await fetchModelChecked(asset.url, asset.sha256, { signal: AbortSignal.timeout(120_000) });
     if (!response.ok) throw new Error(`Hybrid asset HTTP ${response.status}`);
     return response.arrayBuffer();
-  // New graphs have no checked WebGPU output reference yet.
-  }, asset => createModelSession(asset.url, asset.sha256, 'wasm', runtimeBase, undefined, { threads }), notify);
+  // Try WebGPU when backend is 'auto' (silent fallback to WASM when unavailable or unsupported).
+  }, asset => createModelSession(asset.url, asset.sha256, backend, runtimeBase, undefined, { threads, onGpuDeviceLost }), notify);
   onSessions(sessions);
   return pipeline;
 }

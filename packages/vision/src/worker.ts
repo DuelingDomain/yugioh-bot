@@ -115,7 +115,19 @@ async function initialize(profile: GameProfile, backend: 'auto' | 'wasm', runtim
     // Sequential session creation avoids simultaneous WASM runtime initialization.
     const role=configuration!.role;
     const detector = role==='read' ? lazyDetector : detectorSession!;
-    const embedder = embedderSession ??= await createModelSession(profile.embedding.url, profile.embedding.sha256, backend, runtimeBase, profile.embedding.webgpu, {threads:configuration!.threads,gpuCheck:embeddingGpuCheck(profile.embedding),onGpuDeviceLost:configuration!.reportGpuLoss?onGpuDeviceLost:undefined});
+    const gpuLost = configuration!.reportGpuLoss ? onGpuDeviceLost : undefined;
+    const openCurrentEmbedder = async () => (embedderSession ??= await createModelSession(profile.embedding.url, profile.embedding.sha256, backend, runtimeBase, profile.embedding.webgpu, {threads:configuration!.threads,gpuCheck:embeddingGpuCheck(profile.embedding),onGpuDeviceLost:gpuLost}));
+    // When Hybrid is active, defer loading the legacy DINOv2 embedder until a fallback or compatibility path actually needs it.
+    let currentEmbedderPromise: Promise<ModelSession> | undefined;
+    const embedder: ModelSession = configuration!.reader === 'hybrid'
+      ? {
+          get backend() { return embedderSession?.backend ?? 'wasm'; },
+          get fallbackReason() { return embedderSession?.fallbackReason; },
+          get gpuDiagnostics() { return embedderSession?.gpuDiagnostics; },
+          run: async feeds => (await (currentEmbedderPromise ??= openCurrentEmbedder())).run(feeds),
+          release: async () => { await embedderSession?.release().catch(() => {}); },
+        }
+      : await openCurrentEmbedder();
     let fullArtIndex:LoadedIndex|undefined;
     if(profile.fullArtIndex) {
       const reply=await fetch(profile.fullArtIndex.metaUrl);
@@ -133,11 +145,16 @@ async function initialize(profile: GameProfile, backend: 'auto' | 'wasm', runtim
       const current=pipeline;
       pipeline=await loadHybridOrCurrent(current,async()=>{
         const {openHybrid}=await import('./hybrid-loader');
-        return openHybrid([profile,index,detector,embedder,Tensor,fullArtIndex],current,runtimeBase,configuration!.threads,note=>{readerNote=note;},sessions=>{hybridSessions=sessions;});
+        return openHybrid([profile,index,detector,embedder,Tensor,fullArtIndex],current,runtimeBase,configuration!.threads,note=>{readerNote=note;},sessions=>{hybridSessions=sessions;},backend,gpuLost);
       },note=>{readerNote=note;});
     }
     // Compile kernels outside placement/click latency. Never use this warm-up as evidence.
-    await embedImages(embedder,Tensor,profile.embedding,[{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
+    if (hybridSessions.length > 0) {
+      const { duelSightModel } = await import('./hybrid-models');
+      await embedImages(hybridSessions[0], Tensor, duelSightModel, [{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
+    } else {
+      await embedImages(embedder,Tensor,profile.embedding,[{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
+    }
     await detect(detector,Tensor,{width:448,height:448,data:new Uint8ClampedArray(448*448*4).fill(114)},448);
     prepareSearch(index);if(fullArtIndex)prepareSearch(fullArtIndex);
     clearInterval(learningTimer);
