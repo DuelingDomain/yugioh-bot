@@ -76,14 +76,17 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.getAllByRole("list", { name: /phases/i })).toHaveLength(1);
   expect(screen.queryByTestId("phase-track-0")).toBeNull();
   expect(screen.queryByTestId("phase-track-1")).toBeNull();
-  // No logo link out of a running duel, no "Remote Duel" crumb. No Board switch: the virtual board follows Auto-detect, so W does nothing here.
+  // No logo link out of a running duel, no "Remote Duel" crumb. Field (W) toggles the virtual board independently.
   expect(screen.queryByRole("link", { name: /Leave the table/ })).toBeNull();
   expect(screen.queryByText("Remote Duel")).toBeNull();
   expect(within(dock).queryByRole("button", { name: "My field" })).toBeNull();
-  expect(screen.queryByTestId("view-board")).toBeNull();
+  const fieldBtn = screen.getByTestId("view-board");
+  expect(fieldBtn).toHaveAttribute("aria-pressed", "false");
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
   fireEvent.keyDown(document.body, { key: "w" });
+  expect(seat).not.toHaveAttribute("data-wc");
+  fireEvent.click(fieldBtn);
   expect(seat).toHaveAttribute("data-wc");
 });
 
@@ -104,10 +107,8 @@ it("opens the DuelCam virtual field and my overlay with Auto-detect, webcam-firs
   expect(seat).not.toHaveAttribute("data-wc");
   expect(seat).toHaveAttribute("data-split");
   expect(Number(seat.style.getPropertyValue("--split"))).toBeCloseTo(0.64, 2);
-  // Enlarge field leaves the webcam-first default.
-  fireEvent.click(screen.getByTestId("view-toggle-1"));
-  expect(seat).toHaveAttribute("data-view", "field");
-  expect(seat).not.toHaveAttribute("data-split");
+  // Enlarge field is hidden in DuelCam; Field (W) toggles the virtual field off while Auto-detect stays on.
+  expect(screen.queryByTestId("view-toggle-1")).toBeNull();
   // Auto-detect off: the board closes and the overlay goes back to on, as it was before Auto-detect.
   detect(false);
   expect(seat).toHaveAttribute("data-wc");
@@ -170,8 +171,8 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(auto).toHaveAttribute("aria-pressed", "false");
   expect(within(mine).getByTestId("seat-gpu-cpu")).toBeInTheDocument();
   expect(within(mine).getByTestId("seat-settings")).toBeInTheDocument();
-  // The pill switches Auto-detect; the virtual board has no switch of its own.
-  expect(within(mine).queryByTestId("view-board")).toBeNull();
+  // Field (W) lives in the header alongside Auto-detect so players can toggle the virtual field independently.
+  expect(within(mine).getByTestId("view-board")).toHaveAttribute("aria-pressed", "false");
   const setDetection = vi.fn();
   act(() => publishFieldScan({ seat: 0, enabled: false, loaded: true, scanning: false, ready: true, setDetection }));
   fireEvent.click(auto);
