@@ -46,10 +46,11 @@ it("shows the DuelCam reader: full text, icon tools with tooltips and the counte
   for (const [id, label] of [["card-read-again", "Read again"], ["card-menu-wrong", "Wrong card? Search for the right one"], ["card-reader-actions", "Card actions"], ["pin-inspector", "Pin to inspector"], ["card-reader-close", "Close card (Esc)"]]) {
     const tool = within(reader).getByTestId(id);
     expect(tool).toHaveAttribute("aria-label", label);
-    expect(tool.getAttribute("title")).toContain(label);
+    expect(tool.getAttribute("data-tip")).toContain(label);
+    expect(tool.getAttribute("title")).toBeNull();
     expect(tool.textContent).toBe("");
   }
-  expect(within(reader).getByTestId("card-read-again")).toHaveAttribute("title", "Read again (Z)");
+  expect(within(reader).getByTestId("card-read-again")).toHaveAttribute("data-tip", "Read again (Z)");
   const counters = within(reader).getByTestId("counters-row");
   expect(counters.parentElement).toContainElement(within(reader).getByTestId("big-art"));
   expect(within(counters).getByTestId("counters-count")).toHaveTextContent("0");
@@ -125,4 +126,31 @@ it("hides the Card actions button when a card has no folded actions", () => {
   expect(screen.getByTestId("card-menu-wrong")).toBeInTheDocument();
   expect(screen.queryByTestId("card-reader-actions")).toBeNull();
   expect(screen.queryByTestId("card-reader-strip")).toBeNull();
+});
+
+it("falls back to text-only mode with no card art when NEXT_PUBLIC_CARD_IMAGES_DISABLED=1", () => {
+  const prev = process.env.NEXT_PUBLIC_CARD_IMAGES_DISABLED;
+  process.env.NEXT_PUBLIC_CARD_IMAGES_DISABLED = "1";
+  try {
+    render(<Table activity actions={actionsWith()} />);
+    fireEvent.click(screen.getByTestId("open"));
+    const reader = screen.getByTestId("card-popover");
+    expect(reader).toHaveAttribute("data-text-only");
+    expect(within(reader).queryByTestId("big-art")).toBeNull();
+    expect(within(reader).getByTestId("popover-name")).toHaveTextContent("Mulcharmy Fuwalos");
+    expect(within(reader).getByTestId("card-reader-text")).toHaveTextContent(/randomly shuffle cards from your hand/);
+    expect(within(reader).getByTestId("counters-row")).toBeInTheDocument();
+  } finally {
+    if (prev === undefined) delete process.env.NEXT_PUBLIC_CARD_IMAGES_DISABLED;
+    else process.env.NEXT_PUBLIC_CARD_IMAGES_DISABLED = prev;
+  }
+});
+
+it("anchors and balloons up near the clicked card when an anchor rect is provided", () => {
+  render(<CardPopover activity subject={subject} info={FUWALOS} at={{ anchor: { left: 220, right: 300, top: 260, bottom: 360 }, feed: null }} actions={actionsWith()} onClose={vi.fn()} />);
+  const reader = screen.getByTestId("card-popover");
+  expect(reader).toHaveAttribute("data-anchored");
+  expect(reader.style.left).toMatch(/^\d+px$/);
+  expect(reader.style.top).toMatch(/^\d+px$/);
+  expect(reader.style.transformOrigin).not.toBe("");
 });

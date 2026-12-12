@@ -43,9 +43,15 @@ export function liveCardSubject(subject: Subject | null, card: TwinCard | undefi
     ...(changed ? { tier: undefined, covered: undefined, notInDecklist: null, addErrors: [] } : {}) };
 }
 
+/** Global kill-switch to hide card artwork and show text-only cards (e.g. if requested by a rights holder). */
+export function cardImagesDisabled(): boolean {
+  return process.env.NEXT_PUBLIC_CARD_IMAGES_DISABLED === "1";
+}
+
 function Art({ id }: { id: number }) {
   // The failure belongs to one card: a new card starts with a clean state, and one failed load is tried again once.
   const [state, setState] = useState<{ id: number; tries: number; broken: boolean }>({ id, tries: 0, broken: false });
+  if (cardImagesDisabled()) return null;
   const now = state.id === id ? state : { id, tries: 0, broken: false };
   const fail = () => setState(now.tries < 1 ? { id, tries: now.tries + 1, broken: false } : { id, tries: now.tries, broken: true });
   return <div className={s.dart}>
@@ -288,7 +294,7 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
       {actions.onPin ? <button type="button" className={pop.tool} onClick={actions.onPin} aria-label="Pin to inspector" title="Pin to inspector" data-testid="pin-inspector"><Icon name="pin" /></button> : null}
       <button type="button" className={pop.tool} onClick={onClose} aria-label="Close card menu" title="Close"><Icon name="x" /></button>
     </div>
-    {known ? <CardText split id={subject.cardId} info={info} name={subject.name} fallbackName={`Card ${subject.cardId}`} art={<BigArt id={subject.cardId} label={name} timing={subject.tapStarted} />}>{wherePara}{ident}</CardText>
+    {known ? <CardText split id={subject.cardId} info={info} name={subject.name} fallbackName={`Card ${subject.cardId}`} art={cardImagesDisabled() ? undefined : <BigArt id={subject.cardId} label={name} timing={subject.tapStarted} />}>{wherePara}{ident}</CardText>
       : <div className={pop.unknown}>
         <div className={pop.head}><h2 className={s.bname} data-testid="popover-name">{name}</h2>{wherePara}{ident}</div>
         <p className={s.bdetails}>Not identified yet.</p>
@@ -297,10 +303,10 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
   </PopupFrame>;
 }
 
-/** One small icon button in the DuelCam card reader header. The tooltip and the accessible name say what it does. */
+/** One small icon button in the DuelCam card reader header. Uses a custom anchored tooltip (`data-tip`) instead of native `title` so Discord's iframe never floats it off-screen. */
 function ReaderTool({ icon, label, onClick, testid, pressed, hotkey, controls }: { icon: IconName; label: string; onClick: () => void; testid?: string; pressed?: boolean; hotkey?: string; controls?: string }) {
   const tip = hotkey ? `${label} (${hotkey})` : label;
-  return <button type="button" className={rd.tool} onClick={onClick} title={tip} aria-label={label} data-testid={testid} aria-keyshortcuts={hotkey}
+  return <button type="button" className={rd.tool} onClick={onClick} data-tip={tip} aria-label={label} data-testid={testid} aria-keyshortcuts={hotkey}
     aria-expanded={pressed === undefined ? undefined : pressed} aria-controls={controls}><Icon name={icon} /></button>;
 }
 
@@ -311,19 +317,57 @@ function readerMeta(info: CardInfo) {
   return [typed.replace(/^Level (\d+)/, "Lv$1"), combat].filter(Boolean).join(" · ");
 }
 
+/** Compute a clamped viewport position so the DuelCam reader balloons up right next to / over the clicked card. */
+function placeReaderNearAnchor(anchor: NonNullable<PopAt["anchor"]>, box: { width: number; height: number }): CSSProperties {
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const pad = 12;
+  const dock = 76;
+  const gap = 14;
+  const w = Math.min(box.width || 620, vw - pad * 2);
+  const h = Math.min(box.height || 390, vh - dock - pad * 2);
+  const cx = (anchor.left + anchor.right) / 2;
+  const cy = (anchor.top + anchor.bottom) / 2;
+  // Prefer placing right beside the card (to its right, else to its left, else centered over it) so the card stays visible when room allows.
+  let left = anchor.right + gap;
+  let originX = "0%";
+  if (left + w > vw - pad) {
+    if (anchor.left - gap - w >= pad) {
+      left = anchor.left - gap - w;
+      originX = "100%";
+    } else {
+      left = Math.max(pad, Math.min(vw - w - pad, cx - w / 2));
+      originX = "50%";
+    }
+  }
+  const top = Math.max(pad + 40, Math.min(vh - dock - h, cy - h / 2));
+  const originY = `${Math.max(10, Math.min(90, Math.round(((cy - top) / Math.max(1, h)) * 100)))}%`;
+  return { left: Math.round(left), top: Math.round(top), transformOrigin: `${originX} ${originY}` };
+}
+
 /**
- * DuelCam Activity card reader (design G): a compact card in the bottom-right corner, above the bottom bar, so both webcam mats stay visible.
- * The picture with the counters on the left; the name, one facts line, small icon tools and the full card text on the right.
- * The board actions are folded under "Card actions" (their keys still work). A press outside, a right click anywhere, or Esc closes it.
+ * DuelCam Activity card reader: balloons up right next to / over the clicked card, upright and easy to read.
+ * Shows large full card art (232 px wide on desktop) with counters underneath, plus name, stats, anchored icon tools,
+ * and full card text on the right (or text-only when NEXT_PUBLIC_CARD_IMAGES_DISABLED=1).
+ * A press outside, a right click anywhere, or Esc closes it.
  */
-function CardReader({ subject, info: given, warning, actions, onClose }: {
-  subject: Subject; info: CardInfo | undefined; warning?: string; actions: CardActions; onClose: () => void;
+function CardReader({ subject, info: given, at, warning, actions, onClose }: {
+  subject: Subject; info: CardInfo | undefined; at: PopAt; warning?: string; actions: CardActions; onClose: () => void;
 }) {
   const status = useCardStatus(subject.cardId || undefined); const info = given ?? status.info;
   const full = subject.from !== "camera", known = subject.cardId > 0, readOnly = !!actions.readOnly;
   const name = known ? info?.name ?? subject.name ?? `Card ${subject.cardId}` : full ? subject.name ?? "Face-down card" : "Unknown card";
   const [open, setOpen] = useState(false);
+  const readerRef = useRef<HTMLDivElement>(null);
+  const [placed, setPlaced] = useState<CSSProperties | undefined>(() =>
+    at.anchor && typeof window !== "undefined" ? placeReaderNearAnchor(at.anchor, { width: cardImagesDisabled() ? 440 : 620, height: 390 }) : undefined,
+  );
   const stripId = useId();
+  useLayoutEffect(() => {
+    if (!at.anchor || !readerRef.current || typeof window === "undefined") { setPlaced(undefined); return; }
+    const rect = readerRef.current.getBoundingClientRect();
+    setPlaced(placeReaderNearAnchor(at.anchor, { width: rect.width || (cardImagesDisabled() ? 440 : 620), height: rect.height || 390 }));
+  }, [at.anchor, open, subject.cardId]);
   const readAgain = readOnly ? undefined : actions.onReadAgain;
   const wrong = readOnly || !actions.onWrong || !(known || full || actions.edit) ? undefined : actions.onWrong;
   const peek = readOnly ? undefined : actions.onPeek;
@@ -350,21 +394,23 @@ function CardReader({ subject, info: given, warning, actions, onClose }: {
     || (full && subject.addErrors?.length && subject.notInDecklist)
   );
   const zone = actions.where;
+  const textOnly = cardImagesDisabled();
   const factsLine = known ? (info ? readerMeta(info) : status.failed ? "Could not load this card." : "Loading card…") : "Not identified yet.";
-  return <div className={rd.reader} data-layer="card" data-reader="" data-camera-click={subject.tapStarted ? "" : undefined} role="dialog" aria-label={`${name}, card reader`} data-testid="card-popover">
-    <div className={rd.left}>
+  const countersEl = counters ? <div className={rd.counters} role="group" aria-label="Counters" data-testid="counters-row">
+    <button type="button" disabled={counters.count <= 0} onClick={() => counters.onChange(-1)} aria-label="Remove one counter" data-tip="Remove counter" data-testid="counters-minus">{"−"}</button>
+    <output aria-live="polite" data-testid="counters-count" aria-label="Counters on this card">{counters.count}</output>
+    <button type="button" disabled={counters.count >= 99} onClick={() => counters.onChange(1)} aria-label="Add one counter" data-tip="Add counter" data-testid="counters-plus">+</button>
+  </div> : null;
+  return <div ref={readerRef} className={rd.reader} style={placed} data-anchored={placed ? "" : undefined} data-layer="card" data-reader="" data-text-only={textOnly ? "" : undefined} data-camera-click={subject.tapStarted ? "" : undefined} role="dialog" aria-label={`${name}, card reader`} data-testid="card-popover">
+    {!textOnly ? <div className={rd.left}>
       <div className={rd.art}>{known ? <BigArt id={subject.cardId} label={name} timing={subject.tapStarted} /> : <i className={rd.back} aria-hidden="true" />}</div>
-      {counters ? <div className={rd.counters} role="group" aria-label="Counters" data-testid="counters-row">
-        <button type="button" disabled={counters.count <= 0} onClick={() => counters.onChange(-1)} aria-label="Remove one counter" title="Remove one counter" data-testid="counters-minus">{"−"}</button>
-        <output aria-live="polite" data-testid="counters-count" title="Counters on this card">{counters.count}</output>
-        <button type="button" disabled={counters.count >= 99} onClick={() => counters.onChange(1)} aria-label="Add one counter" title="Add one counter" data-testid="counters-plus">+</button>
-      </div> : null}
-    </div>
+      {countersEl}
+    </div> : null}
     <div className={rd.right}>
       <div className={rd.head}>
         <div className={rd.title}>
           <h2 className={rd.name} data-testid="popover-name">{name}</h2>
-          <p className={rd.meta} data-testid="card-reader-meta">{factsLine}{zone ? <span className={rd.zone} title="Zone of this card">{zone}</span> : null}
+          <p className={rd.meta} data-testid="card-reader-meta">{factsLine}{zone ? <span className={rd.zone}>{zone}</span> : null}
             {known && !info && status.failed ? <> <button type="button" className={rd.retry} onClick={status.retry} data-testid="card-load-retry">Try again</button></> : null}</p>
         </div>
         <div className={rd.tools} role="toolbar" aria-label="Card tools">
@@ -376,6 +422,7 @@ function CardReader({ subject, info: given, warning, actions, onClose }: {
           <ReaderTool icon="x" label="Close card (Esc)" onClick={onClose} testid="card-reader-close" />
         </div>
       </div>
+      {textOnly ? countersEl : null}
       <IdentChips subject={subject} actions={actions} warning={warning} />
       {actions.replacement ? <div className={`${notice.theme} ${notice.notice} ${notice.docked}`} role="group" aria-label="Different card here?" data-testid="tap-different-field-card">
         Different card here? {actions.replacement.name}{" "}
@@ -395,7 +442,7 @@ export function CardPopover({ subject, info, at, warning, actions, onClose, acti
   subject: Subject; info: CardInfo | undefined; at: PopAt; warning?: string; actions: CardActions; onClose: () => void; activity?: boolean;
 }) {
   useTapTiming(subject.tapStarted, subject.cardId > 0 && !!(info?.name || subject.name), !!info);
-  if (activity) return <CardReader key={`${subject.seat}:${subject.ref ?? subject.cardId}:${subject.from}`} subject={subject} info={info} warning={warning} actions={actions} onClose={onClose} />;
+  if (activity) return <CardReader key={`${subject.seat}:${subject.ref ?? subject.cardId}:${subject.from}`} subject={subject} info={info} at={at} warning={warning} actions={actions} onClose={onClose} />;
   return <CardTilePopup subject={subject} info={info} at={at} warning={warning} actions={actions} onClose={onClose} />;
 }
 
