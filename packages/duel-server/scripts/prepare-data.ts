@@ -13,8 +13,8 @@ import { installCardScriptPatches } from "./card-script-patches.js";
 
 export const sources = {
   corePackage: "ocgcore-wasm@0.1.2",
-  scripts: "6812e76928dc2e89c6dc471b0e69e57d4523c0f1",
-  database: "a9e7068240718cc9f185af0d762c6e536a421ef7",
+  scripts: "a3435ec19c3681338f66a964697f21e72db0de59",
+  database: "b560da6c2d0587dabaa0065704acdf534587ee61",
   strings: "54a6e2395c532648ff762540e9615319fac4f51b",
   databaseFormat: "official-releases-prerelease-v4",
   // Immutable support boundary; abbreviated so the weekly pin rewrite never advances it.

@@ -1,5 +1,515 @@
 [
   {
+    "date": "2026-12-10T21:40:12.079Z",
+    "label": "Project Ignis 2026-12-10",
+    "pullRequest": {
+      "number": 786,
+      "url": "https://github.com/DuelingDomain/yugioh-bot/pull/786"
+    },
+    "counts": {
+      "newCards": 69,
+      "changedCards": 12,
+      "removedCards": 33,
+      "changedScripts": 156,
+      "newSetCodes": 6
+    },
+    "setCodes": [
+      "27PP",
+      "DBGV",
+      "IMPH",
+      "MVB1",
+      "PASO",
+      "RV02"
+    ],
+    "newCards": [
+      {
+        "name": "Ancient Dragon Priestess",
+        "passcode": 100465018,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Arachno-Cannibalism",
+        "passcode": 100465014,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Bau the Black Dog Beast",
+        "passcode": 100465001,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Beetle Gardna",
+        "passcode": 100465013,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Cyber Alnair",
+        "passcode": 100465006,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Cyber Alsafi",
+        "passcode": 100465007,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Cyber Struve",
+        "passcode": 100465004,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Cyber Thuban",
+        "passcode": 100465005,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Domain of the Dark Ruler",
+        "passcode": 100465003,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Infernity Shield Bearer",
+        "passcode": 100465009,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Infernity Spear Bearer",
+        "passcode": 100465008,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Protector of the Grand Tower",
+        "passcode": 100465020,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Rainbow Spider",
+        "passcode": 100465012,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Rogue, the Dagger of Endymion",
+        "passcode": 100465019,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Stairway to the Underworld",
+        "passcode": 100465002,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Void Ogre Dragon Zero",
+        "passcode": 100465010,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "White Line",
+        "passcode": 100465017,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "White Nightmare",
+        "passcode": 100465016,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "White Prosperity",
+        "passcode": 100465015,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Zero Gate of the Void",
+        "passcode": 100465011,
+        "setName": "Set 27PP",
+        "setCode": "27PP",
+        "prerelease": true
+      },
+      {
+        "name": "Amduat Zenet",
+        "passcode": 45151304,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Carol, the Elegance of Raise Moon",
+        "passcode": 11333460,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Cielo, the Night Sky of Raise Moon - No More Bets!",
+        "passcode": 73090586,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Cielo, the Veil of Raise Moon",
+        "passcode": 75934716,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Kulshe, the Beacon of Raise Moon",
+        "passcode": 10611873,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Lapi, the Wings of Raise Moon",
+        "passcode": 47828069,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Pere-Zenet Em Heru",
+        "passcode": 46273941,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Raise Moon - The City that Never Sleeps",
+        "passcode": 72978038,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Return Journey to the Light \"Zenet\"",
+        "passcode": 9762295,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Sharna, the Blade of Raise Moon",
+        "passcode": 74212164,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Squeeze, the Full Moon of Raise Moon - JACKPOT!",
+        "passcode": 9484285,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Squeeze, the New Moon of Raise Moon",
+        "passcode": 47605577,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Stars of Raise Moon",
+        "passcode": 46983930,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Tau-Zenet Adjat",
+        "passcode": 73490148,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "The Bright Lights of Raise Moon",
+        "passcode": 9362643,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Blaze",
+        "passcode": 34645790,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Blizzards",
+        "passcode": 8540055,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Darkness",
+        "passcode": 60811211,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Delectation",
+        "passcode": 96205925,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Gorging Gorge",
+        "passcode": 7428507,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Havocs",
+        "passcode": 61033809,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Heavens",
+        "passcode": 71155456,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Hollows",
+        "passcode": 35761342,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Savage Storms",
+        "passcode": 33822112,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Verdict",
+        "passcode": 65195679,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Trirealm Rift Vilvortex",
+        "passcode": 33700664,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Zenet Cataract",
+        "passcode": 12555008,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Zenet Per Aarkh",
+        "passcode": 72278590,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Zenet Revelator Amenhotep",
+        "passcode": 10007434,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Zenet Revelator Nefertari",
+        "passcode": 84512726,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Zenet Thunder Fall",
+        "passcode": 48940617,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Zenet-Mose Nekhbet",
+        "passcode": 10884847,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Zenet-Nakhte Sphinx",
+        "passcode": 47095439,
+        "setName": "Set DBGV",
+        "setCode": "DBGV",
+        "prerelease": false
+      },
+      {
+        "name": "Nahar-Dex, Driver of the Seven Swords",
+        "passcode": 101403081,
+        "setName": "Immortal Phoenix",
+        "setCode": "IMPH",
+        "prerelease": true
+      },
+      {
+        "name": "Cubic Vajra",
+        "passcode": 100463004,
+        "setName": "Set MVB1",
+        "setCode": "MVB1",
+        "prerelease": true
+      },
+      {
+        "name": "High Speed Aria",
+        "passcode": 100463009,
+        "setName": "Set MVB1",
+        "setCode": "MVB1",
+        "prerelease": true
+      },
+      {
+        "name": "Illusion Palladium Oracle Mahad",
+        "passcode": 100463003,
+        "setName": "Set MVB1",
+        "setCode": "MVB1",
+        "prerelease": true
+      },
+      {
+        "name": "Apprentice Magician of the Lamp",
+        "passcode": 100462101,
+        "setName": "Other pre-release cards",
+        "setCode": null,
+        "prerelease": true
+      },
+      {
+        "name": "Counterattack Hand",
+        "passcode": 100457005,
+        "setName": "Other pre-release cards",
+        "setCode": null,
+        "prerelease": true
+      },
+      {
+        "name": "Epistle Magistus",
+        "passcode": 100462027,
+        "setName": "Other pre-release cards",
+        "setCode": null,
+        "prerelease": true
+      },
+      {
+        "name": "Lightning Blast",
+        "passcode": 100457006,
+        "setName": "Other pre-release cards",
+        "setCode": null,
+        "prerelease": true
+      },
+      {
+        "name": "The Three Skyblaster Musketeers of Summoning God",
+        "passcode": 100200300,
+        "setName": "Other pre-release cards",
+        "setCode": null,
+        "prerelease": true
+      },
+      {
+        "name": "White-Horned Buster Dragon",
+        "passcode": 101404022,
+        "setName": "Set PASO",
+        "setCode": "PASO",
+        "prerelease": true
+      },
+      {
+        "name": "Ghostrick Freeze",
+        "passcode": 100460055,
+        "setName": "Set RV02",
+        "setCode": "RV02",
+        "prerelease": true
+      },
+      {
+        "name": "Ghostrick Spunkie",
+        "passcode": 100460049,
+        "setName": "Set RV02",
+        "setCode": "RV02",
+        "prerelease": true
+      },
+      {
+        "name": "Apple Magician Girl",
+        "passcode": 56132808,
+        "setName": "Unknown product set",
+        "setCode": null,
+        "prerelease": false
+      },
+      {
+        "name": "Deep-Eyes White Dragon",
+        "passcode": 22804411,
+        "setName": "Unknown product set",
+        "setCode": null,
+        "prerelease": false
+      },
+      {
+        "name": "Neo Blue-Eyes Ultimate Dragon",
+        "passcode": 56532354,
+        "setName": "Unknown product set",
+        "setCode": null,
+        "prerelease": false
+      },
+      {
+        "name": "Slifer the Sky Dragon",
+        "passcode": 10000024,
+        "setName": "Unknown product set",
+        "setCode": null,
+        "prerelease": false
+      }
+    ],
+    "cardListAvailable": true,
+    "note": "Card counts compare loaded database rows. The card list follows the report and excludes blocked pre-release cards and graduations. Set codes are known sets of listed new cards."
+  },
+  {
     "date": "2026-11-16T14:36:24.086Z",
     "label": "Project Ignis 2026-11-16",
     "pullRequest": {
