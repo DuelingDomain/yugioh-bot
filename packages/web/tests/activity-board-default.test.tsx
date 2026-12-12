@@ -32,24 +32,29 @@ it("keeps the bot's virtual board on at a website 1v1 table", () => {
   expect(soloTable()).not.toHaveAttribute("data-wc");
 });
 
-it("hides the virtual board of every seat in the Activity until Auto-detect is on", () => {
+it("hides the virtual board of every seat in the Activity by default and lets Field (W) or Auto-detect toggle it", () => {
   setActivityRuntime({ publicOrigin: "https://app.example", navigate: vi.fn(), openExternal: vi.fn() });
   // A board choice saved by the old Board switch does not open it.
   localStorage.setItem("dd-remote-webcam-only:v1:1", "0");
   const bot = soloTable();
   expect(bot).toHaveAttribute("data-wc");
   expect(screen.getByTestId("seat-0")).toHaveAttribute("data-wc");
-  // No Board switch: the button is gone and W does nothing.
-  expect(screen.queryByTestId("view-board")).toBeNull();
+  // The Field (W) button toggles the virtual board on and off.
+  const fieldBtn = screen.getByTestId("view-board");
+  expect(fieldBtn).toHaveAttribute("aria-pressed", "false");
   fireEvent.keyDown(document.body, { key: "w" });
+  expect(bot).not.toHaveAttribute("data-wc");
+  fireEvent.click(fieldBtn);
   expect(bot).toHaveAttribute("data-wc");
-  // Tap to identify keeps it hidden; Auto-detect on shows the board of every seat, off hides it again.
+  // Auto-detect on opens the board; Field (W) can still hide it while Auto-detect stays on.
   const detect = (enabled: boolean) => act(() => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
   detect(false);
   expect(bot).toHaveAttribute("data-wc");
   detect(true);
   expect(bot).not.toHaveAttribute("data-wc");
   expect(screen.getByTestId("seat-0")).not.toHaveAttribute("data-wc");
+  fireEvent.click(fieldBtn);
+  expect(bot).toHaveAttribute("data-wc");
   detect(false);
   expect(bot).toHaveAttribute("data-wc");
 });

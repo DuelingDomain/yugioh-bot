@@ -491,8 +491,8 @@ describe('field watcher presentation',()=>{
       fireEvent.click(within(prompt).getByRole('button',{name:'Dark Magician'}));expect(choose).toHaveBeenCalledWith('first','46986414');
       fireEvent.click(within(prompt).getByRole('button',{name:'Dismiss'}));expect(dismiss).toHaveBeenCalledWith('first');
       fireEvent.click(screen.getByRole('checkbox',{name:'Auto-detect cards'}));expect(enable).toHaveBeenCalledWith(false);
-      fireEvent.click(screen.getByRole('button',{name:'Calibrate zones'}));expect(calibrate).toHaveBeenCalledOnce();
-      view.rerender(ui(false));expect(screen.queryByRole('button',{name:/calibrate/i})).toBeNull();
+      fireEvent.click(screen.getByRole('button',{name:'Set up playmat zones'}));expect(calibrate).toHaveBeenCalledOnce();
+      view.rerender(ui(false));expect(screen.queryByRole('button',{name:/playmat zones|calibrate/i})).toBeNull();
     }finally{host.remove();}
   });
   it('keeps prompt choices and dismissal disabled while an action is pending',async()=>{
