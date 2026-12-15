@@ -254,7 +254,16 @@ jobs:
         run: |
           set -euo pipefail
           args=(--output "$EFFECT_ARTIFACT_DIR")
-          if [ "$DRY_RUN" != 'true' ] && [ -n "$ANTHROPIC_API_KEY" ]; then args+=(--live); else args+=(--dry-run); fi
+          if [ "$DRY_RUN" != 'true' ] && [ -n "$ANTHROPIC_API_KEY" ]; then
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/state/bridge-judging" >/dev/null 2>&1; then
+              args+=(--live)
+            else
+              echo '::notice::Durable bridge ledger (state/bridge-judging) is not initialized yet; running bridge judge in --dry-run mode. Run workflow_dispatch with initialize_bridge_ledger=true to enable live judging.'
+              args+=(--dry-run)
+            fi
+          else
+            args+=(--dry-run)
+          fi
           if [ -n "$RECOVER_BRIDGE_RESERVATION" ] || [ -n "$RECOVER_BRIDGE_BATCH" ]; then
             args+=(--recover-reservation "$RECOVER_BRIDGE_RESERVATION" --recover-batch "$RECOVER_BRIDGE_BATCH")
           fi

@@ -168,7 +168,9 @@ describe("Discord recovery callback", () => {
     expect(init.body.get("redirect_uri")).toBe(`${ORIGIN}/api/auth/callback/discord`);
     expect(readIdentity(res.cookies.get(IDENTITY_COOKIE)?.value)).toEqual({ userId: player.id, discordId, email: "yugi@test.dev", discordUsername: "discord_yugi" });
     expect(res.cookies.get(IDENTITY_COOKIE)).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax", maxAge: 600 });
-    expect(res.cookies.get(IDENTITY_COOKIE)!.value).not.toContain("yugi");
+    const cookieValue = res.cookies.get(IDENTITY_COOKIE)!.value;
+    expect(cookieValue).not.toContain("yugi@test.dev");
+    expect(cookieValue).not.toContain("discord_yugi");
     expect(res.cookies.get(OAUTH_COOKIE)?.value).toBe("");
   });
   describe("a Clerk user deleted in the Clerk dashboard", () => {

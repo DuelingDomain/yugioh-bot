@@ -104,14 +104,19 @@ async function main() {
   const meta = JSON.parse(await readFile(path.join(out, 'yugioh-index.meta.json'), 'utf8')) as IndexMeta;
   const active=filterPhysicalIndex(decodeIndex(Uint8Array.from(await readFile(path.join(out,'yugioh-index.bin'))).buffer,meta));
   const manifestPath = path.join(directory, 'photos.json');
+  const resolvedFirstCard = values['first-card']
+    ? (meta.entries.find(e => e.cardId === values['first-card'])?.cardId
+      ?? meta.entries.find(e => e.imageId !== undefined && String(e.imageId) === values['first-card'])?.cardId
+      ?? values['first-card'])
+    : undefined;
   let photos: Photo[];
   try { photos = JSON.parse(await readFile(manifestPath, 'utf8')); }
   catch {
     const entries = [...new Map(meta.entries.filter(e => e.passcode > 0).map(e => [e.cardId, e])).values()];
     for (let i = entries.length - 1; i > 0; i--) { const j = Math.floor(random() * (i+1)); [entries[i], entries[j]] = [entries[j], entries[i]]; }
-    if (values['first-card']) {
+    if (resolvedFirstCard) {
       // The lab smoke uses photo 00 as its positive fixture across catalog revisions.
-      const first = entries.findIndex(e => e.cardId === values['first-card']);
+      const first = entries.findIndex(e => e.cardId === resolvedFirstCard);
       if (first < 0) throw new Error(`Missing fixed first card: ${values['first-card']}`);
       entries.unshift(...entries.splice(first, 1));
       rng = seed;
@@ -127,7 +132,7 @@ async function main() {
         // >=255ms between image requests, on top of processing time.
         await new Promise(done => setTimeout(done, 255));
       } catch (error) {
-        if (entry.cardId === values['first-card']) throw error;
+        if (entry.cardId === resolvedFirstCard) throw error;
         console.warn(String(error));
       }
       if (photos.length === 30) break;
@@ -136,7 +141,7 @@ async function main() {
     await writeFile(manifestPath, JSON.stringify(photos, null, 2));
   }
   if (photos.some(p => !meta.entries.some(e => e.cardId === p.cardId))) throw new Error('Photos do not match this catalog; delete benchmark/photos.json to regenerate');
-  if (values['first-card'] && photos[0].cardId !== values['first-card']) throw new Error('Photos do not start with the requested card');
+  if (resolvedFirstCard && photos[0].cardId !== resolvedFirstCard) throw new Error('Photos do not start with the requested card');
   // A real varying-quality ring, using Duel Lens's seeded camera degradation plus defocus.
   const base = await sharp(path.join(directory, photos[0].file)).ensureAlpha().raw().toBuffer({resolveWithObject:true});
   const degraded = await createDegrader(yugioh).degrade({data:base.data,width:base.info.width,height:base.info.height}, 'mild', seed);
