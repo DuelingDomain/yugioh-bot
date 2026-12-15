@@ -69,6 +69,7 @@ export {
   DUEL_PROMPT_GRACE_MS,
   DUEL_PHASE_GRACE_MS,
   defaultDuelSettings,
+  defaultFirstTurnDrawFor,
   DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT,
   DOMAIN_FFA_FIRST_TURN_DRAW_SETTING,
   supportsFirstTurnDrawSetting,

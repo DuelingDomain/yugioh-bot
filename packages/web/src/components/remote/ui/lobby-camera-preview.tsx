@@ -48,7 +48,6 @@ type Problem = { kind: "denied" | "none" | "busy" | "insecure" | "other"; messag
 const MODES = [
   { value: "webcam", label: "Webcam", icon: <Camera size={15} strokeWidth={1.6} aria-hidden /> },
   { value: "phone", label: "Phone", icon: <Smartphone size={15} strokeWidth={1.6} aria-hidden /> },
-  { value: "manual", label: "No camera", icon: <Keyboard size={15} strokeWidth={1.6} aria-hidden /> },
 ] as const;
 /** A card stays "found" for this long after the last frame that showed one, so a steady hand does not flicker. */
 const FOUND_HOLD_MS = 1800;
@@ -602,12 +601,13 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
 }
 
 /** Phone: the pairing QR (compact) and, once paired, the phone's feed. */
-function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { room: RemoteRoom; /** A code the mode switch already made. */ initialPair?: { code: string; token: string; expiresAt: number } | null; autoDetect:boolean; onUnpaired: () => void; onRead?: (found: boolean) => void }) {
+function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, onRead }: { room: RemoteRoom; /** A cached unexpired code so mode switches do not mint duplicates. */ initialPair?: { code: string; token: string; expiresAt: number } | null; onPairChange?: (next: { code: string; token: string; expiresAt: number } | null) => void; autoDetect:boolean; onUnpaired: () => void; onRead?: (found: boolean) => void }) {
   const hub = useVideoHub();
   const green = !!useGreenroom();
   const seat = room.mySeat;
   const phone = hub.phones.find(item => item.seat === seat);
   const [pair, setPair] = useState<{ code: string; token: string; expiresAt: number } | null>(initialPair ?? null);
+  useEffect(() => { if (initialPair && initialPair !== pair) setPair(initialPair); }, [initialPair, pair]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
@@ -618,7 +618,7 @@ function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { roo
   useEffect(() => { if (!pair) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [pair]);
   // A code is done once its phone pairs. A code made while a phone is paired (to replace it) stays until it is used or dropped.
   const wasPaired = useRef(!!phone?.paired);
-  useEffect(() => { if (phone?.paired && !wasPaired.current) setPair(null); wasPaired.current = !!phone?.paired; }, [phone?.paired]);
+  useEffect(() => { if (phone?.paired && !wasPaired.current) { setPair(null); onPairChange?.(null); } wasPaired.current = !!phone?.paired; }, [phone?.paired, onPairChange]);
   const api = `/api/remote/${room.slug}/phone`;
   const issue = useCallback(async () => {
     setBusy(true); setError("");
@@ -626,11 +626,11 @@ function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { roo
       const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setPair(data); setNow(Date.now()); setCodeNote("New code ready."); await hub.refreshPhones();
+      setPair(data); onPairChange?.(data); setNow(Date.now()); setCodeNote("New code ready."); await hub.refreshPhones();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not make a phone code"); }
     finally { setBusy(false); }
-  }, [api, hub]);
-  // Choosing Phone makes the first code at once, like the table's own phone button did.
+  }, [api, hub, onPairChange]);
+  // Choosing Phone makes the first code at once only if no code was already supplied/cached.
   const asked = useRef(!!initialPair);
   useEffect(() => { if (!asked.current && !phone?.paired) { asked.current = true; void issue(); } }, [issue, phone?.paired]);
   async function unpair() {
@@ -638,7 +638,7 @@ function PhonePanel({ room, initialPair, autoDetect, onUnpaired, onRead }: { roo
     try {
       const response = await fetch(api, { method: "DELETE" });
       if (!response.ok) throw new Error((await response.json()).error);
-      setPair(null); hub.clearPhoneScan("Phone pairing revoked"); await hub.refreshPhones(); onUnpaired();
+      setPair(null); onPairChange?.(null); hub.clearPhoneScan("Phone pairing revoked"); await hub.refreshPhones(); onUnpaired();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not unpair the phone"); }
     finally { setBusy(false); }
   }
@@ -793,9 +793,9 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       else writeGridPref(true, takeOverlayBeforeAuto(playerId), playerId);
     }
   };
+  // Cache the active unexpired pairing code across Phone <-> Webcam <-> No camera switches so switching modes
+  // does not mint a brand-new code every time. Clear it only once paired, expired, or explicitly unpaired.
   const [issued, setIssued] = useState<{ code: string; token: string; expiresAt: number } | null>(null);
-  // A code made by the Phone choice belongs to that visit only: a later Phone choice makes a new one.
-  useEffect(() => { if (mode !== "phone") setIssued(null); }, [mode]);
   const [webcamCheck, setWebcamCheck] = useState<WebcamCheck>({ camera: false, zones: false, cardCheck: false, cardSkipped: false });
   // In the DuelCam Activity Discord blocks the camera, so the webcam runs in the browser companion (unless Discord ever allows it).
   // Client-only component (the Activity runtime is set before it renders), so this is known on the first render: no webcam probe in Discord.
@@ -803,8 +803,8 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const [phoneRead, setPhoneRead] = useState(false);
 
   // The room can change this from elsewhere (a paired phone, a revoked phone, a reload): follow it.
-  // A desktop companion pair is this seat's webcam (the camera runs in a browser tab), not a phone.
-  const serverMode: CameraMode = hub.manual(seat) ? "manual" : hub.phones.some(item => item.seat === seat && item.kind !== "desktop") ? "phone" : "webcam";
+  // Require `item.paired` so an unpaired cached phone code never forces the switcher back to "phone" when switching away.
+  const serverMode: CameraMode = hub.manual(seat) ? "manual" : hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam";
   const last = useRef(serverMode);
   useEffect(() => {
     if (last.current === serverMode) return;
@@ -818,16 +818,24 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     try {
       const slug = room.slug;
       if (next !== "webcam") markCameraReady(slug, false);
-      // Phone: the code is made here, at once. It replaces any webcam companion pair and stores the phone choice in one
-      // step, so a remembered PC never sees a gap to take the seat back. No camera removes every pair on the server.
+      // Phone: reuse an unexpired cached code when available instead of minting a new code on every switch.
       if (next === "phone") {
-        const response = await fetch(`/api/remote/${slug}/phone`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-        const data = await response.json(); if (!response.ok) throw new Error(data.error ?? "Could not make a phone code");
-        setIssued(data);
+        const hasPairedPhone = hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired);
+        const hasValidCached = !!issued && issued.expiresAt > Date.now() + 5000 && hub.phones.some(item => item.seat === seat && item.kind !== "desktop");
+        if (!hasPairedPhone && !hasValidCached) {
+          const response = await fetch(`/api/remote/${slug}/phone`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+          const data = await response.json(); if (!response.ok) throw new Error(data.error ?? "Could not make a phone code");
+          setIssued(data);
+        }
       }
       if (next === "webcam") {
-        // A paired phone is dropped first; its row would otherwise keep the table in phone mode.
-        if (hub.phones.some(item => item.seat === seat)) { const gone = await fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }); if (!gone.ok) throw new Error("Could not leave phone mode"); hub.clearPhoneScan(); }
+        // Only drop an actually paired phone; keep an unpaired cached code intact so switching back to Phone reuses it.
+        if (hub.phones.some(item => item.seat === seat && item.paired)) {
+          const gone = await fetch(`/api/remote/${slug}/phone`, { method: "DELETE" });
+          if (!gone.ok) throw new Error("Could not leave phone mode");
+          setIssued(null);
+          hub.clearPhoneScan();
+        }
         const response = await fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) });
         if (!response.ok) throw new Error("Could not select webcam mode");
       } else if (next === "manual") {
@@ -837,7 +845,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
         if (!room.solo) await hub.receivePhone();
       }
       await hub.refreshPhones();
-      last.current = next === "phone" ? last.current : next;
+      last.current = next;
       onModeChange(next);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not change the camera"); }
     finally { setBusy(false); }
@@ -875,7 +883,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   if (greenroom) {
     const panel = mode === "webcam" && companion ? <CompanionPanel room={room} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
       : mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
-      : mode === "phone" ? <PhonePanel room={room} initialPair={issued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
+      : mode === "phone" ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); last.current = "webcam"; onModeChange("webcam"); }} />
       : <div className={g.fill}><StageHero testId="lobby-manual-note" icon={<Keyboard size={26} strokeWidth={1.5} />} title="No field camera"
           actions={<SheetButton kind="secondary" disabled={busy || ended} onClick={() => void choose("webcam")} data-testid="activity-back-to-webcam"><Camera size={15} aria-hidden /> Use webcam</SheetButton>}>
           <p>You play by tapping and typing on the virtual field.</p></StageHero></div>;
@@ -907,7 +915,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     </label>{fixedDetection ? <p className={s.tcheckNote}>The organizer chose the starting detection mode.</p> : null}</details>:null}
     {mode === "webcam" && companion ? <CompanionPanel room={room} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
       : mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
-      : mode === "phone" ? <PhonePanel room={room} initialPair={issued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { last.current = "webcam"; onModeChange("webcam"); }} />
+      : mode === "phone" ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); last.current = "webcam"; onModeChange("webcam"); }} />
       : <p className={s.manual} data-testid="lobby-manual-note"><Keyboard size={18} strokeWidth={1.5} aria-hidden /> No camera. You play by tapping and typing on the virtual field. Cards move when you tap them, drag them or type them.</p>}
     {tournament ? <TournamentCheck {...precheck} /> : null}
     <OtherSeats room={room} />

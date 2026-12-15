@@ -103,7 +103,7 @@ import { BattleFx, type BattleAim } from "./battle-fx";
 import fxStyles from "./battle-fx.module.css";
 import { DuelFeedback } from "./feedback";
 import { duelFontClasses } from "./fonts";
-import { DUEL_SHAKE_LABEL, DUEL_SHAKE_LEVELS, useDuelPreferences } from "./preferences";
+import { DUEL_QUALITY_LABEL, DUEL_QUALITY_LEVELS, DUEL_SHAKE_LABEL, DUEL_SHAKE_LEVELS, useDuelPreferences } from "./preferences";
 import { DuelAnimationSpeedControl, useDuelAnimationSpeed } from "./animation-speed-control";
 import { DuelCardTextSizeControl } from "./card-text-size-control";
 import { DuelCardHoverInfoControl } from "./card-hover-info-control";
@@ -1610,6 +1610,14 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
       <DuelDiceSkinControl />
       <DuelSoundControls enabled={preferences.soundEnabled} volume={preferences.soundVolume}
         onEnabledChange={preferences.setSoundEnabled} onVolumeChange={preferences.setSoundVolume} />
+      <label className="flex flex-col gap-2">Graphics quality
+        <select value={preferences.quality}
+          onChange={(event) => preferences.setQuality(event.target.value as typeof preferences.quality)}>
+          {DUEL_QUALITY_LEVELS.map((level) => (
+            <option key={level} value={level}>{DUEL_QUALITY_LABEL[level]}</option>
+          ))}
+        </select>
+      </label>
       <label className="flex flex-col gap-2">Motion
         <select value={preferences.motion}
           onChange={(event) => preferences.setMotion(event.target.value as typeof preferences.motion)}>
@@ -1850,26 +1858,36 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
     hub: hubNode,
     masterBadge: masterBadges ? (seat: number, side: "opp" | "you") => <SeatMasterBadge seat={seat} side={side} shortcut={seat === localSeat && !spectator} /> : undefined,
   } : null;
+  const destroyEvents = useMemo(() => (engine ? withDestroyCards(engine.events) : []), [engine]);
+  const masterSummonEvents = useMemo(
+    () => (engine ? withMasterSummonMoves(engine.events, previousSeats, engine.seats) : []),
+    [engine, previousSeats],
+  );
+  const masterDestroyEvents = useMemo(
+    () => (engine ? withMasterSummonMoves(destroyEvents, previousSeats, engine.seats) : []),
+    [engine, destroyEvents, previousSeats],
+  );
+  const fxReduced = preferences.reducedMotion || preferences.quality === "performance";
   // The board: the field (given by the caller), the FX layers as flat siblings of it, the prompt layer and the pile viewer.
   const renderBoard = (field: ReactNode): ReactNode => engine ? (
-    <MoveSourceBoundary events={withMasterSummonMoves(engine.events, previousSeats, engine.seats)} duelKey={slug} root={boardRef}>
+    <MoveSourceBoundary events={masterSummonEvents} duelKey={slug} root={boardRef}>
       {field}
       <FxBoundary>
       {fxUp ? <CoinTossFx events={engine.events} duelKey={slug} reducedMotion={preferences.reducedMotion}
         replayFrom={startBeats.replayFrom} skipThrough={startBeats.skipThrough} /> : null}
       {fxUp ? <DuelFeedback events={engine.events} duelKey={slug} replayFrom={startBeats.replayFrom} skipThrough={startBeats.skipThrough}
         soundEnabled={preferences.soundEnabled} soundVolume={preferences.soundVolume} reducedMotion={preferences.reducedMotion} /> : null}
-      {fxUp ? <SummonFx seats={engine.seats} events={withMasterSummonMoves(withDestroyCards(engine.events), previousSeats, engine.seats)} duelKey={slug}
-        reducedMotion={preferences.reducedMotion} shake={preferences.shake} /> : null}
-      {fxUp ? <MoveFx events={withMasterSummonMoves(withDestroyCards(engine.events), previousSeats, engine.seats)} duelKey={slug} reducedMotion={preferences.reducedMotion} replayFrom={startBeats.replayFrom} skipThrough={startBeats.skipThrough} /> : null}
+      {fxUp ? <SummonFx seats={engine.seats} events={masterDestroyEvents} duelKey={slug}
+        reducedMotion={fxReduced} shake={preferences.shake} /> : null}
+      {fxUp ? <MoveFx events={masterDestroyEvents} duelKey={slug} reducedMotion={preferences.reducedMotion} replayFrom={startBeats.replayFrom} skipThrough={startBeats.skipThrough} /> : null}
       {fxUp ? <PositionFx events={engine.events} duelKey={slug} reducedMotion={preferences.reducedMotion} /> : null}
-      {fxUp ? <ChainFx events={withDestroyCards(engine.events)} chain={engine.chain} duelKey={slug}
+      {fxUp ? <ChainFx events={destroyEvents} chain={engine.chain} duelKey={slug}
         reducedMotion={preferences.reducedMotion} mySeat={data.mySeat} playerName={playerName} ended={duelOver} seats={engine.seats} promptOpen={promptMine && ownPromptOpen(prompt, data.mySeat)} /> : null}
       {fxUp ? <MasterReturnFx events={engine.events} seats={engine.seats} duelKey={slug}
         reducedMotion={preferences.reducedMotion} mySeat={data.mySeat} /> : null}
-      <BattleFx key={`battle-${slug}`} events={withDestroyCards(engine.events)} seats={engine.seats} reducedMotion={preferences.reducedMotion}
+      <BattleFx key={`battle-${slug}`} events={destroyEvents} seats={engine.seats} reducedMotion={fxReduced}
         active={fxUp} aim={solid ? null : battleAim} result={engine.result} battleStep={battleStep} nameOf={playerName} />
-      <DestroyFx key={`destroy-${slug}`} events={withDestroyCards(engine.events)} reducedMotion={preferences.reducedMotion}
+      <DestroyFx key={`destroy-${slug}`} events={destroyEvents} reducedMotion={fxReduced}
         active={fxUp} mySeat={localSeat} />
       </FxBoundary>
       <RowPreviewBoundary row={rowPreview} enabled>
@@ -2018,7 +2036,8 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
       data-duel-fx-speed-root data-domain={domain} data-fit="true" data-phase={battle ? "battle" : undefined}
       data-hud={hud ? "room" : undefined}
       data-turn={spectator ? "watch" : myTurn ? "you" : "opp"}
-      data-reduced={preferences.reducedMotion ? "true" : "false"} style={tableTextStyle(textSize)}>
+      data-reduced={preferences.reducedMotion ? "true" : "false"}
+      data-quality={preferences.quality} style={tableTextStyle(textSize)}>
       {hud ? (
         <header className={`${hudStyles.top} ${styles.hudBar}`} data-testid="hud-top">
           <div className={hudStyles.topLeft}>{headerIdentity}</div>

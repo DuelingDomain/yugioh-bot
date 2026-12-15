@@ -8,8 +8,8 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Camera, Check, Copy, Globe, Info, Lock, Swords } from "lucide-react";
 import {
   defaultDuelSettings,
+  defaultFirstTurnDrawFor,
   rankedDuelSettings,
-  DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT,
   supportsFirstTurnDrawSetting,
   type DuelBestOf,
   DUEL_BANLIST_OPTIONS,
@@ -85,7 +85,7 @@ function settingsForFormat(current: DuelSettings, mode: DuelMode, format: DuelFo
   return {
     ...rest,
     stopAtEveryWindow: defaultDuelSettings(mode, format).stopAtEveryWindow,
-    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: firstTurnDraw ?? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT } : {}),
+    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: firstTurnDraw ?? defaultFirstTurnDrawFor(mode, format) } : {}),
   };
 }
 
@@ -312,7 +312,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
     ["Deck check", settings.validateDeck ? "Enforced" : "Off"],
     ["Opening order", settings.shuffleDeck ? "Shuffled" : "Not shuffled"],
     ...(firstTurnDrawOffered
-      ? [["First player draws on turn 1", (settings.firstTurnDraw ?? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT) ? "On" : "Off"] as [string, string]]
+      ? [["First player draws on turn 1", (settings.firstTurnDraw ?? defaultFirstTurnDrawFor(mode, format)) ? "On" : "Off"] as [string, string]]
       : []),
   ];
 
@@ -533,7 +533,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                 </div>
                 {firstTurnDrawOffered ? (
                   <div className={styles.wide}>
-                    <SheetSegmented label="First player draws on turn 1" value={settings.firstTurnDraw ?? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT} choices={FIRST_TURN_DRAW} onChange={(value) => update("firstTurnDraw", value)} />
+                    <SheetSegmented label="First player draws on turn 1" value={settings.firstTurnDraw ?? defaultFirstTurnDrawFor(mode, format)} choices={FIRST_TURN_DRAW} onChange={(value) => update("firstTurnDraw", value)} />
                   </div>
                 ) : null}
               </div>

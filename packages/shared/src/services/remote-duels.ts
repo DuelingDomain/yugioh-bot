@@ -831,6 +831,18 @@ export function createRemoteDuelService(db: Database.Database, options: {
         closeIdle(row, now); return true;
       });
     },
+    /** The host transfers host ownership to another seated human player in the lobby. */
+    transferHost(slug: string, guildId: string, userId: number, targetSeat: number, now = Date.now()): RemoteRoom {
+      return transaction(() => {
+        const row = load(slug, guildId); assertOpen(row, now);
+        remoteAssert(row.status === "lobby", "Host can only be transferred before the table starts", 409);
+        remoteAssert(row.created_by === userId, "Only the host can transfer host", 403);
+        const target = seats(row).find(s => s.seat === targetSeat);
+        remoteAssert(target && !target.bot && target.userId !== null && target.userId !== userId, "Choose another seated player", 400);
+        db.prepare("update remote_tables set created_by=? where id=?").run(target.userId, row.id);
+        return room(load(slug, guildId), userId);
+      });
+    },
     /** The host makes a lobby public or private (DuelCam voice-channel tables; the website chooses it at creation). */
     setVisibility(slug: string, guildId: string, userId: number, visibility: RemoteVisibility, now = Date.now()): RemoteRoom {
       return transaction(() => {

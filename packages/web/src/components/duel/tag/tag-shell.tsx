@@ -417,6 +417,7 @@ function TagShellBody(props: TagShellRootProps & { preferences: DuelPreferences 
       data-phase={battle ? "battle" : undefined}
       data-turn={spectator ? "watch" : myTurn ? "you" : "opp"}
       data-reduced={controller.reducedMotion ? "true" : "false"}
+      data-quality={preferences.quality}
       data-hud={hud ? "true" : undefined}
       data-text-big={tableTextBig(textSize)}
       style={multiTableTextStyle(textSize)}

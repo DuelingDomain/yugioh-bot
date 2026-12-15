@@ -33,12 +33,12 @@ export type WsVideoPublisherOptions = {
 /** Closes that a reconnect cannot fix: bad/expired token, revoked pair, or a newer camera took the seat. */
 const FINAL_CLOSES = new Set([4401, 4403, 4409]);
 const REPLACED = 4409;
-const VIDEO_FPS = 24;
+const VIDEO_FPS = 20;
 const JPEG_FPS = 15;
-const KEYFRAME_EVERY = 48;
-const BITRATE = 1_500_000;
+const KEYFRAME_EVERY = 30;
+const BITRATE = 850_000;
 const MAX_WIDTH = 1280, MAX_HEIGHT = 720;
-const BACKPRESSURE_BYTES = 512_000;
+const BACKPRESSURE_BYTES = 96_000;
 const MAX_ENCODE_QUEUE = 2;
 const JPEG_QUALITY = 0.72;
 
@@ -47,7 +47,7 @@ type Frame = { readonly displayWidth: number; readonly displayHeight: number; re
 type FrameCtor = new (source: CanvasImageSource | OffscreenCanvas, init: { timestamp: number }) => Frame;
 type Chunk = { readonly type: "key" | "delta"; readonly timestamp: number; readonly byteLength: number; copyTo(dest: Uint8Array): void };
 type ChunkMetadata = { decoderConfig?: { description?: ArrayBuffer | ArrayBufferView } };
-type EncoderConfig = { codec: string; width: number; height: number; bitrate: number; framerate: number; latencyMode: "realtime"; avc?: { format: "annexb" | "avc" } };
+type EncoderConfig = { codec: string; width: number; height: number; bitrate: number; framerate: number; latencyMode: "realtime"; hardwareAcceleration?: "prefer-hardware" | "no-preference"; avc?: { format: "annexb" | "avc" } };
 type Encoder = {
   readonly state: "unconfigured" | "configured" | "closed"; readonly encodeQueueSize: number;
   configure(config: EncoderConfig): void; encode(frame: Frame, options?: { keyFrame?: boolean }): void; close(): void;
@@ -66,7 +66,9 @@ const webCodecs = () => {
   return g.VideoEncoder && g.VideoFrame ? { Encoder: g.VideoEncoder, Frame: g.VideoFrame } : null;
 };
 const CODECS: Codec[] = [
-  // VP8 first: no SPS/PPS or Annex B quirks, and every WebCodecs decoder has it.
+  // Prefer GPU hardware encoding first (with software fallback) so the Companion tab doesn't starve CPU/OBS.
+  { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.VP8 },
+  { config: { codec: "avc1.42001f", avc: { format: "annexb" }, bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.H264 },
   { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime" }, wire: RemoteVideoCodec.VP8 },
   { config: { codec: "avc1.42001f", avc: { format: "annexb" }, bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime" }, wire: RemoteVideoCodec.H264 },
 ];

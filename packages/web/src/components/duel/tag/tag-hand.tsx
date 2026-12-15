@@ -126,6 +126,7 @@ export function PartnerHand({ seat, cards, legalKeys, onInspect, onHoverCard, pa
               type="button"
               className={styles.pcd}
               data-zones={key}
+              data-zone-non-interactive="true"
               data-usable="false"
               data-legal={legalKeys.has(key) ? "true" : undefined}
               aria-label={name}

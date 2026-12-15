@@ -142,9 +142,9 @@ describe("remote match timer", () => {
 
   it.each([[2, false], [2, true], [3, false], [4, true]] as const)("calls Turn 0 and plays three extra turns at a %i-seat table (LP tied: %s)", (seatCount, tied) => {
     const t = timedTable(seatCount, 3);
-    expect(t.room.state.match.clock).toMatchObject({ minutes: 40, tie: "draw" });
+    expect(t.room.state.match.clock).toMatchObject({ minutes: 50, tie: "draw" });
     t.start();
-    const deadline = 2_003 + 40 * 60_000;
+    const deadline = 2_003 + 50 * 60_000;
     expect(t.room.state.match.clock?.startedAt).toBe(2_003);
     t.keepAlive(deadline - 1_000);
     expect(t.service.sweepMatchTime(deadline - 1)).toEqual([]);
@@ -232,7 +232,7 @@ describe("remote match timer", () => {
     expect(t.service.replay(t.room.slug, "g", t.users[1])).toEqual(t.refresh(1).state);
 
     const restored = t.act(0, { type: "undo", targetActionId: set.id }, 2_007);
-    expect(restored.state.match.clock).toEqual({ minutes: 40, tie: "draw", startedAt: 2_003 });
+    expect(restored.state.match.clock).toEqual({ minutes: 50, tie: "draw", startedAt: 2_003 });
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
@@ -262,7 +262,7 @@ describe("remote match timer", () => {
     t.act(1, { type: "player.concede" }, 2_004);
     t.act(0, { type: "match.continue" }, 2_005);
     const set = t.act(0, { type: "time.set", minutes: 10 }, 2_006);
-    expect(set.state.match.clock).toEqual({ minutes: 10, configuredMinutes: 40, tie: "draw" });
+    expect(set.state.match.clock).toEqual({ minutes: 10, configuredMinutes: 50, tie: "draw" });
     t.act(1, { type: "match.first", seatGoesFirst: 1 }, 2_007);
     const secondSet = t.act(0, { type: "time.set", minutes: 15 }, 2_008).events.at(-1)!;
     t.act(0, { type: "undo", targetActionId: secondSet.id }, 2_009);
@@ -300,7 +300,7 @@ describe("remote match timer", () => {
   it("pauses the match timer in siding and gives the next game the full time", () => {
     const t = timedTable(2, 3);
     t.start();
-    const deadline = 2_003 + 40 * 60_000;
+    const deadline = 2_003 + 50 * 60_000;
     t.keepAlive(deadline - 20_000);
     t.act(1, { type: "player.concede" }, deadline - 15_000);
     // The result screen does not run out the old game's time either.
@@ -313,8 +313,8 @@ describe("remote match timer", () => {
     t.act(1, { type: "side.ready", seat: 1 }, deadline - 9_000);
     const startAt = t.room.state.match.siding!.startAt!;
     t.act(0, { type: "side.timeout" }, startAt);
-    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 40, startedAt: startAt } });
-    const second = startAt + 40 * 60_000;
+    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 50, startedAt: startAt } });
+    const second = startAt + 50 * 60_000;
     t.keepAlive(second - 1);
     expect(t.service.sweepMatchTime(second - 1)).toEqual([]);
     expect(t.service.sweepMatchTime(second)).toHaveLength(1);
@@ -325,12 +325,12 @@ describe("remote match timer", () => {
     expect(t.room.state.match.games.map(game => game.winnerSeat)).toEqual([0, 1]);
     expect(t.room.events.filter(event => event.action.type === "time.result")).toEqual([]);
     t.act(0, { type: "match.continue" }, second + 2_000);
-    expect(t.room.state.match.clock).toEqual({ minutes: 40, tie: "draw" });
+    expect(t.room.state.match.clock).toEqual({ minutes: 50, tie: "draw" });
     const third = second + 60_000;
     t.act(0, { type: "side.ready", seat: 0 }, third - 2_000);
     t.act(1, { type: "side.ready", seat: 1 }, third - 1_000);
     t.act(0, { type: "side.timeout" }, t.room.state.match.siding!.startAt!);
-    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 40, startedAt: expect.any(Number) } });
+    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 50, startedAt: expect.any(Number) } });
     expect(t.room.state.match.clock?.called).toBeUndefined();
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
@@ -338,7 +338,7 @@ describe("remote match timer", () => {
   it("settles expired time before an FFA account deletion in a game", () => {
     const t = timedTable(3, 3);
     t.start();
-    const deadline = 2_003 + 40 * 60_000;
+    const deadline = 2_003 + 50 * 60_000;
     t.keepAlive(deadline - 10);
     t.act(2, { type: "player.concede" }, deadline - 2);
     const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);

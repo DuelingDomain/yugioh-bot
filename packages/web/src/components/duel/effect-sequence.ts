@@ -47,7 +47,7 @@ export function sequenceEffects(fresh: readonly DuelEvent[], moves: readonly Mov
     const move = byId.get(event.id);
     const destroy = move?.pairedIds.map((id) => destroys.get(id)).find((item) => item != null);
     if (!move || !destroy || destroy.cause !== "effect" ||
-      (destroy.sourceKind !== "spell" && destroy.sourceKind !== "trap")) continue;
+      (destroy.sourceKind !== "spell" && destroy.sourceKind !== "trap" && destroy.sourceKind !== "monster")) continue;
     const key = `${segment}:${destroy.sourceSeat}:${destroy.sourceCode}`;
     const group = groups.get(key) ?? [];
     group.push({ move, destroy });
