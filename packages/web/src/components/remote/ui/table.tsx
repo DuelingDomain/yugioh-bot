@@ -668,6 +668,12 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // puts the overlay back as it was before Auto-detect (off when not known). The first known value (page load) opens or closes the board with no animation.
   // A camera or phone change can hide the detection for one render (undefined): that is no change.
   const autoWas = useRef(autoDetect);
+  const reportedAutoDetect = useRef(false);
+  useEffect(() => {
+    if (autoDetect !== true || reportedAutoDetect.current) return;
+    reportedAutoDetect.current = true;
+    void fetch("/api/remote/telemetry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feature: "autodetect_on" }) }).catch(() => undefined);
+  }, [autoDetect]);
   useEffect(() => {
     if (!activityUi || autoDetect === undefined) return;
     const was = autoWas.current; autoWas.current = autoDetect;
