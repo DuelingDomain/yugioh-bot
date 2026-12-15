@@ -100,14 +100,10 @@ export function isDuelMasterRule(value: unknown): value is DuelMasterRule {
   return value === 1 || value === 2 || value === 3 || value === 4 || value === 5;
 }
 
-export function resolveMasterRule(_mode: DuelMode, value: unknown, format: DuelFormat = DEFAULT_DUEL_FORMAT): DuelMasterRule {
+export function resolveMasterRule(_mode: DuelMode, value: unknown, _format: DuelFormat = DEFAULT_DUEL_FORMAT): DuelMasterRule {
   const rule = value === undefined ? 5 : value;
   if (!isDuelMasterRule(rule)) {
     throw new DuelServiceError("Master rule must be 1, 2, 3, 4, or 5", 400);
-  }
-  // The multi-duelist core rejects the old-rule duel flags of MR1-MR4 (Debug.SetupDuelists).
-  if (seatCountFor(format) > 2 && rule !== 5) {
-    throw new DuelServiceError("Tag and free-for-all duels use Master Rule 5", 400);
   }
   return rule;
 }

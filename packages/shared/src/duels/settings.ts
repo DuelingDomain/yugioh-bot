@@ -108,6 +108,7 @@ const SETTINGS_KEYS = [
   "shuffleDeck",
   "stopAtEveryWindow",
   DOMAIN_FFA_FIRST_TURN_DRAW_SETTING,
+  "preErrata",
 ] as const;
 
 /**
@@ -189,8 +190,10 @@ export interface DuelSettings {
    * true, and a replay of a saved duel therefore sees the same prompts it was played with.
    */
   stopAtEveryWindow?: boolean;
-  /** Domain ffa3/ffa4 only; omitted on older rows. New tables default to true. */
+  /** FFA (3p/4p); omitted on older rows. Domain FFA defaults to true, Standard FFA defaults to false. */
   firstTurnDraw?: boolean;
+  /** Use pre-errata card scripts & descriptions (Ring of Destruction, Witch of the Black Forest, Sangan, etc.). */
+  preErrata?: boolean;
 }
 
 export interface DuelClockState {
@@ -305,6 +308,9 @@ function parseSettingsObject(value: Record<string, unknown>, fallback: DuelSetti
     stopAtEveryWindow: readSetting(value, "stopAtEveryWindow", fallback.stopAtEveryWindow, (field) => asBoolean(field, "stopAtEveryWindow")),
     ...(value.firstTurnDraw !== undefined || fallback.firstTurnDraw !== undefined ? {
       firstTurnDraw: readSetting(value, "firstTurnDraw", fallback.firstTurnDraw, (field) => asBoolean(field, "firstTurnDraw")),
+    } : {}),
+    ...(value.preErrata !== undefined || fallback.preErrata !== undefined ? {
+      preErrata: readSetting(value, "preErrata", fallback.preErrata, (field) => asBoolean(field, "preErrata")),
     } : {}),
   };
 }
