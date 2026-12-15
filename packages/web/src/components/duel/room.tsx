@@ -1858,15 +1858,10 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
     hub: hubNode,
     masterBadge: masterBadges ? (seat: number, side: "opp" | "you") => <SeatMasterBadge seat={seat} side={side} shortcut={seat === localSeat && !spectator} /> : undefined,
   } : null;
-  const destroyEvents = useMemo(() => (engine ? withDestroyCards(engine.events) : []), [engine]);
-  const masterSummonEvents = useMemo(
-    () => (engine ? withMasterSummonMoves(engine.events, previousSeats, engine.seats) : []),
-    [engine, previousSeats],
-  );
-  const masterDestroyEvents = useMemo(
-    () => (engine ? withMasterSummonMoves(destroyEvents, previousSeats, engine.seats) : []),
-    [engine, destroyEvents, previousSeats],
-  );
+  // Compute once per render (not inside useMemo after early returns) instead of calling 6x/3x inline.
+  const destroyEvents = engine ? withDestroyCards(engine.events) : [];
+  const masterSummonEvents = engine ? withMasterSummonMoves(engine.events, previousSeats, engine.seats) : [];
+  const masterDestroyEvents = engine ? withMasterSummonMoves(destroyEvents, previousSeats, engine.seats) : [];
   const fxReduced = preferences.reducedMotion || preferences.quality === "performance";
   // The board: the field (given by the caller), the FX layers as flat siblings of it, the prompt layer and the pile viewer.
   const renderBoard = (field: ReactNode): ReactNode => engine ? (

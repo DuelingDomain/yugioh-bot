@@ -84,8 +84,9 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(fieldBtn).toHaveAttribute("aria-pressed", "false");
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
+  // Field (W) requires Auto-detect to be enabled first.
   fireEvent.keyDown(document.body, { key: "w" });
-  expect(seat).not.toHaveAttribute("data-wc");
+  expect(seat).toHaveAttribute("data-wc");
   fireEvent.click(fieldBtn);
   expect(seat).toHaveAttribute("data-wc");
 });

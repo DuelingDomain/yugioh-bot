@@ -1045,7 +1045,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const id = ++readCounter.current; const owner = name(seat);
     const at: PopAt = { anchor: extra?.anchor ?? ctx.current?.at.anchor ?? null, feed: extra?.feed ?? ctx.current?.at.feed ?? null };
     const spot = tapMemory(seat)?.spot(x, y, hit?.quad);
-    if (!tapModeHere && hit?.preread && !found?.force) {
+    if (hit?.preread && !found?.force) {
       const { cardId, name, invalidate } = hit.preread;
       if (!setClick && openReadPile(seat, cardId)) return;
       const room=R.current.room;
