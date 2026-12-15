@@ -63,12 +63,10 @@ describe("duel format rooms", () => {
     ).toThrow(/format/);
   });
 
-  it("allows only Master Rule 5 at tag and free-for-all tables", () => {
+  it("allows Master Rules 1-5 at tag and free-for-all tables", () => {
     const { duels, ids } = setup();
     for (const format of ["tag", "ffa3", "ffa4"] as const) {
-      expect(() =>
-        duels.create({ guildId: "g1", organizerPlayerId: ids[0]!, name: "A", mode: "normal", format, masterRule: 4 }),
-      ).toThrow(/Master Rule 5/);
+      expect(duels.create({ guildId: "g1", organizerPlayerId: ids[0]!, name: "A", mode: "normal", format, masterRule: 4 }).masterRule).toBe(4);
       expect(duels.create({ guildId: "g1", organizerPlayerId: ids[0]!, name: "A", mode: "normal", format, masterRule: 5 }).masterRule).toBe(5);
     }
     expect(duels.create({ guildId: "g1", organizerPlayerId: ids[0]!, name: "A", mode: "normal", format: "1v1", masterRule: 3 }).masterRule).toBe(3);
