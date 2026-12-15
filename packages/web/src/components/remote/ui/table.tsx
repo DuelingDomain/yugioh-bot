@@ -647,7 +647,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const autoBoard = activityUi && !multi;
   const autoDetect = useCardDetection()?.autoDetect;
   const [boardOpen, setBoardOpen] = useState(autoDetect === true);
-  const webcamOnly = multi || (autoBoard ? !boardOpen : resolveWebcamOnly(choice));
+  const webcamOnly = multi || (autoBoard ? (autoDetect !== true || !boardOpen) : resolveWebcamOnly(choice));
   // One switch for the virtual board on my screen on the website (the Virtual board button, W, and the Settings drawer): it hides or shows the board of both seats. The choice is remembered per player.
   const setWebcamOnly = useCallback((next: boolean) => {
     setChoice(next);
@@ -1024,7 +1024,10 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       card.ref === targetRef && !card.faceUp && !card.token && onField(card)) : undefined;
     const setClick = !!(found?.hidden || setRef || setTwin);
     { const now = R.current.room; if (now.status !== "active" || now.state.ended) { if (!extra?.live) toast("The table is closed. Cards cannot be read here.", 4200); return; } }
-    const cached=hit?.cached&&!found?.force?publicTrackedTwin(hit.cached,R.current.room.state.seats[seat].twin):undefined;
+    // In Tap mode (Auto-detect off), cards move on the mat without automatic tracking — never return a stale
+    // cached twin or preread without reading the live frame (prevents e.g. banished Back Jack sticking over Chandraglier).
+    const tapModeHere = tapToIdentifyNow(seat);
+    const cached = !tapModeHere && hit?.cached && !found?.force ? publicTrackedTwin(hit.cached, R.current.room.state.seats[seat].twin) : undefined;
     // A stale transport quad must not steer a fresh read or bind its old ref.
     if(hit?.cached&&!cached)hit=undefined;
     if(hit?.kind==="face-down") {
@@ -1042,7 +1045,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     const id = ++readCounter.current; const owner = name(seat);
     const at: PopAt = { anchor: extra?.anchor ?? ctx.current?.at.anchor ?? null, feed: extra?.feed ?? ctx.current?.at.feed ?? null };
     const spot = tapMemory(seat)?.spot(x, y, hit?.quad);
-    if (hit?.preread && !found?.force) {
+    if (!tapModeHere && hit?.preread && !found?.force) {
       const { cardId, name, invalidate } = hit.preread;
       if (!setClick && openReadPile(seat, cardId)) return;
       const room=R.current.room;
@@ -1764,7 +1767,15 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   const cancelChip = () => { if (proposal) setProposal(null); else cancelAttack(); };
 
   // ---- keyboard ----
-  const toggleView = () => { if (multi) return; if (autoBoard) toggleField(); else setWebcamOnly(!webcamOnly); };
+  const toggleView = () => {
+    if (multi) return;
+    if (autoBoard) {
+      if (autoDetect !== true) { toast("Turn Auto-detect on first to use the virtual field."); return; }
+      toggleField();
+    } else {
+      setWebcamOnly(!webcamOnly);
+    }
+  };
   const signalSeat = solo ? state.turnSeat : mySeat;
   const signalShown = live && (solo || mySeat >= 0) && maySignal(state, signalSeat);
   // The Think button shows pressed while any seat this client controls is thinking (a solo table controls every seat).
@@ -2486,7 +2497,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             tapMiss={tray?.status === "empty" && tray.seat === seat && layers.layer === "tray" ? tray.tapMiss : undefined} holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
             twin={twin} deckRegistered={!!(registration?.deckRegistered??registration?.deck)} deckListSizes={deck?{deck:deck.main.length,extra:deck.extra.length}:undefined} info={info} extraZones={extraZones} facing={facing(seat)} boardSeats={state.seats} owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
             selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined} targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
-            warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} controls={ownControls && seat === mySeat ? <SeatControls field={{ on: boardOpen, onToggle: toggleField }} overlay={zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined} onSettings={() => openSettings("camera")} /> : undefined} boardOff={boardOff(seat) ? {} : undefined}
+            warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} webcamOnly={seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} controls={ownControls && seat === mySeat ? <SeatControls field={{ on: autoDetect === true && boardOpen, onToggle: toggleView }} overlay={zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined} onSettings={() => openSettings("camera")} /> : undefined} boardOff={boardOff(seat) ? {} : undefined}
             onZoneCard={onZoneCard} onTapPile={(seat, zone) => { cancelRead(); openPile(seat, zone, null); }} onCamPick={onCamPick} hoverTip={hoverTip} onHoverEnd={clearCamHover} onCardMenu={onCardMenu}
             tokenSlots={tokens.placing && !state.seats[seat]?.eliminated ? tokens.openSlots(seat) : control.giveSlots(seat)} onActivate={(key, card) => { if (tokens.placeAt(seat, key, card) || control.giveAt(seat, key, card)) return; if (picking && card && seat !== picking.seat && (card.zone === "monster" || card.zone === "extra-monster")) void declare(seat, card.ref); else if (!picking && (solo || seat === mySeat) && !isPile(key) && card && !card.token && live && !state.seats[seat]?.eliminated) openSubject(card, "board", undefined, true); else if (!picking && (solo || seat === mySeat) && !isPile(key)) openZonePicker(seat,key); else if (!picking && !card && (/^m[1-5]$/.test(key) || control.canGive && /^s[1-5]$/.test(key))) openZonePicker(seat,key,undefined,true,false,true); else if (card) openSubject(card); }}
             onAttack={(_key, card) => startAttack(seat, card)} onInspect={card => openSubject(card)} onPile={(zone, opener) => openPile(seat, zone, opener)} onDeck={(solo || seat === mySeat) && surrenderable(seat) ? el => { setDeckAt({ seat, rect: el.getBoundingClientRect() }); layers.toggle("deck", el); } : undefined} live={live} drag={fieldDrag(seat)} onPlate={() => { if (plate) void declare(seat); }}
