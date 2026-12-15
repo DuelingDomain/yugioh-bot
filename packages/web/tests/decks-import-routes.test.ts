@@ -1079,6 +1079,9 @@ it("uses the real resolver for the reported simulator artwork ID and rejects unp
 
 it.each(["YDK", "YDKE"])("imports generated Dueling Book mappings through %s preview and save", async format => {
   advanceFetchClock();
+  const { readFileSync } = await import("node:fs");
+  const altPasscodes = JSON.parse(readFileSync(join(import.meta.dirname, "../../duel-server/duelingbook-alt-passcodes.json"), "utf8")) as Record<string, number>;
+  const nibiruAlt = Number(Object.entries(altPasscodes).find(([, target]) => target === 27204311)?.[0] ?? 27204314);
   const directory = mkdtempSync(join(tmpdir(), "deck-import-duelingbook-"));
   try {
     const engine = new Database(join(directory, "cards.cdb"));
@@ -1086,14 +1089,14 @@ it.each(["YDK", "YDKE"])("imports generated Dueling Book mappings through %s pre
       create table datas (id integer primary key, ot integer, alias integer, type integer);
       create table texts (id integer primary key, name text);
       insert into datas values (81480460, 3, 0, 33), (1784686, 3, 0, 2), (41356846, 3, 0, 4),
-        (27204311, 3, 0, 33), (27204312, 3, 0, 16401), (53855409, 3, 0, 33), (53855410, 3, 0, 16401);
+        (27204311, 3, 0, 33), (${nibiruAlt}, 3, 0, 16401), (53855409, 3, 0, 33), (53855410, 3, 0, 16401);
       insert into texts values (81480460, 'Barrel Dragon'), (1784686, 'The Eye of Timaeus'), (41356846, 'Engine artwork'),
-        (27204311, 'Nibiru, the Primal Being'), (27204312, 'Primal Being Token'),
+        (27204311, 'Nibiru, the Primal Being'), (${nibiruAlt}, 'Primal Being Token'),
         (53855409, 'Doppelwarrior'), (53855410, 'Doppel Token');
     `);
     engine.close();
     for (const [code, name, type] of [[81480460, "Barrel Dragon", 33], [1784686, "The Eye of Timaeus", 2], [41356846, "Engine artwork", 4],
-      [27204311, "Nibiru, the Primal Being", 33], [27204312, "Primal Being Token", 0x4011],
+      [27204311, "Nibiru, the Primal Being", 33], [nibiruAlt, "Primal Being Token", 0x4011],
       [53855409, "Doppelwarrior", 33], [53855410, "Doppel Token", 0x4011]] as const) {
       mocks.engine.set(code, { name, type });
     }
@@ -1102,14 +1105,14 @@ it.each(["YDK", "YDKE"])("imports generated Dueling Book mappings through %s pre
     mocks.callDuelHost.mockImplementation(async (input: { codes: number[]; preserveArtwork: boolean }) => ({ ok: true, data: {
       codes: Object.fromEntries(await normalizeCardCodes(input.codes, directory, db, { preserveArtwork: input.preserveArtwork, fetch: upstream })),
     } }));
-    const imported = { main: [81480461, 81480461, 41356846, 27204312, 53855410], extra: [], side: [10000050] };
-    const text = format === "YDKE" ? encodeYdke(imported) : "#main\n81480461\n81480461\n41356846\n27204312\n53855410\n#extra\n!side\n10000050";
+    const imported = { main: [81480461, 81480461, 41356846, nibiruAlt, 53855410], extra: [], side: [10000050] };
+    const text = format === "YDKE" ? encodeYdke(imported) : `#main\n81480461\n81480461\n41356846\n${nibiruAlt}\n53855410\n#extra\n!side\n10000050`;
     const [shown] = await previewRows([source(text)]);
     expect(shown.errors).toEqual([]);
     expect(shown.deck).toMatchObject({ main: [81480460, 81480460, 41356846, 27204311, 53855409], side: [1784686] });
     expect(shown.notes).toContainEqual(expect.objectContaining({ from: 81480461, to: 81480460, message: expect.stringContaining("81480461 read as Barrel Dragon") }));
     expect(shown.notes).toContainEqual(expect.objectContaining({ from: 10000050, to: 1784686, message: expect.stringContaining("10000050 read as The Eye of Timaeus") }));
-    expect(shown.notes).toContainEqual(expect.objectContaining({ from: 27204312, to: 27204311, message: expect.stringContaining("27204312 read as Nibiru, the Primal Being") }));
+    expect(shown.notes).toContainEqual(expect.objectContaining({ from: nibiruAlt, to: 27204311, message: expect.stringContaining(`${nibiruAlt} read as Nibiru, the Primal Being`) }));
     expect(shown.notes).toContainEqual(expect.objectContaining({ from: 53855410, to: 53855409, message: expect.stringContaining("53855410 read as Doppelwarrior") }));
     expect(shown.notes.some((note: { from: number }) => note.from === 41356846)).toBe(false);
     const result = await (await bulk(request({ rows: [shown] }))).json();
