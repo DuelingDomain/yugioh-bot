@@ -49,9 +49,11 @@ export function SeatControls({ field, overlay, onSettings }: SeatControlsProps) 
       title={auto ? "Auto-detect is on. Click to turn it off (Tap to identify)" : "Turn on Auto-detect to automatically read cards on your mat"}
       onClick={() => detection.set(!auto)}>
       <Icon name="scan" /><span className={s.slbl}>Auto-detect</span><Mark on={auto} /></button> : null}
-    {field ? <button type="button" className={s.spill} aria-pressed={field.on} data-testid="view-board" aria-label="Virtual field" aria-keyshortcuts="W"
-      title={field.on ? "Hide the virtual field for a larger camera view (W)" : "Show the virtual field (W)"} onClick={field.onToggle}>
-      <Icon name="layers" /><span className={s.slbl}>Field</span><kbd>W</kbd><Mark on={field.on} /></button> : null}
+    {field ? <button type="button" className={s.spill} aria-pressed={auto && field.on} aria-disabled={detection && !auto ? "true" : undefined}
+      style={detection && !auto ? { opacity: 0.45 } : undefined} data-testid="view-board" aria-label="Virtual field" aria-keyshortcuts="W"
+      title={detection && !auto ? "Turn Auto-detect on first to use the virtual field" : field.on ? "Hide the virtual field for a larger camera view (W)" : "Show the virtual field (W)"}
+      onClick={field.onToggle}>
+      <Icon name="layers" /><span className={s.slbl}>Field</span><kbd>W</kbd><Mark on={auto && field.on} /></button> : null}
     {overlay ? <button type="button" className={s.spill} aria-pressed={overlay.on} data-testid="top-zones-toggle" aria-label="Overlay" aria-keyshortcuts="G"
       title={overlay.on ? "Hide the zone overlay on your camera (G)" : "Show the zone overlay on your camera (G)"} onClick={overlay.onToggle}>
       <Icon name="grid" /><span className={s.slbl}>Overlay</span><kbd>G</kbd><Mark on={overlay.on} /></button> : null}
