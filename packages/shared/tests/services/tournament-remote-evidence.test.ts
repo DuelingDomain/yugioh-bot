@@ -57,7 +57,7 @@ function setup(bestOf: 1 | 3 = 1, start = true) {
 
 it('proposes the timed winner and captures LP and extra turns in tournament evidence', () => {
   const s = setup();
-  const deadline = 1003 + 40 * 60_000;
+  const deadline = 1003 + 50 * 60_000;
   for (let at = 300_000; at < deadline; at += 300_000) s.service.touch(s.room.slug, 'g', s.actors[0].userId, at);
   s.act({type:'lp.change',seat:1,delta:-200,reason:'damage'}, 0, deadline - 1);
   for (let extra = 0; extra <= 3; extra++) s.act({type:'turn.end'}, extra % 2, deadline + extra);
