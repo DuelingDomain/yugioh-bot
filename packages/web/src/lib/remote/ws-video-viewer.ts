@@ -23,7 +23,7 @@ export const isWebRtcAvailable = () => typeof window !== "undefined" && typeof w
 /** Largest canvas side. The relay limits a frame to 256 KB, so a real stream never comes near it. */
 const MAX_SIDE = 4096;
 /** Frames waiting in a decoder before the viewer gives up on the chain and waits for the next keyframe. */
-const MAX_DECODE_QUEUE = 24;
+const MAX_DECODE_QUEUE = 4;
 /** JPEG frames decoding at the same time. A newer frame never waits for an older one: older results are dropped. */
 const MAX_JPEG_IN_FLIGHT = 2;
 const AUTH_TIMEOUT_MS = 10_000;
@@ -70,7 +70,18 @@ export class WsRemoteVideoTrack {
     if (this.stream || this.disposed || !this.canvas) return this.stream;
     const capture = (this.canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }).captureStream;
     if (typeof capture !== "function") return undefined;
-    try { this.stream = capture.call(this.canvas, 30); } catch { this.stream = undefined; }
+    // Prefer manual frame push (`captureStream(0)` + `requestFrame()`) so the browser never runs a redundant
+    // 30fps canvas readback timer when no new frame arrived (major CPU/GPU win on Discord Phoenix & low-end PCs).
+    try {
+      const manual = capture.call(this.canvas, 0);
+      const track = manual.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+      if (track && typeof track.requestFrame === "function") {
+        this.stream = manual;
+      } else {
+        for (const t of manual.getTracks()) t.stop();
+        this.stream = capture.call(this.canvas, 20);
+      }
+    } catch { this.stream = undefined; }
     return this.stream;
   }
   attach(el?: HTMLMediaElement): HTMLMediaElement {
@@ -100,9 +111,11 @@ export class WsRemoteVideoTrack {
       const size = sizeOf(frame);
       const w = clampSide(width || size.width), h = clampSide(height || size.height);
       if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
-      this.context ??= this.canvas.getContext("2d", { alpha: false });
+      this.context ??= this.canvas.getContext("2d", { alpha: false, desynchronized: true });
       if (!this.context) return;
       this.context.drawImage(frame as CanvasImageSource, 0, 0, w, h);
+      const track = this.stream?.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+      track?.requestFrame?.();
       this.frames++;
     } catch { /* A frame that cannot be drawn is skipped. */ }
     finally { try { frame.close(); } catch { /* Already closed. */ } }
@@ -192,6 +205,7 @@ class SeatDecoder {
         codec: this.codec === RemoteVideoCodec.VP8 ? VP8_CODEC : H264_CODEC,
         ...(this.codec === RemoteVideoCodec.H264 && this.description ? { description: this.description } : {}),
         ...(this.width && this.height ? { codedWidth: this.width, codedHeight: this.height } : {}),
+        hardwareAcceleration: "prefer-hardware",
         optimizeForLatency: true,
       });
     } catch {

@@ -99,7 +99,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
   const path = options.path ?? REMOTE_VIDEO_PATH;
   const authTimeoutMs = options.authTimeoutMs ?? 5000;
   const heartbeatMs = options.heartbeatMs ?? 25_000;
-  const backpressureBytes = options.backpressureBytes ?? 512_000;
+  const backpressureBytes = options.backpressureBytes ?? 128_000;
   const maxBufferedBytes = options.maxBufferedBytes ?? 8 * 1024 * 1024;
   const maxViewersPerRoom = options.maxViewersPerRoom ?? 64;
   const keyframeRequestIntervalMs = options.keyframeRequestIntervalMs ?? 1000;

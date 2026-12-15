@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { type RemoteRoom } from "@yugidraft/shared/remote";
-import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Link2, UserPlus } from "lucide-react";
+import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Crown, Link2, UserPlus } from "lucide-react";
 import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
@@ -81,6 +81,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   // null until the camera step has reported, so a step 1 is never sent before the saved camera choice has loaded.
   const [reported, setReported] = useState<LobbySetup | null>(null);
   const setup = reported ?? EMPTY_SETUP;
+  const cameraMissing = !room.solo && !me?.ready && !setup.camera;
   const setupStep = setupStepOf(setup, !!me?.ready);
   const stepOf = useSetupSteps(room, setupStep, reported !== null);
   // Until the player is past the camera, the camera panel sits right under the checklist. It stays put once the camera is on, so nothing jumps.
@@ -91,9 +92,9 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   // DuelCam Activity: the green room (big camera stage with its dock, and a slim match panel). The website keeps the layout below.
   if (activity) return <ActivityLobby ctl={ctl} room={room} activity={activity} tournament={tournament} voiceRecognition={voiceRecognition} rules={rules} decks={decks}
     reseat={async (seat, id) => { await saved.mutate(); return operation("deck", { savedDeckId: id, seat }); }}
-    alert={alert} host={host} blocked={blocked} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
+    alert={alert} host={host} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
     stepOf={stepOf} onSetup={setReported} />;
-  const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
+  const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked || cameraMissing} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
     onReady={next => void operation("ready", { ready: next })} /> : null;
   return <div className={sheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
@@ -139,13 +140,26 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
             const editable = room.solo || mine;
             const choices = decks.some(deck => deck.id === seat.deck?.savedDeckId) || !seat.deck || seat.deck.savedDeckId === null ? decks : [...decks, { id: seat.deck.savedDeckId, name: seat.deck.name }];
             const Icon = seat.ready ? CheckCircle2 : CircleDashed;
+            const isHost = room.createdBy != null && seat.userId === room.createdBy;
             return <li key={index} className={room_.seat} data-testid={`lobby-seat-${seat.seat}`} data-ready={seat.ready ? "true" : "false"} data-mine={mine ? "true" : undefined}>
               <span className={room_.avatar} aria-hidden>{seat.bot ? <Bot size={18} strokeWidth={1.5} /> : (seat.displayName.trim()[0] ?? "?").toUpperCase()}</span>
               <span className={room_.seatText}>
-                <span className={room_.seatName}>{seat.displayName}</span>
+                <span className={room_.seatName} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  {seat.displayName}
+                  {isHost ? <Crown size={14} strokeWidth={1.9} style={{ color: "#e8c067", flexShrink: 0 }} aria-label="Host" data-testid="host-crown" /> : null}
+                </span>
                 <span className={room_.seatMeta}><i className={r.dot} style={{ background: `rgb(${COLORS[seat.seat]})` }} aria-hidden />{seatNames[index]}{mine ? " · You" : seat.bot ? " · Test opponent" : ""}</span>
               </span>
-              <span className={room_.seatActions}><span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>{!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={stepOf(seat.seat)} /> : null}</span>
+              <span className={room_.seatActions}>
+                <span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>
+                {!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={stepOf(seat.seat)} /> : null}
+                {host && !mine && !seat.bot ? (
+                  <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
+                    onClick={() => void operation("transfer-host", { seat: seat.seat })}>
+                    <Crown size={13} strokeWidth={1.8} aria-hidden />Make host
+                  </SheetButton>
+                ) : null}
+              </span>
               <div className={r.deck}>
                 <SheetSelect label="Deck" ariaLabel={`Deck for ${seat.displayName}`} value={seat.deck?.savedDeckId ?? ""} disabled={busy || !editable} testId={`deck-${seat.seat}`}
                   choices={[{ value: "", label: !editable && seat.deckRegistered ? "Deck registered (private)" : "No deck" },
@@ -171,7 +185,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
 
 
         <div className={r.side}>
-          <LobbyActions ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose} />
+          <LobbyActions ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose} />
           <LobbyRulesForm ctl={ctl} room={room} rules={rules} host={host} tournament={!!tournament} />
         </div>
       </div>

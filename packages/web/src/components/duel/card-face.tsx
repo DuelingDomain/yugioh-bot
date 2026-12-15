@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext } from "react";
+import { createContext, memo, useContext } from "react";
 import type { DuelCard } from "@yugidraft/shared/duels";
 import { cn } from "@/lib/utils";
 import {
@@ -74,7 +74,7 @@ export function NegationMark({ className }: { className?: string }) {
  */
 export const RevealSetCardsContext = createContext(false);
 
-export function CardFace({
+export const CardFace = memo(function CardFace({
   card,
   location,
   sleeve,
@@ -107,7 +107,7 @@ export function CardFace({
     <div className={cn(styles.artWrap, className)} data-defense={defensePos ? "true" : "false"} data-negated={negated ? "true" : undefined}>
       {showArt && card?.code != null ? (
         <div className={styles.cardFace} data-card-art data-defense={defensePos ? "true" : "false"}>
-          <img src={cardArtUrl(card.code, "small")} alt="" className={styles.art} draggable={false} />
+          <img src={cardArtUrl(card.code, "small")} alt="" className={styles.art} draggable={false} decoding="async" />
         </div>
       ) : (
         <CardBack kind={sleeve ?? (loc === LOCATION_EXTRA ? "extra" : "deck")} />
@@ -122,7 +122,7 @@ export function CardFace({
       ) : null}
     </div>
   );
-}
+});
 
 export function cardFieldStats(card: DuelCard | null, showStats: boolean | undefined): string | null {
   if (!card || !showStats) return null;

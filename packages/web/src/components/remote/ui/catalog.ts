@@ -115,10 +115,10 @@ export function preloadRoomCards(room: RemoteRoom): Promise<void> {
   return loadCards(ids, { preload: true });
 }
 
-export async function searchCards(text: string, includeExtra = true): Promise<CardInfo[]> {
+export async function searchCards(text: string, includeExtra = true, limit = 5): Promise<CardInfo[]> {
   const q = text.trim(); if (q.length < 2) return [];
   const cards = await post({ fuzzyName: q, includeExtra }).catch(() => []);
-  remember(cards); notify(); return cards.slice(0, 5);
+  remember(cards); notify(); return cards.slice(0, limit);
 }
 
 /**

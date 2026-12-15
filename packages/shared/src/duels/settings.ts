@@ -25,8 +25,13 @@ export const DOMAIN_FFA_FIRST_TURN_DRAW_SETTING = "firstTurnDraw" as const;
 export const DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT = true;
 
 /** Whether to offer the per-duel "First player draws on turn 1" setting. */
-export function supportsFirstTurnDrawSetting(mode: DuelSettingsMode, format: DuelFormat): boolean {
-  return mode === "domain" && (format === "ffa3" || format === "ffa4");
+export function supportsFirstTurnDrawSetting(_mode: DuelSettingsMode, format: DuelFormat): boolean {
+  return format === "ffa3" || format === "ffa4";
+}
+
+export function defaultFirstTurnDrawFor(mode: DuelSettingsMode, format: DuelFormat): boolean {
+  if (mode === "domain") return format !== "1v1" ? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT : false;
+  return false;
 }
 
 /** The most seats any format uses. */
@@ -318,7 +323,7 @@ export function defaultDuelSettings(mode: DuelSettingsMode, format: DuelFormat =
     validateDeck: true,
     shuffleDeck: true,
     stopAtEveryWindow: format !== "1v1",
-    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT } : {}),
+    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: defaultFirstTurnDrawFor(mode, format) } : {}),
   };
 }
 
@@ -347,7 +352,7 @@ export function normalizeDuelSettings(mode: DuelSettingsMode, input: unknown, fo
   const extra = firstUnknownKey(input, SETTINGS_KEYS);
   if (extra) fail(`Unknown duel setting: ${extra}`);
   if (input.firstTurnDraw !== undefined && !supportsFirstTurnDrawSetting(mode, format)) {
-    fail("firstTurnDraw is only available for Domain ffa3 and ffa4");
+    fail("firstTurnDraw is only available for ffa3 and ffa4");
   }
   return parseSettingsObject(input, defaultDuelSettings(mode, format));
 }

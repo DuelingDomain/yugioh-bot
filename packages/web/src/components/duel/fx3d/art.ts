@@ -39,8 +39,8 @@ export class ArtStore {
       entry[kind] = texture;
       if (entry.uploadEarly) this.upload(texture);
     };
+    // Load "small" only (already cached by board cards); avoids double-fetching and uploading full-res textures to VRAM.
     this.load(cardArtUrl(code, "small"), (texture) => publish("small", texture));
-    this.load(cardArtUrl(code, "full"), (texture) => publish("full", texture));
     while (this.entries.size > MAX_TEXTURES) {
       const oldest = this.entries.keys().next().value as number;
       this.drop(oldest);

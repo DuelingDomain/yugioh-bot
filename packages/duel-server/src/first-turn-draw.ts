@@ -10,7 +10,7 @@ export function firstTurnDrawFor(
   settings: Pick<DuelSettings, "firstTurnDraw"> = {},
 ): boolean {
   if (supportsFirstTurnDrawSetting(mode, format)) {
-    return settings.firstTurnDraw ?? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT;
+    return settings.firstTurnDraw ?? (mode === "domain" ? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT : masterRule <= 2);
   }
   return mode === "domain" ? format !== "1v1" : masterRule <= 2;
 }

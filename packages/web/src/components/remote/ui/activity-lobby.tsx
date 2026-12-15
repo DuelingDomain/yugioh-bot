@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom, RemoteSeat, RemoteVisibility } from "@yugidraft/shared/remote";
-import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FlaskConical, Layers, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Crown, FlaskConical, Layers, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { cx, SheetButton, sheetButtonClass, sheetPage, SheetSegmented } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
@@ -56,8 +56,8 @@ function VoiceWatchSetting({ activity, room, host, busy }: { activity: ActivityT
 }
 
 /** One seat card of the match panel. An editable seat has one Deck row that opens the deck picker and the deck list step. */
-function SeatCard({ room, seat, mine, editable, decks, busy, step, operation, reseat }: {
-  room: RemoteRoom; seat: RemoteSeat; mine: boolean; editable: boolean; decks: SavedDeck[]; busy: boolean; step?: number;
+function SeatCard({ room, seat, mine, host, editable, decks, busy, step, operation, reseat }: {
+  room: RemoteRoom; seat: RemoteSeat; mine: boolean; host: boolean; editable: boolean; decks: SavedDeck[]; busy: boolean; step?: number;
   operation: RoomController["operation"]; reseat: (seat: number, savedDeckId: number) => Promise<unknown>;
 }) {
   const issues = seat.deck?.validation.issues.length ?? 0;
@@ -69,17 +69,27 @@ function SeatCard({ room, seat, mine, editable, decks, busy, step, operation, re
   const choices = decks.some(deck => deck.id === seat.deck?.savedDeckId) || !seat.deck || seat.deck.savedDeckId === null ? decks : [...decks, { id: seat.deck.savedDeckId, name: seat.deck.name }];
   const cards = seat.deck ? seat.deck.deck.main.length + seat.deck.deck.extra.length : 0;
   const format = room.format?.id ?? "normal";
+  const isHost = room.createdBy != null && seat.userId === room.createdBy;
   return <li className={g.seat} data-testid={`lobby-seat-${seat.seat}`} data-ready={seat.ready ? "true" : "false"} data-mine={mine ? "true" : undefined}>
     <div className={g.seatRow}>
       <span className={cx(room_.avatar, g.avatar)} aria-hidden>{seat.bot ? <Bot size={16} strokeWidth={1.5} /> : (seat.displayName.trim()[0] ?? "?").toUpperCase()}</span>
       <span className={g.seatText}>
-        <span className={g.seatName}>{seat.displayName}</span>
+        <span className={g.seatName} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+          {seat.displayName}
+          {isHost ? <Crown size={14} strokeWidth={1.9} style={{ color: "#e8c067", flexShrink: 0 }} aria-label="Host" data-testid="host-crown" /> : null}
+        </span>
         <span className={g.seatMeta}><i className={r.dot} style={{ background: `rgb(${COLORS[seat.seat]})` }} aria-hidden />{SEAT_NAMES[seat.seat]}{mine ? " · You" : seat.bot ? " · Test opponent" : ""}
           {!editable && seat.deckRegistered ? " · Deck registered" : ""}</span>
       </span>
       <span className={g.seatState}>
         <span className={cx(room_.status, seat.ready && room_.statusReady, g.status)}><Icon size={14} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>
         {!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={step} /> : null}
+        {host && !mine && !seat.bot ? (
+          <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
+            onClick={() => void operation("transfer-host", { seat: seat.seat })}>
+            <Crown size={13} strokeWidth={1.8} aria-hidden />Make host
+          </SheetButton>
+        ) : null}
       </span>
     </div>
     {editable ? <>
@@ -139,14 +149,32 @@ function RulesDialog({ onClose, children }: { onClose: () => void; children: Rea
  * DuelCam Activity lobby, the "green room": a compact header, the big 16:9 camera stage with its dock on the left, and a
  * slim match panel on the right (seats, the Deck row, the Match rules bar, Ready and Start). One column on small frames.
  */
-export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognition, rules, decks, reseat, alert, host, blocked, canStart, canClose, guests, confirmClose, setConfirmClose, stepOf, onSetup }: {
+export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognition, rules, decks, reseat, alert, host, blocked, cameraMissing = false, canStart, canClose, guests, confirmClose, setConfirmClose, stepOf, onSetup }: {
   ctl: RoomController; room: RemoteRoom; activity: ActivityTableSlot; tournament: RemoteTournamentLink | null; voiceRecognition: boolean; rules: LobbyRules;
   decks: SavedDeck[]; reseat: (seat: number, savedDeckId: number) => Promise<unknown>; alert: string | null;
-  host: boolean; blocked: boolean; canStart: boolean; canClose: boolean; guests: number; confirmClose: boolean; setConfirmClose: (on: boolean) => void;
+  host: boolean; blocked: boolean; cameraMissing?: boolean; canStart: boolean; canClose: boolean; guests: number; confirmClose: boolean; setConfirmClose: (on: boolean) => void;
   stepOf: (seat: number) => number | undefined; onSetup: (setup: LobbySetup) => void;
 }) {
   const { busy, operation } = ctl;
   const voice = activity.voiceTable;
+  // Auto-handover host immediately when closing/leaving the Discord Activity while in the lobby.
+  useEffect(() => {
+    if (!voice || room.status !== "lobby" || room.mySeat < 0) return;
+    const onLeave = () => {
+      try {
+        void fetch(`/api/remote/${room.slug}/leave`, {
+          method: "POST",
+          keepalive: true,
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      } catch {
+        // best-effort on unload
+      }
+    };
+    window.addEventListener("pagehide", onLeave);
+    return () => window.removeEventListener("pagehide", onLeave);
+  }, [voice, room.status, room.mySeat, room.slug]);
   const [rulesOpen, setRulesOpen] = useState(false);
   const closeRules = useRef(() => setRulesOpen(false)).current;
   const { current, savedMatchTime } = rules;
@@ -194,7 +222,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
               </div>
             </li>;
             const mine = seat.seat === room.mySeat;
-            return <SeatCard key={index} room={room} seat={seat} mine={mine} editable={room.solo || mine} decks={decks} busy={busy} step={stepOf(seat.seat)} operation={operation} reseat={reseat} />;
+            return <SeatCard key={index} room={room} seat={seat} mine={mine} host={host} editable={room.solo || mine} decks={decks} busy={busy} step={stepOf(seat.seat)} operation={operation} reseat={reseat} />;
           })}</ul>
           <button type="button" className={g.rulesBar} aria-haspopup="dialog" aria-expanded={rulesOpen} onClick={() => setRulesOpen(true)} data-testid="activity-rules-toggle">
             <SlidersHorizontal size={15} strokeWidth={1.6} aria-hidden />
@@ -202,7 +230,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
             <ChevronRight size={15} aria-hidden />
           </button>
         </div>
-        <LobbyActions className={g.cta} greenroom ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
+        <LobbyActions className={g.cta} greenroom ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
           after={!room.solo && room.seats.length <= 1 && activity.startSoloDemo ? <SoloDemoButton start={activity.startSoloDemo} /> : null} />
       </aside>
     </div>

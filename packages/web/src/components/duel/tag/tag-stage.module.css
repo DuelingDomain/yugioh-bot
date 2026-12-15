@@ -1485,3 +1485,25 @@ button.bpill[data-targets="true"] { border-color: rgb(240 192 96 / 0.85); }
 .viewport[data-strip-pending][data-strip-pending] :global([data-prompt-panel][data-tone="chain"][data-strip="true"]:not([data-precheck])) {
   visibility: hidden;
 }
+
+/* Performance / Balanced quality: eliminate infinite idle blurred beams & flickers so Chromium idles at 0 FPS under OBS. */
+:global([data-quality="balanced"]) .beam,
+:global([data-quality="performance"]) .beam {
+  display: none;
+  animation: none;
+  filter: none;
+}
+:global([data-quality="balanced"]) .acshade,
+:global([data-quality="performance"]) .acshade {
+  filter: none;
+}
+:global([data-quality="balanced"]) .bond::after,
+:global([data-quality="balanced"]) .padLight,
+:global([data-quality="balanced"]) .neon,
+:global([data-quality="balanced"]) .blink,
+:global([data-quality="performance"]) .bond::after,
+:global([data-quality="performance"]) .padLight,
+:global([data-quality="performance"]) .neon,
+:global([data-quality="performance"]) .blink {
+  animation: none;
+}

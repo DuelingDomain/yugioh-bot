@@ -305,7 +305,9 @@ export class Fx3dEngine implements Fx3dApi {
   /** `postSec` is set while an effect draws through the post pass (seconds of that effect), else null. */
   private draw(postSec: number | null = null): void {
     try {
-      if (postSec != null && this.post.render(this.scene, this.camera, postSec, this.view.w / this.view.h)) return;
+      // Skip the expensive full-viewport FBM/chromatic post-pass when quality has dropped or not in High mode.
+      const allowPost = this.quality >= 1 && this.host.closest("[data-quality]")?.getAttribute("data-quality") === "high";
+      if (allowPost && postSec != null && this.post.render(this.scene, this.camera, postSec, this.view.w / this.view.h)) return;
       this.renderer.render(this.scene, this.camera);
     } catch (error) {
       report(error, { tags: { operation: "[fx3d] render failed" } });

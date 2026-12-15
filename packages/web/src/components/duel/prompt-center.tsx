@@ -406,7 +406,7 @@ function entering(node: HTMLElement): boolean {
 }
 
 function allOptionsOnBoard(prompt: DuelPrompt, scope: ParentNode): boolean {
-  return optionsOnBoard(prompt, (key) => scope.querySelector(`[data-zones~="${key}"]`) != null);
+  return optionsOnBoard(prompt, (key) => scope.querySelector(`[data-zones~="${key}"]:not([data-zone-non-interactive="true"])`) != null);
 }
 
 /**
