@@ -36,7 +36,9 @@ export function joinContextFields(db: Database.Database, notice: JoinRequestNoti
     .get(email, normalizedNoticeEmail(email)) : undefined;
   const originalWhere = local ? requestWhere(db, waitlistNoticeSource(local.source)) : undefined;
   let where: string;
-  if (notice.source !== "sign-up") {
+  if (notice.source === "discord-activity") {
+    where = "Discord Activity (DuelCam)";
+  } else if (notice.source !== "sign-up") {
     where = notice.source === "Clerk waitlist" && originalWhere ? originalWhere : requestWhere(db, notice.source);
   } else if (notice.creatorInvite) {
     const creator = notice.creatorInvite;

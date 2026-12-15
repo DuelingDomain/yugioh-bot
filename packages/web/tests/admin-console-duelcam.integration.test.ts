@@ -53,11 +53,16 @@ describe("Discord DuelCam analytics & presence tracking", () => {
     remote.ready(solo.slug, GUILD, 1, true, now - 8_000);
     remote.start(solo.slug, GUILD, 1, now - 5_000);
 
-    // Activity open + feature telemetry
+    // Activity open + feature telemetry + remembered webcam
     recordProductEvent(db, "activity_opened", 1, { inServer: true });
     recordProductEvent(db, "activity_opened", 2, { inServer: true });
     recordProductEvent(db, "remote_feature_used", 1, { source: "discord_activity", feature: "pip_mode" });
     recordProductEvent(db, "remote_feature_used", 1, { source: "discord_activity", feature: "autodetect_on" });
+    recordProductEvent(db, "remote_feature_used", 2, { source: "discord_activity", feature: "webcam_companion" });
+    db.exec(`CREATE TABLE IF NOT EXISTS remote_camera_devices (
+      id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, guild_id TEXT NOT NULL, secret_hash TEXT NOT NULL, label TEXT NOT NULL,
+      created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER)`);
+    db.prepare("insert into remote_camera_devices(id, user_id, guild_id, secret_hash, label, created_at, last_seen_at, expires_at) values('dev1', 1, ?, 'h', 'PC', ?, ?, ?)").run(GUILD, now - 10_000, now - 5_000, now + 60_000);
 
     const range = resolveDuelRange(new URLSearchParams("range=7d"), now);
     expect(range.ok).toBe(true);
@@ -73,6 +78,8 @@ describe("Discord DuelCam analytics & presence tracking", () => {
     expect(data.summary.activePlayersDiscord).toBe(2);
     expect(data.features.pipUsers).toBe(1);
     expect(data.features.autodetectUsers).toBe(1);
+    expect(data.features.webcamCompanionUsers).toBe(1);
+    expect(data.features.rememberedWebcams).toBe(1);
     expect(data.recentDiscordSignups.map((u) => u.name)).toContain("Kaiba");
 
     // 7d stats now include remote tables & Discord active users

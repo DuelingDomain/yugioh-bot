@@ -246,7 +246,7 @@ function GiveHand({ here, onChoose, onClose }: { here?: boolean; onChoose: (card
   const [position, setPosition] = useState<Position>("attack"); const [faceUp, setFaceUp] = useState(true);
   useEffect(() => {
     const text = query.trim(); if (text.length < 2) { setFound(null); return; }
-    let on = true; const timer = setTimeout(() => { void searchCards(text, false, 15).then(list => { if (on) setFound(list); }); }, 150);
+    let on = true; const timer = setTimeout(() => { void searchCards(text, true, 15).then(list => { if (on) setFound(list); }); }, 150);
     return () => { on = false; clearTimeout(timer); };
   }, [query]);
   const monster = !!chosen && !/spell|trap/i.test(chosen.type);

@@ -1,5 +1,6 @@
 import { clerkClient } from "@clerk/nextjs/server";
 import { recordProductEvent } from "@yugidraft/shared/analytics";
+import { enqueueJoinRequest, notifyJoinRequest, type JoinRequestNotice } from "@yugidraft/shared/notify";
 import { recordPresence } from "@yugidraft/shared/presence";
 import { createPlayerService, createUserService } from "@yugidraft/shared/services";
 import { getDb } from "./db";
@@ -11,7 +12,7 @@ const DISCORD_API = "https://discord.com/api";
 export class ActivityAuthError extends Error {
   constructor(readonly code: "discord_unavailable" | "discord_refused" | "not_configured" | "account_blocked" | "account_check_unavailable", readonly status: number) { super(code); }
 }
-export type DiscordProfile = { id: string; displayName: string };
+export type DiscordProfile = { id: string; displayName: string; username?: string };
 export type ActivitySignIn = { accessToken: string; sessionToken: string; expiresAt: number; user: { id: number; discordUserId: string; displayName: string } };
 
 /** Discord's display name rules: global name, else the username. Trimmed to the players column's practical size. */
@@ -41,7 +42,8 @@ export async function exchangeActivityCode(code: string, env: NodeJS.ProcessEnv 
   if (!profileResponse.ok) throw new ActivityAuthError("discord_unavailable", 503);
   const profile = await profileResponse.json().catch(() => null) as { id?: unknown; username?: unknown; global_name?: unknown } | null;
   if (!profile || typeof profile.id !== "string" || !/^[0-9]{1,25}$/.test(profile.id)) throw new ActivityAuthError("discord_unavailable", 503);
-  return { accessToken: token.access_token, profile: { id: profile.id, displayName: displayName(profile) } };
+  const username = typeof profile.username === "string" && profile.username.trim() ? profile.username.trim().slice(0, 64) : undefined;
+  return { accessToken: token.access_token, profile: { id: profile.id, displayName: displayName(profile), username } };
 }
 
 /**
@@ -51,25 +53,40 @@ export async function exchangeActivityCode(code: string, env: NodeJS.ProcessEnv 
  */
 export function linkActivityUser(profile: DiscordProfile, guildId: string, now = Date.now()) {
   const db = getDb();
-  return db.transaction(() => {
+  const discordUserLabel = profile.username && profile.username.toLowerCase() !== profile.displayName.toLowerCase()
+    ? `${profile.displayName} (@${profile.username})`
+    : profile.displayName;
+  const notice: JoinRequestNotice = {
+    source: "discord-activity",
+    discordUserId: profile.id,
+    discordUserLabel,
+    createdAt: new Date(now).toISOString(),
+  };
+  let created = false;
+  let queued = false;
+  const user = db.transaction(() => {
     const users = createUserService(db), players = createPlayerService(db);
     const existing = users.findByDiscordId(profile.id);
-    let user;
+    let account;
     if (existing) {
-      user = existing;
-      if (!players.findByGuildAndUser(guildId, user.id)) players.findOrCreate(guildId, user.id, user.displayName);
+      account = existing;
+      if (!players.findByGuildAndUser(guildId, account.id)) players.findOrCreate(guildId, account.id, account.displayName);
     } else {
-      user = users.findById(players.findOrCreateByDiscord(guildId, profile.id, profile.displayName).userId)!;
-      recordProductEvent(db, "account_created", user.id, { source: "discord_activity" });
+      created = true;
+      account = users.findById(players.findOrCreateByDiscord(guildId, profile.id, profile.displayName).userId)!;
+      recordProductEvent(db, "account_created", account.id, { source: "discord_activity" });
+      queued = enqueueJoinRequest(db, notice);
     }
     // The marker that admits this person to Remote Duels where no session exists (ws, SFU sweep, phones). See isRemoteDuelAccount.
-    db.prepare("update users set activity_seen_at=? where id=?").run(now, user.id);
-    recordPresence(db, user.id, "/discord", now);
-    if (db.prepare("update users set first_sign_in_at=? where id=? and first_sign_in_at is null").run(now, user.id).changes > 0) {
-      recordProductEvent(db, "first_sign_in", user.id, { source: "discord_activity" });
+    db.prepare("update users set activity_seen_at=? where id=?").run(now, account.id);
+    recordPresence(db, account.id, "/discord", now);
+    if (db.prepare("update users set first_sign_in_at=? where id=? and first_sign_in_at is null").run(now, account.id).changes > 0) {
+      recordProductEvent(db, "first_sign_in", account.id, { source: "discord_activity" });
     }
-    return user;
+    return account;
   }).immediate();
+  if (created && !queued) void notifyJoinRequest(db, notice);
+  return user;
 }
 
 /**
