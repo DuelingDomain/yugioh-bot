@@ -56,15 +56,13 @@ const multiTables = ["normal", "domain"].flatMap((mode) =>
 
 describe("POST /api/duels Master Rule validation through the shared service", () => {
   it.each(multiTables.flatMap((table) => [1, 2, 3, 4].map((masterRule) => ({ ...table, masterRule }))))(
-    "rejects $mode $format MR$masterRule with 400 before storing a duel",
+    "creates $mode $format MR$masterRule with 201 and persists master_rule",
     async ({ mode, format, masterRule }) => {
       const response = await POST(request({ name: "Table", mode, format, masterRule }));
 
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: "Tag and free-for-all duels use Master Rule 5" });
-      expect(db.prepare("select count(*) as count from duels").get()).toEqual({ count: 0 });
-      expect(db.prepare("select count(*) as count from duel_seats").get()).toEqual({ count: 0 });
-      expect(notifyDuelChange).not.toHaveBeenCalled();
+      expect(response.status).toBe(201);
+      expect(await response.json()).toMatchObject({ session: { mode, format, masterRule } });
+      expect(db.prepare("select master_rule from duels").get()).toEqual({ master_rule: masterRule });
     },
   );
 

@@ -118,6 +118,7 @@ export {
 export type { CardIdentityCatalog, DeckPoolIssue } from "./pool.js";
 export { canonicalCardCode, checkDeckAgainstPool, deckCardCounts, mapDeckCodes } from "./pool.js";
 export { DUEL_BANLIST_OPTIONS, normalizeBanlistId, PINNED_OCG_BANLIST_ID } from "./banlist-options.js";
+export { PRE_ERRATA_DESCRIPTIONS, preErrataDescriptionFor } from "./pre-errata-texts.js";
 
 export interface DuelDeck {
   main: number[];

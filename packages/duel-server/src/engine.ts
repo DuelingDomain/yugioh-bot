@@ -6,7 +6,8 @@ import { scriptErrorCoreFactory } from "./script-load-scope.js";
 import { EngineLoopError } from "./engine-loop-error.js";
 import { CARD_SCRIPT_ERROR_TEXT, CORE_PROCESS_CALL_LIMIT, createScriptErrorPolicy, type DuelScriptError, type DuelScriptFatalError } from "./script-errors.js";
 import type { DuelAnswer, DuelBattleStep, DuelChainMode, DuelCardInfo, DuelDeck, DuelEngineView, DuelFormat, DuelMasterRule, DuelMode, DuelSettings, DuelScriptErrorMode, DuelZoneRef } from "@yugidraft/shared/duels";
-import { DUEL_SEAT_LEFT_ERROR_CODE, defaultChainMode, partnerSeatOf, seatCountFor, seatsOfTeam, startingLpFor, teamOfSeat } from "@yugidraft/shared/duels";
+import { DUEL_SEAT_LEFT_ERROR_CODE, defaultChainMode, partnerSeatOf, preErrataDescriptionFor, seatCountFor, seatsOfTeam, startingLpFor, teamOfSeat } from "@yugidraft/shared/duels";
+import { readPreErrataScript } from "./pre-errata-scripts.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -312,15 +313,42 @@ const MASTER_RULE_FLAGS: Record<DuelMasterRule, bigint> = {
   5: OcgDuelMode.MODE_MR5,
 };
 
-function duelFlagsFor(masterRule?: DuelMasterRule, genesys = false): bigint {
+const MULTIPLAYER_UNSUPPORTED_FLAGS =
+  OcgDuelMode.ONE_FACEUP_FIELD |
+  OcgDuelMode.SPSUMMON_ONCE_OLD_NEGATE |
+  OcgDuelMode.CANNOT_SUMMON_OATH_OLD |
+  OcgDuelMode.INVERTED_QUICK_PRIORITY |
+  OcgDuelMode.RELAY;
+
+function duelFlagsFor(masterRule?: DuelMasterRule, genesys = false, seatCount = 2): bigint {
   const rule = masterRule ?? 5;
   if (rule !== 1 && rule !== 2 && rule !== 3 && rule !== 4 && rule !== 5) {
     throw new Error(`Unknown master rule ${String(rule)}`);
   }
   // Keep the selected Master Rule's timing/summon rules; Genesys changes only field geometry.
-  // In particular, do not switch multiplayer to MR1-4: their old-rule flags are rejected by SetupDuelists.
-  const flags = MASTER_RULE_FLAGS[rule];
+  // For N-seat duels (>2 duelists), strip the legacy 2-player-only flags rejected by SetupDuelists so MR1-MR4 work in FFA/Tag.
+  let flags = MASTER_RULE_FLAGS[rule];
+  if (seatCount > 2) {
+    flags &= ~MULTIPLAYER_UNSUPPORTED_FLAGS;
+  }
   return genesys ? flags & ~(OcgDuelMode.EMZONE | OcgDuelMode.PZONE | OcgDuelMode.SEPARATE_PZONE) : flags;
+}
+
+/** Wraps CardDatabase so views/prompts display pre-errata descriptions when settings.preErrata is enabled. */
+function withPreErrataDescriptions(base: CardDatabase): CardDatabase {
+  const cache = new Map<number, DuelCardInfo | undefined>();
+  return {
+    ...base,
+    get(code: number): DuelCardInfo | undefined {
+      if (cache.has(code)) return cache.get(code);
+      const info = base.get(code);
+      if (!info) { cache.set(code, undefined); return undefined; }
+      const pre = preErrataDescriptionFor(code);
+      const next = pre ? { ...info, description: pre } : info;
+      cache.set(code, next);
+      return next;
+    },
+  };
 }
 
 function engineStartConfig(settings?: DuelSettings): {
@@ -396,10 +424,12 @@ export async function createEngineGame(options: EngineGameOptions): Promise<Engi
   }
   const start = engineStartConfig(options.settings);
   const firstTurnDraw = options.firstTurnDraw ?? firstTurnDrawFor(options.mode, options.masterRule, format, options.settings);
-  const flags = (duelFlagsFor(options.masterRule, options.settings?.genesys != null) & ~OcgDuelMode.FIRST_TURN_DRAW)
+  const preErrata = options.settings?.preErrata === true;
+  const flags = (duelFlagsFor(options.masterRule, options.settings?.genesys != null, seatCount) & ~OcgDuelMode.FIRST_TURN_DRAW)
     | (firstTurnDraw ? OcgDuelMode.FIRST_TURN_DRAW : 0n);
   const seed = parseSeed(options.seed);
-  const cards = loadCardDatabase(options.dataDirectory);
+  const baseCards = loadCardDatabase(options.dataDirectory);
+  const cards = preErrata ? withPreErrataDescriptions(baseCards) : baseCards;
   // Duels with more than two seats read the Lua overlay. 1v1 gets none, so its script text stays the original.
   const overlay = multi ? loadMultiScriptsFor(options.dataDirectory, options.multiScriptsDirectory) : undefined;
   const scriptErrors = createScriptErrorPolicy({ ...options, engine: "pinned" });
@@ -413,7 +443,8 @@ export async function createEngineGame(options: EngineGameOptions): Promise<Engi
     return cards.cardData(code);
   };
   const scriptReader = (name: string) => {
-    const content = cards.readScript(name, overlay);
+    const preScript = preErrata ? readPreErrataScript(name) : null;
+    const content = preScript ?? cards.readScript(name, overlay);
     if (!content && !isOptionalCardScript(name, cards.cardData)) errors.push(`Missing script ${name}`);
     return content;
   };
