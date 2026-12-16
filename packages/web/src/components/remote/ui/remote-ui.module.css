@@ -1234,7 +1234,9 @@
 .cb.ok{color:var(--ok);border-color:rgb(121 217 168/.45)}
 .statline{font-size:calc(12*var(--u));color:var(--ink3)}
 .ended{grid-column:1 / -1;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 14px;text-align:center;padding:8px 10px;color:var(--gold-ink);font-weight:700;border:1px solid var(--line2);border-radius:8px;background:var(--p2)}
-.ended b{font-weight:800}
+.endedBanner{order:-1;grid-row:1;padding:14px 20px;gap:12px 20px;border-radius:12px;border-color:rgb(143 122 255/.45);background:linear-gradient(135deg,rgb(19 32 55/.94),rgb(10 17 32/.96));box-shadow:0 14px 36px rgb(0 0 0/.55)}
+.endedCopy{display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:6px 10px}
+.ended b{font-weight:800;font-size:calc(15*var(--u))}
 .ended span{font-weight:600;color:var(--ink2,var(--ink))}
 .ended a{text-decoration:none}
 
@@ -2227,8 +2229,8 @@
 .app[data-activity] .bar.mine{border-color:var(--vio-line);background:linear-gradient(90deg,rgb(109 82 245/.10),transparent 40%,transparent 60%,rgb(109 82 245/.10)),rgb(10 17 32/.94);box-shadow:0 0 0 1px rgb(143 122 255/.25),0 0 34px -8px rgb(109 82 245/.55),0 18px 50px -10px rgb(0 0 0/.8)}
 .bar[data-activity] .bover>.undo{order:1}
 .bar[data-activity] .bover>.bsig{order:2;flex:0 1 auto;justify-content:flex-start}
-.bar[data-activity]>.bphase{order:3}
-.bar[data-activity] .bover>.bmenu{order:4}
+.bar[data-activity] .bover>.bmenu{order:3}
+.bar[data-activity]>.bphase{order:4}
 .bar[data-activity] .bover>.pback{order:5}
 .bar[data-activity]>.bvoice,.bar[data-activity]>.bvoff{order:6}
 .bar[data-activity]>.pass{order:7}

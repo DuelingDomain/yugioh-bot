@@ -2,7 +2,7 @@
 
 import {announceNotACard} from '@/lib/remote/set-card-diagnostics';
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
-import { inActivity as inDiscordActivity, remotePath } from "@/lib/activity/runtime";
+import { inActivity as inDiscordActivity, remoteNavigate, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -2470,10 +2470,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
         {firstPick}
         <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />
-        {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? <div className={s.ended} role="status" data-testid="table-ended">
-          <b>This table has ended.</b>
-          <span>{matchTimeReason(match, name, { of: seat => state.seats[seat]?.resources.lp ?? 0, seats: seatCount, out: seat => !!state.seats[seat]?.eliminated }) ?? endedWhy(room, state.winnerSeat != null ? name(state.winnerSeat) : null)}</span>
-          <a className={`${s.btn} ${s.go} ${s.sm}`} href={remotePath("/duels/new?type=remote")} data-testid="new-table">New table</a>
+        {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? <div className={`${s.ended} ${s.endedBanner}`} role="status" data-testid="table-ended">
+          <div className={s.endedCopy}>
+            <b>This table has ended.</b>
+            <span>{matchTimeReason(match, name, { of: seat => state.seats[seat]?.resources.lp ?? 0, seats: seatCount, out: seat => !!state.seats[seat]?.eliminated }) ?? endedWhy(room, state.winnerSeat != null ? name(state.winnerSeat) : null)}</span>
+          </div>
+          <a className={`${s.btn} ${s.go}`} href={remotePath("/duels/new?type=remote")} data-testid="new-table"
+            onClick={event => { if (inActivity) { event.preventDefault(); remoteNavigate("/duels/new?type=remote"); } }}>New table</a>
         </div> : null}
         {!solo && seatCount > 2 && mySeat >= 0 && live && state.seats[mySeat]?.eliminated ? <div className={s.ended} role="status" data-testid="out-watching">
           <b>You are out of this game.</b>
@@ -2511,13 +2514,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             hand={handOf(seat)} thinkingSince={thinking.get(seat)}
             cameraSetup={cameraSetup} onToken={live && mySeat >= 0 ? () => void tokens.create(seat) : undefined}
             activity={activityUi} track={activityUi ? undefined : <PhaseTrack seat={seat} name={name(seat)} turn={seat === turnShown} phase={state.phase} canAct={live && myTurn && !state.attack} onPick={phaseAsk.pick} />} turnIn={turnIn && seat === turnShown}
-            emptyFeedAction={seat !== mySeat ? undefined : activityUi && companionCameraMode()
+            emptyFeedAction={seat !== mySeat || room.status === "ended" ? undefined : activityUi && companionCameraMode()
               ? !companion.live && !hub.sourceFor(seat) ? <button type="button" className={`${s.btn} ${s.sm} ${s.camOnActivity}`} disabled={companion.busy} title={companion.error || "Opens your webcam in your browser. It shows here in a few seconds."} onClick={event => { event.stopPropagation(); void companion.open(); }} data-testid="camera-on-feed">{companion.opened ? "Open camera again" : "Turn camera on"}</button> : undefined
               : !hub.cameraOn && !hub.starting ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} onClick={event => { event.stopPropagation(); void (hub.manual(seat) ? hub.useWebcam() : hub.enableCamera()); }} data-testid="camera-on-feed">Turn camera on</button> : undefined}
             emptyFeedText={hub.manual(seat) ? `No camera (manual). Use ${voiceRecognition ? "voice, " : ""}typing and your board twin.` : hub.health(seat).label === "Scan mode" ? "Scan mode · follow the board twin and log." : bot ? "Test opponent. No camera." : seat === mySeat ? (hub.starting ? "Starting your camera…" : "Your camera is off.") : `Waiting for ${name(seat)}'s camera.`} />;
         })}
       </main>
-      <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={live && myTurn && !state.attack && !ownFirstPending} nextSeat={nextSeat} passHot={state.phase === "end"} mine={!solo && mySeat === turnShown} turnIn={turnIn}
+      {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? null : <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={live && myTurn && !state.attack && !ownFirstPending} nextSeat={nextSeat} passHot={state.phase === "end"} mine={!solo && mySeat === turnShown} turnIn={turnIn}
         activity={activityUi ? { canPhase: live && myTurn && !state.attack && turnShown >= 0, onPhase: phaseAsk.pick } : undefined}
         backTo={previousYgoPhase(state)} ask={phaseAsk.ask} onAsk={phaseAsk.setAsk} onAskYes={id => { phaseAsk.setAsk(null); phaseBack(id); }} onAskNo={() => phaseAsk.setAsk(null)} onPass={passTurn} dockRef={dockRef}
         undo={{ spokenUndo: false, recognition: voiceRecognition, label: undoText, chip: newestUndo ? undoChipText(newestUndo) ?? undefined : undefined, enabled: canUndo, reason: newestUndo?.reason, flash, histOpen: layers.layer === "hist", onUndo: () => void doUndo(), onHist: el => layers.toggle("hist", el) }}
@@ -2529,10 +2532,10 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={event => { okNow(); event.currentTarget.blur(); }} title="OK: no response" data-testid="ok-button">OK <kbd>Space</kbd></button>
             {handShown ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} ref={handButton} aria-pressed={!!handRow} aria-expanded={!!handRow} onClick={event => { setHandRow(row => row ? null : { seat: handSeat }); event.currentTarget.blur(); }} aria-label="Hand effect" title="Hand effect: activate a card from your hand, such as a hand trap" data-testid="hand-effect-button"><span>Hand<span className={s.hef}> effect</span></span> <kbd>H</kbd></button> : null}
           </div> : null}</>}
-        onSurrender={canSurrender && !inActivity ? el => openLeave("game", el) : undefined} onQuit={canQuit && !inActivity ? el => openLeave("match", el) : undefined}
+        onSurrender={canSurrender ? el => openLeave("game", el) : undefined} onQuit={canQuit && !inActivity ? el => openLeave("match", el) : undefined}
         voice={micSection ? { state: micState, muted, onMute: () => setMuted(v => !v), level: voice.level, recognition: voiceRecognition, proposal: !!chip, onOpenSettings: () => openDrawer("settings"), details:
           <VoxSection recognition={voiceRecognition} transcript={shownTranscript} proposal={chip} samples={voiceRecognition ? [...voiceCommands] : []} onConfirm={() => { chip?.run(); setProposal(null); }} onCancel={cancelChip}
-            onSample={text => apply(interpret(text, voiceContext()), text, `sample-${Date.now()}`)} /> } : null} />
+            onSample={text => apply(interpret(text, voiceContext()), text, `sample-${Date.now()}`)} /> } : null} />}
     </div>
 
     {/* Loads the saved feedback choice when the table mounts (the admin capture switch needs it before any drawer opens) and shows the first-time consent as a small card, not in the drawer. */}
