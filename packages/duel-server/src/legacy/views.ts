@@ -71,7 +71,7 @@ export function moveReveals(
   code: number,
 ): void {
   const origin = slotKey(from.controller, from.location, from.sequence);
-  const forget = to.location === 0 || to.location === OcgLocation.DECK || (to.location === OcgLocation.EXTRA && isFacedownPosition(to.position));
+  const forget = to.location === 0 || to.location === OcgLocation.DECK || ((to.location === OcgLocation.EXTRA || to.location === OcgLocation.REMOVED) && isFacedownPosition(to.position));
   for (const tracked of reveals.values()) {
     const stored = tracked.get(origin);
     tracked.delete(origin);
