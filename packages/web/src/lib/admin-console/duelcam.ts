@@ -163,7 +163,7 @@ export function loadDuelCamAnalytics(db: Database.Database, guild: string, range
 
   let rememberedWebcams = 0;
   try {
-    rememberedWebcams = (db.prepare("select count(distinct user_id) as n from remote_camera_devices where last_used_at >= @fromMs and last_used_at < @toMs").get({ fromMs, toMs }) as { n: number }).n;
+    rememberedWebcams = (db.prepare("select count(distinct user_id) as n from remote_camera_devices where last_seen_at >= @fromMs and last_seen_at < @toMs").get({ fromMs, toMs }) as { n: number }).n;
   } catch { /* table created on first camera remember */ }
 
   const recentDiscordSignups = (db.prepare(`

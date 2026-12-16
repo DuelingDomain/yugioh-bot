@@ -223,14 +223,25 @@ async function handlePOST(request: Request) {
     // Best match first. Extra Deck monsters only when the caller can hold them (a cube has an Extra pool).
     const includeExtra = body.includeExtra === true;
     let cards = await catalog.syncCardsByFuzzyName(fuzzyName, { includeExtra });
-    if (cards.length === 0) {
-      // A typo ("drak hole") matches no name as written. Look up each long word on its own, then rank by near matches.
-      const words = [...new Set(normalizeImportedCardName(fuzzyName).split(" ").filter((word) => word.length >= 4))].slice(0, 3);
+    if (cards.length < 6) {
+      // Lazy / typo-tolerant fallback: match words (>=3 chars) and 3-4 char prefixes (e.g. "gamaciel" -> "gam", "lava golm" -> "lav"/"gol"),
+      // then rank all candidates by edit/typo similarity so similar-name recommendations always appear.
+      const normalized = normalizeImportedCardName(fuzzyName);
+      const rawWords = normalized.split(" ").filter((word) => word.length >= 3);
+      const probes = [...new Set([
+        ...rawWords,
+        ...rawWords.map((word) => word.slice(0, word.length >= 5 ? 4 : 3)),
+      ])].slice(0, 5);
       const found = new Map<number, Awaited<ReturnType<typeof catalog.syncCardsByFuzzyName>>[number]>();
-      for (const word of words) {
-        for (const card of await catalog.syncCardsByFuzzyName(word, { includeExtra, limit: 80 })) found.set(card.ygoprodeckId, card);
+      for (const card of cards) found.set(card.ygoprodeckId, card);
+      for (const probe of probes) {
+        for (const card of await catalog.syncCardsByFuzzyName(probe, { includeExtra, limit: 80 })) {
+          found.set(card.ygoprodeckId, card);
+        }
       }
-      cards = rankCardsByTypo([...found.values()], fuzzyName).slice(0, 24);
+      const ranked = rankCardsByTypo([...found.values()], fuzzyName);
+      const exactIds = new Set(cards.map((c) => c.ygoprodeckId));
+      cards = [...cards, ...ranked.filter((c) => !exactIds.has(c.ygoprodeckId))].slice(0, 24);
     }
     return NextResponse.json({ cards: cards.map(remoteDuelsEnabledFor(actor.userId) ? toRemoteCardSummary : toCardSummary), unknownIds: [] });
   }

@@ -1,5 +1,6 @@
 import { normalizeBanlistId } from "../../duels/index.js";
 import { TCG_2026_09_LIMITS, TCG_2026_10_19_LIMITS, OCG_2026_07_LIMITS, OCG_2026_10_LIMITS, type BanlistLimit } from "./compiled.js";
+import { hasHistoricalBanlist, historicalBanlistLimitsFor } from "./historical.js";
 
 export type { BanlistLimit };
 
@@ -20,8 +21,11 @@ const LISTS: Record<string, Record<number, BanlistLimit> | null> = {
 
 export function banlistLimitsFor(id: string): Record<number, BanlistLimit> | null {
   id = normalizeBanlistId(id);
-  if (!Object.hasOwn(LISTS, id)) {
-    throw new Error(`Unknown banlist ${id}`);
+  if (Object.hasOwn(LISTS, id)) {
+    return LISTS[id] ?? null;
   }
-  return LISTS[id] ?? null;
+  if (hasHistoricalBanlist(id)) {
+    return historicalBanlistLimitsFor(id);
+  }
+  throw new Error(`Unknown banlist ${id}`);
 }

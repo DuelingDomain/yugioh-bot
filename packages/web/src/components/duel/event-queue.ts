@@ -445,10 +445,20 @@ function queueDestinationFrame(): void {
 
 /** Keep flights and landing overlays attached with one shared read-then-write animation frame. */
 export function followMoveDestination<T>(event: DuelEvent, read: (dest: HTMLElement | null) => T, write: (sample: T) => void): () => void {
-  const follower: DestinationFollower = { read: () => read(findMoveDestination(event)), write: (sample) => write(sample as T) };
+  let cachedDest: HTMLElement | null = null;
+  const follower: DestinationFollower = {
+    read: () => {
+      if (!cachedDest || !cachedDest.isConnected) {
+        cachedDest = findMoveDestination(event);
+      }
+      return read(cachedDest);
+    },
+    write: (sample) => write(sample as T),
+  };
   destinationFollowers.add(follower);
   queueDestinationFrame();
   return () => {
+    cachedDest = null;
     destinationFollowers.delete(follower);
     if (destinationFollowers.size === 0 && destinationFrame != null) {
       window.cancelAnimationFrame(destinationFrame);

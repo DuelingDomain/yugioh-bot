@@ -14,9 +14,13 @@ export interface JoinRequestNotice {
   email?: string;
   /** Used for a Clerk user without an email address. Never included in the message. */
   subjectId?: string;
+  /** Discord user ID for Discord Activity sign-ups (no Clerk account or email). */
+  discordUserId?: string;
+  /** Display label for Discord Activity sign-ups (e.g. DisplayName (@username)). */
+  discordUserLabel?: string;
   /** Clerk waitlist entry ID, bound even when the form already queued the alert. */
   clerkEntryId?: string;
-  source: WaitlistNoticeSource | "Clerk waitlist" | "sign-up";
+  source: WaitlistNoticeSource | "Clerk waitlist" | "sign-up" | "discord-activity";
   createdAt?: string;
   creatorInvite?: CreatorSignUpAttribution;
   heardFrom?: { heardFrom: HeardFrom; detail: string | null };
@@ -73,7 +77,8 @@ export function enqueueJoinRequest(db: Database.Database, notice: JoinRequestNot
     }
     return false;
   }
-  const signup = notice.source === "sign-up";
+  const discordActivity = notice.source === "discord-activity";
+  const signup = notice.source === "sign-up" || discordActivity;
   const hash = notificationSubjectHash(notice);
   // Preserve the deletion link even if the owner disables signup alerts and the
   // user has not yet signed in locally. Email changes must not orphan a waitlist alert.
@@ -96,9 +101,12 @@ export function enqueueJoinRequest(db: Database.Database, notice: JoinRequestNot
       on conflict(kind,subject_hash) do nothing`).run(signup ? "signup" : "join", hash, now);
     if (!inserted.changes) return;
     if (action) db.prepare("update discord_waitlist_actions set channel_id=coalesce(channel_id,?) where id=?").run(channelId, action.id);
+    const identityField = discordActivity
+      ? { name: "Discord user", value: emailCode(notice.discordUserLabel?.trim() || "Duelist") }
+      : { name: "Email", value: email ? emailCode(maskedEmail(email)) : "Email unavailable" };
     const payload = action?.completed_at !== null && action ? waitlistDecisionPayload(action) : {
-      embeds: [{ title: signup ? "New account created" : "Waitlist request: needs your decision", url: dashboardUrl(), timestamp: notice.createdAt ?? now,
-        fields: [{ name: "Email", value: email ? emailCode(maskedEmail(email)) : "Email unavailable" },
+      embeds: [{ title: discordActivity ? "New Discord Activity account" : signup ? "New account created" : "Waitlist request: needs your decision", url: dashboardUrl(), timestamp: notice.createdAt ?? now,
+        fields: [identityField,
           ...joinContextFields(db, notice)] }],
       ...(action ? { components: [{ type: 1, components: [
         { type: 2, style: 3, label: "Approve", custom_id: `wl:approve:${action.id}` },
@@ -141,7 +149,8 @@ export async function notifyJoinRequest(db: Database.Database, notice: JoinReque
   try {
     if (enqueueJoinRequest(db, notice)) return;
     const url = process.env.DISCORD_ADMIN_WEBHOOK_URL?.trim();
-    const signup = notice.source === "sign-up";
+    const discordActivity = notice.source === "discord-activity";
+    const signup = notice.source === "sign-up" || discordActivity;
     const enabled = signup ? process.env.DISCORD_SIGNUP_ALERTS_ENABLED === "1"
       : (process.env.DISCORD_JOIN_REQUEST_ALERTS_ENABLED ?? "1") === "1";
     if (!url || !enabled) return;
@@ -149,7 +158,7 @@ export async function notifyJoinRequest(db: Database.Database, notice: JoinReque
     let email = notice.email?.trim().toLowerCase();
     // Match the waitlist route's normalization; keep unusable Clerk text literal.
     if (email) email = normalizeEmailDomain(email) ?? email;
-    const subject = email ? `email:${email}` : notice.subjectId ? `clerk:${notice.subjectId}` : null;
+    const subject = email ? `email:${email}` : notice.subjectId ? `clerk:${notice.subjectId}` : notice.discordUserId ? `discord:${notice.discordUserId}` : null;
     if (!subject) return;
     const now = new Date().toISOString();
     const claim = db.prepare(`
@@ -162,13 +171,16 @@ export async function notifyJoinRequest(db: Database.Database, notice: JoinReque
 
     const emailText = !email ? "Email unavailable"
       : process.env.DISCORD_ADMIN_SHOW_FULL_EMAIL === "1" ? email : maskedEmail(email);
+    const identityField = discordActivity
+      ? { name: "Discord user", value: emailCode(notice.discordUserLabel?.trim() || "Duelist") }
+      : { name: "Email", value: email ? emailCode(emailText) : emailText };
     const body = JSON.stringify({
       allowed_mentions: { parse: [] },
       embeds: [{
-        title: signup ? "New account created" : "Waitlist request: needs your decision",
+        title: discordActivity ? "New Discord Activity account" : signup ? "New account created" : "Waitlist request: needs your decision",
         url: dashboardUrl(), timestamp: notice.createdAt ?? now,
         fields: [
-          { name: "Email", value: email ? emailCode(emailText) : emailText },
+          identityField,
           ...joinContextFields(db, notice),
         ],
       }],

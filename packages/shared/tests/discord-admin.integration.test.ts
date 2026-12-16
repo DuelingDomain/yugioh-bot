@@ -118,6 +118,24 @@ describe("shared Discord administration with SQLite", () => {
     ]) }] });
   });
 
+  it("queues a deduplicated signup_alert for new Discord Activity accounts", async () => {
+    await notifyJoinRequest(db, { source: "discord-activity", discordUserId: "999001", discordUserLabel: "Seto (@kaiba)" });
+    await notifyJoinRequest(db, { source: "discord-activity", discordUserId: "999001", discordUserLabel: "Seto (@kaiba)" });
+    const rows = claimOutbox(db, 5);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].kind).toBe("signup_alert");
+    expect(JSON.parse(rows[0].payload_json)).toMatchObject({
+      allowed_mentions: { parse: [] },
+      embeds: [{
+        title: "New Discord Activity account",
+        fields: [
+          { name: "Discord user", value: "`Seto (@kaiba)`" },
+          { name: "Where", value: "Discord Activity (DuelCam)" },
+        ],
+      }],
+    });
+  });
+
   it("uses the stored account link and current owner list for both actor types", () => {
     expect(lookupSiteAccount(db, { discordUserId: "discord-owner" })).toMatchObject({ siteUserId: 1 });
     expect(isAdminActor(db, owner)).toBe(true);

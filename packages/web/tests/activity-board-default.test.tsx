@@ -39,11 +39,11 @@ it("hides the virtual board of every seat in the Activity by default and lets Fi
   const bot = soloTable();
   expect(bot).toHaveAttribute("data-wc");
   expect(screen.getByTestId("seat-0")).toHaveAttribute("data-wc");
-  // The Field (W) button toggles the virtual board on and off.
+  // Field (W) stays disabled until Auto-detect is turned on.
   const fieldBtn = screen.getByTestId("view-board");
   expect(fieldBtn).toHaveAttribute("aria-pressed", "false");
   fireEvent.keyDown(document.body, { key: "w" });
-  expect(bot).not.toHaveAttribute("data-wc");
+  expect(bot).toHaveAttribute("data-wc");
   fireEvent.click(fieldBtn);
   expect(bot).toHaveAttribute("data-wc");
   // Auto-detect on opens the board; Field (W) can still hide it while Auto-detect stays on.

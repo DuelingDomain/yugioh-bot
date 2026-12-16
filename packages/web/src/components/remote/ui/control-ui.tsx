@@ -214,8 +214,27 @@ export function useControlChange({ act, room, live, extraZones, layers, info, na
   const node: ReactNode = layers.layer === "control" && view ? <PopupFrame at={CENTER} layer="control" label={heading} testid="control-dialog">
     <div className={t.dialog}><h3>{heading}</h3>{body}</div>
   </PopupFrame> : null;
+  const giveOpponents = giving && canGive
+    ? room.seats
+        .filter(seat => seat.seat !== giving.seat && !state.seats[seat.seat]?.eliminated)
+        .map(seat => ({ seat: seat.seat, name: seat.displayName, slots: giveSlots(seat.seat) ?? [] }))
+        .filter(entry => entry.slots.length > 0)
+    : [];
   const bar = giving && canGive ? <div className={t.bar} role="toolbar" aria-label="Give a card" data-testid="give-bar">
-    <span className={t.barText} role="status">Click a free {giving.row === "monster" ? "Monster" : "Spell & Trap"} Zone on an opponent's field for <b>{giving.name}</b>. It stays yours there. Move its paper card off your zones.</span>
+    <span className={t.barText} role="status">Click a free {giving.row === "monster" ? "Monster" : "Spell & Trap"} Zone on an opponent&apos;s field (or pick one below) for <b>{giving.name}</b>.</span>
+    <span className={t.row} style={{ flexWrap: "wrap", gap: 4 }}>
+      {giveOpponents.map(opp => (
+        <span key={opp.seat} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          {giveOpponents.length > 1 ? <span className={t.note}>{opp.name}:</span> : null}
+          {opp.slots.map(key => (
+            <button key={`${opp.seat}:${key}`} type="button" className={`${s.btn} ${s.sm} ${s.go}`} data-testid={`give-slot-${opp.seat}-${key}`}
+              onClick={() => { if (!givingNow.current) sendGiven(giving, opp.seat, Number(key[1])); }}>
+              {key.toUpperCase()}
+            </button>
+          ))}
+        </span>
+      ))}
+    </span>
     <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={() => setGiving(null)} data-testid="give-cancel">Cancel <kbd>Esc</kbd></button>
   </div> : null;
   return { offer, take, giveBack, askEquip, node: <>{node}{bar}</>, may, give, giveSlots, giveAt, giveHere, giveCard, giveFromHand, giving: !!giving && canGive, canGive };
@@ -227,7 +246,7 @@ function GiveHand({ here, onChoose, onClose }: { here?: boolean; onChoose: (card
   const [position, setPosition] = useState<Position>("attack"); const [faceUp, setFaceUp] = useState(true);
   useEffect(() => {
     const text = query.trim(); if (text.length < 2) { setFound(null); return; }
-    let on = true; const timer = setTimeout(() => { void searchCards(text, false).then(list => { if (on) setFound(list.slice(0, 30)); }); }, 200);
+    let on = true; const timer = setTimeout(() => { void searchCards(text, true, 15).then(list => { if (on) setFound(list); }); }, 150);
     return () => { on = false; clearTimeout(timer); };
   }, [query]);
   const monster = !!chosen && !/spell|trap/i.test(chosen.type);

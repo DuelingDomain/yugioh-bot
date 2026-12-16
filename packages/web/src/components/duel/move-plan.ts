@@ -584,10 +584,24 @@ export function planMoves(fresh: readonly DuelEvent[], options: PlanOptions): Mo
     if (joined) run.push(item);
     else runs.push([item]);
   }
+  // Mass hand-add effects (e.g. Cyber Jar across 4 FFA seats adding 10-20 cards) must not play
+  // strictly serial 1.18s center-screen showcases: downgrade >2 simultaneous "add" moves to fast flights.
+  const addCount = candidates.reduce((n, item) => n + (item.style === "add" ? 1 : 0), 0);
+  const massAddBatch = addCount > 2;
+  if (massAddBatch) {
+    for (const item of candidates) {
+      if (item.style === "add") {
+        item.style = "draw";
+        item.origin = null;
+      }
+    }
+  }
   const ordered = runs.flatMap((run) => [...run.filter((item) => item.style === "add"), ...run.filter((item) => item.style !== "add")]);
   candidates.splice(0, candidates.length, ...ordered);
 
-  const t0 = Math.max(now, state.nextStartAt);
+  // Never let an animation backlog drift more than 2.5s ahead of real time (prevents FFA catch-up lag).
+  const MAX_BACKLOG_MS = 2500;
+  const t0 = Math.min(Math.max(now, state.nextStartAt), now + MAX_BACKLOG_MS);
   const t0Free = now;
   // The Tributes of a Tribute Summon lift together (a short stagger) and the summoned monster starts as their last
   // energy lands, so it cannot start before then: its start is a floor, like a battle hold.
@@ -598,7 +612,7 @@ export function planMoves(fresh: readonly DuelEvent[], options: PlanOptions): Mo
       : t0 + (item.tributeWait - 1) * TRIBUTE_TIMING.staggerMs + TRIBUTE_FLIGHT_MS - TRIBUTE_TIMING.summonLeadMs;
     item.notBefore = Math.max(item.notBefore, energyEnd);
   }
-  const deal = isDealBatch(candidates.map((item) => item.event)) && candidates.every((item) => !item.takeover && !item.silent);
+  const deal = (massAddBatch || isDealBatch(candidates.map((item) => item.event))) && candidates.every((item) => !item.takeover && !item.silent);
   const place = (speed: number) => {
     let cursor = t0;
     const out: Array<{ start: number; dur: number; phases: ShowcasePhases | null }> = [];
@@ -679,8 +693,11 @@ export function planMoves(fresh: readonly DuelEvent[], options: PlanOptions): Mo
   });
   state.nextStartAt = layout.cursor;
   sequenceEffects(fresh, [...plans.values()], now, reduced);
-  // Keep the queue's existing overlap gate on its final, reconciled flight.
-  state.nextStartAt += created[created.length - 1].startAt - layout.out[layout.out.length - 1].start;
+  // Keep the queue's existing overlap gate on its final, reconciled flight, clamped so clients stay caught up.
+  state.nextStartAt = Math.min(
+    state.nextStartAt + (created[created.length - 1].startAt - layout.out[layout.out.length - 1].start),
+    now + MAX_BACKLOG_MS + queueCap,
+  );
   return created;
 }
 

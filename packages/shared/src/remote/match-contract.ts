@@ -4,7 +4,7 @@ import { remoteActionIdSchema, remoteActionMeta as meta, remoteSeatSchema as sea
 
 export type RemoteBestOf = DuelBestOf;
 export const REMOTE_MATCH_MINUTES = [0, 30, 40, 45, 50, 60] as const;
-export const DEFAULT_REMOTE_MATCH_MINUTES = 40;
+export const DEFAULT_REMOTE_MATCH_MINUTES = 50;
 export const REMOTE_EXTRA_TURNS = 3;
 export const remoteMatchMinutesSchema = z.literal(REMOTE_MATCH_MINUTES);
 export type RemoteMatchMinutes = z.infer<typeof remoteMatchMinutesSchema>;

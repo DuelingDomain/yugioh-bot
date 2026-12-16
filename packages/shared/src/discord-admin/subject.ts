@@ -6,8 +6,8 @@ export function normalizedNoticeEmail(email: string): string {
   return normalizeEmailDomain(value) ?? value;
 }
 
-export function notificationSubjectHash(subject: { email?: string; subjectId?: string }): string | null {
+export function notificationSubjectHash(subject: { email?: string; subjectId?: string; discordUserId?: string }): string | null {
   const email = subject.email ? normalizedNoticeEmail(subject.email) : "";
-  const key = email ? `email:${email}` : subject.subjectId ? `clerk:${subject.subjectId}` : null;
+  const key = email ? `email:${email}` : subject.subjectId ? `clerk:${subject.subjectId}` : subject.discordUserId ? `discord:${subject.discordUserId}` : null;
   return key === null ? null : createHash("sha256").update(key).digest("hex");
 }

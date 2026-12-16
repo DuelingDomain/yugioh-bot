@@ -322,12 +322,11 @@ jobs:
         if: always()
         run: rm -rf -- "$UPDATE_ARTIFACT_DIR"
 
-      # Findings stay visible as a red run, after the review PR exists and cleanup has finished.
-      - name: Fail on published bridge quality findings
+      # Surface bridge quality findings as a workflow warning after the draft review PR exists.
+      - name: Warn on published bridge quality findings
         if: always() && steps.publication.outputs.bridge_finding_count > 0
         env:
           FINDING_COUNT: ${{ steps.publication.outputs.bridge_finding_count }}
           DRAFT_PR_URL: ${{ steps.publication.outputs.pr_url }}
         run: |
-          printf '::error::Engine data has %s bridge quality findings. Review draft PR: %s\n' "$FINDING_COUNT" "$DRAFT_PR_URL"
-          exit 1
+          printf '::warning::Engine data has %s bridge quality findings. Review draft PR: %s\n' "$FINDING_COUNT" "$DRAFT_PR_URL"

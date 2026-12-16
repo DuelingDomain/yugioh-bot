@@ -978,3 +978,14 @@
   color: var(--duel-text, #eee);
   font-size: calc(14px * var(--tt, 1));
 }
+
+/* Disable expensive GPU readback backdrop-filter passes over live duel boards in Balanced & Performance modes. */
+:global([data-quality="balanced"]) *,
+:global([data-quality="performance"]) * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+:global([data-quality="balanced"]) .liveDot,
+:global([data-quality="performance"]) .liveDot {
+  animation: none;
+}

@@ -130,6 +130,9 @@ export function SeatPanel(p: SeatPanelProps) {
   const listing = !!p.webcamOnly || !!p.boardOff || targeting;
   const listed = listing ? (Object.entries(cellsFor(p.twin, !!p.extraZones)) as [ZoneKey, { card?: TwinCard } | undefined][]).flatMap(([key, cell]) =>
     cell?.card && !isPile(key) && (!targeting || cell.card.zone === "monster" || cell.card.zone === "extra-monster") ? [{ key, card: cell.card }] : []) : [];
+  // In Tap mode / Webcam-only (virtual field hidden), given proxies and tokens have no physical card on the mat,
+  // so surface them as compact clickable chips over the camera feed for both players.
+  const virtualOverlays = compact ? listed.filter(({ card }) => card.token || (card.ownerSeat !== undefined && card.ownerSeat !== p.seat)) : [];
   const cardList = listing ? <ul className={`${s.wclist} ${targeting ? s.wctargets : ""}`} aria-label={targeting ? `Attack targets on ${p.name}'s field` : `${p.name}'s cards on the field`} data-testid={`wc-cards-${p.seat}`} data-targets={targeting || undefined}>
     {targeting ? <li className={s.wclab}>{listed.length ? "Attack target:" : "No monsters on this field"}</li> : null}
     {listed.map(({ key, card }) => <li key={card.ref}><button type="button" onClick={() => { if (targeting) p.onActivate(key, card); else p.onInspect(card); }}>{`${ZN[key]}: ${cardName(card, p.info(cardCode(card)))}`}</button></li>)}
@@ -208,6 +211,22 @@ export function SeatPanel(p: SeatPanelProps) {
           {directive ? <button type="button" className={s.directHint} onClick={onDirect} data-testid={`direct-hint-${p.seat}`} aria-label={`Attack ${p.name} directly`}><Icon name="bolt" />{p.pickPlate ? "Attack directly" : "Click webcam or LP to attack directly"}</button> : null}
           {targeting ? cardList : null}
           {compact && missingPiles.length ? <div className={s.wcoffmat} role="status" data-testid={`wc-off-mat-${p.seat}`}>{`${missingPiles.map(zone => zone === "DECK" ? "Deck" : "Extra Deck").join(" and ")} not on the mat`}</div> : null}
+          {virtualOverlays.length > 0 && !targeting ? <div className={s.wcproxies} role="group" aria-label={`Virtual cards on ${p.name}'s field`} data-testid={`wc-proxies-${p.seat}`}>
+            {virtualOverlays.map(({ key, card }) => {
+              const visible = card.faceUp || card.publicIdentity || card.ownerSeat === p.seat || p.you;
+              const code = visible ? cardCode(card) : undefined;
+              const labelText = visible ? cardName(card, p.info(code)) : "Face-down card";
+              const tag = card.token ? "Token" : "Proxy";
+              return <button key={card.ref} type="button" className={s.wcproxy} data-testid={`wc-proxy-${key}`}
+                title={`${ZN[key]} · ${labelText} (${tag}) — click to inspect or manage`}
+                onClick={event => { event.stopPropagation(); p.onInspect(card); }}>
+                {code ? <img className={s.wcproxyArt} alt="" src={cardArt(code, "small")} /> : <span className={s.pileChipBack} aria-hidden="true" />}
+                <span className={s.wcproxyZone}>{key.toUpperCase()}</span>
+                <span className={s.wcproxyName}>{labelText}</span>
+                <span className={s.wcproxyTag}>{tag}</span>
+              </button>;
+            })}
+          </div> : null}
           {compact && p.hand ? <HandStrip seat={p.seat} name={p.name} hand={{ ...p.hand, overlay: true }} /> : null}
           <div className={s.fz} aria-live="off">FEED FROZEN<small>Last good frame shown</small></div>
           <div className={`${s.dwarn} ${p.deckWarning ? s.on : ""}`} data-testid="deck-warning" role={p.deckWarning ? "status" : undefined}>

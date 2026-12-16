@@ -404,7 +404,11 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
     const cell = calibration?.orientation ? zoneCellAt(onMat(p, calibration), fieldZoneCells(zoneGrid.format, calibration.zoneSpacing, calibration.zones)) : undefined;
     const zone = trackedZone ?? cell?.zone;
     if (zone !== "GY" && zone !== "BANISHED" && zone !== "graveyard" && zone !== "banished") return false;
-    ++run.current; setMiss(null); onTapPile(seat, zone === "GY" || zone === "graveyard" ? "graveyard" : "banished");
+    const pileZone = zone === "GY" || zone === "graveyard" ? "graveyard" : "banished";
+    // When the virtual pile is empty (e.g. Tap mode with Auto-detect off), let the tap read the physical card
+    // sitting on top of the GY/Banished instead of opening an empty "Graveyard 0" / "Banished 0" modal.
+    if (!twin?.some(card => card.zone === pileZone)) return false;
+    ++run.current; setMiss(null); onTapPile(seat, pileZone);
     return true;
   }
 

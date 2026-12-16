@@ -35,16 +35,23 @@ export interface DuelBanlistOption {
   readonly effectiveFrom: string | null;
 }
 
+import { HISTORICAL_BANLIST_OPTIONS } from "./historical-banlist-options.js";
+
 export const NO_BANLIST_ID = "none";
 export const PINNED_TCG_BANLIST_ID = "tcg-2026-10-19";
 export const PINNED_OCG_BANLIST_ID = "ocg-2026-10";
 
+const PINNED_BANLIST_OPTIONS: readonly DuelBanlistOption[] = [
+  { id: PINNED_TCG_BANLIST_ID, label: "TCG — October 19, 2026", region: "tcg", effectiveFrom: "2026-10-19" },
+  { id: PINNED_OCG_BANLIST_ID, label: "OCG — October 2026", region: "ocg", effectiveFrom: "2026-10-01" },
+  { id: "tcg-2026-09", label: "TCG — September 2026", region: "tcg", effectiveFrom: "2026-09-21" },
+  { id: "ocg-2026-07", label: "OCG — July 2026", region: "ocg", effectiveFrom: "2026-07-01" },
+];
+
 export const DUEL_BANLIST_OPTIONS: readonly DuelBanlistOption[] = [
   { id: NO_BANLIST_ID, label: "None", region: "none", effectiveFrom: null },
-  { id: "tcg-2026-09", label: "TCG September 2026", region: "tcg", effectiveFrom: "2026-09-21" },
-  { id: PINNED_TCG_BANLIST_ID, label: "TCG — October 19, 2026", region: "tcg", effectiveFrom: "2026-10-19" },
-  { id: "ocg-2026-07", label: "OCG July 2026", region: "ocg", effectiveFrom: "2026-07-01" },
-  { id: PINNED_OCG_BANLIST_ID, label: "OCG — October 2026", region: "ocg", effectiveFrom: "2026-10-01" },
+  ...PINNED_BANLIST_OPTIONS,
+  ...HISTORICAL_BANLIST_OPTIONS,
 ];
 
 /** Hidden compatibility alias for saved settings; never expose it as a selectable list. */

@@ -8,8 +8,8 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Camera, Check, Copy, Globe, Info, Lock, Swords } from "lucide-react";
 import {
   defaultDuelSettings,
+  defaultFirstTurnDrawFor,
   rankedDuelSettings,
-  DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT,
   supportsFirstTurnDrawSetting,
   type DuelBestOf,
   DUEL_BANLIST_OPTIONS,
@@ -43,7 +43,6 @@ const MASTER_RULES: readonly Choice<DuelMasterRule>[] = [
   { value: 2, label: "Master Rules 2 (2011)" },
   { value: 1, label: "Master Rules 1 (2008)" },
 ];
-const MULTIPLAYER_MASTER_RULES = MASTER_RULES.filter((choice) => choice.value === 5);
 const VISIBILITY: readonly Choice<DuelSettings["visibility"]>[] = [
   { value: "public", label: "Public", icon: <Globe size={15} strokeWidth={1.6} aria-hidden /> },
   { value: "private", label: "Private", icon: <Lock size={15} strokeWidth={1.6} aria-hidden /> },
@@ -85,7 +84,7 @@ function settingsForFormat(current: DuelSettings, mode: DuelMode, format: DuelFo
   return {
     ...rest,
     stopAtEveryWindow: defaultDuelSettings(mode, format).stopAtEveryWindow,
-    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: firstTurnDraw ?? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT } : {}),
+    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: firstTurnDraw ?? defaultFirstTurnDrawFor(mode, format) } : {}),
   };
 }
 
@@ -312,7 +311,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
     ["Deck check", settings.validateDeck ? "Enforced" : "Off"],
     ["Opening order", settings.shuffleDeck ? "Shuffled" : "Not shuffled"],
     ...(firstTurnDrawOffered
-      ? [["First player draws on turn 1", (settings.firstTurnDraw ?? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT) ? "On" : "Off"] as [string, string]]
+      ? [["First player draws on turn 1", (settings.firstTurnDraw ?? defaultFirstTurnDrawFor(mode, format)) ? "On" : "Off"] as [string, string]]
       : []),
   ];
 
@@ -500,8 +499,6 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                       setMode("normal");
                       setSettings((current) => presetFor(current, "normal", value));
                     }
-                    // Tag and free-for-all tables run on Master Rule 5 only.
-                    if (value !== "1v1") setMasterRule(5);
                   }} />
                   {!multiCoreReady ? (
                     <p className={cx(ui.hint, styles.below)} data-testid="multi-core-blocked">{MULTI_CORE_UNAVAILABLE_MESSAGE}</p>
@@ -512,7 +509,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                 </div>
                 ) : null}
                 {formatControls(true)}
-                <SheetSelect label="Master Rules" value={masterRule} choices={format === "1v1" ? MASTER_RULES : MULTIPLAYER_MASTER_RULES} onChange={setMasterRule} disabled={format !== "1v1"} />
+                <SheetSelect label="Master Rules" value={masterRule} choices={MASTER_RULES} onChange={setMasterRule} />
               </div>
             </section>
 
@@ -524,7 +521,13 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                 <p className={ui.hint}>Card legality and how the duel opens.</p>
               </div>
               <div className={styles.fields} id="creator-rules-fields">
-                <SheetSelect label="Forbidden & Limited list" value={settings.banlist} choices={BANLISTS} onChange={(value) => update("banlist", value)} disabled={genesys != null} />
+                <SheetSelect label="Forbidden & Limited list" value={settings.banlist} choices={BANLISTS} onChange={(value) => {
+                  const retro = value === "tcg-2005-04-goat" || value === "tcg-2010-03-edison";
+                  setSettings((current) => ({ ...current, banlist: value, ...(retro ? { preErrata: true } : {}) }));
+                }} disabled={genesys != null} />
+                <div className={styles.wide}>
+                  <SheetSegmented label="Pre-errata card effects & text (GOAT / retro)" value={settings.preErrata === true} choices={[{ value: false, label: "Modern" }, { value: true, label: "Pre-errata" }]} onChange={(value) => update("preErrata", value)} />
+                </div>
                 <SheetSegmented label="Card pool" value={settings.cardPool} choices={CARD_POOLS} onChange={(value) => update("cardPool", value)} full />
                 <SheetSelect label="Starting hand" value={settings.startingHand} choices={OPENING_HANDS} onChange={(value) => update("startingHand", value)} />
                 <SheetSelect label="Draw Phase" value={settings.drawPerTurn} choices={DRAWS} onChange={(value) => update("drawPerTurn", value)} />
@@ -533,7 +536,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                 </div>
                 {firstTurnDrawOffered ? (
                   <div className={styles.wide}>
-                    <SheetSegmented label="First player draws on turn 1" value={settings.firstTurnDraw ?? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT} choices={FIRST_TURN_DRAW} onChange={(value) => update("firstTurnDraw", value)} />
+                    <SheetSegmented label="First player draws on turn 1" value={settings.firstTurnDraw ?? defaultFirstTurnDrawFor(mode, format)} choices={FIRST_TURN_DRAW} onChange={(value) => update("firstTurnDraw", value)} />
                   </div>
                 ) : null}
               </div>
@@ -584,7 +587,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                         {customDomain ? " — these overrides differ from official Domain rules." : " — 60 singleton Main Deck cards, a separate Deck Master, up to 15 Extra Deck cards, no Side Deck."}
                         {/* The host does not send its 1v1 engine choice to the creator. */}
                         {format !== "1v1"
-                          ? ` Tag and free-for-all duels use Master Rule 5. ${firstTurnDrawOffered && settings.firstTurnDraw === false ? "At this table the first player skips the draw on turn 1; every other duelist draws on their first turn." : "In Domain, every duelist draws on their first turn."}`
+                          ? ` ${firstTurnDrawOffered && settings.firstTurnDraw === false ? "At this table the first player skips the draw on turn 1; every other duelist draws on their first turn." : "In Domain, every duelist draws on their first turn."}`
                           : " In 1v1 Domain, the duelist who goes first skips the draw on their first turn at every Master Rule. The second duelist always draws."}
                       </span>
                     </p>
@@ -594,7 +597,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                       <span>
                         {format === "1v1"
                           ? "Master Rules use the current card catalog, not a historical card pool. First-turn draws follow the selected Master Rule."
-                          : "Tag and free-for-all duels use Master Rule 5 and the current card catalog. First-turn draws follow Master Rule 5."}
+                          : "Tag and free-for-all duels support Master Rules 1–5 and optional pre-errata card effects & text."}
                       </span>
                     </p>
                   )}

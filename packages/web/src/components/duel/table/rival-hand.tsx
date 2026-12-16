@@ -36,7 +36,7 @@ export function RivalHand({ seat, count, name, cards }: { seat: number; count: n
           const card = cards?.[index];
           return (
             <span key={card?.handId ?? index} className={styles.hb} data-hand-id={card?.handId} data-hand-card="true">
-              <div data-zones={zoneKey(seat, LOCATION_HAND, card?.sequence ?? index)} data-side="opp">
+              <div data-zones={zoneKey(seat, LOCATION_HAND, card?.sequence ?? index)} data-zone-non-interactive="true" data-side="opp">
                 <CardBack />
               </div>
             </span>

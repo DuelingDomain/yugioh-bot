@@ -10,6 +10,8 @@ afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, for
 
 describe("engine artwork identity", () => {
   it("canonicalizes pool identities and preserves known artwork ids in imported decks", async () => {
+    const altPasscodes = JSON.parse(readFileSync(join(import.meta.dirname, "../duelingbook-alt-passcodes.json"), "utf8")) as Record<string, number>;
+    const nibiruAlt = Number(Object.entries(altPasscodes).find(([, target]) => target === 27204311)?.[0] ?? 27204314);
     const dir = mkdtempSync(join(tmpdir(), "draft-alias-engine-"));
     dirs.push(dir);
     const cdb = new Database(join(dir, "cards.cdb"));
@@ -18,10 +20,10 @@ describe("engine artwork identity", () => {
       create table texts (id integer primary key, name text);
       insert into datas values (81480460, 3, 0, 33), (81480461, 3, 81480460, 33), (42, 3, 81480460, 33),
         (5405694, 3, 0, 129), (10000100, 3, 5405694, 17),
-        (27204311, 3, 0, 33), (27204312, 3, 0, 16401), (53855409, 3, 0, 33), (53855410, 3, 0, 16401);
+        (27204311, 3, 0, 33), (${nibiruAlt}, 3, 0, 16401), (53855409, 3, 0, 33), (53855410, 3, 0, 16401);
       insert into texts values (81480460, 'Barrel Dragon'), (81480461, 'Barrel Dragon'), (42, 'Another card'),
         (5405694, 'Black Luster Soldier'), (10000100, 'Black Luster Soldier'),
-        (27204311, 'Nibiru, the Primal Being'), (27204312, 'Primal Being Token'),
+        (27204311, 'Nibiru, the Primal Being'), (${nibiruAlt}, 'Primal Being Token'),
         (53855409, 'Doppelwarrior'), (53855410, 'Doppel Token');
     `);
     cdb.close();
@@ -31,11 +33,11 @@ describe("engine artwork identity", () => {
         .toEqual(new Map([[81480460, 81480460], [81480461, 81480460], [42, 42], [10000100, 10000100]]));
       expect(await normalizeImportedDeck({ main: [81480461, 42, 10000100], extra: [81480461], side: [81480461], deckMaster: 81480461 }, dir, db))
         .toEqual({ main: [81480461, 42, 10000100], extra: [81480461], side: [81480461], deckMaster: 81480461 });
-      expect(await normalizeImportedDeck({ main: [27204312, 53855410], extra: [], side: [] }, dir, db))
+      expect(await normalizeImportedDeck({ main: [nibiruAlt, 53855410], extra: [], side: [] }, dir, db))
         .toEqual({ main: [27204311, 53855409], extra: [], side: [] });
       for (const preserveArtwork of [false, true]) {
-        expect(await normalizeCardCodes([27204312, 53855410], dir, db, { preserveArtwork }))
-          .toEqual(new Map([[27204312, 27204311], [53855410, 53855409]]));
+        expect(await normalizeCardCodes([nibiruAlt, 53855410], dir, db, { preserveArtwork }))
+          .toEqual(new Map([[nibiruAlt, 27204311], [53855410, 53855409]]));
       }
     } finally { db.close(); }
   });

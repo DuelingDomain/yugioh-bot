@@ -25,8 +25,13 @@ export const DOMAIN_FFA_FIRST_TURN_DRAW_SETTING = "firstTurnDraw" as const;
 export const DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT = true;
 
 /** Whether to offer the per-duel "First player draws on turn 1" setting. */
-export function supportsFirstTurnDrawSetting(mode: DuelSettingsMode, format: DuelFormat): boolean {
-  return mode === "domain" && (format === "ffa3" || format === "ffa4");
+export function supportsFirstTurnDrawSetting(_mode: DuelSettingsMode, format: DuelFormat): boolean {
+  return format === "ffa3" || format === "ffa4";
+}
+
+export function defaultFirstTurnDrawFor(mode: DuelSettingsMode, format: DuelFormat): boolean {
+  if (mode === "domain") return format !== "1v1" ? DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT : false;
+  return false;
 }
 
 /** The most seats any format uses. */
@@ -103,6 +108,7 @@ const SETTINGS_KEYS = [
   "shuffleDeck",
   "stopAtEveryWindow",
   DOMAIN_FFA_FIRST_TURN_DRAW_SETTING,
+  "preErrata",
 ] as const;
 
 /**
@@ -184,8 +190,10 @@ export interface DuelSettings {
    * true, and a replay of a saved duel therefore sees the same prompts it was played with.
    */
   stopAtEveryWindow?: boolean;
-  /** Domain ffa3/ffa4 only; omitted on older rows. New tables default to true. */
+  /** FFA (3p/4p); omitted on older rows. Domain FFA defaults to true, Standard FFA defaults to false. */
   firstTurnDraw?: boolean;
+  /** Use pre-errata card scripts & descriptions (Ring of Destruction, Witch of the Black Forest, Sangan, etc.). */
+  preErrata?: boolean;
 }
 
 export interface DuelClockState {
@@ -301,6 +309,9 @@ function parseSettingsObject(value: Record<string, unknown>, fallback: DuelSetti
     ...(value.firstTurnDraw !== undefined || fallback.firstTurnDraw !== undefined ? {
       firstTurnDraw: readSetting(value, "firstTurnDraw", fallback.firstTurnDraw, (field) => asBoolean(field, "firstTurnDraw")),
     } : {}),
+    ...(value.preErrata !== undefined || fallback.preErrata !== undefined ? {
+      preErrata: readSetting(value, "preErrata", fallback.preErrata, (field) => asBoolean(field, "preErrata")),
+    } : {}),
   };
 }
 
@@ -318,7 +329,7 @@ export function defaultDuelSettings(mode: DuelSettingsMode, format: DuelFormat =
     validateDeck: true,
     shuffleDeck: true,
     stopAtEveryWindow: format !== "1v1",
-    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT } : {}),
+    ...(supportsFirstTurnDrawSetting(mode, format) ? { firstTurnDraw: defaultFirstTurnDrawFor(mode, format) } : {}),
   };
 }
 
@@ -347,7 +358,7 @@ export function normalizeDuelSettings(mode: DuelSettingsMode, input: unknown, fo
   const extra = firstUnknownKey(input, SETTINGS_KEYS);
   if (extra) fail(`Unknown duel setting: ${extra}`);
   if (input.firstTurnDraw !== undefined && !supportsFirstTurnDrawSetting(mode, format)) {
-    fail("firstTurnDraw is only available for Domain ffa3 and ffa4");
+    fail("firstTurnDraw is only available for ffa3 and ffa4");
   }
   return parseSettingsObject(input, defaultDuelSettings(mode, format));
 }

@@ -69,6 +69,7 @@ export {
   DUEL_PROMPT_GRACE_MS,
   DUEL_PHASE_GRACE_MS,
   defaultDuelSettings,
+  defaultFirstTurnDrawFor,
   DOMAIN_FFA_FIRST_TURN_DRAW_DEFAULT,
   DOMAIN_FFA_FIRST_TURN_DRAW_SETTING,
   supportsFirstTurnDrawSetting,
@@ -117,6 +118,7 @@ export {
 export type { CardIdentityCatalog, DeckPoolIssue } from "./pool.js";
 export { canonicalCardCode, checkDeckAgainstPool, deckCardCounts, mapDeckCodes } from "./pool.js";
 export { DUEL_BANLIST_OPTIONS, normalizeBanlistId, PINNED_OCG_BANLIST_ID } from "./banlist-options.js";
+export { PRE_ERRATA_DESCRIPTIONS, preErrataDescriptionFor } from "./pre-errata-texts.js";
 
 export interface DuelDeck {
   main: number[];

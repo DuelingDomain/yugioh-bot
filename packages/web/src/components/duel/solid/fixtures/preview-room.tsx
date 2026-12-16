@@ -107,7 +107,7 @@ export function SolidPreviewRoom({ stateId, flat, reduced, card, activate, lp, l
   const view: BoardView = useMemo(() => ({ mode: "3d", tilt, setMode: noop, setTilt }), [tilt]);
   const preferences: DuelPreferences = useMemo(() => ({
     soundEnabled: sound, setSoundEnabled: setSound, soundVolume: volume, setSoundVolume: setVolume,
-    motion: reduced ? "reduced" : "full", setMotion: noop, reducedMotion: reduced, shake: "medium", setShake: noop,
+    motion: reduced ? "reduced" : "full", setMotion: noop, reducedMotion: reduced, shake: "medium", setShake: noop, quality: "balanced", setQuality: noop,
   }), [sound, volume, reduced]);
 
   const playerName = useMemo(() => seatNamer(room.session.seats), [room.session.seats]);

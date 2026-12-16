@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
+import { recordProductEvent } from "@yugidraft/shared/analytics";
 import { createRemotePhoneToken, verifyRemotePhoneToken, REMOTE_PHONE_PAIR_TTL_MS, type RemotePhoneClaims } from "@yugidraft/shared/ws";
 import { createRemoteDuelService, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
@@ -139,6 +140,11 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     // One atomic compare-and-set also arbitrates QR/code redemption across workers.
     const result = db.prepare("UPDATE remote_phone_pairs SET used_at=? WHERE id=? AND used_at IS NULL AND revoked=0 AND expires_at>?").run(now,p.id,now);
     if (result.changes !== 1) return invalid();
+    const tableRow = db.prepare("SELECT source, discord_instance_id FROM remote_tables WHERE slug=?").get(slug) as { source?: string; discord_instance_id?: string | null } | undefined;
+    recordProductEvent(db, "remote_feature_used", p.user_id, {
+      source: tableRow?.source === "discord_activity" || tableRow?.discord_instance_id ? "discord_activity" : "web",
+      feature: p.kind === "desktop" ? "webcam_companion" : "phone_companion",
+    });
   }
   member(p);
   const c = phoneConfig();

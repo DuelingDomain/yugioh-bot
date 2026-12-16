@@ -11,7 +11,7 @@ import { DuelCardTextSizeControl } from "../card-text-size-control";
 import { DuelCardHoverInfoControl } from "../card-hover-info-control";
 import { DuelDiceSkinControl } from "../dice-skin-control";
 import { duelFontClasses } from "../fonts";
-import { DUEL_SHAKE_LABEL, DUEL_SHAKE_LEVELS, type DuelPreferences } from "../preferences";
+import { DUEL_QUALITY_LABEL, DUEL_QUALITY_LEVELS, DUEL_SHAKE_LABEL, DUEL_SHAKE_LEVELS, type DuelPreferences } from "../preferences";
 import { DuelSettingsSummary, DuelSoundControls, RoomInvite } from "../room-settings";
 import roomStyles from "../room.module.css";
 import type { TableController } from "./types";
@@ -51,6 +51,13 @@ export function TableSettings({ controller, preferences, connection, tools, repl
         onEnabledChange={preferences.setSoundEnabled}
         onVolumeChange={preferences.setSoundVolume}
       />
+      <label className="flex flex-col gap-2">Graphics quality
+        <select value={preferences.quality} onChange={(event) => preferences.setQuality(event.target.value as typeof preferences.quality)}>
+          {DUEL_QUALITY_LEVELS.map((level) => (
+            <option key={level} value={level}>{DUEL_QUALITY_LABEL[level]}</option>
+          ))}
+        </select>
+      </label>
       <label className="flex flex-col gap-2">Motion
         <select value={preferences.motion} onChange={(event) => preferences.setMotion(event.target.value as typeof preferences.motion)}>
           <option value="system">Use device setting</option>

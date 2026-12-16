@@ -132,3 +132,13 @@
     display: none;
   }
 }
+
+/* Performance / Balanced quality: stop infinite 200% rotating conic-gradient & 3-layer box-shadow breathe. */
+:global([data-quality="balanced"]) .ring,
+:global([data-quality="balanced"]) .ring::before,
+:global([data-quality="balanced"]) .ring::after,
+:global([data-quality="performance"]) .ring,
+:global([data-quality="performance"]) .ring::before,
+:global([data-quality="performance"]) .ring::after {
+  animation: none;
+}
