@@ -197,14 +197,11 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(mine.textContent).not.toMatch(/workaround|bypass|unlock/i);
 });
 
-it("moves Surrender and Quit match out of the DuelCam dock into More, with the same confirm", async () => {
+it("shows Surrender directly in the DuelCam dock and keeps Quit match in More, with the same confirm", async () => {
   duel({ activity: true });
-  expect(within(screen.getByTestId("rail")).queryByTestId("surrender-button")).toBeNull();
+  expect(within(screen.getByTestId("rail")).getByTestId("surrender-button")).toBeInTheDocument();
   expect(within(screen.getByTestId("rail")).queryByTestId("quit-button")).toBeNull();
-  fireEvent.click(screen.getByTestId("activity-more"));
-  const menu = screen.getByTestId("activity-menu");
-  fireEvent.click(within(menu).getByTestId("surrender-button"));
-  expect(screen.queryByTestId("activity-menu")).toBeNull();
+  fireEvent.click(within(screen.getByTestId("rail")).getByTestId("surrender-button"));
   await waitFor(() => expect(screen.getByTestId("remote-table")).toHaveAttribute("data-open-layer", "surrender"));
 });
 
