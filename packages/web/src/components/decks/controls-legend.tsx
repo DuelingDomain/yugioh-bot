@@ -65,45 +65,35 @@ export function ControlsLegend({ phone = false, domain = false }: { phone?: bool
     }
   }, []);
   if (phone) {
-    return <p className={styles["de-legend-phone"]}>Tap: select a card · Hold: change art</p>;
+    return <p className={styles["de-legend-phone"]}>Tap: select a card · Hold: actions &amp; art</p>;
   }
 
   // Domain has one copy of a card and no Side Deck, so the rows for those do not show there.
   const quick: Row[] = [
     { action: "Remove a deck card", keys: [["Click"]] },
-    { action: "Change art", keys: [["Right-click"]] },
-    ...(domain ? [] : [{ action: "Move to Side Deck", keys: [[mod, "Click"]] }]),
-    { action: "Add from card list", keys: [["Double-click"]] },
+    { action: "Card menu (Deck Master, art, move)", keys: [["Right-click"]] },
+    { action: "Add 1 copy from card list", keys: [["Double-click"], ["Right-click"]] },
+    ...(domain ? [] : [{ action: "Add full playset from list", keys: [["Shift", "Right-click"]] }]),
   ];
   const groups: Group[] = [
     {
       title: "Deck cards",
       rows: [
-        { action: "Remove", keys: [["Click"]] },
-        { action: "Change art", keys: [["Right-click"]] },
-        ...(domain ? [{ action: "Set as Deck Master (monster)", keys: [["Crown"]] }] : [
-          { action: "To or from Side Deck", keys: [[mod, "Click"]] },
-          { action: "Add a copy", keys: [[mod, "Right-click"]] },
+        { action: "Remove 1 copy", keys: [["Click"], ["Hover −"]] },
+        { action: "Actions menu & art", keys: [["Right-click"]] },
+        ...(domain ? [{ action: "Set as Deck Master (monster)", keys: [["Crown"], ["Right-click"]] }] : [
+          { action: "Add 1 copy", keys: [["Hover +"], [mod, "Right-click"]] },
+          { action: "Move to / from Side Deck", keys: [[mod, "Click"], ["Right-click"]] },
         ]),
+        { action: "Reorder or move", keys: [["Drag"]] },
       ],
     },
     {
       title: "Card list",
       rows: [
-        { action: "Preview", keys: [["Click"]] },
-        { action: "Add", keys: [["Double-click"], ["Right-click"]] },
-      ],
-    },
-    {
-      title: "Keyboard, focused card",
-      rows: [
-        { action: "Select", keys: [["Enter"], ["Space"]] },
-        { action: "Remove", keys: [["Delete"]] },
-        ...(domain ? [{ action: "Set as Deck Master", keys: [["M"]] }] : [
-          { action: "Add a copy", keys: [["+"], ["="]] },
-          { action: "To or from Side Deck", keys: [[mod, "Enter"]] },
-        ]),
-        { action: "Change art", keys: [["Menu"], ["Shift", "F10"]] },
+        { action: "Preview card", keys: [["Click"]] },
+        { action: "Add 1 copy", keys: [["Double-click"], ["Right-click"]] },
+        ...(domain ? [] : [{ action: "Add full playset", keys: [["Shift", "Double-click"], ["Shift", "Right-click"]] }]),
       ],
     },
   ];

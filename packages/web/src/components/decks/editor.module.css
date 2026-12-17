@@ -326,6 +326,19 @@ button.de-flag:hover { text-decoration: underline; text-underline-offset: 3px; }
 .de-menu-act-bad { color: #ff8a80; }
 .de-menu-act-bad:hover:not(:disabled), .de-menu-act-bad:focus-visible:not(:disabled) { background: rgb(255 110 100 / 0.14); }
 .de-menu-sep { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--rule-lo); }
+.de-tile-acts { position: absolute; left: 3px; bottom: 3px; z-index: 3; display: inline-flex; gap: 3px; opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; }
+.de-c:hover .de-tile-acts, .de-c:focus-within .de-tile-acts { opacity: 1; pointer-events: auto; }
+.de-tile-act { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 4px; border: 1px solid rgb(239 231 213 / 0.25); background: rgb(8 12 24 / 0.88); color: var(--ink-1, #fff); font: 700 13px/1 var(--f-ui, inherit); cursor: pointer; }
+.de-tile-act:hover { border-color: var(--gold, #e4b64f); background: rgb(18 24 44 / 0.96); }
+@media (hover: none) { .de-tile-acts { display: none; } }
+.de-hand-pick { display: grid; gap: 8px; }
+.de-hand-slots { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.de-hand-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 5px; border: 1px solid var(--rule-hi, rgb(239 231 213 / 0.28)); background: rgb(255 255 255 / 0.06); color: var(--ink-1, #fff); font: 500 12px/1.2 var(--f-ui, inherit); cursor: pointer; }
+.de-hand-chip:hover { border-color: #ff8a80; color: #ff8a80; }
+.de-hand-pool { display: grid; gap: 3px; max-height: 170px; overflow-y: auto; padding-right: 2px; }
+.de-hand-opt { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 4px 8px; border: 1px solid transparent; border-radius: 5px; background: rgb(255 255 255 / 0.03); color: var(--ink-2); font: 500 12.5px/1.25 var(--f-ui, inherit); text-align: left; cursor: pointer; }
+.de-hand-opt:hover:not(:disabled) { background: rgb(255 255 255 / 0.09); color: var(--ink-1, #fff); }
+.de-hand-opt:disabled { opacity: 0.4; cursor: not-allowed; }
 .de-legend { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--rule-lo); color: var(--ink-3); font-size: 13px; line-height: 1.4; }
 .de-lg-all summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; cursor: pointer; list-style: none; border-radius: 4px; }
 .de-lg-all summary::-webkit-details-marker { display: none; }
