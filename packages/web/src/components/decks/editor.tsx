@@ -93,7 +93,7 @@ import { HowItPlays, type HookFind } from "@/components/effect-search/how-it-pla
 import { fetchGuide } from "./insights-api";
 import type { ArchetypeGuide } from "@yugidraft/shared/cards/effects";
 import { TestDuelPopover } from "./test-duel-popover";
-import { cameBackFromTestDuel, DEFAULT_TEST_DUEL_PREFS, loadTestDuelPrefs, pruneTestDuelStorage, rememberTestDuelReturn, saveTestDuelDraft, saveTestDuelPrefs, takeTestDuelDraft, type TestDuelDraft, type TestDuelPrefs } from "./test-duel";
+import { cameBackFromTestDuel, DEFAULT_TEST_DUEL_PREFS, loadTestDuelPrefs, pruneTestDuelStorage, rememberTestDuelConfig, rememberTestDuelReturn, saveTestDuelDraft, saveTestDuelPrefs, takeTestDuelDraft, type TestDuelDraft, type TestDuelPrefs } from "./test-duel";
 import { startTestDuel, warmTestDuel } from "@/components/duel/api";
 import { OwnsPageBar, ShellMenuButton } from "@/components/layout/shell-bar";
 import { PageFrame } from "./page-frame";
@@ -1271,8 +1271,10 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
         }
         duelDeck = { ...deck, main: [...validCustomTestHand, ...shuffled(remaining)] };
       }
-      const { slug } = await startTestDuel({ mode, deck: duelDeck, ...(genesys ? { genesys } : {}), shuffle: testDuelPrefs.shuffle, goFirst: testDuelPrefs.goFirst });
+      const launchConfig = { mode, deck: duelDeck, ...(genesys ? { genesys } : {}), shuffle: testDuelPrefs.shuffle, goFirst: testDuelPrefs.goFirst };
+      const { slug } = await startTestDuel(launchConfig);
       rememberTestDuelReturn(slug, path);
+      rememberTestDuelConfig(slug, launchConfig);
       flushSync(() => setLeavingForDuel(true));
       router.push(`/duels/${encodeURIComponent(slug)}`);
     } catch (reason: unknown) {
