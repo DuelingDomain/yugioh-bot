@@ -1736,7 +1736,47 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
           </main>
           <CardBrowser adder={adder} suggest={suggest} columns={columns} onEffectCapability={setInsightsOn} partner={partner} onPartnerChange={setPartner} onWorksWith={findPartners} mode={mode} genesys={genesysOn} id="deck-editor-column" pool={poolMap ? { cards: poolCards, remaining: (card) => remainingCopies(poolMap, usage, poolCode(card.code), forcedMap), totalCopies: [...poolMap.values()].reduce((sum, count) => sum + count, 0), notInDeck: [...poolMap.keys()].reduce((sum, code) => sum + remainingCopies(poolMap, usage, code, forcedMap), 0) } : undefined} query={browserQuery} onQueryChange={(next) => setQuery(genesysOn ? { ...next, banlist: query.banlist, limits: query.limits } : next)} archetypes={archetypes} limits={limits} view={view} onViewChange={setView} deckCount={deckCount} inspectCode={selected == null ? inspectCode : null} onInspect={(card, openSheet) => { rememberCatalog([card]); inspect(card.code, null, openSheet); }} onHover={(card) => { if (card) rememberCatalog([card]); pointAt(card ? { code: card.code, from: "list" } : null); }} onAdd={(card) => addFromList(card)} fullReason={(card) => sectionFullReason(deck, defaultAddSection(card))} onCatalog={rememberCatalog} onRemoveDrop={(drag) => removeCopy(drag)} searchRef={searchRef} />
         </div>
-        {artMenu ? <DeckArtMenu key={`${artMenu.section}-${artMenu.index}`} target={artMenu} knownCount={altArtCount(artMenu.code, catalog) + 1} busy={artBusy} disabled={busy} onClose={() => setArtMenu(null)} onFamily={(family) => { void loadFamilyCards(family); }} onPick={(art, family) => { void pickMenuArtwork(art, family); }} /> : null}
+        {artMenu ? (() => {
+          const card = catalog.get(artMenu.code);
+          const isMasterSlot = artMenu.section === "deckMaster";
+          const canMaster = mode === "domain" && card != null && canBeDeckMaster(card.type) && !card.unavailableReason;
+          const menuActions = [
+            {
+              id: "inspect",
+              label: "Inspect card",
+              onClick: () => inspect(artMenu.code, isMasterSlot ? null : { section: artMenu.section as DeckSection, code: artMenu.code, index: artMenu.index }, isPhone),
+            },
+            ...(canMaster ? [{
+              id: "master",
+              label: isMasterSlot || deck.deckMaster === artMenu.code ? "Remove as Deck Master" : "Use as Deck Master",
+              onClick: () => {
+                if (isMasterSlot || deck.deckMaster === artMenu.code) removeDeckMaster();
+                else makeMaster(artMenu.code, artMenu.section as DeckSection);
+              },
+            }] : []),
+            ...(!isMasterSlot && card ? [{
+              id: "add-one",
+              label: "Add 1 copy",
+              disabled: !!card.unavailableReason || (poolMap ? remainingCopies(poolMap, usage, poolCode(card.code), forcedMap) <= 0 : deckCount(card) >= copyLimit(card.code, catalog, limits)),
+              onClick: () => addFromList(card, artMenu.section as DeckSection),
+            }] : []),
+            ...(!isMasterSlot && mode !== "domain" ? [{
+              id: "toggle-side",
+              label: artMenu.section === "side" ? `Move to ${card && defaultAddSection(card) === "extra" ? "Extra" : "Main"} Deck` : "Move to Side Deck",
+              onClick: () => toggleSide({ from: artMenu.section as DeckSection, code: artMenu.code, index: artMenu.index }),
+            }] : []),
+            {
+              id: "remove",
+              label: isMasterSlot ? "Remove Deck Master" : "Remove 1 copy",
+              danger: true,
+              onClick: () => {
+                if (isMasterSlot) removeDeckMaster();
+                else removeCopy({ from: artMenu.section as DeckSection, code: artMenu.code, index: artMenu.index });
+              },
+            },
+          ];
+          return <DeckArtMenu key={`${artMenu.section}-${artMenu.index}`} target={artMenu} knownCount={altArtCount(artMenu.code, catalog) + 1} busy={artBusy} disabled={busy} actions={menuActions} onClose={() => setArtMenu(null)} onFamily={(family) => { void loadFamilyCards(family); }} onPick={(art, family) => { void pickMenuArtwork(art, family); }} />;
+        })() : null}
         {isPhone && cardSheetOpen && inspectCode != null ? <CardBottomSheet label={cardName(inspectCode)} onClose={() => { setCardSheetOpen(false); setHover(null); }}>{shown ? <CardPreview insightsEnabled={insightsOn} card={shown} compact copySummary={inspected && !previewing ? <><CardCopyCount copies={deckCount(inspected)} limit={copyLimit(inspected.code, catalog, limits)} poolCopies={poolMap ? deckAllowance(poolMap, poolCode(inspected.code), forcedMap) : undefined} forced={forcedMap.get(poolCode(inspected.code)) ?? 0} />{genesysOn ? <GenesysCardLine card={inspected} /> : null}</> : undefined} /> : missingReader}{cardControls}</CardBottomSheet> : null}
       </div>
     </SheetRoot>
