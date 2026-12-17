@@ -41,6 +41,12 @@ export type DuelResultScreenProps = {
   onClose: () => void;
   /** Leave the duel (closes the duel window, or returns to the tables list). */
   onExit?: () => void;
+  /** Optional custom label for the exit button (e.g. "Back to deck" for a test duel). */
+  exitLabel?: string;
+  /** Test duel only: start a fresh test duel with a new shuffled hand. */
+  onRematch?: () => void;
+  /** True while a rematch is starting. */
+  rematchBusy?: boolean;
   /** Series only: the series changed (Ready, Cancel series); reload the room. */
   onSeriesChanged?: () => void;
   /** Series only: go to the next game's room. */
@@ -484,7 +490,7 @@ const subscribeNever = () => () => undefined;
 const readBody = () => document.body;
 const readNoBody = () => null;
 
-export function DuelResultScreen({ room, slug, reducedMotion, onClose, onExit, onSeriesChanged, onNavigate, placings }: DuelResultScreenProps) {
+export function DuelResultScreen({ room, slug, reducedMotion, onClose, onExit, exitLabel, onRematch, rematchBusy = false, onSeriesChanged, onNavigate, placings }: DuelResultScreenProps) {
   const described = useMemo(() => describeDuelResult(room), [room]);
   const model = useMemo(() => {
     if (!placings || placings.length === 0) return described;
@@ -568,8 +574,8 @@ export function DuelResultScreen({ room, slug, reducedMotion, onClose, onExit, o
   const canReplay = room.session.status === "completed" || room.session.status === "interrupted";
   // A player who is between games has the solid "Ready for next game" in the series block: leaving steps back.
   const readyHere = room.series != null && seriesPlayerIndex(room, room.series) != null && isBetweenGames(room, slug);
-  const leaveKindNow = readyHere ? "secondary" : leaveKind;
-  const actionCount = canReplay ? 3 : 2;
+  const leaveKindNow = onRematch || readyHere ? "secondary" : leaveKind;
+  const actionCount = (onRematch ? 1 : 0) + (canReplay ? 3 : 2);
   const tray = placings || model.scores.length !== 2 ? "rows" : "duo";
 
   return createPortal(
@@ -643,8 +649,13 @@ export function DuelResultScreen({ room, slug, reducedMotion, onClose, onExit, o
           ) : null}
 
           <div className={styles.actions} data-count={actionCount}>
+            {onRematch ? (
+              <button type="button" className={styles.btn} data-kind="primary" data-testid="duel-result-rematch" disabled={rematchBusy} onClick={onRematch}>
+                {rematchBusy ? "Starting…" : "Rematch"}
+              </button>
+            ) : null}
             {onExit ? (
-              <button type="button" className={styles.btn} data-kind={leaveKindNow} onClick={onExit}>Exit duel</button>
+              <button type="button" className={styles.btn} data-kind={leaveKindNow} disabled={rematchBusy} onClick={onExit}>{exitLabel ?? "Exit duel"}</button>
             ) : (
               <Link href="/duels" className={styles.btn} data-kind={leaveKindNow}>Back to tables</Link>
             )}

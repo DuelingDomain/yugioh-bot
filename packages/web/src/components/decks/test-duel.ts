@@ -15,11 +15,20 @@ export const DEFAULT_TEST_DUEL_PREFS: TestDuelPrefs = { shuffle: true, goFirst: 
 const PREFS_KEY = "deck-test-duel:prefs:v1";
 const DRAFT_PREFIX = "deck-test-duel:draft:v1:";
 const RETURN_PREFIX = "deck-test-duel:return:v1:";
+const CONFIG_PREFIX = "deck-test-duel:config:v1:";
 /** A draft older than this is dropped: the duel is long over and the saved deck is the better truth. */
 const DRAFT_TTL_MS = 6 * 60 * 60 * 1000;
 const EDITOR_PATH = /^\/decks\/(?:new|\d+)$/;
 /** The duel sends the player back to the editor with this query. Only then is a kept copy restored. */
 export const TEST_DUEL_RETURN_QUERY = "from=test-duel";
+
+export interface TestDuelLaunchConfig {
+  mode: DuelMode;
+  deck: DuelDeck;
+  genesys?: GenesysSettings;
+  shuffle: boolean;
+  goFirst: boolean;
+}
 
 export interface TestDuelDraft {
   name: string;
@@ -133,28 +142,71 @@ export function rememberTestDuelReturn(slug: string, path: string): void {
   }
 }
 
-/** Where the test duel `slug` sends the player when it ends: the editor page it started from (marked as a return), or the deck list. */
-export function testDuelReturnPath(slug: string): string {
+/** The raw editor path a test duel started from, without the return query, or null if unknown/expired. */
+export function testDuelRawReturnPath(slug: string): string | null {
   try {
     const raw = window.localStorage.getItem(RETURN_PREFIX + slug);
     const parsed = raw ? (JSON.parse(raw) as { savedAt?: unknown; path?: unknown }) : null;
     if (parsed && typeof parsed.savedAt === "number" && Date.now() - parsed.savedAt <= DRAFT_TTL_MS) {
-      const path = editorReturnPath(typeof parsed.path === "string" ? parsed.path : null);
-      if (path) return `${path}?${TEST_DUEL_RETURN_QUERY}`;
+      return editorReturnPath(typeof parsed.path === "string" ? parsed.path : null);
     }
   } catch {
-    /* Fall through to the deck list. */
+    /* Unknown. */
   }
-  return "/decks";
+  return null;
 }
 
-/** Drops kept copies and return notes that are past their time, whoever they belong to. */
+/** Where the test duel `slug` sends the player when it ends: the editor page it started from (marked as a return), or the deck list. */
+export function testDuelReturnPath(slug: string): string {
+  const path = testDuelRawReturnPath(slug);
+  return path ? `${path}?${TEST_DUEL_RETURN_QUERY}` : "/decks";
+}
+
+export function rememberTestDuelConfig(slug: string, config: TestDuelLaunchConfig): void {
+  try {
+    window.localStorage.setItem(CONFIG_PREFIX + slug, JSON.stringify({ savedAt: Date.now(), config }));
+  } catch {
+    /* Without it Rematch is simply unavailable for this session. */
+  }
+}
+
+export function loadTestDuelConfig(slug: string): TestDuelLaunchConfig | null {
+  try {
+    const raw = window.localStorage.getItem(CONFIG_PREFIX + slug);
+    if (raw == null) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: unknown; config?: Partial<TestDuelLaunchConfig> };
+    const config = parsed.config;
+    if (typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > DRAFT_TTL_MS) return null;
+    if (!config || (config.mode !== "normal" && config.mode !== "domain")) return null;
+    const deck = config.deck;
+    if (!deck || !Array.isArray(deck.main) || !Array.isArray(deck.extra) || !Array.isArray(deck.side)) return null;
+    return {
+      mode: config.mode,
+      deck,
+      ...(config.genesys && typeof config.genesys.pointCap === "number" ? { genesys: { pointCap: config.genesys.pointCap } } : {}),
+      shuffle: typeof config.shuffle === "boolean" ? config.shuffle : true,
+      goFirst: typeof config.goFirst === "boolean" ? config.goFirst : true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function forgetTestDuelConfig(slug: string): void {
+  try {
+    window.localStorage.removeItem(CONFIG_PREFIX + slug);
+  } catch {
+    /* Nothing to remove. */
+  }
+}
+
+/** Drops kept copies, return notes, and rematch configs that are past their time, whoever they belong to. */
 export function pruneTestDuelStorage(): void {
   try {
     const store = window.localStorage;
     for (let index = store.length - 1; index >= 0; index--) {
       const key = store.key(index);
-      if (key == null || !(key.startsWith(DRAFT_PREFIX) || key.startsWith(RETURN_PREFIX))) continue;
+      if (key == null || !(key.startsWith(DRAFT_PREFIX) || key.startsWith(RETURN_PREFIX) || key.startsWith(CONFIG_PREFIX))) continue;
       let savedAt: unknown = null;
       try { savedAt = (JSON.parse(store.getItem(key) ?? "null") as { savedAt?: unknown } | null)?.savedAt; } catch { /* Unreadable: drop it. */ }
       if (typeof savedAt !== "number" || Date.now() - savedAt > DRAFT_TTL_MS) store.removeItem(key);

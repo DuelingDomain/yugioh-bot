@@ -18,7 +18,7 @@ const TAB_CLOSE_MESSAGE = "Quit the test duel? The duel ends when you leave.";
  * Stay keeps the duel, Quit ends it (a cancel, so nothing is ranked or counted) and then continues the navigation.
  * `quit` is the Quit button: it ends the duel at once and calls `onQuit`, which goes back to the editor.
  */
-export function useTestDuelQuit({ slug, active, onQuit }: { slug: string; active: boolean; onQuit: () => void }): { quit: () => void; busy: boolean; dialog: ReactNode } {
+export function useTestDuelQuit({ slug, active, onQuit }: { slug: string; active: boolean; onQuit: () => void }): { quit: () => void; release: () => void; busy: boolean; dialog: ReactNode } {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,6 +68,11 @@ export function useTestDuelQuit({ slug, active, onQuit }: { slug: string; active
   }, [slug]);
 
   const quit = useCallback(() => { void end(onQuit); }, [end, onQuit]);
+  const release = useCallback(() => {
+    setOpen(false);
+    proceedRef.current = null;
+    flushSync(() => setReleased(true));
+  }, []);
 
   const dialog = (
     <Modal open={open && active} onClose={stay} title="Would you like to quit the duel?" className="max-w-[min(32rem,calc(100vw-2rem))]">
@@ -79,5 +84,5 @@ export function useTestDuelQuit({ slug, active, onQuit }: { slug: string; active
       </div>
     </Modal>
   );
-  return { quit, busy, dialog };
+  return { quit, release, busy, dialog };
 }
