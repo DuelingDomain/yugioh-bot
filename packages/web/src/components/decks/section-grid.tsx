@@ -284,6 +284,26 @@ export function DeckSectionGrid({
                   {genesys ? <GenesysBadge card={catalog.get(code)} /> : <LimitBadge limit={copyLimit(code, catalog, limits)} />}
                   <ArtChip otherArts={arts} corner open={menuOpen} onOpen={(anchor) => openMenu(anchor, code, index)} />
                   {masterable ? <MasterChip name={name} onSet={() => onMaster({ code, section })} genesys={genesys} /> : null}
+                  <span className={styles["de-tile-acts"]} aria-hidden="true">
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      className={styles["de-tile-act"]}
+                      title={`Remove 1 ${name}`}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => { event.stopPropagation(); event.preventDefault(); removeAndRefocus(code, index); }}
+                    >−</span>
+                    {copyable ? (
+                      <span
+                        role="button"
+                        tabIndex={-1}
+                        className={styles["de-tile-act"]}
+                        title={`Add 1 ${name}`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => { event.stopPropagation(); event.preventDefault(); onCopy({ code, section, index }); }}
+                      >+</span>
+                    ) : null}
+                  </span>
                   {missing ? <span className={cn("num", styles.unknownTag)}>{code}</span> : null}
                 </button>
               </li>
