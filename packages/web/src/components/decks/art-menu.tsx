@@ -44,15 +44,25 @@ function swallowNextClick() {
   document.addEventListener("pointerdown", drop, true);
 }
 
+/** Quick action shown at the top of the deck card right-click menu. */
+export type DeckMenuAction = {
+  id: string;
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+};
+
 /**
- * The art choices of one deck card in a small popover beside the card. A pick, Escape, a press outside
+ * The actions and art choices of one deck card in a small popover beside the card. A pick, Escape, a press outside
  * the menu and a scroll all close it, and focus goes back to the card.
  */
-export function DeckArtMenu({ target, knownCount, busy, disabled, onClose, onFamily, onPick }: {
+export function DeckArtMenu({ target, knownCount, busy, disabled, actions, onClose, onFamily, onPick }: {
   target: ArtMenuTarget;
   knownCount?: number;
   busy: boolean;
   disabled: boolean;
+  actions?: readonly DeckMenuAction[];
   onClose: () => void;
   onFamily: (family: CardArtworksResponse) => void;
   onPick: (art: SelectableCardArtwork, family: CardArtworksResponse) => void;
@@ -143,19 +153,41 @@ export function DeckArtMenu({ target, knownCount, busy, disabled, onClose, onFam
       <div
         ref={panelRef}
         role="dialog"
-        aria-label={`Change art of ${target.name}`}
+        aria-label={`Card actions and art for ${target.name}`}
         className={`${styles["de-pop"]} ${styles["de-artmenu"]}`}
         data-mo="pop"
         data-state="open"
         style={{ top: position?.top ?? 0, left: position?.left ?? 0, visibility: position ? undefined : "hidden", "--mo-origin": position?.origin ?? "top left" } as CSSProperties}
       >
+        {actions && actions.length > 0 ? (
+          <>
+            <div className={styles["de-menu-acts"]} role="group" aria-label={`Actions for ${target.name}`}>
+              {actions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`${styles["de-menu-act"]} ${action.danger ? styles["de-menu-act-bad"] : ""}`}
+                  disabled={disabled || action.disabled}
+                  data-testid={`deck-menu-${action.id}`}
+                  onClick={() => {
+                    close.current();
+                    action.onClick();
+                  }}
+                >
+                  {action.label}
+                </button>
+              ))}
+            </div>
+            <hr className={styles["de-menu-sep"]} />
+          </>
+        ) : null}
         <ArtworkPicker
           code={target.code}
           knownCount={knownCount}
           busy={busy}
           disabled={disabled}
           label="Change art"
-          autoFocus
+          autoFocus={!actions?.length}
           onFamily={onFamily}
           onPick={onPick}
         />
