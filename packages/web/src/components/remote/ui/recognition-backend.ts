@@ -8,6 +8,8 @@ export type RecognitionMode = "auto" | "gpu" | "cpu";
 export type EngineBackend = "webgpu" | "wasm";
 export type RecognitionBackendState = {
   hybridEnabled: boolean;
+  /** True only for owner-listed accounts: regular users use the default reader without seeing the Current/Hybrid switcher. */
+  readerSwitchAllowed: boolean;
   reader: CardReader;
   readerNote: string;
   read: ReaderDiagnostics | null;
@@ -35,7 +37,7 @@ const READER_KEY = "dd-remote-card-reader";
 /** Set when the person picks a reader in the menu. A saved "current" without it is from before Hybrid became the default: it is ignored once. */
 const READER_CHOICE_KEY = "dd-remote-card-reader-chosen";
 export const CARD_READERS: readonly {value:CardReader;label:string}[] = [{value:"current",label:"Current"},{value:"hybrid",label:"Hybrid"}];
-const DEFAULT: RecognitionBackendState = { hybridEnabled: false, reader:"current",readerNote:"",read:null,mode: "auto", backend: null, ms: null, note: "", gpuRetryAt: null, generation: 0 };
+const DEFAULT: RecognitionBackendState = { hybridEnabled: false, readerSwitchAllowed: false, reader:"current",readerNote:"",read:null,mode: "auto", backend: null, ms: null, note: "", gpuRetryAt: null, generation: 0 };
 let state: RecognitionBackendState | null = null;
 let forcedCpu = false;
 const FIRST_GPU_RETRY_MS = 30_000;
@@ -120,6 +122,10 @@ function updateReader(reader: CardReader, hybridEnabled: boolean) {
 export function setHybridReaderEnabled(enabled: boolean) {
   if (load().hybridEnabled === enabled) return;
   updateReader(enabled ? preferredReader() : "current", enabled);
+}
+/** Set when the viewer is an owner-listed account and may see/switch between Current and Hybrid models. */
+export function setReaderSwitchAllowed(allowed: boolean) {
+  update({ readerSwitchAllowed: allowed });
 }
 export function setCardReader(reader:CardReader) {
   const now = load();
