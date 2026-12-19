@@ -72,7 +72,7 @@ import type { VoiceFinal } from "./voice/live-client";
 import { utteranceRecord, voiceCommands, type VoiceContext, type VoiceDecision, type VoiceMethod } from "@/lib/remote/voice-diagnostics";
 import { faceDownInFrame, tapMemoryFor, type TapSpot } from '@/lib/remote/tap-memory';
 import { VideoHubProvider, useVideoHub } from "./video-hub";
-import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, useRecognitionBackend } from "./recognition-backend";
+import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, setReaderSwitchAllowed, useRecognitionBackend } from "./recognition-backend";
 import { cameraPermissionGranted, cameraWanted, rememberCameraWanted, takeCameraReady } from "./camera-choice";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { RemoteLobbyRoom } from "./lobby";
@@ -169,7 +169,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   const isDeveloper = room?.isDeveloper === true;
   useEffect(() => { setFieldDeveloper(isDeveloper); return () => setFieldDeveloper(false); }, [isDeveloper]);
   const devClip = room?.devClip === true;
-  useEffect(() => { setFieldClipOwner(devClip); return () => setFieldClipOwner(false); }, [devClip]);
+  useEffect(() => { setFieldClipOwner(devClip); setReaderSwitchAllowed(devClip); return () => { setFieldClipOwner(false); setReaderSwitchAllowed(false); }; }, [devClip]);
   if (!room) return <div className={`${duelFontClasses} ${s.app}`} data-mode="1v1"><div className={s.shell} style={{ display: "grid", placeItems: "center", alignContent: "center", gap: 12 }}>
     <p role="status" data-testid="remote-load-note" style={{ color: "var(--ink2)", maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{ctl.loadError ? `${ctl.loadError.message.replace(/\.$/, "")}. Join an open seat to enter.` : "Loading table…"}</p>
     {ctl.loadError ? <p style={{ color: "var(--ink2)", fontSize: 13, lineHeight: 1.55, maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{REMOTE_LOAD_ERROR_NOTICE}</p> : null}

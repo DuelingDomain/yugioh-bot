@@ -32,13 +32,19 @@ it.each(['hybrid','current'] as const)('query parameter forces %s independently 
   s.setHybridReaderEnabled(true);
   expect(s.cardReader()).toBe(reader);
 });
-it('ignores a saved or forced Hybrid choice until allowed and removes the option when access is lost',async()=>{
+it('ignores a saved or forced Hybrid choice until allowed, hides the switcher for non-owners, and removes Hybrid when access is lost',async()=>{
   localStorage.setItem('dd-remote-card-reader','hybrid');
   history.replaceState(null,'','/duels/remote/test?visionReader=hybrid');
   const s=await import('../src/components/remote/ui/recognition-backend');
   const {RecognitionSetting}=await import('../src/components/remote/ui/recognition-setting');
   const options=()=>Array.from(host.querySelectorAll('[data-testid="card-reader"] option'),option=>option.textContent);
   await act(async()=>root.render(<><RecognitionSetting/><RecognitionSetting variant="menu"/></>));
+  expect(options()).toEqual([]);
+  await act(async()=>s.setHybridReaderEnabled(true));
+  expect(s.cardReader()).toBe('hybrid');
+  expect(options()).toEqual([]);
+  await act(async()=>s.setHybridReaderEnabled(false));
+  await act(async()=>s.setReaderSwitchAllowed(true));
   s.setCardReader('hybrid');
   expect(s.cardReader()).toBe('current');
   expect(options()).toEqual(['Current','Current']);
@@ -54,6 +60,7 @@ it('reader and five Set controls work together in both setting variants and a lo
   const {RecognitionSetting,RecognitionBadge,SetCardSettings}=await import('../src/components/remote/ui/recognition-setting');
   const s=await import('../src/components/remote/ui/recognition-backend');
   s.setHybridReaderEnabled(true);
+  s.setReaderSwitchAllowed(true);
   const {readSetGuards}=await import('../src/lib/remote/set-card-settings');
   const labels=['Require back evidence','Ask about uncertain Sets','Remember Not a card','Ignore setup objects','Wait for hand release'];
   for(const variant of ['sheet','menu'] as const){

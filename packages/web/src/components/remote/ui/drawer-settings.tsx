@@ -87,7 +87,7 @@ function SetChecks() {
 /** Card recognition and the reader as rows: the label on the left, the control on the right. */
 function RecognitionRows({ phone }: { phone: boolean }) {
   const { recognition, reason, canRetry } = useRecognitionGpuStatus();
-  const { mode, reader, hybridEnabled } = recognition;
+  const { mode, reader, hybridEnabled, readerSwitchAllowed } = recognition;
   const readers = hybridEnabled ? CARD_READERS : CARD_READERS.filter(item => item.value === "current");
   const hint = RECOGNITION_MODES.find(item => item.value === mode)?.hint;
   return <>
@@ -95,7 +95,7 @@ function RecognitionRows({ phone }: { phone: boolean }) {
       <ThemedSelect variant="menu" label="Card recognition" hideLabel testId="recognition-mode" value={mode}
         choices={RECOGNITION_MODES.map(item => ({ value: item.value, label: item.label, description: item.hint }))} onChange={setRecognitionMode} />
     </Row>
-    <Row label="Reading model"><ThemedSelect variant="menu" label="Reading model" hideLabel testId="card-reader" value={reader} choices={readers} onChange={setCardReader} /></Row>
+    {readerSwitchAllowed ? <Row label="Reading model"><ThemedSelect variant="menu" label="Reading model" hideLabel testId="card-reader" value={reader} choices={readers} onChange={setCardReader} /></Row> : null}
     <Row label="Reading on" note={reason ? <span role="status" data-testid="recognition-reason">{reason}</span> : "Where cards are read."}>
       <RecognitionBadge phoneCamera={phone} bare />
       {canRetry ? <button type="button" className={d.mini} onClick={retryRecognitionGpu}>Try GPU again</button> : null}
