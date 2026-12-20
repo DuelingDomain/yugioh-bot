@@ -23,6 +23,7 @@ import { describeEvent } from "./describe";
 import { SidingScreen, SpectatorEndScreen } from "./match-ui";
 import { InspectorDrawer, LogDrawer, type LogEntry } from "./drawers";
 import { Icon } from "./icons";
+import { collectRemoteDiagnostics } from "./remote-diagnostics";
 import { CameraSafetyControls, CameraSafetyProvider, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { serverNow } from "./api";
 import { matchOf } from "./match-model";
@@ -44,7 +45,7 @@ import { OkBanner, ThinkingCallout, ThinkingChip, useOkHold } from "./think";
 import { RollOverlay, useRollHold } from "./coin-die";
 import { TimeCallOverlay, useTimeCallHold } from "./match-timer";
 import { aliveSeats, chainOf, thinkingSeats } from "./think-model";
-import { remoteNavigate, remotePath } from "@/lib/activity/runtime";
+import { inActivity as inDiscordActivity, remoteNavigate, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 
 const NO_ACTIONS: CardActions = { readOnly: true, canAdd: false, adding: false, onAdd: () => undefined, canAttack: false, attackHint: "", onAttack: () => undefined };
@@ -299,7 +300,8 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   // The end and siding screens carry their own words; the note is for a game result and for video problems.
   const note = ended || siding ? null : readNote || (match.phase === "result" ? "This game is over. The next game starts soon." : snapshot.error || null);
 
-  return <CameraSafetyProvider slug={room.slug}><FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
+  const getDiagnostics = useCallback(() => collectRemoteDiagnostics({ room, isActivity: inDiscordActivity() }), [room]);
+  return <CameraSafetyProvider slug={room.slug} getDiagnostics={getDiagnostics}><FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
     <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
     <OkBanner hold={okHold} name={name} />
     <RollOverlay hold={rollHold} name={name} />

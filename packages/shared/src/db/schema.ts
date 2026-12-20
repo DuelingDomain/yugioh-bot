@@ -2019,12 +2019,14 @@ function migrateRemoteDuels(db: Database.Database) {
     target_user_id integer references users(id) on delete cascade,
     reason text not null check (reason in ('inappropriate','harassment','not_game','other')),
     details text check (details is null or length(details) <= 500),
+    diagnostics_json text,
     created_at integer not null
   );
   create index if not exists remote_camera_reports_limit_idx on remote_camera_reports(table_slug,reporter_user_id,target_seat,created_at);
   create index if not exists remote_camera_reports_recent_idx on remote_camera_reports(created_at desc);
   create index if not exists remote_camera_reports_target_idx on remote_camera_reports(target_user_id);
   create index if not exists remote_camera_reports_reporter_idx on remote_camera_reports(reporter_user_id,created_at);`);
+  addColumnIfMissing(db, "remote_camera_reports", "diagnostics_json", "text");
   for (const table of ["remote_seats", "remote_bot_seats"]) {
     addColumnIfMissing(db, table, "saved_deck_id", "integer");
     addColumnIfMissing(db, table, "deck_json", "text");

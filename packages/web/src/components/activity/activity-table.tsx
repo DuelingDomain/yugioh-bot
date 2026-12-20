@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { Check, Copy, ExternalLink, Flag, FlaskConical, KeyRound, List, LogOut, MoreHorizontal, Radio, UserPlus } from "lucide-react";
+import { Bug, Check, Copy, ExternalLink, Flag, FlaskConical, KeyRound, List, LogOut, MoreHorizontal, Radio, UserPlus } from "lucide-react";
 import type { RemoteRoom, RemoteVisibility, SeatCount } from "@yugidraft/shared/remote";
 import { ActivityTableSlotContext, type ActivityLeave, type ActivityTableSlot } from "@/lib/activity/table-slot";
 import { isTypingTarget } from "@/lib/typing-target";
 import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, cx } from "@/components/duel/sheet-ui";
 import { createRemoteRoom } from "@/components/remote/ui/create";
+import { RemoteBugReportDialog } from "@/components/remote/ui/remote-bug-report";
+import { collectRemoteDiagnostics } from "@/components/remote/ui/remote-diagnostics";
 import { RemoteTableScreen } from "@/components/remote/ui/table";
 import s from "@/components/remote/ui/remote-ui.module.css";
 import a from "./activity.module.css";
@@ -54,15 +56,16 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
   const away = room?.status === "active" && voiceTable ? presence.data?.away ?? [] : [];
 
   const refresh = presence.mutate;
+  const getDiagnostics = useCallback(() => collectRemoteDiagnostics({ room: room ?? null, isActivity: true }), [room]);
   const slot = useMemo<ActivityTableSlot>(() => ({
     voiceTable,
-    Actions: ({ variant, leave }) => <ActivityActions variant={variant} slug={slug} voiceTable={voiceTable} session={session} leave={leave} />,
+    Actions: ({ variant, leave }) => <ActivityActions variant={variant} slug={slug} voiceTable={voiceTable} session={session} leave={leave} getDiagnostics={getDiagnostics} />,
     openInvite: () => session.openInvite(),
     setSeatCount: async (seatCount: SeatCount) => { await changeVoiceTable(slug, { seatCount }); },
     setVisibility: async (visibility: RemoteVisibility) => { await changeVoiceTable(slug, { visibility }); },
     rememberWatching: (on: boolean) => { setWantsToWatch(session.instanceId, on); void refresh(); },
     startSoloDemo: () => openSoloDemo(path => router.push(path)),
-  }), [voiceTable, slug, session, refresh, router]);
+  }), [voiceTable, slug, session, refresh, router, getDiagnostics]);
 
   return <ActivityTableSlotContext.Provider value={slot}>
     <RemoteTableScreen slug={slug} hybridEnabled={hybridEnabled} />
@@ -78,9 +81,10 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
  * `duel` (a running duel or solo demo): a short menu. The table code with Copy, Open on Dueling Domain, Surrender and Quit
  * match, then Privacy, Terms and the fan-made note. No join by code, no new solo demo, no lists: those are for the lobby.
  */
-export function ActivityActions({ variant, slug, voiceTable, session, leave }: { variant: "sheet" | "bar" | "duel"; slug: string; voiceTable: boolean; session: ActivitySession; leave?: ActivityLeave }) {
+export function ActivityActions({ variant, slug, voiceTable, session, leave, getDiagnostics }: { variant: "sheet" | "bar" | "duel"; slug: string; voiceTable: boolean; session: ActivitySession; leave?: ActivityLeave; getDiagnostics?: () => unknown }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [bugOpen, setBugOpen] = useState(false);
   const [copied, setCopied] = useState<"" | "done" | "manual">("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -143,6 +147,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave }: {
       </div>
       {copied === "manual" ? <p className={cx(a.note, a.link)}>Copy this link: {link}</p> : null}
       <button type="button" role="menuitem" className={a.item} onClick={() => { setOpen(false); session.openExternal(link); }} data-testid="activity-open-site"><ExternalLink size={15} aria-hidden />Open on Dueling Domain</button>
+      <button type="button" role="menuitem" className={a.item} onClick={() => { setOpen(false); setBugOpen(true); }} data-testid="activity-report-bug"><Bug size={15} aria-hidden />Report bug</button>
       {leaveRows}
       {legalRows}
     </div> : null}
@@ -159,9 +164,11 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave }: {
       <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void solo()} data-testid="activity-solo"><FlaskConical size={15} aria-hidden />Solo demo (you play every seat)</button>
       {voiceTable ? null : <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord")}><Radio size={15} aria-hidden />This voice channel&apos;s table</button>}
       <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord/remote")}><List size={15} aria-hidden />My tables and history</button>
+      <button type="button" role="menuitem" className={a.item} onClick={() => { setOpen(false); setBugOpen(true); }} data-testid="activity-report-bug"><Bug size={15} aria-hidden />Report bug</button>
       {leaveRows}
       {legalRows}
     </div> : null}
     {problem ? <p className={a.note} role="alert">{problem}</p> : null}
+    {bugOpen ? <RemoteBugReportDialog slug={slug} getDiagnostics={getDiagnostics ?? (() => collectRemoteDiagnostics({ room: null, isActivity: true }))} onClose={() => setBugOpen(false)} /> : null}
   </div>;
 }
