@@ -53,6 +53,7 @@ import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCaptur
 import { SeatControls } from "./seat-controls";
 import { runMatChange, rememberOverlayBeforeAuto, takeOverlayBeforeAuto, forgetOverlayBeforeAuto } from "./mat-transition";
 import { SeatPanel } from "./seat-panel";
+import { collectRemoteDiagnostics } from "./remote-diagnostics";
 import { CameraSafetyProvider } from "./camera-safety";
 import type { RescanResult } from "@/lib/remote/video-protocol";
 import { RemoteFx } from "./remote-fx";
@@ -161,6 +162,16 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   useEffect(() => { if (hybridEnabled && cardReader() === "hybrid") void import("@yugidraft/vision").then(vision => vision.warmHybridCache()).catch(() => {}); }, [hybridEnabled]);
   const ctl = useRemoteRoom(slug, { watchAsAdmin });
   const room = ctl.room;
+  const roomRef = useRef<RemoteRoom | null>(room ?? null);
+  roomRef.current = room ?? null;
+  const diagRef = useRef<{ autoDetect?: boolean | null; videoRate?: number | null; phoneCamera?: boolean }>({});
+  const getDiagnostics = useCallback(() => collectRemoteDiagnostics({
+    room: roomRef.current,
+    autoDetect: diagRef.current.autoDetect ?? null,
+    videoRate: diagRef.current.videoRate ?? null,
+    phoneCamera: Boolean(diagRef.current.phoneCamera),
+    isActivity: inDiscordActivity(),
+  }), []);
   const router = useRouter();
   // The host closed a table that never started: a seated guest (not the host, who is already on the way) goes back to the tables list with a short notice, not to a dead table.
   const closedByHost = !!room && !tournament && !room.spectator && room.status === "ended" && room.startedAt === null && room.endReason === "creator-left"
@@ -177,7 +188,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
     {ctl.error ? <p role="alert" style={{ color: "var(--loss)" }}>{ctl.error}</p> : null}</div></div>;
   // No VideoHubProvider for a spectator: it holds the camera and the card reader.
   if (room.spectator) return <SpectatorScreen ctl={ctl} room={room} />;
-  return <CameraSafetyProvider slug={room.slug} mySeat={room.mySeat}><VideoHubProvider room={room}>{room.status === "lobby" ? <RemoteLobbyRoom ctl={ctl} room={room} voiceRecognition={room.voiceEnabled === true} tournament={tournament} /> : <Table ctl={ctl} room={room} tournament={tournament} />}<PhoneScanReview ctl={ctl} room={room} /></VideoHubProvider></CameraSafetyProvider>;
+  return <CameraSafetyProvider slug={room.slug} mySeat={room.mySeat} getDiagnostics={getDiagnostics}><VideoHubProvider room={room}>{room.status === "lobby" ? <RemoteLobbyRoom ctl={ctl} room={room} voiceRecognition={room.voiceEnabled === true} tournament={tournament} /> : <Table ctl={ctl} room={room} tournament={tournament} diagRef={diagRef} />}<PhoneScanReview ctl={ctl} room={room} /></VideoHubProvider></CameraSafetyProvider>;
 }
 
 /** One plain sentence on why a table ended. */
@@ -192,7 +203,7 @@ function endedWhy(room: RemoteRoom, winner: string | null) {
   return winner ? `${winner} won.` : "The game is over.";
 }
 
-function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoom; tournament: RemoteTournamentLink | null }) {
+function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: RemoteRoom; tournament: RemoteTournamentLink | null; diagRef: { current: { autoDetect?: boolean | null; videoRate?: number | null; phoneCamera?: boolean } } }) {
   const voiceRecognition = room.voiceEnabled === true && room.mySeat >= 0;
   // DuelCam: Discord refuses test recording for Activity sessions, so the Activity never shows the recording notice.
   const inActivity = !!useActivityTableSlot();
@@ -646,6 +657,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // DuelCam 1v1: the virtual board follows Auto-detect only (on = open, off = closed). No button, no W, no stored choice opens it.
   const autoBoard = activityUi && !multi;
   const autoDetect = useCardDetection()?.autoDetect;
+  diagRef.current = { autoDetect: autoDetect ?? null, videoRate: hub.videoRate, phoneCamera: hub.phones.some(item => item.seat === mySeat) };
   const [boardOpen, setBoardOpen] = useState(autoDetect === true);
   const webcamOnly = multi || (autoBoard ? (autoDetect !== true || !boardOpen) : resolveWebcamOnly(choice));
   // One switch for the virtual board on my screen on the website (the Virtual board button, W, and the Settings drawer): it hides or shows the board of both seats. The choice is remembered per player.
