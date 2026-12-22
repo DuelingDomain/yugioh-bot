@@ -262,7 +262,9 @@ it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overla
   fireEvent.click(screen.getByTestId("settings-button"));
   const cards = screen.getByTestId("settings-cards");
   expect(within(cards).getByTestId("settings-card-camera")).toHaveTextContent("Camera Source");
-  expect(within(screen.getByTestId("settings-card-camera")).getByTestId("phone-pairing")).toHaveTextContent(/Webcam.*Phone.*Manual/);
+  const cameraPairing = within(screen.getByTestId("settings-card-camera")).getByTestId("phone-pairing");
+  expect(cameraPairing).toHaveTextContent(/Webcam.*Manual/);
+  expect(cameraPairing).not.toHaveTextContent(/Phone/i);
   expect(within(cards).getByTestId("settings-card-playmat")).toHaveTextContent("Playmat Setup");
   expect(within(screen.getByTestId("settings-card-playmat")).getByTestId("zone-grid-adjust")).toHaveTextContent("Set up zones");
   expect(within(cards).getByTestId("settings-card-overlay")).toHaveTextContent("Overlay HUD");

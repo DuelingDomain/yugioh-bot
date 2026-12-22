@@ -47,7 +47,7 @@ it("renders the DuelCam green room with the deck and the rules collapsed", async
   // The camera stage starts on the webcam hero, with the dock under it.
   expect(screen.getByTestId("activity-webcam-panel")).toHaveAttribute("data-state", "start");
   expect(screen.getByTestId("activity-use-webcam")).toBeVisible();
-  expect(screen.getByTestId("activity-use-phone")).toBeVisible();
+  expect(screen.queryByTestId("activity-use-phone")).toBeNull();
   expect(screen.getByTestId("activity-camera-dock")).toBeVisible();
   // The open seat invites through Discord.
   fireEvent.click(screen.getByTestId("activity-seat-invite-1"));
@@ -157,11 +157,11 @@ it("ignores the W and P hotkeys while a dialog or dock popover is open", async (
   expect(companionOpen).not.toHaveBeenCalled();
   expect(phoneCalls()).toBe(0);
 
-  // With nothing open the hotkeys work.
+  // With nothing open the W hotkey works; P is disabled while PHONE_CAMERA_ENABLED is false.
   await press("w");
   expect(companionOpen).toHaveBeenCalledTimes(1);
   await press("p");
-  expect(phoneCalls()).toBe(1);
+  expect(phoneCalls()).toBe(0);
 });
 
 it("gives a lone DuelCam player Try solo demo, the fan-made disclaimer and Privacy and Terms", async () => {

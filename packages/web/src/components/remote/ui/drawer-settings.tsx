@@ -11,6 +11,7 @@ import { SET_GUARD_SETTINGS, useSetGuards } from "@/lib/remote/set-card-settings
 import { stateMode } from "@/lib/remote/tournament-detection";
 import { FieldOrientationSettings } from "../field-orientation";
 import { PhonePairing } from "../phone/pairing";
+import { PHONE_CAMERA_ENABLED } from "./hidden-controls";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { clearDevice } from "@/lib/remote/camera-device-client";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
@@ -223,7 +224,7 @@ function CameraSourceCard({ room }: { room: RemoteRoom }) {
   const hub = useVideoHub();
   const [companion] = useState(companionCameraMode);
   const browser = useCompanionCamera(room);
-  const phone = hub.phones.find(item => item.seat === room.mySeat && item.kind !== "desktop");
+  const phone = PHONE_CAMERA_ENABLED ? hub.phones.find(item => item.seat === room.mySeat && item.kind !== "desktop") : undefined;
   const [source, status, on]: [string, string, boolean] = hub.manual(room.mySeat) ? ["Manual", "No camera", false]
     : phone ? ["Phone", phone.paired ? "Connected" : "Waiting for your phone", !!phone.paired]
     : companion ? ["Webcam", browser.live ? "Connected" : browser.pair ? (browser.pair.paired ? "Camera lost" : "Waiting for your browser") : "Off", !!browser.live]
