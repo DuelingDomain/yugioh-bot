@@ -89,6 +89,8 @@ export function tapMemoryFor(slug: string, seat: number, hub: { tapMode(seat: nu
       return { x, y, r };
     },
     recall(spot: TapSpot): TapEntry | undefined { return nearest(spot); },
+    /** Where this browser last saw this board card. Entries are kept oldest first. */
+    spotOf(ref: string): TapSpot | undefined { return memory.entries.filter(entry => entry.ref === ref).at(-1); },
     /** The card replaces what this spot held. The oldest entries go first. The same card seen again keeps its confirmed name. */
     remember(spot: TapSpot, card: { cardId: number; name?: string; ref?:string; confirmed?: boolean }) {
       const prior = nearest(spot), same = !!prior && sameObservedCard(prior, card);

@@ -69,8 +69,8 @@ function SpectatorVisionChip({ video, seat, name }: { video: SpectatorVideo; sea
   return <>{stats?.detect === "tap" ? <TapModeChip name={name} /> : null}<PeerVisionChip stats={stats} name={name} /></>;
 }
 
-function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, format, gridOn, reportable }: {
-  seat: number; name: string; /** A person sits here: the Hide and Report row under the camera. */ reportable: boolean; video: SpectatorVideo; format: FieldFormat; gridOn: boolean; online: boolean; stopped: boolean; frozen: (seat: number, value: boolean) => void;
+function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, format, gridOn, tap, reportable }: {
+  seat: number; name: string; /** A person sits here: the Hide and Report row under the camera. */ reportable: boolean; video: SpectatorVideo; format: FieldFormat; gridOn: boolean; /** This seat is in Tap to identify. */ tap: boolean; online: boolean; stopped: boolean; frozen: (seat: number, value: boolean) => void;
   /** A click on the camera at a point of the frame (0..1). */ onCard: (seat: number, x: number, y: number, anchor: Rect, feed: Rect) => void;
 }) {
   const snapshot = useSyncExternalStore(video.subscribe, video.getSnapshot, video.getSnapshot);
@@ -105,7 +105,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
         {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
           <span>{online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…"}</span></div>}
         {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} /> : null}
-        {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} /> : null}
+        {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} tap={tap} /> : null}
       </div>
     </div>
     {reportable ? <CameraSafetyControls seat={seat} name={name} /> : null}
@@ -328,7 +328,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
                 <span>{webcamOnly ? "Show" : "Hide"} <span className={s.vlong}>virtual </span>field</span> <span className={s.vbeta}>Beta</span> <kbd>W</kbd></button>}
             </header>
             <div className={s.sbody}>
-              {video ? <SpectatorFeed seat={seat} name={name(seat)} reportable={room.seats.find(item => item.seat === seat)?.userId != null} format={format} gridOn={gridOn && !boardOff} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} /> : <div className={s.feedcol}><div className={s.cams} data-testid={`feed-${seat}`}><div className={s.nofeed}><span>Table video is off.</span></div></div></div>}
+              {video ? <SpectatorFeed seat={seat} name={name(seat)} reportable={room.seats.find(item => item.seat === seat)?.userId != null} format={format} gridOn={gridOn && !boardOff} tap={boardOff} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} /> : <div className={s.feedcol}><div className={s.cams} data-testid={`feed-${seat}`}><div className={s.nofeed}><span>Table video is off.</span></div></div></div>}
               {wc ? <div className={`${s.fside} ${v.side}`}>
                 <HandStrip seat={seat} name={name(seat)} hand={{ cards: knownHandOf(state, seat), count: handCountOf(state, seat), tray: true, onInspect: card => showKnown(seat, card) }} />
                 <div className={v.stats}>{thinking.has(seat) ? <ThinkingChip since={thinking.get(seat) ?? 0} seat={seat} who={name(seat)} /> : null}<span data-testid={`lp-${seat}`}>LP <b data-testid={`lp-value-${seat}`} aria-label={`${name(seat)}: ${lp(seat)} of ${startingLp} life points`}>{lp(seat)}</b></span></div>
