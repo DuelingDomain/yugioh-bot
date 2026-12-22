@@ -45,3 +45,6 @@ export async function createRemoteRoom(input: {
   }
   return room;
 }
+
+/** "Start a new table": a new 1v1 Advanced table of its own, with this person as host. It is not bound to a voice channel. */
+export const createOwnTable = () => createRemoteRoom({ seatCount: 2, solo: false, format: "normal" });

@@ -6,6 +6,7 @@ import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { RoomController } from "../src/components/remote/ui/use-remote-room";
 
 // The lobby renders without a camera, a server or a video hub: one saved deck, no phone, the webcam companion not started.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("swr", () => ({ default: () => ({ data: { decks: [{ id: 7, name: "Blue-Eyes" }] }, mutate: vi.fn() }) }));
 vi.mock("../src/components/remote/ui/video-hub", () => ({
   useVideoHub: () => ({ rosterReady: true, manual: () => false, phones: [], sourceFor: () => null, health: () => ({ label: "" }), refreshPhones: vi.fn(), clearPhoneScan: vi.fn(), receivePhone: vi.fn() }),
@@ -18,6 +19,7 @@ vi.mock("../src/components/remote/ui/companion-camera", () => ({
 vi.mock("../src/components/remote/ui/recognizer", () => ({ cardReaderInstalled: async () => false, detectCards: vi.fn(), prewarmRecognizer: vi.fn() }));
 
 import { RemoteLobbyRoom } from "../src/components/remote/ui/lobby";
+import { SpectatorLobby } from "../src/components/remote/ui/spectator-lobby";
 import { ActivityTableSlotContext, type ActivityTableSlot } from "../src/lib/activity/table-slot";
 
 beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 }))); });
@@ -205,4 +207,30 @@ it("keeps the website lobby unchanged", async () => {
   expect(screen.queryByTestId("activity-camera-dock")).toBeNull();
   expect(screen.queryByTestId("lobby-solo-demo")).toBeNull();
   expect(screen.queryByTestId("activity-lobby-footer")).toBeNull();
+});
+
+it("lets the voice-table host close the table from the header, after a confirmation", async () => {
+  vi.mocked(ctl.operation).mockClear();
+  activityLobby();
+  await act(async () => undefined);
+  fireEvent.click(screen.getByTestId("close-table"));
+  expect(ctl.operation).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByTestId("close-confirm-yes")); });
+  expect(ctl.operation).toHaveBeenCalledWith("close");
+});
+
+it("shows a spectator every seat, the table facts and both ways in", async () => {
+  const watched = { ...room, mySeat: -1, visibility: "public", format: undefined, spectatorCount: 2 } as unknown as RemoteRoom;
+  render(<SpectatorLobby ctl={ctl} room={watched} />);
+  await act(async () => undefined);
+  expect(screen.getByTestId("spectator-facts")).toHaveTextContent("1v1");
+  expect(screen.getByTestId("spectator-facts")).toHaveTextContent("2 watching");
+  expect(screen.getByTestId("spectator-code")).toHaveTextContent("green-room");
+  const host = screen.getByTestId("spectator-seat-0");
+  expect(within(host).getByTestId("spectator-host-crown")).toBeInTheDocument();
+  expect(host).toHaveTextContent("Not ready");
+  expect(screen.getByTestId("spectator-seat-1")).toHaveTextContent("Open seat");
+  expect(screen.getByTestId("spectator-join-seat")).toHaveTextContent("Take seat · 1 open");
+  expect(screen.getByTestId("spectator-new-table")).toBeInTheDocument();
+  expect(screen.getByTestId("spectator-my-tables")).toHaveAttribute("href", "/duels");
 });
