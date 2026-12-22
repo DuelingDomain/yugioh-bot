@@ -36,6 +36,7 @@ import type { LobbySetup } from "./lobby-checklist";
 import s from "./lobby-camera-preview.module.css";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
+import { PHONE_CAMERA_ENABLED } from "./hidden-controls";
 import g from "./activity-greenroom.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
@@ -45,10 +46,10 @@ type CheckState = "starting" | "none" | "found" | "unavailable";
 type WebcamCheck = { camera: boolean; zones: boolean; cardCheck: boolean; cardSkipped: boolean };
 type Problem = { kind: "denied" | "none" | "busy" | "insecure" | "other"; message: string };
 
-const MODES = [
+const MODES: readonly { value: CameraMode; label: string; icon: React.ReactNode }[] = [
   { value: "webcam", label: "Webcam", icon: <Camera size={15} strokeWidth={1.6} aria-hidden /> },
-  { value: "phone", label: "Phone", icon: <Smartphone size={15} strokeWidth={1.6} aria-hidden /> },
-] as const;
+  ...(PHONE_CAMERA_ENABLED ? [{ value: "phone" as const, label: "Phone", icon: <Smartphone size={15} strokeWidth={1.6} aria-hidden /> }] : []),
+];
 /** A card stays "found" for this long after the last frame that showed one, so a steady hand does not flicker. */
 const FOUND_HOLD_MS = 1800;
 const CHECK_EVERY_MS = 650;
@@ -62,7 +63,7 @@ const nameOf = (error: unknown) => (error instanceof DOMException ? error.name :
 function problemOf(error: unknown): Problem {
   const name = nameOf(error);
   if (name === "NotAllowedError" || name === "SecurityError") return { kind: "denied", message: "The browser blocked the camera. Allow it for this site in the address bar, then try again." };
-  if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") return { kind: "none", message: "No camera found. Plug one in, or use your phone as the camera." };
+  if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") return { kind: "none", message: PHONE_CAMERA_ENABLED ? "No camera found. Plug one in, or use your phone as the camera." : "No camera found. Plug in a webcam, then try again." };
   if (name === "NotReadableError" || name === "AbortError") return { kind: "busy", message: "The camera is busy. Close other apps or tabs that use it, then try again." };
   if (error instanceof Error && /HTTPS|localhost/.test(error.message)) return { kind: "insecure", message: error.message };
   return { kind: "other", message: "The camera could not start. Try again." };
@@ -347,18 +348,26 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
     <StageHero icon={<TriangleAlert size={26} strokeWidth={1.5} />} title={problemTitle}
       actions={<>
         <SheetButton kind="primary" onClick={() => void start(readSavedCamera())} data-testid="lobby-cam-retry"><RefreshCw size={15} aria-hidden /> Try again</SheetButton>
-        {inActivity() && onUsePhone ? <SheetButton kind="secondary" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={15} aria-hidden /> Use phone or browser camera</SheetButton> : null}
+        {PHONE_CAMERA_ENABLED && inActivity() && onUsePhone ? <SheetButton kind="secondary" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={15} aria-hidden /> Use phone or browser camera</SheetButton> : null}
       </>}>
-      <p>{inActivity() && problem.kind !== "busy" ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser." : problem.message}</p>
+      <p>{inActivity() && problem.kind !== "busy"
+        ? PHONE_CAMERA_ENABLED
+          ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser."
+          : "Discord did not let this Activity use the camera. Open the camera page in your browser."
+        : problem.message}</p>
     </StageHero>
   </div>;
   if (problem) return <div className={s.problem} role="alert" data-testid="lobby-cam-problem">
     <TriangleAlert size={20} strokeWidth={1.5} aria-hidden />
     <div><p className={s.problemTitle}>{problemTitle}</p>
       {/* Discord can block the camera in its Activity frame: the companion camera page (phone QR, or this computer's browser) works around it. */}
-      <p className={ui.hint}>{inActivity() && problem.kind !== "busy" ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser on this computer." : problem.message}</p></div>
+      <p className={ui.hint}>{inActivity() && problem.kind !== "busy"
+        ? PHONE_CAMERA_ENABLED
+          ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser on this computer."
+          : "Discord did not let this Activity use the camera. Open the camera page in your browser on this computer."
+        : problem.message}</p></div>
     <SheetButton kind="primary" size="sm" onClick={() => void start(readSavedCamera())} data-testid="lobby-cam-retry"><RefreshCw size={14} aria-hidden /> Try again</SheetButton>
-    {inActivity() && onUsePhone ? <SheetButton kind="secondary" size="sm" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={14} aria-hidden /> Use phone or browser camera</SheetButton> : null}
+    {PHONE_CAMERA_ENABLED && inActivity() && onUsePhone ? <SheetButton kind="secondary" size="sm" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={14} aria-hidden /> Use phone or browser camera</SheetButton> : null}
   </div>;
 
   const checkLine = check === "found" ? <><Check size={15} strokeWidth={2} aria-hidden /> Card found</>
@@ -441,7 +450,7 @@ const typingIn = (target: EventTarget | null) => target instanceof HTMLElement &
  * here. "Use webcam" makes a one-use 2-minute link and opens it outside Discord; the browser asks for one Start camera click
  * (no code) and this panel shows the feed when it arrives. A remembered PC with its window open needs no click at all.
  */
-function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: RemoteRoom; autoDetect: boolean; onCheck?: (check: WebcamCheck) => void; onUsePhone: () => void }) {
+function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: RemoteRoom; autoDetect: boolean; onCheck?: (check: WebcamCheck) => void; onUsePhone?: () => void }) {
   const hub = useVideoHub();
   const green = !!useGreenroom();
   const seat = room.mySeat;
@@ -487,7 +496,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
       if (document.querySelector('[role="alertdialog"],[role="dialog"]')) return;
       const key = event.key.toLowerCase();
       if (key === "w" && !keys.current.connected) { event.preventDefault(); void keys.current.openCompanion(); }
-      else if (key === "p") { event.preventDefault(); keys.current.onUsePhone(); }
+      else if (key === "p" && PHONE_CAMERA_ENABLED && keys.current.onUsePhone) { event.preventDefault(); keys.current.onUsePhone(); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -560,7 +569,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         <SheetButton kind={waiting || rememberedOpen ? "secondary" : "primary"} disabled={busy || room.status === "ended"} onClick={() => void openCompanion()} data-testid="activity-use-webcam">
           <ExternalLink size={15} aria-hidden /> {waiting ? "Open again" : "Use webcam"} <kbd className={s.kbd}>W</kbd>
         </SheetButton>
-        <SheetButton kind="secondary" disabled={busy || room.status === "ended"} onClick={onUsePhone} data-testid="activity-use-phone"><Smartphone size={15} aria-hidden /> Use phone <kbd className={s.kbd}>P</kbd></SheetButton>
+        {PHONE_CAMERA_ENABLED && onUsePhone ? <SheetButton kind="secondary" disabled={busy || room.status === "ended"} onClick={onUsePhone} data-testid="activity-use-phone"><Smartphone size={15} aria-hidden /> Use phone <kbd className={s.kbd}>P</kbd></SheetButton> : null}
       </>}>
       {waiting ? <>
         <p>The camera page opens outside Discord. Click Start camera there, and allow the camera if your browser asks.</p>
@@ -592,7 +601,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         <SheetButton size="sm" kind={waiting || rememberedOpen ? "secondary" : "primary"} disabled={busy || room.status === "ended"} onClick={() => void openCompanion()} data-testid="activity-use-webcam">
           <ExternalLink size={14} aria-hidden /> {waiting ? "Open again" : "Use webcam"} <kbd className={s.kbd}>W</kbd>
         </SheetButton>
-        <SheetButton size="sm" kind="secondary" disabled={busy || room.status === "ended"} onClick={onUsePhone} data-testid="activity-use-phone"><Smartphone size={14} aria-hidden /> Use phone <kbd className={s.kbd}>P</kbd></SheetButton>
+        {PHONE_CAMERA_ENABLED && onUsePhone ? <SheetButton size="sm" kind="secondary" disabled={busy || room.status === "ended"} onClick={onUsePhone} data-testid="activity-use-phone"><Smartphone size={14} aria-hidden /> Use phone <kbd className={s.kbd}>P</kbd></SheetButton> : null}
       </div>
       {forgetRow}
       {error ? <p className={s.err} role="alert">{error}</p> : null}
@@ -804,16 +813,20 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
 
   // The room can change this from elsewhere (a paired phone, a revoked phone, a reload): follow it.
   // Require `item.paired` so an unpaired cached phone code never forces the switcher back to "phone" when switching away.
-  const serverMode: CameraMode = hub.manual(seat) ? "manual" : hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam";
+  const serverMode: CameraMode = hub.manual(seat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam";
+  const effectiveMode: CameraMode = !PHONE_CAMERA_ENABLED && mode === "phone" ? "webcam" : mode;
+  useEffect(() => {
+    if (!PHONE_CAMERA_ENABLED && mode === "phone") onModeChange("webcam");
+  }, [mode, onModeChange]);
   const last = useRef(serverMode);
   useEffect(() => {
     if (last.current === serverMode) return;
     last.current = serverMode;
-    if (serverMode !== mode) onModeChange(serverMode);
-  }, [serverMode, mode, onModeChange]);
+    if (serverMode !== effectiveMode) onModeChange(serverMode);
+  }, [serverMode, effectiveMode, onModeChange]);
 
   async function choose(next: CameraMode) {
-    if (next === mode || busy) return;
+    if (next === effectiveMode || busy || (next === "phone" && !PHONE_CAMERA_ENABLED)) return;
     setBusy(true); setError("");
     try {
       const slug = room.slug;
@@ -854,50 +867,51 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   // Phone zones are saved under the phone's own key, not the webcam key. A phone in scan mode does not feed the watcher.
   const pairedPhone = hub.phones.find(item => item.seat === seat && item.paired);
   const detection=autoDetect?"auto" as const:"tap" as const;
-  const precheck = mode === "webcam" ? { ...webcamCheck, detection }
-    : mode === "phone" && pairedPhone && pairedPhone.mode !== "scan" ? { camera: true, zones: autoDetect&&loadFieldCalibrationRecord(seatKeyOf(room), `phone:${pairedPhone.id}`).placed, detection }
+  const precheck = effectiveMode === "webcam" ? { ...webcamCheck, detection }
+    : effectiveMode === "phone" && PHONE_CAMERA_ENABLED && pairedPhone && pairedPhone.mode !== "scan" ? { camera: true, zones: autoDetect&&loadFieldCalibrationRecord(seatKeyOf(room), `phone:${pairedPhone.id}`).placed, detection }
     : { camera: false, zones: false, detection: "manual" as const };
 
   // The phone counts as on only when its video has arrived: a phone in scan mode, or one that has not sent video yet, is not a camera.
   const phoneOn = !!pairedPhone && pairedPhone.mode !== "scan" && !!hub.sourceFor(seat);
   const phoneId = pairedPhone?.id ?? null;
   // A test read belongs to one phone: a removed or replaced phone starts over.
-  useEffect(() => { setPhoneRead(false); }, [phoneId, mode]);
+  useEffect(() => { setPhoneRead(false); }, [phoneId, effectiveMode]);
   // Without the card reader the phone check cannot run, so it is skipped the way the webcam check is.
   const [phoneSkipped, setPhoneSkipped] = useState(false);
   useEffect(() => {
-    if (mode !== "phone" || !phoneOn) { setPhoneSkipped(false); return; }
+    if (effectiveMode !== "phone" || !PHONE_CAMERA_ENABLED || !phoneOn) { setPhoneSkipped(false); return; }
     let off = false;
     void cardReaderInstalled().then(installed => { if (!off) setPhoneSkipped(!installed); });
     return () => { off = true; };
-  }, [mode, phoneOn]);
+  }, [effectiveMode, phoneOn]);
   const { camera: webcamOn, cardCheck: webcamRead, cardSkipped: webcamSkipped } = webcamCheck;
   useEffect(() => {
-    onSetup?.(mode === "webcam" ? { kind: "webcam", camera: webcamOn, cardCheck: webcamRead || webcamSkipped, cardSkipped: webcamSkipped && !webcamRead }
-      : mode === "phone" ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && (phoneRead || phoneSkipped), cardSkipped: phoneOn && phoneSkipped && !phoneRead }
+    onSetup?.(effectiveMode === "webcam" ? { kind: "webcam", camera: webcamOn, cardCheck: webcamRead || webcamSkipped, cardSkipped: webcamSkipped && !webcamRead }
+      : effectiveMode === "phone" && PHONE_CAMERA_ENABLED ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && (phoneRead || phoneSkipped), cardSkipped: phoneOn && phoneSkipped && !phoneRead }
       : { kind: "manual", camera: true, cardCheck: true });
-  }, [onSetup, mode, webcamOn, webcamRead, webcamSkipped, phoneOn, phoneRead, phoneSkipped]);
+  }, [onSetup, effectiveMode, webcamOn, webcamRead, webcamSkipped, phoneOn, phoneRead, phoneSkipped]);
 
-  const modes = <SheetSegmented label="Camera source" hideLabel value={mode} disabled={busy || ended}
-    choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} />;
+  const onUsePhone = PHONE_CAMERA_ENABLED ? () => void choose("phone") : undefined;
+  const modes = MODES.length > 1 ? <SheetSegmented label="Camera source" hideLabel value={effectiveMode} disabled={busy || ended}
+    choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} /> : null;
   if (greenroom) {
-    const panel = mode === "webcam" && companion ? <CompanionPanel room={room} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
-      : mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
-      : mode === "phone" ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); last.current = "webcam"; onModeChange("webcam"); }} />
+    const panel = effectiveMode === "webcam" && companion ? <CompanionPanel room={room} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={onUsePhone} />
+      : effectiveMode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={onUsePhone} />
+      : effectiveMode === "phone" && PHONE_CAMERA_ENABLED ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); last.current = "webcam"; onModeChange("webcam"); }} />
       : <div className={g.fill}><StageHero testId="lobby-manual-note" icon={<Keyboard size={26} strokeWidth={1.5} />} title="No field camera"
           actions={<SheetButton kind="secondary" disabled={busy || ended} onClick={() => void choose("webcam")} data-testid="activity-back-to-webcam"><Camera size={15} aria-hidden /> Use webcam</SheetButton>}>
           <p>You play by tapping and typing on the virtual field.</p></StageHero></div>;
     // Settings: Auto-detect first; the Playmat zones card (the panel's slot) follows it while it is on.
-    const detection = mode !== "manual" && pairedPhone?.mode !== "scan" ? <div className={g.detect} data-testid="lobby-detection-advanced">
+    const detection = effectiveMode !== "manual" && pairedPhone?.mode !== "scan" ? <div className={g.detect} data-testid="lobby-detection-advanced">
       <div className={g.detectText}>
         <label htmlFor={detectId} className={g.detectTitle}>Auto-detect cards</label>
         <p id={`${detectId}-note`} className={g.detectNote}>Tracks cards automatically. Off = click any card to read it.</p>
       </div>
       <input id={detectId} type="checkbox" className={g.switch} aria-describedby={`${detectId}-note`} checked={autoDetect} disabled={ended || fixedDetection} onChange={event => chooseDetection(event.target.checked)} />
       {fixedDetection ? <p className={cx(s.tcheckNote, g.detectFixed)}>The organizer chose the starting detection mode.</p> : null}</div> : null;
-    return <div className={cx(sheetRoot, s.root, g.cam)} data-testid="lobby-camera-preview" data-mode={mode} data-greenroom="">
+    return <div className={cx(sheetRoot, s.root, g.cam)} data-testid="lobby-camera-preview" data-mode={effectiveMode} data-greenroom="">
       <GreenroomContext.Provider value={slots}>
-        <div className={g.stageBox}><div className={g.stage} data-mode={mode}>{panel}</div></div>
+        <div className={g.stageBox}><div className={g.stage} data-mode={effectiveMode}>{panel}</div></div>
         <CameraDock modes={modes} onSlots={setSlots} detection={detection} device={<RecognitionSetting />} />
       </GreenroomContext.Provider>
       {error ? <p className={s.err} role="alert">{error}</p> : null}
@@ -906,16 +920,16 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     </div>;
   }
 
-  return <div className={cx(sheetRoot, s.root)} data-testid="lobby-camera-preview" data-mode={mode}>
-    <SheetSegmented label="Camera source" hideLabel value={mode} disabled={busy || ended} full
-      choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} />
+  return <div className={cx(sheetRoot, s.root)} data-testid="lobby-camera-preview" data-mode={effectiveMode}>
+    {MODES.length > 1 ? <SheetSegmented label="Camera source" hideLabel value={effectiveMode} disabled={busy || ended} full
+      choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} /> : null}
     {error ? <p className={s.err} role="alert">{error}</p> : null}
-    {mode!=="manual"&&pairedPhone?.mode!=="scan"?<details data-testid="lobby-detection-advanced"><summary>Advanced</summary><label className={ui.label}>
+    {effectiveMode!=="manual"&&pairedPhone?.mode!=="scan"?<details data-testid="lobby-detection-advanced"><summary>Advanced</summary><label className={ui.label}>
       <input type="checkbox" checked={autoDetect} disabled={ended || fixedDetection} onChange={event=>chooseDetection(event.target.checked)} /> Auto-detect cards
     </label>{fixedDetection ? <p className={s.tcheckNote}>The organizer chose the starting detection mode.</p> : null}</details>:null}
-    {mode === "webcam" && companion ? <CompanionPanel room={room} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
-      : mode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={() => void choose("phone")} />
-      : mode === "phone" ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); last.current = "webcam"; onModeChange("webcam"); }} />
+    {effectiveMode === "webcam" && companion ? <CompanionPanel room={room} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={onUsePhone} />
+      : effectiveMode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={onUsePhone} />
+      : effectiveMode === "phone" && PHONE_CAMERA_ENABLED ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); last.current = "webcam"; onModeChange("webcam"); }} />
       : <p className={s.manual} data-testid="lobby-manual-note"><Keyboard size={18} strokeWidth={1.5} aria-hidden /> No camera. You play by tapping and typing on the virtual field. Cards move when you tap them, drag them or type them.</p>}
     {tournament ? <TournamentCheck {...precheck} /> : null}
     <OtherSeats room={room} />

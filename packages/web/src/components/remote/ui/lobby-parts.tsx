@@ -6,6 +6,7 @@ import { CheckCircle2, Swords } from "lucide-react";
 import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import type { RoomController } from "./use-remote-room";
+import { PHONE_CAMERA_ENABLED } from "./hidden-controls";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
 import { useVideoHub } from "./video-hub";
 import type { LobbySetup } from "./lobby-checklist";
@@ -20,7 +21,7 @@ export function CameraStep({ room, voiceRecognition, onSetup, greenroom = false 
 
 function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom: boolean }) {
   const hub = useVideoHub();
-  const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam");
+  const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam");
   return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} />;
 }
 
@@ -44,7 +45,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
     </div>
     {after}
     {blocked ? <p className={r.startHint}>Fix the deck problems, or choose No deck, to get ready.</p>
-      : cameraMissing ? <p className={r.startHint}>Connect a webcam or phone camera to get ready.</p>
+      : cameraMissing ? <p className={r.startHint}>{PHONE_CAMERA_ENABLED ? "Connect a webcam or phone camera to get ready." : "Connect a webcam to get ready."}</p>
       : !host ? <p className={r.startHint}>Waiting for the host to start the table.</p>
       : !canStart ? <p className={r.startHint}>{greenroom
         ? room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."
