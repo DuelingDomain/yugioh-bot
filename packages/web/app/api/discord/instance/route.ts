@@ -28,6 +28,9 @@ function liveTable(instanceId: string, guildId: string, userId: number): Activit
     mySeat: humans.find(seat => seat.user_id === userId)?.seat ?? null, hostedByMe: row.created_by === userId, formatId };
 }
 
+/** A private table lets in only its players and its host; other people of the voice channel get no seat, no view and no code. */
+const shutOut = (table: ActivityInstanceTable) => table.visibility === "private" && table.mySeat === null && !table.hostedByMe;
+
 /** The person's running duel at another table (another voice channel, a DM, the website), for "Return to your table". */
 function activeElsewhere(instanceId: string, guildId: string, userId: number): ActivityElsewhere | null {
   return (getDb().prepare(`select t.slug,t.status from remote_tables t join remote_seats s on s.table_id=t.id and s.user_id=?
@@ -44,13 +47,14 @@ const REMATCH_ASKED_HOLD_MS = 5 * 60_000;
  * declined and answered less than REMATCH_ASKED_HOLD_MS ago, or nobody asked yet and it ended less than REMATCH_HOLD_MS ago. Then DuelCam opens that table (result screen,
  * Rematch) instead of a new one, so the rematch can still take the channel (openRematchTable needs no live table here).
  */
-function rematchHold(instanceId: string, guildId: string, now: number): { slug: string } | null {
-  const last = getDb().prepare(`select t.slug,t.ended_at,t.end_reason,t.started_at,r.table_id as asked,r.declined_by,r.new_slug,r.updated_at from remote_tables t
+function rematchHold(instanceId: string, guildId: string, userId: number, now: number): { slug: string; shutOut: boolean } | null {
+  const last = getDb().prepare(`select t.slug,t.ended_at,t.end_reason,t.started_at,r.table_id as asked,r.declined_by,r.new_slug,r.updated_at,
+    t.visibility='private' and t.created_by!=? and not exists(select 1 from remote_seats s where s.table_id=t.id and s.user_id=?) as shut_out from remote_tables t
     left join remote_rematches r on r.table_id=t.id where t.discord_instance_id=? and t.guild_id=? and t.status='ended'
-    order by t.ended_at desc,t.id desc limit 1`).get(instanceId, guildId) as { slug: string; ended_at: number; end_reason: string | null; started_at: number | null; asked: number | null; declined_by: number | null; new_slug: string | null; updated_at: number | null } | undefined;
+    order by t.ended_at desc,t.id desc limit 1`).get(userId, userId, instanceId, guildId) as { slug: string; ended_at: number; end_reason: string | null; started_at: number | null; asked: number | null; declined_by: number | null; new_slug: string | null; updated_at: number | null; shut_out: number } | undefined;
   if (!last || last.end_reason !== "game" || last.started_at === null || last.new_slug) return null;
   const open = last.asked !== null ? last.declined_by === null && (last.updated_at ?? 0) > now - REMATCH_ASKED_HOLD_MS : last.ended_at > now - REMATCH_HOLD_MS;
-  return open ? { slug: last.slug } : null;
+  return open ? { slug: last.slug, shutOut: !!last.shut_out } : null;
 }
 
 /**
@@ -66,6 +70,8 @@ function rematchHold(instanceId: string, guildId: string, now: number): { slug: 
  *   the idle close is closed first. With a running duel elsewhere nothing is made or taken unless `stay` is true (the launch
  *   pad asks first). After a finished match the channel's ended table is answered as `hold` while a rematch may still come.
  *   Two people who open DuelCam at the same moment get one table (BEGIN IMMEDIATE and the live-instance unique index).
+ *   A private table answers `privateTable: true` and no table to a person with no seat there who is not its host; the launch
+ *   pad then offers their own table or a table code.
  * - `create` (settings for a new table, the older Start table): makes the table, or answers the one another person made first.
  * The channel and server ids are labels only (from Discord when DISCORD_ACTIVITY_BOT_TOKEN is set, see verify-instance.ts):
  * the table lives in the one community (DISCORD_GUILD_ID). In a DM or group DM there is no server id; it works the same.
@@ -102,12 +108,16 @@ export async function POST(request: Request) {
       const before = existing ? { slug: existing.slug, seatsTaken: existing.seatsTaken } : null;
       // A lobby past the idle close that the sweep has not closed yet: close it, never open a dead table.
       if (existing?.status === "lobby" && actor.remote.closeIdleLobby(existing.slug, actor.guildId, now)) existing = null;
-      const away = existing && record ? actor.remote.instancePresence(existing.slug, actor.guildId, actor.userId, now).away : [];
+      const away = existing && record ? actor.remote.instancePresence(existing.slug, actor.guildId, actor.userId, now, { admit: !shutOut(existing) }).away : [];
       if (existing) existing = liveTable(instanceId, actor.guildId, actor.userId);
       // A seat that freed (or a table that ended) changes what the others see.
       const changed = !!before && (existing?.slug !== before.slug || existing.seatsTaken !== before.seatsTaken);
       const elsewhere = existing?.mySeat != null ? null : activeElsewhere(instanceId, actor.guildId, actor.userId);
-      const hold = existing ? null : rematchHold(instanceId, actor.guildId, now);
+      const held = existing ? null : rematchHold(instanceId, actor.guildId, actor.userId, now);
+      const hold = held && { slug: held.slug };
+      // A private channel table (or its held rematch) answers nothing about itself to a person it keeps out.
+      if ((existing && shutOut(existing)) || held?.shutOut)
+        return { away: [], elsewhere, hold: null, changed: changed ? before!.slug : null, table: null, privateTable: true, created: false, seated: false };
       // The people of the channel keep watching the held table (a private one too) while they wait for the rematch.
       if (hold && record) actor.remote.instancePresence(hold.slug, actor.guildId, actor.userId, now);
       const base = { away, elsewhere, hold, changed: changed ? before!.slug : null };
@@ -133,7 +143,7 @@ export async function POST(request: Request) {
     const notify = [...new Set([...(result.created || result.seated ? [result.table!.slug] : []), ...(result.changed ? [result.changed] : [])])];
     await Promise.all(notify.map(slug => notifyRemoteChange(slug, actor.guildId)));
     const { changed: _changed, ...answer } = result;
-    if (lookup) return remoteJson({ table: answer.table, away: answer.away, elsewhere: answer.elsewhere, hold: answer.hold });
+    if (lookup) return remoteJson({ table: answer.table, away: answer.away, elsewhere: answer.elsewhere, hold: answer.hold, ...("privateTable" in answer ? { privateTable: true } : {}) });
     return remoteJson(answer, result.created ? 201 : 200);
   } catch (error) { return remoteError(error); }
 }

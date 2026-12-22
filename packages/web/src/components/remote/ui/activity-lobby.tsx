@@ -196,7 +196,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
       <span className={g.note} data-testid="activity-video-note">Video is not recorded.</span>
       <div className={g.headActions}>
         <activity.Actions variant="sheet" />
-        {canClose && !voice && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
+        {canClose && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
       </div>
     </header>
 

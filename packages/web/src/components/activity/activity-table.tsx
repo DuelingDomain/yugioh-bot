@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { Bug, Check, Copy, ExternalLink, Flag, FlaskConical, KeyRound, List, LogOut, MoreHorizontal, Radio, UserPlus } from "lucide-react";
+import { Bug, Check, Copy, ExternalLink, Flag, FlaskConical, KeyRound, List, LogOut, MoreHorizontal, Plus, Radio, UserPlus } from "lucide-react";
 import type { RemoteRoom, RemoteVisibility, SeatCount } from "@yugidraft/shared/remote";
 import { ActivityTableSlotContext, type ActivityLeave, type ActivityTableSlot } from "@/lib/activity/table-slot";
 import { isTypingTarget } from "@/lib/typing-target";
 import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, cx } from "@/components/duel/sheet-ui";
-import { createRemoteRoom } from "@/components/remote/ui/create";
+import { createOwnTable, createRemoteRoom } from "@/components/remote/ui/create";
 import { RemoteBugReportDialog } from "@/components/remote/ui/remote-bug-report";
 import { collectRemoteDiagnostics } from "@/components/remote/ui/remote-diagnostics";
 import { RemoteTableScreen } from "@/components/remote/ui/table";
@@ -52,7 +52,7 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
   useEffect(() => { if (ended && rematchSlug && channelTable?.slug === rematchSlug) router.replace(tablePath(rematchSlug)); }, [ended, rematchSlug, channelTable, router]);
   const offer = !ended || (rematchSlug && channelTable?.slug === rematchSlug) ? null
     : channelTable && channelTable.slug !== slug ? { label: "Go to this channel's new table", path: tablePath(channelTable.slug) }
-    : !channelTable && presence.data && presence.data.hold?.slug !== slug && !room?.solo ? { label: "New table in this channel", path: "/discord" } : null;
+    : !channelTable && presence.data && !presence.data.privateTable && presence.data.hold?.slug !== slug && !room?.solo ? { label: "New table in this channel", path: "/discord" } : null;
   const away = room?.status === "active" && voiceTable ? presence.data?.away ?? [] : [];
 
   const refresh = presence.mutate;
@@ -115,6 +115,12 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
     finally { setBusy(false); }
   };
   const copy = async () => { try { await navigator.clipboard.writeText(link); setCopied("done"); } catch { setCopied("manual"); } };
+  const newTable = async () => {
+    setBusy(true); setProblem("");
+    try { go(tablePath((await createOwnTable()).slug)); }
+    catch (error) { setProblem(error instanceof Error && error.message ? error.message : "Could not start a new table."); }
+    finally { setBusy(false); }
+  };
   const validCode = /^[A-Za-z0-9_-]{1,100}$/.test(code.trim());
 
   const inviteLabel = <><UserPlus size={15} strokeWidth={1.7} aria-hidden /><span className={a.label}>Invite</span><kbd className={a.kbd}>I</kbd></>;
@@ -161,6 +167,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
         <input value={code} onChange={event => setCode(event.target.value)} placeholder="Table code" aria-label="Table code" data-testid="activity-join-code" />
         <SheetButton type="submit" size="sm" disabled={!validCode}><KeyRound size={14} strokeWidth={1.7} aria-hidden />Join</SheetButton>
       </form>
+      <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void newTable()} data-testid="activity-more-new-table"><Plus size={15} aria-hidden />New table</button>
       <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void solo()} data-testid="activity-solo"><FlaskConical size={15} aria-hidden />Solo demo (you play every seat)</button>
       {voiceTable ? null : <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord")}><Radio size={15} aria-hidden />This voice channel&apos;s table</button>}
       <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord/remote")}><List size={15} aria-hidden />My tables and history</button>

@@ -116,7 +116,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         <div className={room_.headActions}>
           {room.solo ? null : <CopyInvite slug={room.slug} />}
           <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")}>All tables</a>
-          {canClose && !voice && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
+          {canClose && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
         </div>
       </header>
 

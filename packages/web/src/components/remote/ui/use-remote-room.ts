@@ -198,7 +198,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
       // DuelCam voice-channel table: leaving the seat keeps the person at the table as a spectator.
       if (path === "seat") activity?.rememberWatching(false);
       if (path === "leave" && activity?.voiceTable) { activity.rememberWatching(true); spectating.current = true; await mutate(); }
-      else if (path === "leave") router.push(remotePath("/duels")); else await mutate();
+      else if (path === "leave" || path === "close") router.push(remotePath("/duels")); else await mutate();
       return true;
     } catch (e) { setError(isTransientError(e) ? "Could not reach the table. Try again in a moment." : (e as Error).message); void mutate(); return false; } finally { setBusy(false); }
   }, [slug, router, mutate, activity]);

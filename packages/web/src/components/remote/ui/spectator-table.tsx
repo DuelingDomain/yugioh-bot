@@ -7,7 +7,6 @@ import { useGridPreference } from "@/lib/remote/zone-grid";
 import { isTypingTarget } from "@/lib/typing-target";
 import { ConnectionState } from "livekit-client";
 import { duelFontClasses } from "@/components/duel/fonts";
-import { SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
 import { SpectatorVideo } from "@/lib/remote/spectator-video";
 import { publicTrackedTwin } from "@/lib/remote/field-track-cache";
 import { watchVideoFrames } from "@/lib/remote/video-protocol";
@@ -18,11 +17,11 @@ import { CardPopover, InspectorBody, liveCardSubject, type CardActions, type Sub
 import { HoloField } from "./holo-field";
 import { ZoneGridOverlay } from "./zone-grid";
 import { Rail, LpStrip, MatchTimer } from "./chrome";
-import { tabId } from "./api";
 import { describeEvent } from "./describe";
 import { SidingScreen, SpectatorEndScreen } from "./match-ui";
 import { InspectorDrawer, LogDrawer, type LogEntry } from "./drawers";
 import { Icon } from "./icons";
+import { SpectatorLobby, stopWatching } from "./spectator-lobby";
 import { collectRemoteDiagnostics } from "./remote-diagnostics";
 import { CameraSafetyControls, CameraSafetyProvider, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { serverNow } from "./api";
@@ -58,30 +57,11 @@ const NO_WARN: ReadonlySet<string> = new Set();
 /** The spectator's own choice (this browser only): the virtual fields (Both, the default) or the cameras alone. */
 const SPECTATOR_WEBCAM_KEY = "dd-remote-spectator-webcam-only";
 
-/** The leave links free the slot at once. A closed tab or a reload keeps it until the poll time ends, so a reload cannot lose it to the next person. */
-const stopWatching = (slug: string) => fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
-
 /** The page of a person who watches. It mounts no camera, no card reader, no field watcher and no voice. */
 export function SpectatorScreen({ ctl, room }: { ctl: RoomController; room: RemoteRoom }) {
-  if (room.status === "lobby") return <SpectatorLobby ctl={ctl} room={room} />;
+  // A table closed before it started has nothing to watch: the lobby page says so and offers the next step.
+  if (room.status === "lobby" || (room.status === "ended" && room.startedAt === null)) return <SpectatorLobby ctl={ctl} room={room} />;
   return <SpectatorTable room={room} />;
-}
-
-function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: RemoteRoom }) {
-  const open = room.seatCount - room.seats.length;
-  // DuelCam: the voice channel's table offers its open seats to the channel, private too (the channel is its invite).
-  const activity = useActivityTableSlot();
-  const voice = !!activity?.voiceTable;
-  return <div className={`${duelFontClasses} ${sheetPage}`} data-testid="spectator-lobby"><div className={v.lobby}>
-    {activity ? <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}><h1 style={{ margin: 0 }}>Remote table</h1><activity.Actions variant="sheet" /></div>
-      : <h1 style={{ margin: 0 }}>Remote table</h1>}
-    <p role="status" style={{ margin: 0 }}><span className={v.badge} data-testid="spectator-badge">Spectator</span> Waiting for the table to start. {room.spectatorCount ?? 0} watching.</p>
-    <ul>{room.seats.map(seat => <li key={seat.seat}><span>{seat.displayName}</span><span>{seat.ready ? "Ready" : "Not ready"}</span></li>)}</ul>
-    {ctl.error ? <p role="alert">{ctl.error}</p> : null}
-    {/* A private table has no seat for an admin who watches it: only a public table offers one. */}
-    {open > 0 && (room.visibility !== "private" || voice) ? <SheetButton kind="primary" disabled={ctl.busy} data-testid="spectator-join-seat" onClick={() => void ctl.operation("seat")}>{voice ? "Take seat" : "Join"} · {open} open</SheetButton> : null}
-    {voice ? null : <a href={remotePath("/duels")} className={sheetButtonClass("quiet", "sm")} onClick={() => void stopWatching(room.slug)}>Back to duels</a>}
-  </div></div>;
 }
 
 function SpectatorVisionChip({ video, seat, name }: { video: SpectatorVideo; seat: number; name: string }) {

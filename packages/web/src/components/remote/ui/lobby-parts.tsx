@@ -51,20 +51,20 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
         ? room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."
         : room.seats.length < room.seatCount ? "Start unlocks when every seat is filled and ready." : "Start unlocks when every seat is ready."}</p> : null}
     <div className={r.leaveZone}>
-      {voice
+      {canClose && confirmClose
+        // The host of any table (voice channel too) can close it, after a confirmation.
+        ? <div ref={node => node?.scrollIntoView?.({ block: "nearest" })} className={r.closeConfirm} role="alertdialog" aria-labelledby="close-table-title" data-testid="close-confirm">
+          <p id="close-table-title" className={r.closeTitle}>Close this table?</p>
+          <p className={ui.hint}>{guests > 0 ? `${guests === 1 ? "The player" : "The players"} seated here will be sent back to the tables list.` : "The table is removed from the tables list."} You can open a new one right after.</p>
+          <div className={r.closeRow}>
+            <SheetButton kind="danger" size="lg" block disabled={busy} data-testid="close-confirm-yes" onClick={() => void operation("close")}>Close table</SheetButton>
+            <SheetButton kind="secondary" size="lg" block disabled={busy} onClick={() => setConfirmClose(false)}>Keep table</SheetButton>
+          </div>
+        </div>
+        : voice
         // The voice channel's table: a player leaves the seat and keeps watching; a host with players hands the table on. A host alone has nothing to leave.
         ? (!host || guests > 0 ? <SheetButton kind="quiet" size="lg" block disabled={busy} data-testid="leave-seat" title={host ? "The next player becomes the host." : undefined} onClick={() => void operation("leave")}>Leave seat</SheetButton> : null)
-        : canClose
-        ? confirmClose
-          ? <div className={r.closeConfirm} role="alertdialog" aria-labelledby="close-table-title" data-testid="close-confirm">
-            <p id="close-table-title" className={r.closeTitle}>Close this table?</p>
-            <p className={ui.hint}>{guests > 0 ? `${guests === 1 ? "The player" : "The players"} seated here will be sent back to the tables list.` : "The table is removed from the tables list."} You can open a new one right after.</p>
-            <div className={r.closeRow}>
-              <SheetButton kind="danger" size="lg" block disabled={busy} data-testid="close-confirm-yes" onClick={() => void operation("leave")}>Close table</SheetButton>
-              <SheetButton kind="secondary" size="lg" block disabled={busy} onClick={() => setConfirmClose(false)}>Keep table</SheetButton>
-            </div>
-          </div>
-          : null
+        : canClose ? null
         : <SheetButton kind="quiet" size="lg" block disabled={busy} data-testid="leave-table" onClick={() => void operation("leave")}>Leave table</SheetButton>}
     </div>
   </div>;
