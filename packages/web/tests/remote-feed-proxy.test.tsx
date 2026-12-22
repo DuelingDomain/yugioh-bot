@@ -3,9 +3,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { createFieldCalibration } from "@yugidraft/vision";
 import { projectRemoteState, ygoModule } from "@yugidraft/shared/remote";
-import { FeedCards, FeedCardsProvider } from "@/components/remote/ui/feed-cards";
+import { FeedCards, FeedCardsProvider, HubFeedCards } from "@/components/remote/ui/feed-cards";
 import { HoloField } from "@/components/remote/ui/holo-field";
 import type { TwinCard } from "@/components/remote/ui/model";
+import { clearZoneGrid, publishZoneGrid } from "@/lib/remote/zone-grid";
 
 afterEach(cleanup);
 const calibration = createFieldCalibration([{ x: .08, y: .08 }, { x: .92, y: .08 }, { x: .92, y: .92 }, { x: .08, y: .92 }], { playerSide: "bottom", mirrored: false });
@@ -54,4 +55,32 @@ it("shows the giver their controlled card on the opponent's camera with or witho
     owners={[{ seat: 0, name: "Giver", color: "gold" }]} />);
   expect(screen.getByRole("button", { name: /Controller, .*4.*Angelechy Seneschal.*owned by Giver/ })).toHaveAttribute("data-zone", "m4");
   expect(screen.getByTestId("owner-badge")).toHaveTextContent("Giver");
+});
+
+// Live bug: in Tap to identify the board zone is a default (M1), which a turned camera draws on the other side of the mat.
+it("keeps Tap mode labels on the tapped card, never on the card's default board zone", () => {
+  const turned = createFieldCalibration(calibration.corners, { playerSide: "top", mirrored: false });
+  publishZoneGrid({ ownSeat: 0, format: "normal", defaultSide: "top", calibration: turned, placed: true, tracks: [] });
+  const info = () => ({ id: 68304193, name: "Kashtira Fenrir", type: "Effect Monster", atk: 2400, def: 2400 }) as never;
+  const seats = [{ twin: [card({ ref: "fenrir", cardId: 68304193, slot: 1, counters: 1 })] }];
+  const view = (tap: boolean, spot?: { x: number; y: number; r: number }) => (
+    <FeedCardsProvider seats={seats} info={info} tapSpot={() => spot}><HubFeedCards seat={0} tap={tap} frame={{ position: "absolute", inset: 0 }} /></FeedCardsProvider>);
+  const at = (node: HTMLElement) => parseFloat(node.style.left);
+
+  // Auto-detect follows the physical zone, so the zone cell is right there.
+  const shown = render(view(false));
+  expect(at(screen.getByTestId("card-counters"))).toBeGreaterThan(65);
+
+  shown.rerender(view(true, { x: .16, y: .5, r: .08 }));
+  expect(at(screen.getByTestId("feed-tapped"))).toBeCloseTo(16);
+  expect(screen.getByTestId("feed-tapped")).toContainElement(screen.getByTestId("card-counters"));
+  expect(screen.getByTestId("feed-tapped")).toContainElement(screen.getByTestId("feed-stats"));
+
+  // A card this browser never tapped has no known position: its counter is listed by name.
+  shown.rerender(view(true));
+  expect(screen.queryByTestId("feed-tapped")).toBeNull();
+  expect(screen.queryByTestId("feed-stats")).toBeNull();
+  expect(screen.getByTestId("feed-unplaced")).toHaveTextContent("Kashtira Fenrir");
+  expect(screen.getByTestId("card-counters")).toHaveTextContent("1");
+  clearZoneGrid();
 });
