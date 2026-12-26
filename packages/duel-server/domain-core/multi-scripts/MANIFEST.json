@@ -625,6 +625,23 @@
       "stockSha256": "844043a1ba764217cdeb200419a34540e5e047f342c8ec0b26b5becd50d1ea35"
     },
     {
+      "code": 8540055,
+      "file": "c8540055.lua",
+      "name": "Trirealm Rift Blizzards",
+      "kind": "expr",
+      "classes": [
+        "COMPARE"
+      ],
+      "effectType": "IGNITION",
+      "compareIn": [
+        "selfspcon"
+      ],
+      "redefined": [
+        "selfspcon"
+      ],
+      "stockSha256": "97e375e4ec1a1f7aedb711cbd469aa0c918aafb5f8b9de8bc65f66ca19f8b317"
+    },
+    {
       "code": 8643186,
       "file": "c8643186.lua",
       "name": "D/D Recruits",

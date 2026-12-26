@@ -7,7 +7,7 @@ import { runSmokeCase } from "../../../scripts/lib/new-card-smoke-runner.js";
 import { smokeCasesForCard } from "../../../scripts/lib/new-card-smoke-pool.js";
 import { engineDataDirectory } from "../../engine-data-dir.js";
 
-const CARD = "Trirealm Rift of Blue Tuonela";
+const CARD = "Trirealm Rift Blizzards";
 const ELF = "Mystical Elf";
 const scenarios: Scenario[] = [];
 for (const format of ["ffa3", "ffa4", "tag"] as const) {
@@ -28,7 +28,7 @@ for (const format of ["ffa3", "ffa4", "tag"] as const) {
       title: "Tuonela needs one larger opponent field in FFA and compares joined teams in Tag",
       source: "ADR-0002 R-FFA-OPP-ONE and R-TAG-SHARED-CARDS",
       rules: ["R-FFA-OPP-ONE", "R-TAG-SHARED-CARDS"],
-      tags: ["multiplayer", "card:100458033"], setup,
+      tags: ["multiplayer", "card:8540055"], setup,
       steps: [qualifies ? expectOffered("activate", CARD, "p0") : expectNotOffered("activate", CARD, "p0")],
     }));
   }
