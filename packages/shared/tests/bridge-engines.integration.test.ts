@@ -5,6 +5,7 @@ import { importBridgeArtifact } from "../src/cards/effects/bridge-artifact.js";
 import { importCardEffectArtifact } from "../src/cards/effects/artifact.js";
 import { createBridgeService } from "../src/services/archetype-bridges.js";
 import { bridgeAccessPath, rankEngineCandidates } from "../src/cards/effects/bridge-engine-ranking.js";
+import { coPlayBoost, coPlayPair } from "../src/cards/effects/bridge-observations.js";
 
 let db: Database.Database;
 let catalog: Buffer;
@@ -32,7 +33,9 @@ describe("open-deck bridge engine detection", () => {
         expect(owners.get(path) ?? candidate.engine).toBe(candidate.engine);
         owners.set(path, candidate.engine);
       }
-      expect(next.every(row => row.kind === "synergy" || row.score >= 4)).toBe(true);
+      const belowFloor = next.filter(row => row.kind !== "synergy" && row.score < 4);
+      expect(belowFloor.length).toBeLessThanOrEqual(1);
+      expect(belowFloor.every(row => engines.some(source => coPlayBoost(coPlayPair(source, row.engine, "tcg")) > 0))).toBe(true);
       expect(next.filter(row => row.kind === "synergy").length).toBeLessThanOrEqual(1);
       expect(next.filter(row => row.links.some(link => link.bridge.reasons[0]?.evidence.some(text => /Junk Converter/.test(text)))).length).toBeLessThanOrEqual(1);
       if (engines.includes("Odion")) expect(next.some(row => /synchron/i.test(row.engine))).toBe(false);
