@@ -107,7 +107,7 @@ export function moveReveals(
   const forget =
     to.location === 0 ||
     to.location === OcgLocation.DECK ||
-    (to.location === OcgLocation.EXTRA && isFacedownPosition(to.position)) ||
+    ((to.location === OcgLocation.EXTRA || to.location === OcgLocation.REMOVED) && isFacedownPosition(to.position)) ||
     ((to.location === OcgLocation.MZONE || to.location === OcgLocation.SZONE) && !fromField && isFacedownPosition(to.position));
   for (const tracked of reveals.values()) {
     const stored = tracked.get(origin);

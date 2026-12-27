@@ -625,6 +625,23 @@
       "stockSha256": "844043a1ba764217cdeb200419a34540e5e047f342c8ec0b26b5becd50d1ea35"
     },
     {
+      "code": 8540055,
+      "file": "c8540055.lua",
+      "name": "Trirealm Rift Blizzards",
+      "kind": "expr",
+      "classes": [
+        "COMPARE"
+      ],
+      "effectType": "IGNITION",
+      "compareIn": [
+        "selfspcon"
+      ],
+      "redefined": [
+        "selfspcon"
+      ],
+      "stockSha256": "97e375e4ec1a1f7aedb711cbd469aa0c918aafb5f8b9de8bc65f66ca19f8b317"
+    },
+    {
       "code": 8643186,
       "file": "c8643186.lua",
       "name": "D/D Recruits",
@@ -5137,7 +5154,7 @@
         "R2"
       ],
       "r2Class": "FLAG-L0",
-      "stockSha256": "9010addbc961a6172195f2edb2455088f37a71e954f25e0b35c5ee60084b6676",
+      "stockSha256": "610129ac070eb4413c4a72ba54dcccce9c145013dce0201423fc53f9f624c298",
       "note": "The global battle flag reaches every seat in FFA and every team in Tag. The activation reads the flag of its own holder, so a Tag holder on team 1 does not pick an opponent."
     },
     {
