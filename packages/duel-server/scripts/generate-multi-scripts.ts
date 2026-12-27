@@ -10,8 +10,8 @@
  *
  * The lists are pinned in this file. When the triage file (.status/multiplayer-triage.json, not in git) is present, the
  * lists are also compared with it:
- *   COMPARE (55) = triage group `field-count-compare` (51) minus 6 false positives, plus Evenly Matched and Pineapple Blast,
- *                  plus 8 cards of the scan gap (COMPARE_SCAN_ADDED, in other triage groups).
+ *   COMPARE (56) = triage group `field-count-compare` (51) minus 6 false positives, plus Evenly Matched and Pineapple Blast,
+ *                  plus 9 cards of the scan gap (COMPARE_SCAN_ADDED, in other triage groups).
  *   CHOOSER (77) = triage rule starting with `CHOOSER`, plus the reviewed resolution-time decisions in CHOOSER_TRIAGE_ADDED.
  *   R1           = triage rule starting with `EACH-DUELIST` or `SCRIPT`, minus Mirror Gate 43452193 (it belongs to Q7),
  *                  plus the reviewed cards in R1_TRIAGE_ADDED. A new scan does not remove these cards.

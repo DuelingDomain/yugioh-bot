@@ -62,6 +62,18 @@
       "result": "C6 fixed: mvcon and mvop reject side-seat summons. A living across summon keeps the stock mirror and movement."
     },
     {
+      "script": "official/c12555008.lua",
+      "line": 42,
+      "expression": "local selected_zones=Duel.SelectFieldZone(tp,ct,0,LOCATION_MZONE,ZONES_EMZ<<16)",
+      "result": "C3/C4: SelectFieldZone chooses numeric Main Monster Zones on one opponent's field. The shift excludes EMZ; no column or Link geometry is read."
+    },
+    {
+      "script": "official/c12555008.lua",
+      "line": 57,
+      "expression": "local zone=1<<(Chain.GetTriggeringSequence(ev)+16)",
+      "result": "Excluded: packs a triggering monster's sequence into the selected numeric zone mask. Native FFA bound-event filtering preserves the declared opponent; exact Tag seat behavior lacks a per-card proof."
+    },
+    {
       "script": "official/c13629812.lua",
       "line": 50,
       "expression": "if tc:IsControler(1-tp) then seq=seq+16 end",
@@ -678,18 +690,6 @@
       "line": 64,
       "expression": "if not c:IsPreviousControler(tp) then seq=seq+16 end",
       "result": "Fixed: PreviousFilter and trigger geometry suffix (loadable pre-errata)."
-    },
-    {
-      "script": "pre-release/c100458010.lua",
-      "line": 42,
-      "expression": "local selected_zones=Duel.SelectFieldZone(tp,ct,0,LOCATION_MZONE,ZONES_EMZ<<16)",
-      "result": "C3/C4: SelectFieldZone chooses numeric Main Monster Zones on one opponent's field. The shift excludes EMZ; no column or Link geometry is read."
-    },
-    {
-      "script": "pre-release/c100458010.lua",
-      "line": 57,
-      "expression": "local zone=1<<(Chain.GetTriggeringSequence(ev)+16)",
-      "result": "Excluded: packs a triggering monster's sequence into the selected numeric zone mask. Native FFA bound-event filtering preserves the declared opponent; exact Tag seat behavior lacks a per-card proof."
     },
     {
       "script": "pre-release/c101402090.lua",

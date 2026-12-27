@@ -80,7 +80,7 @@ describe("MANIFEST.json of the overlay", () => {
     expect(files).toEqual(cards.map((card) => card.file).sort());
   });
 
-  it("has no problem in the lists and counts (55 compare, 77 chooser, 6 whole)", () => {
+  it("has no problem in the lists and counts (56 compare, 77 chooser, 6 whole)", () => {
     expect(checkLists(manifest, null)).toEqual([]);
     expect(cards.filter((card) => card.classes.includes("COMPARE"))).toHaveLength(EXPECTED_COUNTS.compare);
     expect(cards.filter((card) => card.classes.includes("CHOOSER") && !COMPARE_EXTRA.includes(card.code))).toHaveLength(EXPECTED_COUNTS.chooser);
@@ -94,7 +94,7 @@ describe("MANIFEST.json of the overlay", () => {
     const fewer = clone();
     fewer.cards = fewer.cards.filter((card) => card.code !== 8814959);
     const problems = checkLists(fewer, null).join("\n");
-    expect(problems).toContain("COMPARE has 54 cards");
+    expect(problems).toContain(`COMPARE has ${EXPECTED_COUNTS.compare - 1} cards`);
     expect(problems).toContain(`${EXPECTED_COUNTS.whole - 1} whole files`);
     expect(problems).toContain(`${EXPECTED_COUNTS.entries - 1} entries`);
     const noFix = clone();

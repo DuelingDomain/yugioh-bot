@@ -773,7 +773,7 @@ export const FORBIDDEN_EVIDENCE: Record<number, Evidence[]> = {
   46983930: [ev(46983930, 29, "s.name_list[0]")],
   65195679: [ev(65195679, 37, "s.attr_list[0]")],
   100459025: [{ file: "pre-release/c100459025.lua", line: 29, token: "function s.condition" }],
-  100460030: [{ file: "pre-release/c100460030.lua", line: 44, token: "s.link_rating_list[0]" }],
+  100460030: [{ file: "pre-release/c100460030.lua", line: 43, token: "s.link_rating_list[0]" }],
   100463005: [{ file: "pre-release/c100463005.lua", line: 87, token: "local bc1_ctrl=" }],
   101403023: [{ file: "pre-release/c101403023.lua", line: 77, token: "Duel.Draw(1-turn_player" }],
   101403040: [{ file: "pre-release/c101403040.lua", line: 81, token: "Duel.Recover(1-turn_player" }],
