@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { fieldMatPoint, hasExtraMonsterZones, type FieldCalibration, type FieldFormat, type FieldZone } from "@yugidraft/vision";
 import { fieldZoneLabel } from "@/lib/remote/field-legality";
 import { fieldGridCells, useZoneGrid } from "@/lib/remote/zone-grid";
+import type { TapSpot } from "@/lib/remote/tap-memory";
 import type { CardInfo } from "./catalog";
 import { cardArt } from "./catalog";
 import { cardCode, cardName, cellsFor, type TwinCard } from "./model";
@@ -14,14 +15,15 @@ import { cardMarks, MarkList, type CardMark } from "./card-marks";
 import t from "./stats-tokens.module.css";
 
 /** The cards of every seat and the card facts, for the labels drawn on camera feeds. The table and the spectator screen provide it. */
-type Source = { seats: readonly { twin: readonly TwinCard[] }[]; info: (id: number | undefined) => CardInfo | undefined; ownerName?: (seat: number) => string; marks?: readonly ChainMark[] };
+type Source = { seats: readonly { twin: readonly TwinCard[] }[]; info: (id: number | undefined) => CardInfo | undefined; ownerName?: (seat: number) => string; marks?: readonly ChainMark[]; /** Where this browser tapped a card on a camera (Tap to identify). */ tapSpot?: (seat: number, ref: string) => TapSpot | undefined };
 const Ctx = createContext<Source | null>(null);
-export function FeedCardsProvider({ seats, info, ownerName, marks, children }: Source & { children: ReactNode }) {
-  const value = useMemo(() => ({ seats, info, ownerName, marks }), [seats, info, ownerName, marks]);
+export function FeedCardsProvider({ seats, info, ownerName, marks, tapSpot, children }: Source & { children: ReactNode }) {
+  const value = useMemo(() => ({ seats, info, ownerName, marks, tapSpot }), [seats, info, ownerName, marks, tapSpot]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 type Point = { x: number; y: number };
+type FeedProps = { seat: number; frame: CSSProperties | null; format: FieldFormat; read: () => FieldCalibration | undefined; tap?: boolean };
 /** A card is 59 by 86; the cell holds one card. Local units: the cell is 1 wide and CARD_RATIO tall. */
 const CARD_RATIO = 86 / 59;
 /** The card fills this share of the cell width (Attack). In Defense it lies on its side and fits the width of the cell. */
@@ -60,7 +62,7 @@ function useCalibration(read: () => FieldCalibration | undefined, visible: boole
 type Cell = { x: number; y: number; w: number; h: number };
 type Item = { key: string; card: TwinCard; stats: CardStats; cell: Cell };
 type Counted = { key: string; card: TwinCard; cell: Cell };
-type Marked = { key: string; marks: CardMark[]; cell: Cell };
+type Marked = { key: string; card: TwinCard; marks: CardMark[]; cell: Cell };
 type Proxy = { key: string; card: TwinCard; cell: Cell; zone: FieldZone };
 const ZONE_OF: Record<string, FieldZone> = { m1: "M1", m2: "M2", m3: "M3", m4: "M4", m5: "M5", e1: "EMZ1", e2: "EMZ2", s1: "S1", s2: "S2", s3: "S3", s4: "S4", s5: "S5", f: "FIELD" };
 
@@ -78,8 +80,11 @@ const matrixOf = ([a, b, , d]: Point[]) => `matrix(${b.x - a.x} ${b.y - a.y} ${d
  * seat controls for another player as a proxy (art, ATK / DEF and a Controlled tag). Everything is placed through the
  * calibration, so it follows the mat's perspective. A token or proxy lies turned in Defense. The text is plain HTML, so
  * it reads upright for whoever looks at the feed. If the mat location is unavailable, show the proxy's zone in text.
+ *
+ * `tap`: the seat is in Tap to identify. The camera follows no zones, so the board zone of a card is only a default, not
+ * its place on the mat. Nothing is placed on a zone cell: a label goes where this browser tapped the card, or in a list.
  */
-export function FeedCards(props: { seat: number; frame: CSSProperties | null; format: FieldFormat; read: () => FieldCalibration | undefined }) {
+export function FeedCards(props: FeedProps) {
   return <><FeedStats {...props} /><FeedChain {...props} /></>;
 }
 
@@ -88,7 +93,7 @@ export function FeedCards(props: { seat: number; frame: CSSProperties | null; fo
  * mat, then a small "Chain N" badge while the chain is open. A card with no field cell (in hand, or no calibration) shows
  * the label at the top of the feed instead. Plain HTML, so it reads upright for everyone.
  */
-function FeedChain({ seat, frame, format, read }: { seat: number; frame: CSSProperties | null; format: FieldFormat; read: () => FieldCalibration | undefined }) {
+function FeedChain({ seat, frame, format, read, tap }: FeedProps) {
   const data = useContext(Ctx);
   const { live, now } = useLiveMarks(data?.marks);
   const calibration = useCalibration(read, !!frame);
@@ -101,15 +106,15 @@ function FeedChain({ seat, frame, format, read }: { seat: number; frame: CSSProp
   const placed = cellsFor(twin, emz);
   return <div className={t.feedLayer} style={frame} aria-hidden="true" data-testid={`feed-chain-${seat}`}>
     {mine.map(mark => {
-      const key = (Object.keys(ZONE_OF) as (keyof typeof ZONE_OF)[]).find(zone => placed[zone as keyof typeof placed]?.card?.ref === mark.ref);
+      const key = tap ? undefined : (Object.keys(ZONE_OF) as (keyof typeof ZONE_OF)[]).find(zone => placed[zone as keyof typeof placed]?.card?.ref === mark.ref);
       const cell = key ? cells.find(item => item.zone === ZONE_OF[key]) : undefined;
       const defense = key ? placed[key as keyof typeof placed]?.card?.position === "defense" : false;
-      const at = calibration?.orientation && cell ? through(calibration, cell, { x: .5, y: .02 }) : null;
+      const at = tap ? data?.tapSpot?.(seat, mark.ref) : calibration?.orientation && cell ? through(calibration, cell, { x: .5, y: .02 }) : null;
       const fresh = isFresh(mark, now);
       if (at && inView(at)) {
-        const corners = cardInCell(defense).corners.map(p => through(calibration!, cell!, p));
+        const corners = cell ? cardInCell(defense).corners.map(p => through(calibration!, cell, p)) : null;
         return <span key={`${mark.ref}:${mark.n}`} data-testid="feed-chain-mark" data-fresh={fresh ? "1" : "0"}>
-          {fresh ? <svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon className={t.chainGlow} points={corners.map(p => `${p.x},${p.y}`).join(" ")} /></svg> : null}
+          {fresh && corners ? <svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon className={t.chainGlow} points={corners.map(p => `${p.x},${p.y}`).join(" ")} /></svg> : null}
           <span className={`${t.label} ${t.chainTag}`} style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%` }}>{markLabel(mark, now)}</span>
         </span>;
       }
@@ -118,7 +123,7 @@ function FeedChain({ seat, frame, format, read }: { seat: number; frame: CSSProp
   </div>;
 }
 
-function FeedStats({ seat, frame, format, read }: { seat: number; frame: CSSProperties | null; format: FieldFormat; read: () => FieldCalibration | undefined }) {
+function FeedStats({ seat, frame, format, read, tap }: FeedProps) {
   const data = useContext(Ctx);
   const clipBase = useId().replace(/\W/g, "");
   const calibration = useCalibration(read, !!frame);
@@ -135,7 +140,7 @@ function FeedStats({ seat, frame, format, read }: { seat: number; frame: CSSProp
       if (card.counters) counted.push({ key: card.ref, card, cell });
       const target = card.equippedTo ? data.seats[card.equippedTo.seat]?.twin.find(other => other.ref === card.equippedTo!.ref) : undefined;
       const marks = cardMarks(card, data.info(cardCode(card)), { equipTo: target ? cardName(target, data.info(cardCode(target))) : undefined, materials: true });
-      if (marks.length) marked.push({ key: card.ref, marks, cell });
+      if (marks.length) marked.push({ key: card.ref, card, marks, cell });
       if (isControlled(card, seat)) proxies.push({ key: card.ref, card, cell, zone: ZONE_OF[key] });
       const stats = key[0] === "m" || key[0] === "e" ? statsOf(card, data.info(cardCode(card))) : null; if (stats) items.push({ key: card.ref, card, stats, cell });
     }
@@ -145,6 +150,31 @@ function FeedStats({ seat, frame, format, read }: { seat: number; frame: CSSProp
     if (card.ownerSeat === undefined) return "Controlled";
     return `Controlled (owned by ${data?.ownerName?.(card.ownerSeat) ?? `Seat ${card.ownerSeat + 1}`})`;
   };
+  const counterBadge = (card: TwinCard) => card.counters ? <span key={card.counters} className={t.counterBadge} data-testid="card-counters" data-count={card.counters}>{card.counters}</span> : null;
+  if (tap) {
+    const tapped: ReactNode[] = [], unplaced: ReactNode[] = [];
+    for (const [key, card] of new Map([...counted, ...marked, ...items, ...proxies].map(item => [item.key, item.card]))) {
+      const stats = items.find(item => item.key === key)?.stats, marks = marked.find(item => item.key === key)?.marks;
+      const values = stats ? `${stats.atk}${stats.def !== undefined ? `/${stats.def}` : ""}` : "";
+      const spot = frame ? data?.tapSpot?.(seat, key) : undefined;
+      if (spot) tapped.push(<span key={key} className={t.tapped} style={{ left: `${spot.x * 100}%`, top: `${spot.y * 100}%` }} data-testid="feed-tapped">
+        {counterBadge(card)}
+        {marks ? <MarkList marks={marks} big /> : null}
+        {stats ? <span className={t.label} data-testid="feed-stats"><b>{values}{stats.rating ? <em> {stats.rating}</em> : null}</b></span> : null}
+      </span>);
+      // Printed ATK / DEF alone is not listed: the card itself shows it.
+      else if (card.counters || card.token || isControlled(card, seat)) unplaced.push(<li key={key}>
+        {card.faceUp ? cardName(card, data?.info(cardCode(card))) : "Face-down card"}
+        {card.token && values ? ` · ${values}` : ""}
+        {isControlled(card, seat) ? <> · <span className={t.ctl}>{controlLabel(card)}</span></> : null}
+        {counterBadge(card)}
+      </li>);
+    }
+    return <>
+      {tapped.length ? <div className={t.feedLayer} style={frame!} aria-hidden="true" data-testid={`feed-cards-${seat}`}>{tapped}</div> : null}
+      {unplaced.length ? <ul className={t.proxyFallback} aria-label="Cards with no place on this camera" data-testid="feed-unplaced">{unplaced}</ul> : null}
+    </>;
+  }
   if (!frame || !calibration?.orientation) return proxies.length ? <ul className={t.proxyFallback} aria-label="Controlled cards" data-testid="feed-proxy-fallback">
     {proxies.map(({ key, card, zone }) => {
       const name = card.faceUp ? cardName(card, data?.info(cardCode(card))) : "Face-down card";
@@ -212,9 +242,9 @@ function FeedStats({ seat, frame, format, read }: { seat: number; frame: CSSProp
 }
 
 /** The overlay of a player's own table feed or another player's feed: the calibration is the shared one or the one the owner sends. */
-export function HubFeedCards({ seat, frame }: { seat: number; frame: CSSProperties | null }) {
+export function HubFeedCards({ seat, frame, tap }: { seat: number; frame: CSSProperties | null; tap?: boolean }) {
   const grid = useZoneGrid(), hub = useVideoHub();
   const own = grid.ownSeat === seat;
   const read = () => own ? (grid.placed ? grid.calibration : undefined) : hub.trackedCalibration?.(seat);
-  return <FeedCards seat={seat} frame={frame} format={grid.format} read={read} />;
+  return <FeedCards seat={seat} frame={frame} format={grid.format} read={read} tap={tap} />;
 }

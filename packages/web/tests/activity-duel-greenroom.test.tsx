@@ -197,14 +197,11 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(mine.textContent).not.toMatch(/workaround|bypass|unlock/i);
 });
 
-it("moves Surrender and Quit match out of the DuelCam dock into More, with the same confirm", async () => {
+it("shows Surrender directly in the DuelCam dock and keeps Quit match in More, with the same confirm", async () => {
   duel({ activity: true });
-  expect(within(screen.getByTestId("rail")).queryByTestId("surrender-button")).toBeNull();
+  expect(within(screen.getByTestId("rail")).getByTestId("surrender-button")).toBeInTheDocument();
   expect(within(screen.getByTestId("rail")).queryByTestId("quit-button")).toBeNull();
-  fireEvent.click(screen.getByTestId("activity-more"));
-  const menu = screen.getByTestId("activity-menu");
-  fireEvent.click(within(menu).getByTestId("surrender-button"));
-  expect(screen.queryByTestId("activity-menu")).toBeNull();
+  fireEvent.click(within(screen.getByTestId("rail")).getByTestId("surrender-button"));
   await waitFor(() => expect(screen.getByTestId("remote-table")).toHaveAttribute("data-open-layer", "surrender"));
 });
 
@@ -265,7 +262,9 @@ it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overla
   fireEvent.click(screen.getByTestId("settings-button"));
   const cards = screen.getByTestId("settings-cards");
   expect(within(cards).getByTestId("settings-card-camera")).toHaveTextContent("Camera Source");
-  expect(within(screen.getByTestId("settings-card-camera")).getByTestId("phone-pairing")).toHaveTextContent(/Webcam.*Phone.*Manual/);
+  const cameraPairing = within(screen.getByTestId("settings-card-camera")).getByTestId("phone-pairing");
+  expect(cameraPairing).toHaveTextContent(/Webcam.*Manual/);
+  expect(cameraPairing).not.toHaveTextContent(/Phone/i);
   expect(within(cards).getByTestId("settings-card-playmat")).toHaveTextContent("Playmat Setup");
   expect(within(screen.getByTestId("settings-card-playmat")).getByTestId("zone-grid-adjust")).toHaveTextContent("Set up zones");
   expect(within(cards).getByTestId("settings-card-overlay")).toHaveTextContent("Overlay HUD");

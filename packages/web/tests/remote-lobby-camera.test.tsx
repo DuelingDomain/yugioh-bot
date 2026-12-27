@@ -26,7 +26,7 @@ it('shows the history and video disclosure to a casual invite guest',()=>{
  expect(screen.queryByText(/Video is not recorded/)).toBeNull();
 });
 
-it.each(['manual','phone'])('waits for the saved %s camera choice before mounting the preview',mode=>{
+it.each([['manual','manual'],['phone','webcam']] as const)('waits for the saved %s camera choice before mounting the preview (%s)',(mode,expected)=>{
  const room={slug:'saved-choice',mySeat:0,createdBy:16,solo:true,seatCount:2,state:{match:{bestOf:1}},seats:[{seat:0,userId:16,displayName:'Smoke',ready:false}]} as RemoteRoom;
  const ctl={operation:vi.fn(),busy:false,realtime:'Connected'} as unknown as RoomController;
  state.hub={rosterReady:false,manual:()=>false,phones:[]};
@@ -34,7 +34,7 @@ it.each(['manual','phone'])('waits for the saved %s camera choice before mountin
  expect(screen.queryByTestId('preview-mode')).toBeNull();
  state.hub={rosterReady:true,manual:()=>mode==='manual',phones:mode==='phone'?[{seat:0,paired:true}]:[]};
  view.rerender(<RemoteLobbyRoom room={room} ctl={ctl}/>);
- expect(screen.getByTestId('preview-mode')).toHaveTextContent(mode);
+ expect(screen.getByTestId('preview-mode')).toHaveTextContent(expected);
 });
 
 it('starts a tournament table in its assigned mode or uses each player’s saved choice', async () => {

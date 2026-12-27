@@ -39,7 +39,7 @@ export function useRecognitionGpuStatus() {
  */
 export function RecognitionSetting({ variant = "sheet" }: { variant?: "sheet" | "menu" }) {
   const { recognition, onCpu, reason, canRetry } = useRecognitionGpuStatus();
-  const { mode, backend, note, reader, readerNote, hybridEnabled } = recognition;
+  const { mode, backend, note, reader, readerNote, hybridEnabled, readerSwitchAllowed } = recognition;
   const readers = hybridEnabled ? CARD_READERS : currentReader;
   const hintId = useId();
   const hint = RECOGNITION_MODES.find(item => item.value === mode)?.hint;
@@ -55,7 +55,7 @@ export function RecognitionSetting({ variant = "sheet" }: { variant?: "sheet" | 
     return <><ThemedSelect variant="menu" wide label="Card recognition" prefix="Card recognition ·" title={hint} value={mode} testId="recognition-mode"
       choices={RECOGNITION_MODES.map(item => ({ value: item.value, label: item.label, description: item.hint }))} onChange={setRecognitionMode} />
       {engineStatus}
-      <ThemedSelect variant="menu" wide label="Reading model" prefix="Model ·" value={reader} testId="card-reader" choices={readers} onChange={setCardReader} />
+      {readerSwitchAllowed ? <ThemedSelect variant="menu" wide label="Reading model" prefix="Model ·" value={reader} testId="card-reader" choices={readers} onChange={setCardReader} /> : null}
       {readerNote?<span role="status" className={s.backendNote}>{readerNote}</span>:null}</>;
   }
   return <div className={sheetRoot} style={{ display: "grid", gap: 5 }}>
@@ -64,7 +64,7 @@ export function RecognitionSetting({ variant = "sheet" }: { variant?: "sheet" | 
       onChange={setRecognitionMode} />
     <p id={hintId} className={ui.hint} style={{ margin: 0 }}>{hint}</p>
     {engineStatus}
-    <SheetSelect label="Reading model" value={reader} testId="card-reader" compact choices={readers} onChange={setCardReader} />
+    {readerSwitchAllowed ? <SheetSelect label="Reading model" value={reader} testId="card-reader" compact choices={readers} onChange={setCardReader} /> : null}
     {readerNote?<p role="status" className={ui.hint} style={{margin:0}}>{readerNote}</p>:null}
   </div>;
 }

@@ -1,10 +1,58 @@
 import type Database from "better-sqlite3";
+import { REMOTE_IDLE_CLOSE_MS } from "@yugidraft/shared/services";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { addDays, resolveDuelRange } from "./duel-range";
 import { adminGate, adminJson, failed, notConfigured, ok } from "./section";
 import { easternDayKey, easternHour } from "./time";
 import type { DuelRangeInfo } from "./types";
+
+export interface DuelCamLiveTableItem {
+  slug: string;
+  source: "discord_activity" | "web";
+  status: string;
+  solo: boolean;
+  seatCount: number;
+  discordGuildId: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  players: string[];
+  watchHref: string;
+}
+
+export interface DuelCamRecentSessionItem {
+  slug: string;
+  source: "discord_activity" | "web";
+  status: string;
+  solo: boolean;
+  seatCount: number;
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  endReason: string | null;
+  durationMs: number | null;
+  players: string[];
+  replayHref: string;
+}
+
+export interface DuelCamActivityFeedItem {
+  id: string;
+  kind: "signup" | "open" | "duel_started" | "duel_finished" | "camera_report" | "bug_report";
+  userName: string;
+  userId: number | null;
+  detail: string;
+  at: number;
+  href?: string;
+}
+
+export interface DuelCamBugReportItem {
+  id: number;
+  summary: string;
+  reporterName: string;
+  createdAt: number;
+  href: string;
+  diagnosticsJson: string | null;
+}
 
 export interface DuelCamAnalyticsData {
   timezone: "America/New_York";
@@ -40,6 +88,10 @@ export interface DuelCamAnalyticsData {
   perDay: { day: string; duelcam: number; webRemote: number; engine: number }[];
   perHour: number[];
   recentDiscordSignups: { userId: number; name: string; joinedAt: number }[];
+  liveTables: DuelCamLiveTableItem[];
+  recentSessions: DuelCamRecentSessionItem[];
+  activityFeed: DuelCamActivityFeedItem[];
+  recentBugReports: DuelCamBugReportItem[];
 }
 
 const MS = (column: string) => `cast(round((julianday(${column}) - 2440587.5) * 86400000) as integer)`;
@@ -60,7 +112,38 @@ function countDistinctFeatureUsers(db: Database.Database, feature: string, fromM
   return row.n;
 }
 
-export function loadDuelCamAnalytics(db: Database.Database, guild: string, range: DuelRangeInfo, includeBots: boolean): DuelCamAnalyticsData {
+function loadPlayersByTable(db: Database.Database, tableIds: number[]): Map<number, string[]> {
+  const byTable = new Map<number, string[]>();
+  if (tableIds.length === 0) return byTable;
+  const ids = JSON.stringify(tableIds);
+  const seatRows = db.prepare(`
+    select rs.table_id, rs.display_name, rs.seat
+    from remote_seats rs
+    where rs.table_id in (select value from json_each(?))
+    union all
+    select rb.table_id, rb.display_name, rb.seat
+    from remote_bot_seats rb
+    where rb.table_id in (select value from json_each(?))
+    order by table_id, seat`).all(ids, ids) as { table_id: number; display_name: string }[];
+  for (const s of seatRows) {
+    const list = byTable.get(s.table_id) ?? [];
+    list.push(s.display_name);
+    byTable.set(s.table_id, list);
+  }
+  return byTable;
+}
+
+function safeParseProps(json: string | null): Record<string, unknown> {
+  if (!json) return {};
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+export function loadDuelCamAnalytics(db: Database.Database, guild: string, range: DuelRangeInfo, includeBots: boolean, now = Date.now()): DuelCamAnalyticsData {
   const fromMs = range.fromMs;
   const toMs = range.toMs;
   const fromIso = iso(fromMs);
@@ -68,13 +151,14 @@ export function loadDuelCamAnalytics(db: Database.Database, guild: string, range
   const all = includeBots ? 1 : 0;
 
   const remoteRows = db.prepare(`
-    select t.id, t.source, t.discord_instance_id, t.discord_guild_id, t.solo, t.seat_count,
+    select t.id, t.slug, t.source, t.discord_instance_id, t.discord_guild_id, t.solo, t.seat_count,
       t.status, t.created_at, t.started_at, t.ended_at, t.end_reason,
       exists(select 1 from remote_bot_seats rb where rb.table_id = t.id) as has_bot
     from remote_tables t
-    where t.guild_id = @guild and t.created_at >= @fromMs and t.created_at < @toMs`)
+    where t.guild_id = @guild and t.created_at >= @fromMs and t.created_at < @toMs
+    order by t.created_at desc, t.id desc`)
     .all({ guild, fromMs, toMs }) as {
-      id: number; source: string; discord_instance_id: string | null; discord_guild_id: string | null;
+      id: number; slug: string; source: string; discord_instance_id: string | null; discord_guild_id: string | null;
       solo: number; seat_count: number; status: string; created_at: number; started_at: number | null;
       ended_at: number | null; end_reason: string | null; has_bot: number;
     }[];
@@ -172,6 +256,172 @@ export function loadDuelCamAnalytics(db: Database.Database, guild: string, range
     where clerk_user_id is null and activity_seen_at is not null and first_sign_in_at is not null
     order by first_sign_in_at desc limit 6`).all() as { userId: number; name: string; joinedAt: number }[]);
 
+  const liveRows = db.prepare(`
+    select id, slug, source, discord_instance_id, discord_guild_id, status, seat_count, solo, created_at, started_at
+    from remote_tables
+    where guild_id = ? and status in ('lobby', 'active') and last_event_at > ?
+    order by last_event_at desc, id desc limit 20`).all(guild, now - REMOTE_IDLE_CLOSE_MS) as {
+      id: number; slug: string; source: string; discord_instance_id: string | null; discord_guild_id: string | null;
+      status: string; seat_count: number; solo: number; created_at: number; started_at: number | null;
+    }[];
+  const recentSessionRows = remoteRows.slice(0, 25);
+  const allTableIds = Array.from(new Set([...liveRows.map((r) => r.id), ...recentSessionRows.map((r) => r.id)]));
+  const playersByTable = loadPlayersByTable(db, allTableIds);
+
+  const liveTables: DuelCamLiveTableItem[] = liveRows.map((r) => ({
+    slug: r.slug,
+    source: r.source === "discord_activity" || r.discord_instance_id !== null ? "discord_activity" : "web",
+    status: r.status,
+    solo: r.solo === 1,
+    seatCount: r.seat_count,
+    discordGuildId: r.discord_guild_id,
+    createdAt: r.created_at,
+    startedAt: r.started_at,
+    players: playersByTable.get(r.id) ?? [],
+    watchHref: `/duels/remote/${r.slug}?watch=1`,
+  }));
+
+  const recentSessions: DuelCamRecentSessionItem[] = recentSessionRows.map((r) => ({
+    slug: r.slug,
+    source: r.source === "discord_activity" || r.discord_instance_id !== null ? "discord_activity" : "web",
+    status: r.status,
+    solo: r.solo === 1,
+    seatCount: r.seat_count,
+    createdAt: r.created_at,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    endReason: r.end_reason,
+    durationMs: r.ended_at !== null && r.started_at !== null && r.ended_at >= r.started_at ? r.ended_at - r.started_at : null,
+    players: playersByTable.get(r.id) ?? [],
+    replayHref: `/duels/remote/${r.slug}/replay`,
+  }));
+
+  const feedSignupRows = db.prepare(`
+    select id as userId, coalesce(display_name, username, 'Duelist') as name, first_sign_in_at as joinedAt
+    from users
+    where clerk_user_id is null and activity_seen_at is not null and first_sign_in_at is not null
+    order by first_sign_in_at desc limit 25`).all() as { userId: number; name: string; joinedAt: number }[];
+  const feedEventRows = db.prepare(`
+    select pe.id, pe.name, pe.user_id, pe.props_json, pe.occurred_at,
+      coalesce(u.display_name, u.username, 'Duelist') as user_name
+    from product_events pe
+    left join users u on u.id = pe.user_id
+    where pe.name in ('activity_opened', 'remote_duel_started', 'remote_duel_finished', 'camera_reported', 'remote_bug_reported')
+    order by pe.occurred_at desc, pe.id desc limit 25`).all() as {
+      id: number; name: string; user_id: number | null; props_json: string | null; occurred_at: number; user_name: string;
+    }[];
+
+  const feedItems: DuelCamActivityFeedItem[] = [];
+  for (const s of feedSignupRows) {
+    feedItems.push({
+      id: `signup:${s.userId}`,
+      kind: "signup",
+      userName: s.name,
+      userId: s.userId,
+      detail: "Joined via Discord Activity",
+      at: s.joinedAt,
+    });
+  }
+  for (const ev of feedEventRows) {
+    const props = safeParseProps(ev.props_json);
+    switch (ev.name) {
+      case "activity_opened":
+        feedItems.push({
+          id: `event:${ev.id}`,
+          kind: "open",
+          userName: ev.user_name,
+          userId: ev.user_id,
+          detail: props.inServer ? "Opened DuelCam in server" : "Opened DuelCam",
+          at: ev.occurred_at,
+        });
+        break;
+      case "remote_duel_started": {
+        const isSolo = props.solo === true;
+        const src = props.source === "discord_activity" ? "DuelCam" : "Remote";
+        const seats = typeof props.seatCount === "number" ? ` (${props.seatCount}p)` : "";
+        feedItems.push({
+          id: `event:${ev.id}`,
+          kind: "duel_started",
+          userName: ev.user_name,
+          userId: ev.user_id,
+          detail: isSolo ? "Started a solo demo" : `Started ${src} duel${seats}`,
+          at: ev.occurred_at,
+        });
+        break;
+      }
+      case "remote_duel_finished": {
+        const endedBy = typeof props.endedBy === "string" ? props.endedBy : null;
+        feedItems.push({
+          id: `event:${ev.id}`,
+          kind: "duel_finished",
+          userName: ev.user_name,
+          userId: ev.user_id,
+          detail: endedBy ? `Finished duel (${endedBy})` : "Finished duel",
+          at: ev.occurred_at,
+        });
+        break;
+      }
+      case "camera_reported": {
+        const reason = typeof props.reason === "string" ? props.reason : null;
+        feedItems.push({
+          id: `event:${ev.id}`,
+          kind: "camera_report",
+          userName: ev.user_name,
+          userId: ev.user_id,
+          detail: reason ? `Reported camera (${reason})` : "Reported a camera",
+          at: ev.occurred_at,
+        });
+        break;
+      }
+      case "remote_bug_reported": {
+        const bugSlug = typeof props.slug === "string" && props.slug.length > 0 ? props.slug : null;
+        feedItems.push({
+          id: `event:${ev.id}`,
+          kind: "bug_report",
+          userName: ev.user_name,
+          userId: ev.user_id,
+          detail: bugSlug ? `Reported a bug on ${bugSlug}` : "Reported a bug",
+          at: ev.occurred_at,
+          ...(bugSlug ? { href: `/duels/remote/${encodeURIComponent(bugSlug)}` } : {}),
+        });
+        break;
+      }
+    }
+  }
+  const activityFeed = feedItems.sort((a, b) => b.at - a.at).slice(0, 25);
+
+  let recentBugReports: DuelCamBugReportItem[] = [];
+  try {
+    const bugRows = db.prepare(`
+      select r.id, r.description, r.path, r.created_at, r.diagnostics_json, r.submitter_json,
+        coalesce(u.display_name, u.username, '') as reporter_name
+      from bug_reports r
+      left join players p on p.id = r.player_id
+      left join users u on u.id = p.user_id
+      where r.guild_id = @guild
+        and (r.path like '/discord/%' or r.path like '/duels/remote/%' or r.path like '/remote/%')
+      order by r.id desc limit 15`).all({ guild }) as {
+        id: number; description: string; path: string; created_at: string; diagnostics_json: string | null;
+        submitter_json: string | null; reporter_name: string;
+      }[];
+    recentBugReports = bugRows.map((r) => {
+      let reporterName = r.reporter_name;
+      if (!reporterName && r.submitter_json) {
+        const parsed = safeParseProps(r.submitter_json);
+        if (typeof parsed.username === "string" && parsed.username) reporterName = parsed.username;
+      }
+      const parsedAt = Date.parse(r.created_at);
+      return {
+        id: r.id,
+        summary: r.description,
+        reporterName: reporterName || "Duelist",
+        createdAt: Number.isFinite(parsedAt) ? parsedAt : 0,
+        href: `/settings/bug-reports/${r.id}`,
+        diagnosticsJson: r.diagnostics_json ?? null,
+      };
+    });
+  } catch { /* older or minimal DB without bug_reports */ }
+
   const perDay = Array.from({ length: range.days }, (_, i) => {
     const day = addDays(range.from, i);
     const entry = perDayMap.get(day);
@@ -215,6 +465,10 @@ export function loadDuelCamAnalytics(db: Database.Database, guild: string, range
     perDay,
     perHour,
     recentDiscordSignups,
+    liveTables,
+    recentSessions,
+    activityFeed,
+    recentBugReports,
   };
 }
 
@@ -229,7 +483,7 @@ export async function duelCamAnalyticsResponse(request: Request): Promise<Respon
   const range = resolveDuelRange(query, now);
   if (!range.ok) return adminJson(failed(range.message, now), 400);
   try {
-    return adminJson(ok(loadDuelCamAnalytics(getDb(), guild, range.range, query.get("bots") === "1"), now));
+    return adminJson(ok(loadDuelCamAnalytics(getDb(), guild, range.range, query.get("bots") === "1", now), now));
   } catch {
     return adminJson(failed("DuelCam analytics could not be read from the database.", now));
   }

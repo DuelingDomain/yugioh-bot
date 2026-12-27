@@ -62,7 +62,7 @@ export interface AddRailProps {
   busy: boolean;
   /** Copies of this card already in the cube, 0 when it is not in it. */
   copiesInCube: (id: number) => number;
-  onAddCard: (card: CardSummary) => void;
+  onAddCard: (card: CardSummary, copies?: number) => void;
   /** Resolves null when the server refused (the editor shows the error). */
   onSeedArchetype: (archetype: string) => Promise<ImportOutcome | null>;
   /** What each text import added, newest last. Each can be taken out again. */
@@ -111,6 +111,7 @@ function CardTab({ copiesInCube, onAddCard, busy, effects }: Pick<AddRailProps, 
   // The batch lives here, so it stays while the player switches between the two ways to search.
   const [batch, setBatch] = React.useState<Batch>(EMPTY_BATCH);
   const [copies, setCopies] = React.useState<number>(DEFAULT_BATCH_COPIES);
+  const [addCopies, setAddCopies] = React.useState<1 | 2 | 3>(1);
   const [adding, setAdding] = React.useState(false);
   const [batchNote, setBatchNote] = React.useState<string | null>(null);
   const heldOf = React.useCallback((card: CardSummary) => copiesInCube(card.id), [copiesInCube]);
@@ -186,15 +187,31 @@ function CardTab({ copiesInCube, onAddCard, busy, effects }: Pick<AddRailProps, 
     query,
     resultsFor,
     setQuery,
-    onPick: onAddCard,
+    onPick: (card) => onAddCard(card, addCopies),
     canPick: (card) => !busy && copiesInCube(card.id) === 0,
   });
   const nameBody = (
     <>
       <div>
-        <label className="label" htmlFor={inputId}>
-          Card name
-        </label>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 4 }}>
+          <label className="label" htmlFor={inputId} style={{ margin: 0 }}>
+            Card name
+          </label>
+          <div role="group" aria-label="Copies to add" style={{ display: "inline-flex", gap: 4 }}>
+            {([1, 2, 3] as const).map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={`btn btn-sm ${addCopies === n ? "btn-primary" : "btn-secondary"}`}
+                aria-pressed={addCopies === n}
+                data-testid={`cube-add-copies-${n}`}
+                onClick={() => setAddCopies(n)}
+              >
+                ×{n}
+              </button>
+            ))}
+          </div>
+        </div>
         <input
           id={inputId}
           className="input"
@@ -205,7 +222,7 @@ function CardTab({ copiesInCube, onAddCard, busy, effects }: Pick<AddRailProps, 
           {...nav.inputProps}
         />
         <p className="hint">
-          Type a name, press Enter or pick a card. Adds 3 copies. Extra deck monsters go to the Extra pool. Select a card in the cube to change its copies.
+          Type a name, press Enter or pick a card. Adds {addCopies} {addCopies === 1 ? "copy" : "copies"}. Extra deck monsters go to the Extra pool. Select a card in the cube to change its copies.
         </p>
       </div>
       {trimmed.length > 0 && results.length > 0 && (

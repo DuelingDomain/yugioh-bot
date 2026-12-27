@@ -93,7 +93,7 @@ import { HowItPlays, type HookFind } from "@/components/effect-search/how-it-pla
 import { fetchGuide } from "./insights-api";
 import type { ArchetypeGuide } from "@yugidraft/shared/cards/effects";
 import { TestDuelPopover } from "./test-duel-popover";
-import { cameBackFromTestDuel, DEFAULT_TEST_DUEL_PREFS, loadTestDuelPrefs, pruneTestDuelStorage, rememberTestDuelReturn, saveTestDuelDraft, saveTestDuelPrefs, takeTestDuelDraft, type TestDuelDraft, type TestDuelPrefs } from "./test-duel";
+import { cameBackFromTestDuel, DEFAULT_TEST_DUEL_PREFS, loadTestDuelPrefs, pruneTestDuelStorage, rememberTestDuelConfig, rememberTestDuelReturn, saveTestDuelDraft, saveTestDuelPrefs, takeTestDuelDraft, type TestDuelDraft, type TestDuelPrefs } from "./test-duel";
 import { startTestDuel, warmTestDuel } from "@/components/duel/api";
 import { OwnsPageBar, ShellMenuButton } from "@/components/layout/shell-bar";
 import { PageFrame } from "./page-frame";
@@ -128,6 +128,7 @@ import {
   shuffled,
   snapshotOf,
   sortDeck,
+  type DeckSortBy,
   type CopyProblem,
   type CardSource,
   type DeckSection,
@@ -272,6 +273,9 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
   const [testDuelBusy, setTestDuelBusy] = useState(false);
   const [testDuelError, setTestDuelError] = useState<string | null>(null);
   const [testDuelPrefs, setTestDuelPrefs] = useState<TestDuelPrefs>(DEFAULT_TEST_DUEL_PREFS);
+  const [customTestHand, setCustomTestHand] = useState<number[]>([]);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [duplicateBusy, setDuplicateBusy] = useState(false);
   // True while the page leaves for the test duel: the unsaved-changes warning must not stop that trip.
   const [leavingForDuel, setLeavingForDuel] = useState(false);
   // Set when the deck came back from a test duel, so the saved copy is not fetched over the edits.
@@ -932,6 +936,15 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
     if (why) setNotice(why);
   }
 
+  /** Shift+double-click or Shift+right-click in the card browser: add up to a full legal playset in one undo step. */
+  function addPlaysetFromList(card: DeckCardInfo) {
+    rememberCatalog([card]);
+    const listed = limits ? cardLimit(limits, card) : 3;
+    const max = mode === "domain" ? Math.min(1, listed) : listed;
+    const needed = Math.max(1, max - deckCount(card));
+    addCopies([{ card, copies: needed }]);
+  }
+
   /**
    * A drop, or a move by key. Main takes the cards that belong there, Extra takes only Fusion, Synchro, Xyz and
    * Link monsters, and Side takes any card. A card the section does not take stays where it is, with the reason.
@@ -1208,6 +1221,36 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
   }
 
   /** Starts the bot duel with this deck, keeps the editor state for the way back, and goes to the duel. */
+  const validCustomTestHand = useMemo(() => {
+    if (customTestHand.length === 0) return [];
+    const available = new Map<number, number>();
+    for (const code of deck.main) available.set(code, (available.get(code) ?? 0) + 1);
+    const kept: number[] = [];
+    for (const code of customTestHand) {
+      const left = available.get(code) ?? 0;
+      if (left > 0 && kept.length < HAND_SIZE) {
+        kept.push(code);
+        available.set(code, left - 1);
+      }
+    }
+    return kept;
+  }, [customTestHand, deck.main]);
+
+  async function duplicateCurrentDeck() {
+    if (duplicateBusy || busy || pool || savedId == null) return;
+    setDuplicateBusy(true);
+    setSaveError(null);
+    try {
+      const base = name.trim() || "Untitled Deck";
+      const copyName = `${base} (Copy)`.slice(0, 80);
+      const created = await createSavedDeck({ name: copyName, mode, deck, ...(genesys ? { genesys } : {}) });
+      router.push(`/decks/${created.id}`);
+    } catch (reason: unknown) {
+      setSaveError(reason instanceof Error ? reason.message : "Could not duplicate this deck.");
+      setDuplicateBusy(false);
+    }
+  }
+
   async function runTestDuel() {
     if (testDuelBusy || pool || viewerId == null) return;
     setTestDuelBusy(true);
@@ -1219,8 +1262,19 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
         ? saveTestDuelDraft(viewerId, path, { name, mode, genesys, deck: cloneDeck(deck), masterOrigin, baseline, savedId, registration })
         : (takeTestDuelDraft(viewerId, path), true);
       if (!kept) throw new Error("Your browser cannot keep this deck while you duel. Save the deck first, then try again.");
-      const { slug } = await startTestDuel({ mode, deck, ...(genesys ? { genesys } : {}), shuffle: testDuelPrefs.shuffle, goFirst: testDuelPrefs.goFirst });
+      let duelDeck = deck;
+      if (!testDuelPrefs.shuffle && validCustomTestHand.length > 0) {
+        const remaining = deck.main.slice();
+        for (const code of validCustomTestHand) {
+          const at = remaining.indexOf(code);
+          if (at >= 0) remaining.splice(at, 1);
+        }
+        duelDeck = { ...deck, main: [...validCustomTestHand, ...shuffled(remaining)] };
+      }
+      const launchConfig = { mode, deck: duelDeck, ...(genesys ? { genesys } : {}), shuffle: testDuelPrefs.shuffle, goFirst: testDuelPrefs.goFirst };
+      const { slug } = await startTestDuel(launchConfig);
       rememberTestDuelReturn(slug, path);
+      rememberTestDuelConfig(slug, launchConfig);
       flushSync(() => setLeavingForDuel(true));
       router.push(`/duels/${encodeURIComponent(slug)}`);
     } catch (reason: unknown) {
@@ -1706,7 +1760,31 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
                 />
               ) : null}
               {genesysSummary && !isPhone && shownCode != null ? <button className={styles["de-flag"]} title={flag} type="button" data-s={tone} onClick={() => { window.clearTimeout(hoverTimer.current); setHover(null); setSelected(null); setInspectCode(null); inspectScrollRef.current?.scrollTo?.({ top: 0 }); }}>{tone === "ok" ? <Check className="ic sm" aria-hidden /> : <AlertTriangle className="ic sm" aria-hidden />}<span className={styles["de-flagt"]}>{flag}</span></button> : genesysSummary && !isPhone ? <span className={styles["de-flag"]} aria-hidden="true" /> : null}
-              <span className={styles["de-tools"]}><SvButton variant="quiet" disabled={busy || allCodes(deck).length === 0} onClick={() => commit(sortDeck(selection, catalog))}><ArrowDownUp className="ic sm" aria-hidden />Sort</SvButton><SvButton variant="quiet" disabled={deck.main.length === 0} aria-pressed={hand != null} onClick={() => hand ? setHand(null) : dealHand()}><Hand className="ic sm" aria-hidden />Test hand</SvButton>{deckGuide ? <Popover label="How it plays" dialogLabel={`How ${deckGuide.archetype} plays`} icon={<BookOpen className="ic sm" aria-hidden />} open={guideOpen} onOpenChange={setGuideOpen}><HowItPlays guide={deckGuide} testId="deck-how-it-plays" onHook={(index, find) => findHookCards(deckGuide, index, find)} /></Popover> : null}{!pool && viewerId != null ? <TestDuelPopover open={testDuelOpen} onOpenChange={(open) => { setTestDuelOpen(open); if (open) { setTestDuelError(null); warmTestDuel(); } }} disabled={busy || artBusy || loading || deck.main.length < HAND_SIZE} busy={testDuelBusy} error={testDuelError} prefs={testDuelPrefs} onPrefsChange={chooseTestDuelPrefs} onStart={() => void runTestDuel()} /> : null}</span>
+              <span className={styles["de-tools"]}>
+                <Popover label="Sort" dialogLabel="Sort deck" icon={<ArrowDownUp className="ic sm" aria-hidden />} open={sortOpen} onOpenChange={setSortOpen} disabled={busy || allCodes(deck).length === 0} align="start">
+                  <p className={styles["de-pop-h"]}>Sort deck</p>
+                  <div className={styles["de-menu-acts"]} role="group" aria-label="Sort options">
+                    {([
+                      ["default", "Default (Type & Level)"],
+                      ["level", "Level / Rank / Link"],
+                      ["atk", "ATK (High → Low)"],
+                      ["name", "Alphabetical (A–Z)"],
+                      ...(genesysOn ? [["genesys", "Genesys points"]] : []),
+                    ] as [DeckSortBy, string][]).map(([by, label]) => (
+                      <button key={by} type="button" className={styles["de-menu-act"]} data-testid={`sort-by-${by}`} onClick={() => { commit(sortDeck(selection, catalog, by)); setSortOpen(false); }}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </Popover>
+                {!pool && savedId != null ? (
+                  <SvButton variant="quiet" disabled={busy || duplicateBusy} aria-busy={duplicateBusy || undefined} data-testid="duplicate-deck" onClick={() => void duplicateCurrentDeck()}>
+                    <Copy className="ic sm" aria-hidden />Duplicate
+                  </SvButton>
+                ) : null}
+                {deckGuide ? <Popover label="How it plays" dialogLabel={`How ${deckGuide.archetype} plays`} icon={<BookOpen className="ic sm" aria-hidden />} open={guideOpen} onOpenChange={setGuideOpen}><HowItPlays guide={deckGuide} testId="deck-how-it-plays" onHook={(index, find) => findHookCards(deckGuide, index, find)} /></Popover> : null}
+                {!pool && viewerId != null ? <TestDuelPopover open={testDuelOpen} onOpenChange={(open) => { setTestDuelOpen(open); if (open) { setTestDuelError(null); warmTestDuel(); } }} disabled={busy || artBusy || loading || deck.main.length < HAND_SIZE} busy={testDuelBusy} error={testDuelError} prefs={testDuelPrefs} onPrefsChange={chooseTestDuelPrefs} mainCodes={deck.main} cardName={cardName} customHand={validCustomTestHand} onCustomHandChange={setCustomTestHand} onStart={() => void runTestDuel()} /> : null}
+              </span>
               {isPhone ? historyControls : null}
             </div>
             {isPhone ? <ControlsLegend phone /> : null}
@@ -1734,9 +1812,49 @@ export function SavedDeckEditor({ deckId, pool, roomSlug, viewerId }: { deckId?:
             <DeckSectionGrid {...sectionProps} title="Extra" section="extra" codes={deck.extra} maximum={DRAFT_EXTRA_MAX} target="up to 15" emptyHint="Fusion, Synchro, Xyz and Link monsters go here." actions={clearButton("extra", "Extra")} warning={extraWarning} />
             <DeckSectionGrid {...sectionProps} title="Side" section="side" codes={deck.side} unused={mode === "domain"} maximum={mode === "domain" ? 0 : 15} target={mode === "domain" ? "Not used in Domain" : "up to 15"} emptyHint="Drag cards here, Ctrl+click a deck card, or use Side on a selected card." actions={clearButton("side", "Side")} />
           </main>
-          <CardBrowser adder={adder} suggest={suggest} columns={columns} onEffectCapability={setInsightsOn} partner={partner} onPartnerChange={setPartner} onWorksWith={findPartners} mode={mode} genesys={genesysOn} id="deck-editor-column" pool={poolMap ? { cards: poolCards, remaining: (card) => remainingCopies(poolMap, usage, poolCode(card.code), forcedMap), totalCopies: [...poolMap.values()].reduce((sum, count) => sum + count, 0), notInDeck: [...poolMap.keys()].reduce((sum, code) => sum + remainingCopies(poolMap, usage, code, forcedMap), 0) } : undefined} query={browserQuery} onQueryChange={(next) => setQuery(genesysOn ? { ...next, banlist: query.banlist, limits: query.limits } : next)} archetypes={archetypes} limits={limits} view={view} onViewChange={setView} deckCount={deckCount} inspectCode={selected == null ? inspectCode : null} onInspect={(card, openSheet) => { rememberCatalog([card]); inspect(card.code, null, openSheet); }} onHover={(card) => { if (card) rememberCatalog([card]); pointAt(card ? { code: card.code, from: "list" } : null); }} onAdd={(card) => addFromList(card)} fullReason={(card) => sectionFullReason(deck, defaultAddSection(card))} onCatalog={rememberCatalog} onRemoveDrop={(drag) => removeCopy(drag)} searchRef={searchRef} />
+          <CardBrowser adder={adder} suggest={suggest} columns={columns} onEffectCapability={setInsightsOn} partner={partner} onPartnerChange={setPartner} onWorksWith={findPartners} mode={mode} genesys={genesysOn} id="deck-editor-column" pool={poolMap ? { cards: poolCards, remaining: (card) => remainingCopies(poolMap, usage, poolCode(card.code), forcedMap), totalCopies: [...poolMap.values()].reduce((sum, count) => sum + count, 0), notInDeck: [...poolMap.keys()].reduce((sum, code) => sum + remainingCopies(poolMap, usage, code, forcedMap), 0) } : undefined} query={browserQuery} onQueryChange={(next) => setQuery(genesysOn ? { ...next, banlist: query.banlist, limits: query.limits } : next)} archetypes={archetypes} limits={limits} view={view} onViewChange={setView} deckCount={deckCount} inspectCode={selected == null ? inspectCode : null} onInspect={(card, openSheet) => { rememberCatalog([card]); inspect(card.code, null, openSheet); }} onHover={(card) => { if (card) rememberCatalog([card]); pointAt(card ? { code: card.code, from: "list" } : null); }} onAdd={(card) => addFromList(card)} onAddPlayset={addPlaysetFromList} fullReason={(card) => sectionFullReason(deck, defaultAddSection(card))} onCatalog={rememberCatalog} onRemoveDrop={(drag) => removeCopy(drag)} searchRef={searchRef} />
         </div>
-        {artMenu ? <DeckArtMenu key={`${artMenu.section}-${artMenu.index}`} target={artMenu} knownCount={altArtCount(artMenu.code, catalog) + 1} busy={artBusy} disabled={busy} onClose={() => setArtMenu(null)} onFamily={(family) => { void loadFamilyCards(family); }} onPick={(art, family) => { void pickMenuArtwork(art, family); }} /> : null}
+        {artMenu ? (() => {
+          const card = catalog.get(artMenu.code);
+          const isMasterSlot = artMenu.section === "deckMaster";
+          const canMaster = mode === "domain" && card != null && canBeDeckMaster(card.type) && !card.unavailableReason;
+          const menuActions = [
+            {
+              id: "inspect",
+              label: "Inspect card",
+              onClick: () => inspect(artMenu.code, isMasterSlot ? null : { section: artMenu.section as DeckSection, code: artMenu.code, index: artMenu.index }, isPhone),
+            },
+            ...(canMaster ? [{
+              id: "master",
+              label: isMasterSlot || deck.deckMaster === artMenu.code ? "Remove as Deck Master" : "Use as Deck Master",
+              onClick: () => {
+                if (isMasterSlot || deck.deckMaster === artMenu.code) removeDeckMaster();
+                else makeMaster(artMenu.code, artMenu.section as DeckSection);
+              },
+            }] : []),
+            ...(!isMasterSlot && card ? [{
+              id: "add-one",
+              label: "Add 1 copy",
+              disabled: !!card.unavailableReason || (poolMap ? remainingCopies(poolMap, usage, poolCode(card.code), forcedMap) <= 0 : deckCount(card) >= copyLimit(card.code, catalog, limits)),
+              onClick: () => addFromList(card, artMenu.section as DeckSection),
+            }] : []),
+            ...(!isMasterSlot && mode !== "domain" ? [{
+              id: "toggle-side",
+              label: artMenu.section === "side" ? `Move to ${card && defaultAddSection(card) === "extra" ? "Extra" : "Main"} Deck` : "Move to Side Deck",
+              onClick: () => toggleSide({ from: artMenu.section as DeckSection, code: artMenu.code, index: artMenu.index }),
+            }] : []),
+            {
+              id: "remove",
+              label: isMasterSlot ? "Remove Deck Master" : "Remove 1 copy",
+              danger: true,
+              onClick: () => {
+                if (isMasterSlot) removeDeckMaster();
+                else removeCopy({ from: artMenu.section as DeckSection, code: artMenu.code, index: artMenu.index });
+              },
+            },
+          ];
+          return <DeckArtMenu key={`${artMenu.section}-${artMenu.index}`} target={artMenu} knownCount={altArtCount(artMenu.code, catalog) + 1} busy={artBusy} disabled={busy} actions={menuActions} onClose={() => setArtMenu(null)} onFamily={(family) => { void loadFamilyCards(family); }} onPick={(art, family) => { void pickMenuArtwork(art, family); }} />;
+        })() : null}
         {isPhone && cardSheetOpen && inspectCode != null ? <CardBottomSheet label={cardName(inspectCode)} onClose={() => { setCardSheetOpen(false); setHover(null); }}>{shown ? <CardPreview insightsEnabled={insightsOn} card={shown} compact copySummary={inspected && !previewing ? <><CardCopyCount copies={deckCount(inspected)} limit={copyLimit(inspected.code, catalog, limits)} poolCopies={poolMap ? deckAllowance(poolMap, poolCode(inspected.code), forcedMap) : undefined} forced={forcedMap.get(poolCode(inspected.code)) ?? 0} />{genesysOn ? <GenesysCardLine card={inspected} /> : null}</> : undefined} /> : missingReader}{cardControls}</CardBottomSheet> : null}
       </div>
     </SheetRoot>

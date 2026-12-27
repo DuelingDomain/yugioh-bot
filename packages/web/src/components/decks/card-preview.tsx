@@ -2,13 +2,26 @@
 
 import { PrereleaseLabel } from "@/components/prerelease-label";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import type { DeckCardInfo } from "@yugidraft/shared/duels";
 import { TYPE_PENDULUM, cardArtUrl, cardCombatText, cardDetailsText, cardKindText } from "@/components/duel/constants";
 import { cn } from "@/lib/utils";
 import { CardArt } from "./card-art";
 import styles from "./card-preview.module.css";
+
+const SUMMARY_PREF_KEY = "dd-card-summary";
+const SUMMARY_PREF_EVENT = "dd:card-summary-pref";
+
+function readSummaryPref(): boolean {
+  if (typeof window === "undefined") return true;
+  try { return window.localStorage.getItem(SUMMARY_PREF_KEY) !== "0"; } catch { return true; }
+}
+
+function writeSummaryPref(next: boolean): void {
+  try { window.localStorage.setItem(SUMMARY_PREF_KEY, next ? "1" : "0"); } catch { /* storage blocked */ }
+  window.dispatchEvent(new Event(SUMMARY_PREF_EVENT));
+}
 
 function scaleText(card: DeckCardInfo): string | null {
   if ((card.type & TYPE_PENDULUM) === 0) return null;
@@ -27,7 +40,14 @@ async function readSummary(passcode: number): Promise<string | null> {
 }
 
 export function CardPreview({ card, compact = false, copySummary, insightsEnabled = false }: { card: DeckCardInfo; compact?: boolean; copySummary?: ReactNode; insightsEnabled?: boolean }) {
-  const { data: summary } = useSWR(insightsEnabled ? (["card-summary", card.canonicalPasscode ?? card.code] as const) : null, ([, passcode]) => readSummary(passcode), { revalidateOnFocus: false, revalidateOnReconnect: false });
+  const [showSummary, setShowSummary] = useState(true);
+  useEffect(() => {
+    const sync = () => setShowSummary(readSummaryPref());
+    sync();
+    window.addEventListener(SUMMARY_PREF_EVENT, sync);
+    return () => window.removeEventListener(SUMMARY_PREF_EVENT, sync);
+  }, []);
+  const { data: summary } = useSWR(insightsEnabled && showSummary ? (["card-summary", card.canonicalPasscode ?? card.code] as const) : null, ([, passcode]) => readSummary(passcode), { revalidateOnFocus: false, revalidateOnReconnect: false });
   // Kept for every card shown, so a card shown again does not fade in a second time.
   const [loaded, setLoaded] = useState<ReadonlySet<number>>(() => new Set());
   const [failed, setFailed] = useState<ReadonlySet<number>>(() => new Set());
@@ -63,8 +83,24 @@ export function CardPreview({ card, compact = false, copySummary, insightsEnable
         {combat ? <p className="num">{combat}</p> : null}
       </div>
       {copySummary ? <div className={styles.copySummary}>{copySummary}</div> : null}
-      {summary ? <p className={styles.summary} aria-label="Card summary">{summary}</p> : null}
       {text ? <p className={styles["de-text"]}>{text}</p> : null}
+      {insightsEnabled ? (
+        <div className={styles.summaryWrap}>
+          <div className={styles.summaryBar}>
+            <span className={styles.summaryLabel}>Quick summary</span>
+            <button
+              type="button"
+              className={styles.summaryToggle}
+              aria-pressed={showSummary}
+              data-testid="card-summary-toggle"
+              onClick={() => writeSummaryPref(!showSummary)}
+            >
+              {showSummary ? "Hide" : "Show"}
+            </button>
+          </div>
+          {showSummary && summary ? <p className={styles.summary} aria-label="Card summary">{summary}</p> : null}
+        </div>
+      ) : null}
       <p className={styles["de-pc"]}>Passcode <span className="num">{card.code}</span></p>
     </article>
   );

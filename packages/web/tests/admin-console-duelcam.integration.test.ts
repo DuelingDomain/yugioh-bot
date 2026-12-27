@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { migrate } from "@yugidraft/shared/db";
 import { recordProductEvent } from "@yugidraft/shared/analytics";
 import { presenceRoute, recordPresence } from "@yugidraft/shared/presence";
-import { createRemoteDuelService } from "@yugidraft/shared/services";
+import { createCameraReportService, createRemoteDuelService } from "@yugidraft/shared/services";
 import { resolveDuelRange } from "../src/lib/admin-console/duel-range";
 import { loadDuelCamAnalytics } from "../src/lib/admin-console/duelcam";
 import { computeStats } from "../src/lib/admin-console/stats";
@@ -86,5 +86,104 @@ describe("Discord DuelCam analytics & presence tracking", () => {
     const stats = computeStats(db, GUILD, now);
     expect(stats.last7Days.duelsStarted).toBe(2);
     expect(stats.last7Days.activeUsers).toBeGreaterThanOrEqual(3);
+
+    // Camera report with diagnostics + bug report + remote_bug_reported event
+    createCameraReportService(db).report({
+      slug: d1.slug,
+      guildId: GUILD,
+      reporterUserId: 1,
+      targetSeat: 1,
+      reason: "not_game",
+      details: "Test note",
+      diagnostics: { ice: "connected", fps: 30 },
+      spectator: false,
+      now: now - 3_000,
+    });
+    const reports = createCameraReportService(db).recent(5);
+    expect(reports[0]!.diagnosticsJson).toBe(JSON.stringify({ ice: "connected", fps: 30 }));
+
+    db.prepare("insert into players(id, guild_id, user_id, display_name, created_at) values(10, ?, 1, 'Kaiba', ?)").run(GUILD, new Date(now - 60_000).toISOString());
+    db.prepare(`insert into bug_reports(guild_id, player_id, created_at, path, duel_slug, description, expected, context_json, submitter_json, diagnostics_json, public_id)
+      values(?, 10, ?, ?, null, 'Audio dropped', 'Heard opponent', '{}', ?, ?, 'pub123456')`)
+      .run(GUILD, new Date(now - 2_000).toISOString(), `/discord/remote/${d1.slug}`, JSON.stringify({ userId: 1, username: "kaiba", email: null }), JSON.stringify({ audio: "muted" }));
+    recordProductEvent(db, "remote_bug_reported", 1, { slug: d1.slug, source: "discord_activity" });
+
+    // Load again with explicit now to assert liveTables, recentSessions, activityFeed, recentBugReports
+    const enriched = loadDuelCamAnalytics(db, GUILD, range.range, true, now);
+    expect(enriched.liveTables.length).toBe(2);
+    const live1 = enriched.liveTables.find((t) => t.slug === d1.slug)!;
+    expect(live1).toMatchObject({
+      slug: d1.slug,
+      source: "discord_activity",
+      status: "active",
+      solo: false,
+      seatCount: 2,
+      discordGuildId: "srv-999",
+      watchHref: `/duels/remote/${d1.slug}?watch=1`,
+    });
+    expect(live1.players).toEqual(["Kaiba", "Yugi"]);
+
+    expect(enriched.recentSessions.length).toBe(2);
+    const sess1 = enriched.recentSessions.find((s) => s.slug === d1.slug)!;
+    expect(sess1).toMatchObject({
+      slug: d1.slug,
+      source: "discord_activity",
+      status: "active",
+      solo: false,
+      seatCount: 2,
+      durationMs: null,
+      replayHref: `/duels/remote/${d1.slug}/replay`,
+    });
+    expect(sess1.players).toEqual(["Kaiba", "Yugi"]);
+
+    // Stale tables should be excluded from liveTables
+    db.prepare("update remote_tables set last_event_at = ? where slug = ?").run(now - 20 * 60_000, solo.slug);
+    const afterIdle = loadDuelCamAnalytics(db, GUILD, range.range, true, now);
+    expect(afterIdle.liveTables.map((t) => t.slug)).toEqual([d1.slug]);
+
+    // Activity feed includes signup, open, duel_started, camera_report, bug_report sorted newest first
+    const kinds = new Set(enriched.activityFeed.map((item) => item.kind));
+    expect(kinds.has("signup")).toBe(true);
+    expect(kinds.has("open")).toBe(true);
+    expect(kinds.has("duel_started")).toBe(true);
+    expect(kinds.has("camera_report")).toBe(true);
+    expect(kinds.has("bug_report")).toBe(true);
+    const bugItem = enriched.activityFeed.find((item) => item.kind === "bug_report")!;
+    expect(bugItem.href).toBe(`/duels/remote/${d1.slug}`);
+    for (let i = 1; i < enriched.activityFeed.length; i++) {
+      expect(enriched.activityFeed[i - 1]!.at).toBeGreaterThanOrEqual(enriched.activityFeed[i]!.at);
+    }
+
+    // Recent bug reports
+    expect(enriched.recentBugReports).toHaveLength(1);
+    expect(enriched.recentBugReports[0]).toMatchObject({
+      summary: "Audio dropped",
+      reporterName: "Kaiba",
+      diagnosticsJson: JSON.stringify({ audio: "muted" }),
+    });
+    expect(enriched.recentBugReports[0]!.href).toMatch(/^\/settings\/bug-reports\/\d+$/);
+  });
+
+  it("idempotently migrates remote_camera_reports lacking diagnostics_json", () => {
+    const legacy = new Database(":memory:");
+    try {
+      legacy.exec(`create table remote_camera_reports (
+        id integer primary key autoincrement,
+        table_id integer,
+        table_slug text not null,
+        reporter_user_id integer not null,
+        target_seat integer not null,
+        target_user_id integer,
+        reason text not null,
+        details text,
+        created_at integer not null
+      )`);
+      migrate(legacy);
+      migrate(legacy);
+      const cols = legacy.prepare("pragma table_info(remote_camera_reports)").all() as { name: string }[];
+      expect(cols.map((c) => c.name)).toContain("diagnostics_json");
+    } finally {
+      legacy.close();
+    }
   });
 });

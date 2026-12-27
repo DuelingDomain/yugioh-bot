@@ -87,6 +87,9 @@ import { usePreviousSeats, withMasterSummonMoves } from "../master-summon-moves"
 
 export interface TableShellActions {
   onExit?: () => void;
+  exitLabel?: string;
+  onRematch?: () => void;
+  rematchBusy?: boolean;
   onSeriesChanged?: () => void;
   onNavigate?: (slug: string) => void;
 }
@@ -1029,6 +1032,9 @@ function TableShellBody({
           soundEnabled={preferences.soundEnabled}
           onClose={() => setHideResult(true)}
           onExit={() => actions?.onExit?.()}
+          exitLabel={actions?.exitLabel}
+          onRematch={actions?.onRematch}
+          rematchBusy={actions?.rematchBusy}
           onSeriesChanged={() => actions?.onSeriesChanged?.()}
           onNavigate={(next) => actions?.onNavigate?.(next)}
           placings={standings.length ? standings.map((entry) => ({ seat: entry.seat, place: entry.place, label: placeLabel(entry.place) })) : undefined}

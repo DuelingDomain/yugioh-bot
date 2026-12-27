@@ -2,11 +2,11 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { duration, plural } from "@/lib/admin-console/format";
-import type { DuelCamAnalyticsData } from "@/lib/admin-console/duelcam";
-import type { DuelRangePreset, LiveRemoteTable, SectionResult, StatsData } from "@/lib/admin-console/types";
+import type { DuelCamActivityFeedItem, DuelCamAnalyticsData } from "@/lib/admin-console/duelcam";
+import type { DuelRangePreset, SectionResult, StatsData } from "@/lib/admin-console/types";
 import { HourBars, LineChart, type Series } from "../charts";
 import { delta, isNewIssue, okData, shortDay, type Snapshots } from "../model";
-import { Icon, Notice, SectionHead, Tag, useNow } from "../parts";
+import { Icon, Notice, SectionHead, Since, Tag, useNow, WatchLink } from "../parts";
 import styles from "../admin-console.module.css";
 import { BridgeFeedback } from "./bridge-feedback";
 
@@ -73,14 +73,80 @@ function Trends({ stats }: { stats: StatsData }) {
   );
 }
 
-function DuelCamDeepDive({ data, loading, error, liveTables, discordOnline, now }: {
+function formatMode(solo: boolean, seatCount: number): string {
+  if (solo) return "Solo";
+  return seatCount === 2 ? "1v1" : `${seatCount}p`;
+}
+
+function formatSessionDuration(durationMs: number | null): string {
+  if (durationMs === null || durationMs < 0) return "—";
+  if (durationMs < 60_000) return "<1m";
+  return duration(durationMs);
+}
+
+function formatEndReason(status: string, endReason: string | null): { label: string; tone?: "gold" | "warn" | "crit" } {
+  if (status === "active") return { label: "Live", tone: "gold" };
+  if (status === "lobby") return { label: "Lobby" };
+  switch (endReason) {
+    case "game":
+    case "match-completed":
+      return { label: "Completed" };
+    case "forfeit":
+      return { label: "Forfeit", tone: "warn" };
+    case "idle":
+      return { label: "Timed out", tone: "warn" };
+    case "creator-left":
+      return { label: "Host closed" };
+    case "account-deleted":
+      return { label: "Account deleted", tone: "crit" };
+    case "tournament-closed":
+    case "match-voided":
+      return { label: endReason === "match-voided" ? "Voided" : "Closed", tone: "warn" };
+    default:
+      return { label: endReason || "Ended" };
+  }
+}
+
+const FEED_KIND_META: Record<DuelCamActivityFeedItem["kind"], { label: string; tone?: "gold" | "warn" | "crit" }> = {
+  signup: { label: "Signup", tone: "gold" },
+  open: { label: "Opened" },
+  duel_started: { label: "Started" },
+  duel_finished: { label: "Finished" },
+  camera_report: { label: "Cam report", tone: "crit" },
+  bug_report: { label: "Bug", tone: "warn" },
+};
+
+function formatDiagnostics(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+const DIAG_PRE_STYLE = {
+  marginTop: 6,
+  padding: "8px 10px",
+  maxHeight: 200,
+  overflow: "auto",
+  fontSize: 11,
+  lineHeight: 1.45,
+  fontFamily: "var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
+  background: "var(--bg1, rgba(0,0,0,0.25))",
+  border: "1px solid var(--line)",
+  borderRadius: 6,
+  whiteSpace: "pre-wrap" as const,
+  wordBreak: "break-word" as const,
+};
+
+function DuelCamDeepDive({ data, loading, error, discordOnline, onOpenSection }: {
   data: DuelCamAnalyticsData | null; loading: boolean; error: string | null;
-  liveTables: LiveRemoteTable[]; discordOnline: number; now: number;
+  discordOnline: number; onOpenSection?: (section: "duels") => void;
 }) {
   if (error && !data) return <Notice tone="warn" title="DuelCam analytics unavailable">{error}</Notice>;
   if (!data) return <p className={styles.muted} style={{ marginTop: 18 }}>Loading DuelCam analytics…</p>;
 
-  const { summary, funnel, modes, features, perHour, recentDiscordSignups } = data;
+  const { summary, funnel, modes, features, perHour, liveTables, recentSessions, activityFeed, recentBugReports } = data;
   const maxFunnel = Math.max(1, funnel.activityOpens);
   const maxHour = Math.max(1, ...perHour);
   const peakHour = Math.max(...perHour);
@@ -104,6 +170,35 @@ function DuelCamDeepDive({ data, loading, error, liveTables, discordOnline, now 
   return (
     <div className={styles.studioGrid} data-loading={loading ? "1" : undefined}>
       <div className={styles.studioMain}>
+        <div className={styles.studioPanel}>
+          <div className={styles.studioPanelH}>
+            <h3><span className={styles.pulse} style={{ marginRight: 8 }} />Live Now</h3>
+            <span>{liveTables.length} tables · {plural(discordOnline, "Discord player", "Discord players")}</span>
+          </div>
+          {liveTables.length === 0 ? (
+            <p className={styles.muted} style={{ fontSize: 13.5 }}>No live remote tables right now.</p>
+          ) : (
+            <ul className={styles.railList}>
+              {liveTables.map((t) => (
+                <li key={t.slug} className={styles.railRow}>
+                  <div style={{ minWidth: 0 }}>
+                    <b>{t.players.join(" vs ") || "Waiting for players"}</b>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 4 }}>
+                      <Tag tone={t.source === "discord_activity" ? "gold" : undefined}>{t.source === "discord_activity" ? "Discord" : "Web"}</Tag>
+                      <Tag>{formatMode(t.solo, t.seatCount)}</Tag>
+                      <Tag tone={t.status === "active" ? "gold" : undefined}>{t.status === "active" ? "Live" : "Lobby"}</Tag>
+                      <small style={{ display: "inline" }}><Since at={t.startedAt ?? t.createdAt} suffix=" ago" /></small>
+                    </div>
+                  </div>
+                  <div className={styles.railRight}>
+                    <WatchLink href={t.watchHref} label="Watch" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         <div className={styles.studioKpis}>
           <div className={styles.studioCard}>
             <span className={styles.studioLbl}>DuelCam players</span>
@@ -178,49 +273,98 @@ function DuelCamDeepDive({ data, loading, error, liveTables, discordOnline, now 
             </div>
           </div>
         </div>
-      </div>
 
-      <aside className={styles.studioRail}>
         <div className={styles.studioPanel}>
           <div className={styles.studioPanelH}>
-            <h3><span className={styles.pulse} style={{ marginRight: 8 }} />Live in Discord now</h3>
-            <span>{plural(discordOnline, "player", "players")}</span>
+            <h3>Recent Sessions</h3>
+            <span>{recentSessions.length} shown</span>
           </div>
-          {liveTables.length === 0 ? (
-            <p className={styles.muted} style={{ fontSize: 13.5, marginTop: 10 }}>No active Discord DuelCam tables right now.</p>
+          {recentSessions.length === 0 ? (
+            <p className={styles.muted} style={{ fontSize: 13.5 }}>No remote sessions in this range.</p>
           ) : (
             <ul className={styles.railList}>
-              {liveTables.slice(0, 6).map((t) => (
-                <li key={t.slug} className={styles.railRow}>
-                  <div>
-                    <b>{t.solo ? "Solo demo" : t.seatCount > 2 ? `${t.seatCount}-way DuelCam` : "1v1 DuelCam"}</b>
-                    <small>{t.seats.map((seat) => seat.name).join(" vs ") || "Waiting for players"}</small>
-                  </div>
-                  <div className={styles.railRight}>
-                    <Tag tone={t.status === "active" ? "gold" : undefined}>{t.status === "active" ? "Live" : "Lobby"}</Tag>
-                    <small>{duration(now - (t.startedAt ?? t.createdAt))}</small>
-                  </div>
-                </li>
-              ))}
+              {recentSessions.map((sess) => {
+                const endMeta = formatEndReason(sess.status, sess.endReason);
+                return (
+                  <li key={sess.slug} className={styles.railRow}>
+                    <div style={{ minWidth: 0 }}>
+                      <b>{sess.players.join(" vs ") || "No players recorded"}</b>
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 4 }}>
+                        <Tag tone={sess.source === "discord_activity" ? "gold" : undefined}>{sess.source === "discord_activity" ? "Discord" : "Web"}</Tag>
+                        <Tag>{formatMode(sess.solo, sess.seatCount)}</Tag>
+                        <Tag tone={endMeta.tone}>{endMeta.label}</Tag>
+                        <small style={{ display: "inline" }}>{formatSessionDuration(sess.durationMs)}</small>
+                        <small style={{ display: "inline" }}>· <Since at={sess.createdAt} suffix=" ago" /></small>
+                      </div>
+                    </div>
+                    <div className={styles.railRight}>
+                      <WatchLink href={sess.replayHref} label="Log" />
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
 
         <div className={styles.studioPanel}>
           <div className={styles.studioPanelH}>
-            <h3>Recent Discord sign-ups</h3>
-            <span>{nf(summary.discordSignups)} in range</span>
+            <h3>Recent Remote Bug Reports</h3>
+            <span>{recentBugReports.length} shown</span>
           </div>
-          {recentDiscordSignups.length === 0 ? (
-            <p className={styles.muted} style={{ fontSize: 13.5, marginTop: 10 }}>No Discord-only accounts yet.</p>
+          {recentBugReports.length === 0 ? (
+            <p className={styles.muted} style={{ fontSize: 13.5 }}>No remote bug reports yet.</p>
           ) : (
             <ul className={styles.railList}>
-              {recentDiscordSignups.map((u) => (
-                <li key={u.userId} className={styles.railRow}>
-                  <b>{u.name}</b>
-                  <small>{duration(Math.max(0, now - u.joinedAt))} ago</small>
+              {recentBugReports.map((bug) => (
+                <li key={bug.id} className={styles.railRow} style={{ alignItems: "flex-start" }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <b>{bug.summary}</b>
+                    <small>{bug.reporterName} · <Since at={bug.createdAt} suffix=" ago" /></small>
+                    {bug.diagnosticsJson ? (
+                      <details style={{ marginTop: 6 }}>
+                        <summary className={styles.muted} style={{ cursor: "pointer", fontSize: 12 }}>Diagnostics</summary>
+                        <pre style={DIAG_PRE_STYLE}>{formatDiagnostics(bug.diagnosticsJson)}</pre>
+                      </details>
+                    ) : null}
+                  </div>
+                  <div className={styles.railRight}>
+                    <WatchLink href={bug.href} label="Open" icon="ext" />
+                  </div>
                 </li>
               ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      <aside className={styles.studioRail}>
+        <div className={styles.studioPanel}>
+          <div className={styles.studioPanelH}>
+            <h3>Live Activity Feed</h3>
+            <span>{activityFeed.length} events</span>
+          </div>
+          {activityFeed.length === 0 ? (
+            <p className={styles.muted} style={{ fontSize: 13.5, marginTop: 10 }}>No recent DuelCam activity yet.</p>
+          ) : (
+            <ul className={styles.railList}>
+              {activityFeed.map((item) => {
+                const meta = FEED_KIND_META[item.kind];
+                return (
+                  <li key={item.id} className={styles.railRow} style={{ alignItems: "flex-start" }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 2 }}>
+                        <Tag tone={meta.tone}>{meta.label}</Tag>
+                        <b style={{ display: "inline" }}>{item.userName}</b>
+                      </div>
+                      <small>{item.href ? <a className={styles.link} href={item.href}>{item.detail}</a> : item.detail}</small>
+                    </div>
+                    <div className={styles.railRight}>
+                      <small><Since at={item.at} suffix=" ago" /></small>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -231,15 +375,24 @@ function DuelCamDeepDive({ data, loading, error, liveTables, discordOnline, now 
             <Tag tone={summary.cameraReports > 0 ? "warn" : undefined}>{summary.cameraReports === 0 ? "Clear" : `${summary.cameraReports} reports`}</Tag>
           </div>
           <p className={styles.muted} style={{ fontSize: 13, marginTop: 8 }}>
-            {plural(summary.cameraReports, "camera report", "camera reports")} filed in this range. Full review queue is in Duels.
+            {plural(summary.cameraReports, "camera report", "camera reports")} filed in this range.
           </p>
+          <div style={{ marginTop: 12 }}>
+            {onOpenSection ? (
+              <button type="button" className={`${styles.btn} ${styles.btnSm}`} onClick={() => onOpenSection("duels")}>
+                <Icon name="eye" />Review queue
+              </button>
+            ) : (
+              <WatchLink href="/admin?section=duels" label="Review queue" />
+            )}
+          </div>
         </div>
       </aside>
     </div>
   );
 }
 
-export function InsightsView({ s }: { s: Snapshots }) {
+export function InsightsView({ s, onOpenSection }: { s: Snapshots; onOpenSection?: (section: "duels") => void }) {
   const now = useNow();
   const [tab, setTab] = useState<InsightsTab>("duelcam");
   const [range, setRange] = useState<DuelRangePreset>("7d");
@@ -289,7 +442,7 @@ export function InsightsView({ s }: { s: Snapshots }) {
       </div>
 
       {tab === "duelcam" ? (
-        <DuelCamDeepDive data={duelcam.data} loading={duelcam.loading} error={duelcam.error} liveTables={liveDiscordTables} discordOnline={discordOnline} now={now} />
+        <DuelCamDeepDive data={duelcam.data} loading={duelcam.loading} error={duelcam.error} discordOnline={discordOnline} onOpenSection={onOpenSection} />
       ) : null}
 
       {tab === "all" ? (

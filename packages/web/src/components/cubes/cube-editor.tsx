@@ -334,10 +334,10 @@ export function CubeEditor({ cubeId, themeDraftsEnabled = false, effectSearchEna
       }
     : undefined;
 
-  const addCard = (card: CardSummary) => {
+  const addCard = (card: CardSummary, maxCopies = 1) => {
     putCards([card]);
     const pool = isExtraDeckCardClient(card) ? "extra" : "main";
-    void mutate({ op: "add", catalogCardId: card.id, pool });
+    void mutate({ op: "add", catalogCardId: card.id, pool, maxCopies });
   };
 
   const entryFor = (id: number | null): { entry: CubeCardDto; pool: PoolName } | null => {

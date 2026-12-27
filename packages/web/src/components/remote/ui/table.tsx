@@ -2,7 +2,7 @@
 
 import {announceNotACard} from '@/lib/remote/set-card-diagnostics';
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
-import { inActivity as inDiscordActivity, remotePath } from "@/lib/activity/runtime";
+import { inActivity as inDiscordActivity, remoteNavigate, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
@@ -53,6 +53,7 @@ import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCaptur
 import { SeatControls } from "./seat-controls";
 import { runMatChange, rememberOverlayBeforeAuto, takeOverlayBeforeAuto, forgetOverlayBeforeAuto } from "./mat-transition";
 import { SeatPanel } from "./seat-panel";
+import { collectRemoteDiagnostics } from "./remote-diagnostics";
 import { CameraSafetyProvider } from "./camera-safety";
 import type { RescanResult } from "@/lib/remote/video-protocol";
 import { RemoteFx } from "./remote-fx";
@@ -72,7 +73,7 @@ import type { VoiceFinal } from "./voice/live-client";
 import { utteranceRecord, voiceCommands, type VoiceContext, type VoiceDecision, type VoiceMethod } from "@/lib/remote/voice-diagnostics";
 import { faceDownInFrame, tapMemoryFor, type TapSpot } from '@/lib/remote/tap-memory';
 import { VideoHubProvider, useVideoHub } from "./video-hub";
-import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, useRecognitionBackend } from "./recognition-backend";
+import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, setReaderSwitchAllowed, useRecognitionBackend } from "./recognition-backend";
 import { cameraPermissionGranted, cameraWanted, rememberCameraWanted, takeCameraReady } from "./camera-choice";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { RemoteLobbyRoom } from "./lobby";
@@ -161,6 +162,16 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   useEffect(() => { if (hybridEnabled && cardReader() === "hybrid") void import("@yugidraft/vision").then(vision => vision.warmHybridCache()).catch(() => {}); }, [hybridEnabled]);
   const ctl = useRemoteRoom(slug, { watchAsAdmin });
   const room = ctl.room;
+  const roomRef = useRef<RemoteRoom | null>(room ?? null);
+  roomRef.current = room ?? null;
+  const diagRef = useRef<{ autoDetect?: boolean | null; videoRate?: number | null; phoneCamera?: boolean }>({});
+  const getDiagnostics = useCallback(() => collectRemoteDiagnostics({
+    room: roomRef.current,
+    autoDetect: diagRef.current.autoDetect ?? null,
+    videoRate: diagRef.current.videoRate ?? null,
+    phoneCamera: Boolean(diagRef.current.phoneCamera),
+    isActivity: inDiscordActivity(),
+  }), []);
   const router = useRouter();
   // The host closed a table that never started: a seated guest (not the host, who is already on the way) goes back to the tables list with a short notice, not to a dead table.
   const closedByHost = !!room && !tournament && !room.spectator && room.status === "ended" && room.startedAt === null && room.endReason === "creator-left"
@@ -169,7 +180,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   const isDeveloper = room?.isDeveloper === true;
   useEffect(() => { setFieldDeveloper(isDeveloper); return () => setFieldDeveloper(false); }, [isDeveloper]);
   const devClip = room?.devClip === true;
-  useEffect(() => { setFieldClipOwner(devClip); return () => setFieldClipOwner(false); }, [devClip]);
+  useEffect(() => { setFieldClipOwner(devClip); setReaderSwitchAllowed(devClip); return () => { setFieldClipOwner(false); setReaderSwitchAllowed(false); }; }, [devClip]);
   if (!room) return <div className={`${duelFontClasses} ${s.app}`} data-mode="1v1"><div className={s.shell} style={{ display: "grid", placeItems: "center", alignContent: "center", gap: 12 }}>
     <p role="status" data-testid="remote-load-note" style={{ color: "var(--ink2)", maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{ctl.loadError ? `${ctl.loadError.message.replace(/\.$/, "")}. Join an open seat to enter.` : "Loading table…"}</p>
     {ctl.loadError ? <p style={{ color: "var(--ink2)", fontSize: 13, lineHeight: 1.55, maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{REMOTE_LOAD_ERROR_NOTICE}</p> : null}
@@ -177,7 +188,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
     {ctl.error ? <p role="alert" style={{ color: "var(--loss)" }}>{ctl.error}</p> : null}</div></div>;
   // No VideoHubProvider for a spectator: it holds the camera and the card reader.
   if (room.spectator) return <SpectatorScreen ctl={ctl} room={room} />;
-  return <CameraSafetyProvider slug={room.slug} mySeat={room.mySeat}><VideoHubProvider room={room}>{room.status === "lobby" ? <RemoteLobbyRoom ctl={ctl} room={room} voiceRecognition={room.voiceEnabled === true} tournament={tournament} /> : <Table ctl={ctl} room={room} tournament={tournament} />}<PhoneScanReview ctl={ctl} room={room} /></VideoHubProvider></CameraSafetyProvider>;
+  return <CameraSafetyProvider slug={room.slug} mySeat={room.mySeat} getDiagnostics={getDiagnostics}><VideoHubProvider room={room}>{room.status === "lobby" ? <RemoteLobbyRoom ctl={ctl} room={room} voiceRecognition={room.voiceEnabled === true} tournament={tournament} /> : <Table ctl={ctl} room={room} tournament={tournament} diagRef={diagRef} />}<PhoneScanReview ctl={ctl} room={room} /></VideoHubProvider></CameraSafetyProvider>;
 }
 
 /** One plain sentence on why a table ended. */
@@ -192,7 +203,7 @@ function endedWhy(room: RemoteRoom, winner: string | null) {
   return winner ? `${winner} won.` : "The game is over.";
 }
 
-function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoom; tournament: RemoteTournamentLink | null }) {
+function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: RemoteRoom; tournament: RemoteTournamentLink | null; diagRef: { current: { autoDetect?: boolean | null; videoRate?: number | null; phoneCamera?: boolean } } }) {
   const voiceRecognition = room.voiceEnabled === true && room.mySeat >= 0;
   // DuelCam: Discord refuses test recording for Activity sessions, so the Activity never shows the recording notice.
   const inActivity = !!useActivityTableSlot();
@@ -646,6 +657,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
   // DuelCam 1v1: the virtual board follows Auto-detect only (on = open, off = closed). No button, no W, no stored choice opens it.
   const autoBoard = activityUi && !multi;
   const autoDetect = useCardDetection()?.autoDetect;
+  diagRef.current = { autoDetect: autoDetect ?? null, videoRate: hub.videoRate, phoneCamera: hub.phones.some(item => item.seat === mySeat) };
   const [boardOpen, setBoardOpen] = useState(autoDetect === true);
   const webcamOnly = multi || (autoBoard ? (autoDetect !== true || !boardOpen) : resolveWebcamOnly(choice));
   // One switch for the virtual board on my screen on the website (the Virtual board button, W, and the Settings drawer): it hides or shows the board of both seats. The choice is remembered per player.
@@ -2448,7 +2460,7 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
     ? <button type="button" className={`${s.btn} ${s.sm}`} onClick={() => void doUndo()} title={undoText}>Undo timer change</button> : null;
   const sidingTimeControl = setTimer || sidingTimerUndo
     ? <>{setTimer ? <MatchTimeSet onSetTime={setTimer} /> : null}{matchTimeControl}{sidingTimerUndo}</> : matchTimeControl;
-  return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><div ref={appRef} className={`${duelFontClasses} ${s.app}`} data-drawer={layers.layer === "log" ? drawerTab : layers.layer === "insp" ? "insp" : undefined} data-mode={mode} data-handui={handUiOpen ? "1" : undefined} data-wc={webcamOnly ? "1" : undefined} data-testid="remote-table" data-activity={activityUi ? "" : undefined} data-open-layer={layers.layer ?? undefined} data-status={room.status} data-open-chain-link={respondTo?.event.id} {...cardMenu}>
+  return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks} tapSpot={(seat, ref) => tapMemory(seat)?.spotOf(ref)}><div ref={appRef} className={`${duelFontClasses} ${s.app}`} data-drawer={layers.layer === "log" ? drawerTab : layers.layer === "insp" ? "insp" : undefined} data-mode={mode} data-handui={handUiOpen ? "1" : undefined} data-wc={webcamOnly ? "1" : undefined} data-testid="remote-table" data-activity={activityUi ? "" : undefined} data-open-layer={layers.layer ?? undefined} data-status={room.status} data-open-chain-link={respondTo?.event.id} {...cardMenu}>
     <a className={s.skip} href="#stage">Skip to the table</a>
     <div className={s.shell}>
       <TopBar crumb={`Table ${room.slug.slice(0, 8)}`} startedAt={room.startedAt} endedAt={room.endedAt} tournament={tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : null} chip={`${formatLabel} · ${solo ? activityUi ? "Solo demo" : "Solo test" : `${seatCount} players`}${room.spectatorCount ? ` · ${room.spectatorCount} watching` : ""}`} adminWatchers={(room.adminWatchers ?? []).map(watcher => watcher.name)} cardOpen={layers.layer === "insp"} logOpen={layers.layer === "log" && drawerTab === "log"} logDot={unread} settingsOpen={layers.layer === "log" && drawerTab === "settings"} onSettings={el => toggleDrawerTab("settings", el)} health={{ q: worstQ, text: healthSummary }} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
@@ -2470,10 +2482,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
       <main className={s.stage} id="stage" tabIndex={-1} aria-label="Duel table" ref={stage}>
         {firstPick}
         <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />
-        {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? <div className={s.ended} role="status" data-testid="table-ended">
-          <b>This table has ended.</b>
-          <span>{matchTimeReason(match, name, { of: seat => state.seats[seat]?.resources.lp ?? 0, seats: seatCount, out: seat => !!state.seats[seat]?.eliminated }) ?? endedWhy(room, state.winnerSeat != null ? name(state.winnerSeat) : null)}</span>
-          <a className={`${s.btn} ${s.go} ${s.sm}`} href={remotePath("/duels/new?type=remote")} data-testid="new-table">New table</a>
+        {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? <div className={`${s.ended} ${s.endedBanner}`} role="status" data-testid="table-ended">
+          <div className={s.endedCopy}>
+            <b>This table has ended.</b>
+            <span>{matchTimeReason(match, name, { of: seat => state.seats[seat]?.resources.lp ?? 0, seats: seatCount, out: seat => !!state.seats[seat]?.eliminated }) ?? endedWhy(room, state.winnerSeat != null ? name(state.winnerSeat) : null)}</span>
+          </div>
+          <a className={`${s.btn} ${s.go}`} href={remotePath("/duels/new?type=remote")} data-testid="new-table"
+            onClick={event => { if (inActivity) { event.preventDefault(); remoteNavigate("/duels/new?type=remote"); } }}>New table</a>
         </div> : null}
         {!solo && seatCount > 2 && mySeat >= 0 && live && state.seats[mySeat]?.eliminated ? <div className={s.ended} role="status" data-testid="out-watching">
           <b>You are out of this game.</b>
@@ -2511,13 +2526,13 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             hand={handOf(seat)} thinkingSince={thinking.get(seat)}
             cameraSetup={cameraSetup} onToken={live && mySeat >= 0 ? () => void tokens.create(seat) : undefined}
             activity={activityUi} track={activityUi ? undefined : <PhaseTrack seat={seat} name={name(seat)} turn={seat === turnShown} phase={state.phase} canAct={live && myTurn && !state.attack} onPick={phaseAsk.pick} />} turnIn={turnIn && seat === turnShown}
-            emptyFeedAction={seat !== mySeat ? undefined : activityUi && companionCameraMode()
+            emptyFeedAction={seat !== mySeat || room.status === "ended" ? undefined : activityUi && companionCameraMode()
               ? !companion.live && !hub.sourceFor(seat) ? <button type="button" className={`${s.btn} ${s.sm} ${s.camOnActivity}`} disabled={companion.busy} title={companion.error || "Opens your webcam in your browser. It shows here in a few seconds."} onClick={event => { event.stopPropagation(); void companion.open(); }} data-testid="camera-on-feed">{companion.opened ? "Open camera again" : "Turn camera on"}</button> : undefined
               : !hub.cameraOn && !hub.starting ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} onClick={event => { event.stopPropagation(); void (hub.manual(seat) ? hub.useWebcam() : hub.enableCamera()); }} data-testid="camera-on-feed">Turn camera on</button> : undefined}
             emptyFeedText={hub.manual(seat) ? `No camera (manual). Use ${voiceRecognition ? "voice, " : ""}typing and your board twin.` : hub.health(seat).label === "Scan mode" ? "Scan mode · follow the board twin and log." : bot ? "Test opponent. No camera." : seat === mySeat ? (hub.starting ? "Starting your camera…" : "Your camera is off.") : `Waiting for ${name(seat)}'s camera.`} />;
         })}
       </main>
-      <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={live && myTurn && !state.attack && !ownFirstPending} nextSeat={nextSeat} passHot={state.phase === "end"} mine={!solo && mySeat === turnShown} turnIn={turnIn}
+      {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? null : <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={live && myTurn && !state.attack && !ownFirstPending} nextSeat={nextSeat} passHot={state.phase === "end"} mine={!solo && mySeat === turnShown} turnIn={turnIn}
         activity={activityUi ? { canPhase: live && myTurn && !state.attack && turnShown >= 0, onPhase: phaseAsk.pick } : undefined}
         backTo={previousYgoPhase(state)} ask={phaseAsk.ask} onAsk={phaseAsk.setAsk} onAskYes={id => { phaseAsk.setAsk(null); phaseBack(id); }} onAskNo={() => phaseAsk.setAsk(null)} onPass={passTurn} dockRef={dockRef}
         undo={{ spokenUndo: false, recognition: voiceRecognition, label: undoText, chip: newestUndo ? undoChipText(newestUndo) ?? undefined : undefined, enabled: canUndo, reason: newestUndo?.reason, flash, histOpen: layers.layer === "hist", onUndo: () => void doUndo(), onHist: el => layers.toggle("hist", el) }}
@@ -2529,10 +2544,10 @@ function Table({ ctl, room, tournament }: { ctl: RoomController; room: RemoteRoo
             <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={event => { okNow(); event.currentTarget.blur(); }} title="OK: no response" data-testid="ok-button">OK <kbd>Space</kbd></button>
             {handShown ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} ref={handButton} aria-pressed={!!handRow} aria-expanded={!!handRow} onClick={event => { setHandRow(row => row ? null : { seat: handSeat }); event.currentTarget.blur(); }} aria-label="Hand effect" title="Hand effect: activate a card from your hand, such as a hand trap" data-testid="hand-effect-button"><span>Hand<span className={s.hef}> effect</span></span> <kbd>H</kbd></button> : null}
           </div> : null}</>}
-        onSurrender={canSurrender && !inActivity ? el => openLeave("game", el) : undefined} onQuit={canQuit && !inActivity ? el => openLeave("match", el) : undefined}
+        onSurrender={canSurrender ? el => openLeave("game", el) : undefined} onQuit={canQuit && !inActivity ? el => openLeave("match", el) : undefined}
         voice={micSection ? { state: micState, muted, onMute: () => setMuted(v => !v), level: voice.level, recognition: voiceRecognition, proposal: !!chip, onOpenSettings: () => openDrawer("settings"), details:
           <VoxSection recognition={voiceRecognition} transcript={shownTranscript} proposal={chip} samples={voiceRecognition ? [...voiceCommands] : []} onConfirm={() => { chip?.run(); setProposal(null); }} onCancel={cancelChip}
-            onSample={text => apply(interpret(text, voiceContext()), text, `sample-${Date.now()}`)} /> } : null} />
+            onSample={text => apply(interpret(text, voiceContext()), text, `sample-${Date.now()}`)} /> } : null} />}
     </div>
 
     {/* Loads the saved feedback choice when the table mounts (the admin capture switch needs it before any drawer opens) and shows the first-time consent as a small card, not in the drawer. */}

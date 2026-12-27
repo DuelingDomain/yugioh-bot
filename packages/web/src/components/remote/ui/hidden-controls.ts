@@ -8,3 +8,9 @@ export const CARD_BUTTON_UI = false;
 
 /** The bottom-bar Hand effect button, the H key, the hand effect row, the Respond chip and the "Activate from hand…" card tiles. */
 export const HAND_EFFECT_UI = false;
+
+/**
+ * Whether players can pick or pair a phone as their field camera in Remote Duels & DuelCam.
+ * Disabled for the webcam-only Alpha; set to true to re-enable the lobby, greenroom, and drawer options.
+ */
+export const PHONE_CAMERA_ENABLED = false;

@@ -7,7 +7,7 @@ import type { Batch } from "./selection";
 import styles from "./effect-search.module.css";
 
 export const BATCH_COPY_CHOICES = [1, 2, 3] as const;
-export const DEFAULT_BATCH_COPIES = 3;
+export const DEFAULT_BATCH_COPIES = 1;
 
 /**
  * The sticky bar under the list: how many cards are picked, how many copies each gets, and the one button that

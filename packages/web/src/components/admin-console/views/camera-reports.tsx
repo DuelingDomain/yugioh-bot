@@ -5,6 +5,29 @@ import { Notice, SectionHead, Since, Tag, WatchLink } from "../parts";
 import { useAdminSection } from "../use-admin-section";
 import styles from "../admin-console.module.css";
 
+function formatDiagnostics(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+const DIAG_PRE_STYLE = {
+  marginTop: 6,
+  padding: "8px 10px",
+  maxHeight: 200,
+  overflow: "auto",
+  fontSize: 11,
+  lineHeight: 1.45,
+  fontFamily: "var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace)",
+  background: "var(--bg1, rgba(0,0,0,0.25))",
+  border: "1px solid var(--line)",
+  borderRadius: 6,
+  whiteSpace: "pre-wrap" as const,
+  wordBreak: "break-word" as const,
+};
+
 /** Remote Duels camera reports, newest first. The Watch link opens the table while it is still live. */
 export function CameraReports() {
   const snapshot = useAdminSection("camera-reports");
@@ -22,6 +45,12 @@ export function CameraReports() {
               <div className={styles.errM}><Tag tone={row.reason === "other" || row.reason === "not_game" ? "warn" : "crit"}>{CAMERA_REPORT_REASON_LABEL[row.reason]}</Tag>
                 <span>by {row.reporterName ?? "Player"} (user {row.reporterUserId})</span><span><Since at={row.createdAt} suffix=" ago" /></span></div>
               {row.details ? <p className={styles.muted}>{row.details}</p> : null}
+              {row.diagnosticsJson ? (
+                <details style={{ marginTop: 6 }}>
+                  <summary className={styles.muted} style={{ cursor: "pointer", fontSize: 12 }}>Diagnostics</summary>
+                  <pre style={DIAG_PRE_STYLE}>{formatDiagnostics(row.diagnosticsJson)}</pre>
+                </details>
+              ) : null}
             </div>
             <WatchLink href={`/duels/remote/${encodeURIComponent(row.tableSlug)}`} label="Open" />
           </div>

@@ -73,7 +73,7 @@ export function CameraDock({ modes, detection, device, onSlots }: { modes: React
   useEffect(() => { report.current({ live, status, advanced: adv, device: dev }); }, [live, status, adv, dev]);
   const close = useRef(() => setPop("")).current;
   return <div className={g.dock} data-testid="activity-camera-dock">
-    <div className={g.dockModes}>{modes}</div>
+    {modes ? <div className={g.dockModes}>{modes}</div> : null}
     <div className={g.dockLive} ref={setLive} />
     <div className={g.dockStatus} ref={setStatus} />
     <span className={g.dockGrow} />

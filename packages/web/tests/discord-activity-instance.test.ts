@@ -12,6 +12,7 @@ import { POST as instance } from "../app/api/discord/instance/route";
 import { POST as tableSettings } from "../app/api/discord/instance/table/route";
 import { POST as leave } from "../app/api/remote/[slug]/leave/route";
 import { POST as spectate } from "../app/api/remote/[slug]/spectate/route";
+import { POST as closeTable } from "../app/api/remote/[slug]/close/route";
 import { resetActivityInstanceChecks } from "../src/lib/activity/verify-instance";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 
@@ -177,4 +178,32 @@ it("keeps a website player's seat, and holds the channel for a rematch after a f
   expect(await (await ask(late, held)).json()).toMatchObject({ hold: { slug } });
   state.db!.prepare("update remote_rematches set declined_by=1 where table_id=?").run(tableId);
   expect(await (await ask(late, { ...held, enter: true })).json()).toMatchObject({ created: true, hold: null, table: { mySeat: 0 } });
+});
+
+it("keeps other voice-channel people out of a private table, and lets only the host close it", async () => {
+  vi.stubEnv("DISCORD_ACTIVITY_BOT_TOKEN", "bot-token");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => String(url).endsWith("/oauth2/token")
+    ? Response.json({ access_token: "discord-access", token_type: "Bearer", scope: "identify" })
+    : String(url).includes("/activity-instances/")
+      ? Response.json({ application_id: "1577473754873864333", instance_id: "i-private", location: { kind: "gc", channel_id: "333333333333", guild_id: "444444444444" }, users: ["424242424231", "424242424232"] })
+      : Response.json({ id: state.discordId, username: `user${state.discordId.slice(-2)}` })));
+  const host = await activitySession("424242424231"), other = await activitySession("424242424232");
+  const channel = { instanceId: "i-private" };
+  const slug = (await (await ask(host, { ...channel, enter: true })).json()).table.slug as string;
+  state.db!.prepare("update remote_tables set visibility='private' where slug=?").run(slug);
+
+  for (const body of [{ ...channel, enter: true }, channel])
+    expect(await (await ask(other, body)).json()).toMatchObject({ privateTable: true, table: null, hold: null });
+  const count = (sql: string) => (state.db!.prepare(sql).get(slug) as { n: number }).n;
+  expect(count("select count(*) as n from remote_seats s join remote_tables t on t.id=s.table_id where t.slug=?")).toBe(1);
+  // No membership row either, so the private table's link stays shut for them.
+  expect(count("select count(*) as n from remote_instance_members m join remote_tables t on t.id=m.table_id where t.slug=?")).toBe(1);
+
+  const close = async (authorization: string) => {
+    state.authorization = authorization;
+    return closeTable(new Request(`https://domain.test/api/remote/${slug}/close`, { method: "POST" }), { params: Promise.resolve({ slug }) });
+  };
+  expect((await close(other)).status).toBeGreaterThanOrEqual(403);
+  expect((await close(host)).status).toBe(200);
+  expect(state.db!.prepare("select status from remote_tables where slug=?").get(slug)).toEqual({ status: "ended" });
 });

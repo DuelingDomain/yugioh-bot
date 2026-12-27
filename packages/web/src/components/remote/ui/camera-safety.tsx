@@ -23,7 +23,7 @@ export const useCameraSafety = () => useContext(CameraSafetyContext);
 /** The tile attribute the X key looks for (the tile under the pointer, else the one with focus). */
 export const SAFETY_SEAT_ATTR = "data-camera-safety-seat";
 
-export function CameraSafetyProvider({ slug, mySeat, children }: { slug: string; /** -1 or undefined for a spectator: every seat is remote. */ mySeat?: number; children: ReactNode }) {
+export function CameraSafetyProvider({ slug, mySeat, getDiagnostics, children }: { slug: string; /** -1 or undefined for a spectator: every seat is remote. */ mySeat?: number; getDiagnostics?: () => unknown; children: ReactNode }) {
   // Read at once (the provider mounts on the client after the room loads), so a hidden camera never shows one frame after a reload.
   const [state, setState] = useState<CameraSafetyState>(() => readCameraSafety(slug));
   const [dialog, setDialog] = useState<{ seat: number; name: string } | null>(null);
@@ -56,13 +56,13 @@ export function CameraSafetyProvider({ slug, mySeat, children }: { slug: string;
   }, [state.hidden, setHidden, mySeat, dialog]);
   return <CameraSafetyContext.Provider value={value}>
     {children}
-    {dialog ? <ReportDialog slug={slug} seat={dialog.seat} name={dialog.name} onClose={() => setDialog(null)}
+    {dialog ? <ReportDialog slug={slug} seat={dialog.seat} name={dialog.name} getDiagnostics={getDiagnostics} onClose={() => setDialog(null)}
       onSent={outcome => { setHidden(dialog.seat, true); setDialog(null); setNote(outcome === "already" ? "Already reported. Feed hidden." : outcome === "limit" ? "Feed hidden. Report limit reached." : "Reported. Feed hidden."); }} /> : null}
     {note ? <div className={c.note} role="status" data-testid="camera-safety-note"><Icon name="check" />{note}</div> : null}
   </CameraSafetyContext.Provider>;
 }
 
-function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; seat: number; name: string; onClose: () => void; onSent: (outcome: "sent" | "already" | "limit") => void }) {
+function ReportDialog({ slug, seat, name, getDiagnostics, onClose, onSent }: { slug: string; seat: number; name: string; getDiagnostics?: () => unknown; onClose: () => void; onSent: (outcome: "sent" | "already" | "limit") => void }) {
   const id = useId();
   const [reason, setReason] = useState<CameraReportReason | null>(null);
   const [details, setDetails] = useState("");
@@ -88,7 +88,16 @@ function ReportDialog({ slug, seat, name, onClose, onSent }: { slug: string; sea
   const send = async () => {
     if (!reason || busy) return;
     setBusy(true); setError("");
-    try { await remoteApi(`/${encodeURIComponent(slug)}/report-camera`, { seat, reason, ...(details.trim() ? { details: details.trim() } : {}) }); onSent("sent"); }
+    try {
+      const diagnostics = getDiagnostics?.();
+      await remoteApi(`/${encodeURIComponent(slug)}/report-camera`, {
+        seat,
+        reason,
+        ...(details.trim() ? { details: details.trim() } : {}),
+        ...(diagnostics ? { diagnostics } : {}),
+      });
+      onSent("sent");
+    }
     catch (failure) {
       const code = (failure as { code?: string }).code;
       if (code === "CAMERA_REPORT_RECENT") { onSent("already"); return; }

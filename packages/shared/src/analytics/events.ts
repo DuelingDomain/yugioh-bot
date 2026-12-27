@@ -29,6 +29,7 @@ export interface ProductEventProps {
   bug_reported: EmptyProps;
   /** Fixed reason code and the reporter's role only; never the note or who was reported. */
   camera_reported: { reason?: "inappropriate" | "harassment" | "not_game" | "other"; spectator?: boolean };
+  remote_bug_reported: { slug?: string; source?: "web" | "discord_activity" };
   $delete_person: EmptyProps;
 }
 
@@ -45,5 +46,5 @@ export const propertyKeys: { [N in ProductEventName]: readonly (keyof ProductEve
   remote_feature_used: ["source", "feature"],
   tournament_created: ["format", "participantCount"], tournament_joined: ["format", "participantCount"],
   tournament_finished: ["format", "participantCount", "durationSeconds"],
-  cube_created: [], deck_saved: ["mode"], bug_reported: [], camera_reported: ["reason", "spectator"], $delete_person: [],
+  cube_created: [], deck_saved: ["mode"], bug_reported: [], camera_reported: ["reason", "spectator"], remote_bug_reported: ["slug", "source"], $delete_person: [],
 };

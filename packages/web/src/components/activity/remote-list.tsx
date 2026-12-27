@@ -10,6 +10,7 @@ import ui from "@/components/duel/sheet-ui.module.css";
 import styles from "@/components/duel/lobby.module.css";
 import { RemoteHistoryRow, RemoteLiveRow, useRemoteLive } from "@/components/remote/ui/history-rows";
 import { remoteApi } from "@/components/remote/ui/api";
+import { createOwnTable } from "@/components/remote/ui/create";
 import { ActivityFooter } from "./activity-shell";
 
 /**
@@ -27,14 +28,24 @@ export function ActivityRemoteList() {
   const more = !!history.data?.[history.data.length - 1]?.nextCursor;
   const [loadingMore, setLoadingMore] = useState(false);
 
+  // Not /discord: that route goes back to the voice channel's table.
+  const [creating, setCreating] = useState(false);
+  const [problem, setProblem] = useState("");
+  const newTable = async () => {
+    setCreating(true); setProblem("");
+    try { router.push(`/discord/remote/${encodeURIComponent((await createOwnTable()).slug)}`); }
+    catch (error) { setProblem(error instanceof Error && error.message ? error.message : "Could not start a new table."); setCreating(false); }
+  };
+
   return <main className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-6 px-4 py-6">
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="flex flex-col gap-1">
         <p className="text-xs uppercase tracking-widest text-text-secondary">Dueling Domain · DuelCam</p>
         <h1 className="font-display text-2xl">My tables</h1>
       </div>
-      <SheetButton size="sm" kind="primary" onClick={() => router.push("/discord")} data-testid="activity-new-table"><Plus size={15} strokeWidth={1.7} aria-hidden />New table</SheetButton>
+      <SheetButton size="sm" kind="primary" loading={creating} disabled={creating} onClick={() => void newTable()} data-testid="activity-new-table"><Plus size={15} strokeWidth={1.7} aria-hidden />New table</SheetButton>
     </header>
+    {problem ? <p className={ui.alert} role="alert">{problem}</p> : null}
     {notice === "closed" ? <p className={ui.hint} role="status">The host closed that table.</p> : null}
     <section className="flex flex-col gap-2" aria-labelledby="activity-live">
       <h2 id="activity-live" className={ui.sectionTitle}>Live tables</h2>

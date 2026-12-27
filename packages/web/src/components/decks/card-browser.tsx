@@ -132,6 +132,7 @@ export function CardBrowser({
   onInspect,
   onHover,
   onAdd,
+  onAddPlayset,
   fullReason,
   onCatalog,
   onRemoveDrop,
@@ -161,6 +162,8 @@ export function CardBrowser({
   /** The card under the pointer, or null when the pointer leaves it. */
   onHover: (card: DeckCardInfo | null) => void;
   onAdd: (card: DeckCardInfo) => void;
+  /** Shift+double-click or Shift+right-click: add up to a full legal playset in one undo step. */
+  onAddPlayset?: (card: DeckCardInfo) => void;
   /** Why this card cannot be added because its section is full ("Main Deck is full (60/60)."), or null. */
   fullReason?: (card: DeckCardInfo) => string | null;
   onCatalog: (cards: DeckCardInfo[]) => void;
@@ -503,8 +506,8 @@ export function CardBrowser({
       onClick: (event: MouseEvent<HTMLButtonElement>) => { event.currentTarget.focus(); onInspect(card); },
       onPointerEnter: (event: PointerEvent) => { if (event.pointerType !== "touch") pointAt(card); },
       onPointerLeave: () => pointAt(null),
-      onDoubleClick: () => { if (!card.unavailableReason) onAdd(card); },
-      onContextMenu: (event: MouseEvent) => { event.preventDefault(); if (!card.unavailableReason) onAdd(card); },
+      onDoubleClick: (event: MouseEvent) => { if (!card.unavailableReason) { if (event.shiftKey && onAddPlayset) onAddPlayset(card); else onAdd(card); } },
+      onContextMenu: (event: MouseEvent) => { event.preventDefault(); if (!card.unavailableReason) { if (event.shiftKey && onAddPlayset) onAddPlayset(card); else onAdd(card); } },
       onKeyDown: (event: KeyboardEvent) => onTileKey(event, card),
       onDragStart: (event: DragEvent) => { if (card.unavailableReason) { event.preventDefault(); return; } onInspect(card, false); writeCardDrag(event, { code: card.code, from: "list" }, cardKind(card)); },
     };
@@ -737,8 +740,8 @@ export function CardBrowser({
                     onClick: (event: MouseEvent<HTMLButtonElement>) => { event.currentTarget.focus(); if (press.fired()) return; onInspect(card); },
                     onPointerEnter: (event: PointerEvent) => { if (event.pointerType !== "touch") pointAt(card); },
                     onPointerLeave: () => pointAt(null),
-                    onDoubleClick: () => { if (!card.unavailableReason) onAdd(card); },
-                    onContextMenu: (event: MouseEvent) => { event.preventDefault(); if (press.fired()) return; if (!card.unavailableReason) onAdd(card); },
+                    onDoubleClick: (event: MouseEvent) => { if (!card.unavailableReason) { if (event.shiftKey && onAddPlayset) onAddPlayset(card); else onAdd(card); } },
+                    onContextMenu: (event: MouseEvent) => { event.preventDefault(); if (press.fired()) return; if (!card.unavailableReason) { if (event.shiftKey && onAddPlayset) onAddPlayset(card); else onAdd(card); } },
                     onKeyDown: (event: KeyboardEvent) => onTileKey(event, card),
                     onDragStart: (event: DragEvent) => { if (card.unavailableReason) { event.preventDefault(); return; } onInspect(card, false); writeCardDrag(event, { code: card.code, from: "list" }, cardKind(card)); },
                   };

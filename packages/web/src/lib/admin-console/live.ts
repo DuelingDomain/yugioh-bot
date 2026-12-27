@@ -196,7 +196,7 @@ function liveRemoteTables(db: Database.Database, guild: string, now: number): Li
     createdAt: r.created_at,
     lastEventAt: r.last_event_at,
     seats: byTable.get(r.id) ?? [],
-    href: `/remote/${r.slug}`,
+    href: `/duels/remote/${r.slug}?watch=1`,
   }));
 }
 

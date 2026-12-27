@@ -11,14 +11,14 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
-import { Ban, Circle, Diamond, ExternalLink, Eye, Flag, Radio, Volume2, VolumeX } from "lucide-react";
+import { Ban, Circle, Diamond, ExternalLink, Eye, Flag, Radio, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import { isCustomDomain, seatCountFor, type DuelAnswer, type DuelCard, type DuelCardInfo, type DuelChainLink, type DuelDeck, type DuelEvent, type DuelPromptOption, type DuelRoom, type DuelSeatView } from "@yugidraft/shared/duels";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { SurrenderModal } from "./surrender-modal";
 import { HostOpeningKick, KickPlayerDialog, type KickRequest } from "./player-kick";
 import { useTestDuelQuit } from "./test-duel-quit";
-import { forgetTestDuelReturn, testDuelReturnPath } from "@/components/decks/test-duel";
+import { forgetTestDuelConfig, forgetTestDuelReturn, loadTestDuelConfig, rememberTestDuelConfig, rememberTestDuelReturn, testDuelRawReturnPath, testDuelReturnPath } from "@/components/decks/test-duel";
 import { DeckSurrenderContext, type DeckSurrenderValue } from "./deck-surrender";
 import { BugReportHeaderButton } from "../bug-report/bug-report-header-button";
 import { HeaderToolLabel } from "./header-tool-label";
@@ -59,6 +59,7 @@ import {
   setDuelDeck,
   restartReplayFork,
   startDuel,
+  startTestDuel,
   setChainResponseMode,
   surrenderDuel,
   type ForkViewControl,
@@ -381,6 +382,8 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
   useDuelLeaveGuard({ slug, active: duelLive && !testDuel && !readOnly, role: data?.mySeat == null ? "spectator" : "player" });
   const exitRef = useRef<() => void>(() => router.replace("/duels"));
   const testQuit = useTestDuelQuit({ slug, active: duelLive && testDuel && data?.mySeat != null && !readOnly, onQuit: () => exitRef.current() });
+  const testDuelConfig = useMemo(() => (testDuel ? loadTestDuelConfig(slug) : null), [slug, testDuel]);
+  const [rematchBusy, setRematchBusy] = useState(false);
   const inFlight = useRef(false);
   // Counts every request that changes the room (an action or a chain response switch change). A reply is put on the board
   // only if no later request was sent after it: a slow reply must not bring back an older room over a newer one.
@@ -1338,13 +1341,46 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
     if (adminWatch) { router.push(adminWatch.backHref); return; }
     leavingRoom.current = true;
     const home = testDuel ? testDuelReturnPath(slug) : "/duels";
-    if (testDuel) forgetTestDuelReturn(slug);
+    if (testDuel) {
+      forgetTestDuelReturn(slug);
+      forgetTestDuelConfig(slug);
+    }
     if (inDuelWindow) exitDuelWindow(slug, () => router.replace(home));
     else router.replace(home);
   };
   exitRef.current = exitDuel;
+  const rematchTestDuel = () => {
+    if (!testDuel || !testDuelConfig || rematchBusy || testQuit.busy) return;
+    setRematchBusy(true);
+    setActionError(null);
+    void (async () => {
+      try {
+        const { slug: nextSlug } = await startTestDuel({ ...testDuelConfig, shuffle: true });
+        const rawReturn = testDuelRawReturnPath(slug);
+        if (rawReturn) rememberTestDuelReturn(nextSlug, rawReturn);
+        rememberTestDuelConfig(nextSlug, testDuelConfig);
+        forgetTestDuelReturn(slug);
+        forgetTestDuelConfig(slug);
+        testQuit.release();
+        leavingRoom.current = true;
+        goToGame(nextSlug);
+      } catch (cause) {
+        setActionError(cause instanceof Error ? cause.message : "Could not start rematch.");
+        setRematchBusy(false);
+      }
+    })();
+  };
   // The Surrender confirm is a modal: the HUD flyout that held the button closes, so the modal owns Esc.
-  const askSurrender = () => { hudState.closePane(); setConfirmSurrender(true); };
+  // In a private unranked bot test duel, Surrender ends the duel immediately in one click.
+  const askSurrender = () => {
+    hudState.closePane();
+    if (testDuel) {
+      if (!canSurrender || isCoinTossActive()) return;
+      void run(() => surrenderDuel(slug));
+      return;
+    }
+    setConfirmSurrender(true);
+  };
   // The Cancel duel confirm is a modal too: the flyout closes the same way.
   const askCancel = () => { hudState.closePane(); setConfirmCancel(true); };
   const surrenderOpen = confirmSurrender && canSurrender;
@@ -1392,8 +1428,21 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
     </> : null;
   const leaveControl = !readOnly && !forkMode && (data.mySeat == null || viewerOut) ?
     <button type="button" className={styles.tool} onClick={exitDuel}>Leave room</button> : null;
+  const canTestRematch = testDuel && testDuelConfig != null && data.mySeat != null && !readOnly;
+  const testRematchControl = canTestRematch ?
+    <button type="button" className={styles.tool} data-testid="test-duel-rematch" title="Rematch with a fresh hand"
+      disabled={rematchBusy || testQuit.busy || busy} onClick={rematchTestDuel}>
+      <RotateCcw size={14} strokeWidth={1.75} aria-hidden />
+      <span>{rematchBusy ? "Starting…" : "Rematch"}</span>
+    </button> : null;
   const testQuitControl = testDuel && canSurrender ?
-    <button type="button" className={styles.tool} data-testid="test-duel-quit" disabled={testQuit.busy || busy} onClick={testQuit.quit}>Quit</button> : null;
+    <button type="button" className={styles.tool} data-testid="test-duel-quit" disabled={testQuit.busy || rematchBusy || busy} onClick={testQuit.quit}>Quit</button> : null;
+  const testSurrenderControl = testDuel && canSurrender ?
+    <button type="button" className={styles.tool} data-testid="test-duel-surrender" title="Surrender test duel"
+      disabled={busy || catchingUp || Boolean(error) || tossLocked || rematchBusy || testQuit.busy} onClick={askSurrender}>
+      <Flag size={14} strokeWidth={1.75} aria-hidden />
+      <span>Surrender</span>
+    </button> : null;
   const forkBusy = busy || catchingUp || Boolean(error);
   // A fork has no clock: the host sends none, and the table draws none even if one were sent.
   const shownClock = forkMode ? null : data.clock;
@@ -1457,7 +1506,14 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
       fxActive: !error && !realtime.recovering, busy: busy || Boolean(error) || catchingUp,
       initialOutOrder: eliminationOrder(liveController.engine),
       connection: { ...realtime, stale: roomStale, error: Boolean(error), actionBusy: busy },
-      actions: { onExit: exitDuel, onSeriesChanged: () => void refreshRoom(), onNavigate: goToGame },
+      actions: {
+        onExit: exitDuel,
+        exitLabel: testDuel ? "Back to deck" : undefined,
+        onRematch: canTestRematch ? rematchTestDuel : undefined,
+        rematchBusy,
+        onSeriesChanged: () => void refreshRoom(),
+        onNavigate: goToGame,
+      },
       ...(forkMode ? { noResultScreen: true, replayCarry: forkCarry, resetKey: forkDraftKey } : readOnly ? { noResultScreen: true } : {}),
       headerTools: <>
         {forkBar}
@@ -1465,8 +1521,9 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
         {forkMode || readOnly ? null : <ReportButton slug={slug} />}
         {popOutControl}
         {leaveControl}
+        {testRematchControl}
         {testQuitControl}
-        {canSurrender ? <Button type="button" variant="danger" size="sm" disabled={busy || catchingUp || Boolean(error) || tossLocked}
+        {canSurrender ? <Button type="button" variant="danger" size="sm" disabled={busy || catchingUp || Boolean(error) || tossLocked || rematchBusy}
           onClick={askSurrender} title="Surrender"><HeaderToolLabel icon={Flag}>Surrender</HeaderToolLabel></Button> : null}
         {canCancel ? <Button type="button" variant="secondary" size="sm" disabled={busy || catchingUp || Boolean(error) || tossLocked}
           onClick={askCancel} title="Cancel duel"><HeaderToolLabel icon={Ban}>Cancel duel</HeaderToolLabel></Button> : null}
@@ -1773,6 +1830,8 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
       {forkMode || readOnly ? null : <ReportButton slug={slug} />}
       {popOutControl}
       {leaveControl}
+      {testRematchControl}
+      {testSurrenderControl}
       {testQuitControl}
       {hasResult && hideResult ? (
         <button type="button" className={styles.tool} onClick={() => setHideResult(false)}>
@@ -1969,6 +2028,9 @@ export function DuelRoomView({ slug, inviteCode, windowed = false, legacyStage =
       {showResult ? (
         <DuelResultScreen room={data} slug={slug} reducedMotion={preferences.reducedMotion}
           soundEnabled={preferences.soundEnabled} onClose={() => setHideResult(true)} onExit={exitDuel}
+          exitLabel={testDuel ? "Back to deck" : undefined}
+          onRematch={canTestRematch ? rematchTestDuel : undefined}
+          rematchBusy={rematchBusy}
           onSeriesChanged={() => void refreshRoom()} onNavigate={goToGame} />
       ) : null}
       {forkResult}

@@ -52,3 +52,74 @@ it("stores a report from a seated player or a spectator, alerts the admins once,
   expect(db.prepare("select props_json from product_events where name='camera_reported' order by id").all().map(row => JSON.parse((row as { props_json: string }).props_json)))
     .toEqual([{ reason: "harassment", spectator: false }, { reason: "not_game", spectator: true }]);
 });
+
+it("stores optional diagnostics JSON on camera reports and caps oversized payloads", async () => {
+  const res = await report(101, {
+    seat: 1,
+    reason: "not_game",
+    diagnostics: { camera: "OBS Virtual Camera", width: 1280, height: 720 },
+  });
+  expect(res.status).toBe(200);
+  const { createCameraReportService, CAMERA_REPORT_DIAGNOSTICS_MAX_BYTES } = await import("@yugidraft/shared/services");
+  const rows = createCameraReportService(state.db!).recent(5);
+  expect(rows[0]!.diagnosticsJson).toBe(JSON.stringify({ camera: "OBS Virtual Camera", width: 1280, height: 720 }));
+
+  // Oversized payload passed directly to the service is capped cleanly.
+  const huge = { blob: "x".repeat(CAMERA_REPORT_DIAGNOSTICS_MAX_BYTES + 2000) };
+  createCameraReportService(state.db!).report({
+    slug,
+    guildId: "cam-test",
+    reporterUserId: 102,
+    targetSeat: 0,
+    reason: "other",
+    diagnostics: huge,
+    spectator: false,
+  });
+  const latest = createCameraReportService(state.db!).recent(1)[0]!;
+  expect(latest.diagnosticsJson).not.toBeNull();
+  expect(Buffer.byteLength(latest.diagnosticsJson!, "utf8")).toBeLessThanOrEqual(CAMERA_REPORT_DIAGNOSTICS_MAX_BYTES);
+  expect(JSON.parse(latest.diagnosticsJson!)).toMatchObject({ truncated: true });
+});
+
+it("accepts POST /api/remote/[slug]/report-bug for seated players and records remote_bug_reported", async () => {
+  state.auth.mockResolvedValue({ user: { id: "101", name: "Player 101" } });
+  const { POST } = await import("../app/api/remote/[slug]/report-bug/route");
+  const res = await POST(
+    new Request(`http://localhost/api/remote/${slug}/report-bug`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        category: "camera",
+        summary: "  Camera froze after turn 2  ",
+        details: "Black screen on opponent feed",
+        diagnostics: { fps: 0, iceState: "disconnected" },
+      }),
+    }),
+    { params: Promise.resolve({ slug }) },
+  );
+  expect(res.status).toBe(200);
+  const body = await res.json() as { ok: boolean; id: number };
+  expect(body.ok).toBe(true);
+  const row = state.db!.prepare("select path, description, expected, diagnostics_json from bug_reports where id = ?").get(body.id) as {
+    path: string; description: string; expected: string; diagnostics_json: string;
+  };
+  expect(row).toEqual({
+    path: `/duels/remote/${slug}`,
+    description: "Camera froze after turn 2",
+    expected: "Black screen on opponent feed",
+    diagnostics_json: JSON.stringify({ fps: 0, iceState: "disconnected" }),
+  });
+  const ev = state.db!.prepare("select props_json from product_events where name='remote_bug_reported'").get() as { props_json: string };
+  expect(JSON.parse(ev.props_json)).toEqual({ slug, source: "web" });
+
+  // Validation: empty summary refused
+  const bad = await POST(
+    new Request(`http://localhost/api/remote/${slug}/report-bug`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ summary: "   " }),
+    }),
+    { params: Promise.resolve({ slug }) },
+  );
+  expect(bad.status).toBe(400);
+});

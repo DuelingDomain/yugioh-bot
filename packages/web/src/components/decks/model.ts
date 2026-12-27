@@ -378,11 +378,34 @@ export function sectionBreakdown(section: DeckSection, codes: readonly number[],
   return counts.filter((part) => part.count > 0);
 }
 
-function sortCodes(codes: readonly number[], catalog: CardCatalog): number[] {
+export type DeckSortBy = "default" | "level" | "atk" | "name" | "genesys";
+
+function sortCodes(codes: readonly number[], catalog: CardCatalog, by: DeckSortBy = "default"): number[] {
   return codes
     .map((code, index) => ({ code, index, card: catalog.get(code) }))
     .sort((a, b) => {
       if (!a.card || !b.card) return a.card ? -1 : b.card ? 1 : a.index - b.index;
+      if (by === "level") {
+        return (b.card.level - a.card.level)
+          || cardTypeRank(a.card.type) - cardTypeRank(b.card.type)
+          || a.card.name.localeCompare(b.card.name, "en")
+          || a.code - b.code;
+      }
+      if (by === "atk") {
+        return ((b.card.attack ?? -1) - (a.card.attack ?? -1))
+          || ((b.card.defense ?? -1) - (a.card.defense ?? -1))
+          || a.card.name.localeCompare(b.card.name, "en")
+          || a.code - b.code;
+      }
+      if (by === "name") {
+        return a.card.name.localeCompare(b.card.name, "en") || a.code - b.code;
+      }
+      if (by === "genesys") {
+        return ((b.card.genesysPoints ?? -1) - (a.card.genesysPoints ?? -1))
+          || cardTypeRank(a.card.type) - cardTypeRank(b.card.type)
+          || a.card.name.localeCompare(b.card.name, "en")
+          || a.code - b.code;
+      }
       return cardTypeRank(a.card.type) - cardTypeRank(b.card.type)
         || b.card.level - a.card.level
         || a.card.name.localeCompare(b.card.name, "en")
@@ -391,14 +414,14 @@ function sortCodes(codes: readonly number[], catalog: CardCatalog): number[] {
     .map((entry) => entry.code);
 }
 
-/** Groups each section by card type, then Level, then name. Unknown passcodes go last. */
-export function sortDeck(selection: DeckMasterSelection, catalog: CardCatalog): DeckMasterSelection {
+/** Sorts each section by the chosen order (default: card type, then Level, then name). Unknown passcodes go last. */
+export function sortDeck(selection: DeckMasterSelection, catalog: CardCatalog, by: DeckSortBy = "default"): DeckMasterSelection {
   const { deck, masterOrigin } = selection;
   const next: DuelDeck = {
     ...deck,
-    main: sortCodes(deck.main, catalog),
-    extra: sortCodes(deck.extra, catalog),
-    side: sortCodes(deck.side, catalog),
+    main: sortCodes(deck.main, catalog, by),
+    extra: sortCodes(deck.extra, catalog, by),
+    side: sortCodes(deck.side, catalog, by),
   };
   const same = (["main", "extra", "side"] as const).every((section) => next[section].every((code, index) => code === deck[section][index]));
   if (same) return selection;

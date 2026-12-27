@@ -227,7 +227,7 @@ export function AdminConsole({ vision = false, tournamentInvites = false }: { vi
               : view === "updates" ? <UpdatesView actions={actions} />
               : view === "health" ? <HealthView s={s} />
               : view === "vision" && vision ? <VisionView />
-              : <InsightsView s={s} />}
+              : <InsightsView s={s} onOpenSection={actions.go} />}
           </section>
         </div>
       </main>

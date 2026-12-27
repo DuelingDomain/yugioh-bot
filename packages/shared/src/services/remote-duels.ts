@@ -764,7 +764,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
       });
     },
     /** `options.handover`: the caller is a DuelCam Activity session (see vacateLobbySeat). */
-    leave(slug: string, guildId: string, userId: number, now = Date.now(), options: { handover?: boolean } = {}): RemoteTable {
+    leave(slug: string, guildId: string, userId: number, now = Date.now(), options: { handover?: boolean; hostOnly?: boolean } = {}): RemoteTable {
       return transaction(() => {
         const row = load(slug, guildId); const s = member(row, userId);
         // Leaving a table that is already over is not an error: the person only wants out. An idle lobby the sweep has not closed yet closes here.
@@ -772,6 +772,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         if (row.status === "lobby" && idleExpired(row, now)) { closeIdle(row, now); return projectRemoteTable(table(loadTable(slug, guildId))); }
         assertOpen(row, now);
         remoteAssert(row.status === "lobby", "Use player.concede to leave an active game", 409);
+        remoteAssert(!options.hostOnly || row.created_by === userId, "Only the host can close the table", 403);
         vacateLobbySeat(row, s, now, options.handover === true);
         return projectRemoteTable(table(loadTable(slug, guildId)));
       });
@@ -782,11 +783,12 @@ export function createRemoteDuelService(db: Database.Database, options: {
      * for REMOTE_SPECTATOR_SLOT_MS (the spectator slot rule: Discord closed, the red leave button, a lost connection) loses the
      * seat as if they left (host passes on, the last one ends the table). A running duel keeps every seat; `away` names them.
      */
-    instancePresence(slug: string, guildId: string, userId: number, now = Date.now()): { away: string[] } {
+    instancePresence(slug: string, guildId: string, userId: number, now = Date.now(), options: { admit?: boolean } = {}): { away: string[] } {
       return transaction(() => {
         let row = load(slug, guildId);
         remoteAssert(voiceTable(row), "Remote table not found", 404, "REMOTE_NOT_FOUND");
-        db.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) values(?,?,?) on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, now);
+        // `admit: false`: a person kept out of a private table. Their open still frees absent seats, but gives them no access.
+        if (options.admit !== false) db.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) values(?,?,?) on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, now);
         const gone = () => (db.prepare(`select s.seat,s.user_id from remote_seats s join remote_instance_members m on m.table_id=s.table_id and m.user_id=s.user_id
           where s.table_id=? and m.last_seen_at<=? order by s.seat`).all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { seat: number; user_id: number }[]);
         if (row.status === "lobby" && !idleExpired(row, now)) for (const absent of gone()) {

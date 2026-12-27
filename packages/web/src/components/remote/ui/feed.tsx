@@ -679,7 +679,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
         <b>{tipContent.label}</b>{tipContent.detail ? <em>{tipContent.detail}</em> : null}{tipContent.hint && tip.wide ? <span className={s.peekKey} data-testid="hover-tip-key"><kbd>E</kbd>{tipContent.hint}</span> : null}</div> : null}
       {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} visible={(gridOn && !tapSeat) || !!openZones?.length} openZones={openZones} onControlsEnter={calmHover} /> : null}
       {source && !frozen && you ? <FirstRunHint camRef={cam} /> : null}
-      {!frozen ? <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} /> : null}
+      {!frozen ? <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} /> : null}
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} /> : null}
       {source && !frozen && liveHover && box ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="live-hover-quads">
         <polygon points={liveHover.quad.map(pt => `${pt.x},${pt.y}`).join(" ")} className={`${s.qpoly} ${s.qhot}`} data-testid="live-hover-quad" />
