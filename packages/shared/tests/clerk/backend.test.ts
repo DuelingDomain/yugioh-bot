@@ -146,3 +146,34 @@ it("removes exact waitlist email matches across pages", async () => {
   await createClerkBackend({ secretKey, fetch: fetcher }).deleteWaitlistEntriesByEmail(" member@example.test ");
   expect([...entries]).toEqual([["other", "other-member@example.test"]]);
 });
+
+it("skips non-pending waitlist entries and treats concurrent 409 conflicts as non-fatal", async () => {
+  const deleted: string[] = [];
+  const queries: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/v1/waitlist_entries") {
+      queries.push(url.searchParams.get("status") ?? "");
+      return json({
+        data: [
+          { id: "done_1", email_address: "member@example.test", status: "completed" },
+          { id: "inv_1", email_address: "member@example.test", status: "invited" },
+          { id: "rej_1", email_address: "member@example.test", status: "rejected" },
+          { id: "pend_1", email_address: "member@example.test", status: "pending" },
+          { id: "pend_race", email_address: "member@example.test", status: "pending" },
+        ],
+        total_count: 5,
+      });
+    }
+    if (init?.method === "DELETE") {
+      const id = decodeURIComponent(url.pathname.slice("/v1/waitlist_entries/".length));
+      deleted.push(id);
+      if (id === "pend_race") return json({ errors: [{ code: "waitlist_entry_already_completed", message: "Waitlist entry already completed" }] }, 409);
+      return new Response(null, { status: 204 });
+    }
+    return json({}, 404);
+  };
+  await expect(createClerkBackend({ secretKey, fetch: fetcher }).deleteWaitlistEntriesByEmail("member@example.test")).resolves.toBeUndefined();
+  expect(queries).toEqual(["pending"]);
+  expect(deleted).toEqual(["pend_1", "pend_race"]);
+});
