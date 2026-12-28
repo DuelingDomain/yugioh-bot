@@ -43,7 +43,7 @@ it("renders the DuelCam green room with the deck and the rules collapsed", async
   await act(async () => undefined);
   expect(screen.getByTestId("remote-lobby-room")).toHaveAttribute("data-greenroom");
   expect(screen.queryByTestId("lobby-checklist")).toBeNull();
-  expect(screen.getByTestId("activity-video-note")).toHaveTextContent("Video is not recorded.");
+  expect(screen.getByTestId("activity-video-note")).toHaveTextContent("Video is not recorded or saved.");
   expect(screen.queryByText(/kept with no time limit/)).toBeNull();
   expect(screen.queryByText(/The table keeps a copy of the deck/)).toBeNull();
   // The camera stage starts on the webcam hero, with the dock under it.

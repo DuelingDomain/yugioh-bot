@@ -19,6 +19,20 @@
 .dot[data-warn] { background: var(--warn); }
 .title { margin: 4px 0 0; font: 600 clamp(20px, 2.4vw, 26px) / 1.25 var(--font-duel-display), system-ui, sans-serif; }
 .body { margin: 0; font-size: 14px; line-height: 1.5; color: var(--muted); }
+.keepOpen {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 10px;
+  background: rgb(240 163 94 / 0.12); border: 1px solid rgb(240 163 94 / 0.42); color: #fce8d2;
+  font-size: 13.5px; line-height: 1.45;
+}
+.keepOpen svg { flex: none; margin-top: 2px; color: var(--warn); }
+.keepOpen b { color: #fff6eb; font-weight: 600; }
+.privacy {
+  display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border-radius: 10px;
+  background: rgb(121 217 168 / 0.1); border: 1px solid rgb(121 217 168 / 0.34); color: #d5f3e2;
+  font-size: 13px; line-height: 1.45;
+}
+.privacy svg { flex: none; margin-top: 2px; color: var(--green); }
+.privacy b { color: #eefbf3; font-weight: 600; }
 .preview { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #0a0712; }
 .preview video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .rest { position: absolute; inset: 0; display: grid; place-items: center; }

@@ -7,7 +7,12 @@
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
 .title { flex: none; margin: 0; color: var(--duel-ink); font-size: clamp(20px, 1.5vw, 24px); font-weight: 300; line-height: 1.15; letter-spacing: -0.01em; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; }
-.note { color: var(--duel-ink-3); font-size: 12px; white-space: nowrap; }
+.note {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+  background: rgb(74 222 128 / 0.12); border: 1px solid rgb(74 222 128 / 0.35);
+  color: #d8f8e4; font-size: 13px; font-weight: 500; white-space: nowrap;
+}
+.note svg { flex: none; color: #4ade80; }
 .headActions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .alert { margin: 0; }
 
@@ -206,7 +211,6 @@
   .stage:not(:has(.feed)) .hero { padding: 28px 16px; }
 }
 @media (max-width: 640px) {
-  .note { display: none; }
   .pairView { flex-direction: column; gap: 10px; }
   .heroIcon { display: none; }
 }
