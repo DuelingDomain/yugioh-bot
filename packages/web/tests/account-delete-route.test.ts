@@ -256,4 +256,33 @@ it.each([false, true])("finishes remote waitlist removal before erasing email (r
   expect(entries.has("other")).toBe(true);
   expect(rowOf(1)?.email).toBe(failure ? "one@example.com" : null);
 });
+
+it("deletes an account whose Clerk waitlist entry is already completed", async () => {
+  s.useRest = true;
+  let userDeleted = false;
+  const waitlistDeletes: string[] = [];
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+    const url = new URL(input);
+    if (url.pathname === "/v1/users/user_one" && init.method === "DELETE") { userDeleted = true; return new Response(null, { status: 204 }); }
+    if (url.pathname === "/v1/waitlist_entries") {
+      return Response.json({
+        data: url.searchParams.get("status") === "pending"
+          ? []
+          : [{ id: "wle_done", email_address: "one@example.com", status: "completed" }],
+        total_count: url.searchParams.get("status") === "pending" ? 0 : 1,
+      });
+    }
+    if (url.pathname.startsWith("/v1/waitlist_entries/") && init.method === "DELETE") {
+      waitlistDeletes.push(url.pathname);
+      return Response.json({ errors: [{ code: "waitlist_entry_already_completed", message: "Waitlist entry already completed" }] }, { status: 409 });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const res = await POST(req({ confirm: "Yugi_1" }));
+  expect(res.status).toBe(200);
+  expect(waitlistDeletes).toEqual([]);
+  expect(userDeleted).toBe(true);
+  expect(rowOf(1)?.email).toBeNull();
+  expect(rowOf(1)?.username).toBe("deleted-1");
+});
 const { errors, warnings } = useConsoleObservability();

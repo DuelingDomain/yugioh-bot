@@ -189,15 +189,23 @@ export function createClerkBackend(opts: { secretKey: string; apiUrl?: string; f
       const ids: string[] = [];
       let offset = 0;
       for (;;) {
-        const params = new URLSearchParams({ query: normalized, offset: String(offset), limit: "100" });
+        // Clerk's DELETE /v1/waitlist_entries/{id} only accepts pending entries; completed, invited and rejected entries return 409.
+        const params = new URLSearchParams({ query: normalized, status: "pending", offset: String(offset), limit: "100" });
         const page = await request<{ data: ClerkWaitlistEntryJson[]; total_count: number }>(queryPath("/waitlist_entries", params));
-        for (const entry of page.data) if (entry.email_address.trim().toLowerCase() === normalized) ids.push(entry.id);
+        for (const entry of page.data) {
+          if (entry.status === "pending" && entry.email_address.trim().toLowerCase() === normalized) ids.push(entry.id);
+        }
         offset += page.data.length;
         if (offset >= page.total_count) break;
         if (page.data.length === 0) throw new ClerkBackendError("Incomplete waitlist response", 0, null, null);
       }
       // Finish pagination before deleting so offsets still refer to the same entries.
-      for (const id of ids) await deleteResource(`/waitlist_entries/${encodeURIComponent(id)}`);
+      for (const id of ids) {
+        try { await deleteResource(`/waitlist_entries/${encodeURIComponent(id)}`); }
+        catch (error) {
+          if (!(error instanceof ClerkBackendError) || error.status !== 409) throw error;
+        }
+      }
     },
     updateUserExternalId(clerkUserId, externalId) { return request(`/users/${encodeURIComponent(clerkUserId)}`, "PATCH", { external_id: externalId }); },
     updateUserMetadata(clerkUserId, input) { return request(`/users/${encodeURIComponent(clerkUserId)}/metadata`, "PATCH", { private_metadata: input.privateMetadata }); },
