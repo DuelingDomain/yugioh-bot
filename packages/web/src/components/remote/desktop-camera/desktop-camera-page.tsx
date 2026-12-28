@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { PhoneCamera, initialPhoneState } from "@/lib/remote/phone-capture";
 import { claimDevice, followPair, forgetDevice, previewLink, readCameraId, readDevice, rememberDevice, saveCameraId, startDevice, stopPair, type LinkPreview, type StoredDevice } from "@/lib/remote/camera-device-client";
 import { holdWebLock, workerInterval } from "@/lib/remote/keep-alive";
@@ -15,7 +16,7 @@ const noop = () => () => undefined;
 
 const TEXT: Record<DesktopStage, { title: string; body: string }> = {
   connecting: { title: "Connecting your camera…", body: "Allow the camera if your browser asks. This takes a few seconds." },
-  connected: { title: "Connected — go back to Discord", body: "DuelCam shows this camera at your seat. Keep this window open. Discord can cover it." },
+  connected: { title: "Connected — go back to Discord", body: "Your camera is live at your DuelCam seat. Switch back to Discord to play." },
   busy: { title: "Your camera is in use by another app — turn off your Discord camera", body: "Windows lets one app use a webcam at a time. Close the other app or turn off its camera, then press Try again." },
   denied: { title: "The browser blocked the camera", body: "Click the camera icon in the address bar and allow the camera. Then press Try again." },
   none: { title: "No camera found", body: "Connect a webcam, then press Try again." },
@@ -281,6 +282,10 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       </header>
       <h1 id="desktop-camera-title" className={s.title} role={problem ? "alert" : "status"} data-testid="desktop-camera-title">{text.title}</h1>
       <p className={s.body}>{text.body}</p>
+      {stage === "connected" ? <div className={s.keepOpen} role="status" data-testid="desktop-camera-keep-open">
+        <AlertTriangle size={18} strokeWidth={2} aria-hidden />
+        <span><b>Keep this window open — do not close it.</b> Your camera stops if you close this tab. You can cover or minimize it behind Discord.</span>
+      </div> : null}
 
       {showPreview ? <div className={s.preview} data-testid="desktop-camera-preview">
         <video ref={video} autoPlay muted playsInline />
@@ -309,7 +314,10 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       {note ? <p className={s.note} role="status" data-testid="desktop-camera-note">{note}</p> : null}
       {state.wake && stage === "connected" ? <p className={s.fine}>{state.wake}</p> : null}
       <p className={s.fine} data-testid="desktop-camera-mat-only">Point your camera at your play mat, not your face.</p>
-      <p className={s.fine}>Video goes only to the players at your table. DuelCam does not record cameras that start in Discord.</p>
+      <div className={s.privacy} data-testid="desktop-camera-privacy">
+        <ShieldCheck size={17} strokeWidth={2} aria-hidden />
+        <span><b>Video is not recorded or saved.</b> Live feed goes only to the players at your table.</span>
+      </div>
     </section>
   </main>;
 }

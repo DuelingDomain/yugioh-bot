@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom, RemoteSeat, RemoteVisibility } from "@yugidraft/shared/remote";
-import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Crown, FlaskConical, Layers, SlidersHorizontal, UserPlus, X } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Crown, FlaskConical, Layers, ShieldCheck, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { cx, SheetButton, sheetButtonClass, sheetPage, SheetSegmented } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
@@ -193,7 +193,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
         {room.spectatorCount ? <span className={ui.chip} data-testid="room-watching">{room.spectatorCount} watching</span> : null}
         <span className={room_.presence} data-present={ctl.realtime === "Connected"} role="status"><i aria-hidden />{ctl.realtime}</span>
       </p>
-      <span className={g.note} data-testid="activity-video-note">Video is not recorded.</span>
+      <span className={g.note} data-testid="activity-video-note"><ShieldCheck size={14} strokeWidth={2} aria-hidden />Video is not recorded or saved.</span>
       <div className={g.headActions}>
         <activity.Actions variant="sheet" />
         {canClose && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}
