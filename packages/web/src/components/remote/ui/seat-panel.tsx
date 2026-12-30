@@ -107,6 +107,9 @@ function useSplit(key: string) {
 export function SeatPanel(p: SeatPanelProps) {
   const [actionsRoot, setActionsRoot] = useState<Element | null>(null);
   useEffect(() => { setActionsRoot(p.minimal ? document.querySelector("[data-cd-seat-actions]") : null); }, [p.minimal]);
+  // Command Deck: card notices leave the camera frame for the shared bottom-left stack.
+  const [noticesRoot, setNoticesRoot] = useState<Element | null>(null);
+  useEffect(() => { setNoticesRoot(p.minimal ? document.querySelector("[data-cd-notices]") : null); }, [p.minimal]);
   const [fieldViewPref, setFieldView, swapping] = useFieldView(`dd-remote-view:${p.playerId ?? "local"}:${p.viewScope ?? "x"}:${p.seat}`);
   const [split, setSplit] = useSplit(`dd-remote-split:${p.viewScope ?? "x"}:${p.seat}`);
   const [splitBox, setSplitBox] = useState<SplitBox | null>(null);
@@ -234,7 +237,7 @@ export function SeatPanel(p: SeatPanelProps) {
       </button>
     </header>}
     {p.focus?.tile ? <button type="button" className={s.tileTap} aria-label={`Show ${p.name}`} onClick={p.focus.onPick} /> : null}
-    {p.onDock ? <NotifyDock seat={p.seat} lp={p.lp} who={p.name} onSlot={p.onDock} view={`${compact ? "webcam" : "both"}:${fieldView ? "field" : "camera"}`} /> : null}
+    {p.onDock ? (dock => noticesRoot ? createPortal(dock, noticesRoot) : dock)(<NotifyDock seat={p.seat} lp={p.lp} who={p.name} onSlot={p.onDock} view={`${compact ? "webcam" : "both"}:${fieldView ? "field" : "camera"}`} />) : null}
     <div className={s.sbody}>
       <Feed minimal={p.minimal} tapMiss={p.tapMiss} tapBanner={!p.activity && !p.minimal} safetyControls={p.safetyControls} safetyRow={!headerSafety && !p.minimal} seat={p.seat} name={p.name} you={p.you} rotated={p.rotated} health={p.health} marks={p.marks} reticles={p.reticles} onBegin={p.onBegin} onMiss={p.onMiss} onSearch={p.onSearch} onPoint={p.onPoint} onSelect={p.onSelect} holdSelection={p.holdSelection} onAdd={p.onAdd} onReset={p.onReset} onReadBoard={p.onReadBoard} onZoneCard={p.onZoneCard} onTapPile={p.onTapPile} onPick={compact ? p.onCamPick : undefined} openZones={compact ? openZones : undefined} hoverTip={p.hoverTip} onHoverEnd={p.onHoverEnd} silentHover={!p.webcamOnly} onCardMenu={p.onCardMenu} emptyText={p.emptyFeedText} emptyAction={p.emptyFeedAction} playerId={p.playerId} prereadScope={p.live ? p.prereadScope : undefined} prereadMemoryScope={p.prereadMemoryScope} twin={p.twin} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode}
         extra={<>

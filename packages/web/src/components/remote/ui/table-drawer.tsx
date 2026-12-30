@@ -110,7 +110,7 @@ function InfoTab({ p }: { p: TableDrawerProps["info"] }) {
     <div className={d.sec}><h3>Table</h3>
       <div className={d.kv}><span>Format</span><b>{p.format}</b></div>
       <div className={d.kv}><span>Game</span><b>{p.game}</b></div>
-      <div className={d.kv}><span>Time</span><b className={d.num}>{p.time}</b></div>
+      {p.time ? <div className={d.kv}><span>Time</span><b className={d.num}>{p.time}</b></div> : null}
       <div className={d.kv}><span>Starting LP</span><b className={d.num}>{p.startingLp}</b></div>
     </div>
     <div className={d.sec} data-testid="turn-order"><h3>Turn order</h3>

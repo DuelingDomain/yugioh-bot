@@ -7,6 +7,11 @@ import { DEFAULT_PIP_PREFS, readPipPrefs, writePipPrefs, type PipLayout, type Pi
 import s from "../remote-ui.module.css";
 import cd from "./command-deck.module.css";
 
+/** Bottom-left notice stack: inset from the edges, its width (remote-ui.module.css) and the space to keep from the dock. */
+const NOTICE_LEFT = 16;
+const NOTICE_WIDTH = 280;
+const NOTICE_GAP = 8;
+
 export type CommandDeckShellProps = {
   topHud: Omit<CommandDeckTopHudProps, "layout1v1">;
   stage: Omit<CommandDeckStageProps, "pipPrefs" | "onPipPrefsChange" | "onSplit">;
@@ -34,6 +39,25 @@ export function CommandDeckShell({
     observer.observe(hud);
     return () => observer.disconnect();
   }, [stage.fieldOpen]);
+  // Card notices sit bottom-left. When the centred dock reaches under them, they rise above it.
+  const hasDock = !!bottomBar;
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const dock = stage.fieldOpen ? null : root.querySelector<HTMLElement>('[data-testid="cd-dock-wrap"]');
+    const measure = () => {
+      const box = dock?.getBoundingClientRect();
+      const frame = root.getBoundingClientRect();
+      const meets = !!box?.width && box.left - frame.left < NOTICE_LEFT + NOTICE_WIDTH + NOTICE_GAP;
+      root.style.setProperty("--cd-notice-bottom", `${meets ? Math.ceil(frame.bottom - box!.top) + NOTICE_GAP : NOTICE_LEFT}px`);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    if (dock) observer.observe(dock);
+    return () => observer.disconnect();
+  }, [stage.fieldOpen, hasDock]);
   const [pipPrefs, setPipPrefs] = useState<PipPrefs>(DEFAULT_PIP_PREFS);
 
   useEffect(() => {
@@ -86,6 +110,7 @@ export function CommandDeckShell({
           {bottomBar}
         </div>
       ) : null}
+      {stage.fieldOpen ? null : <div className={cd.notices} data-cd-notices="" data-testid="cd-notices" />}
     </div>
   );
 }

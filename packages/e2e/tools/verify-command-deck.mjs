@@ -109,7 +109,7 @@ try {
   await cameraPage.goto(`${bridge}/go?next=${encodeURIComponent(`/duels/remote/${rooms.match}`)}`);
   // Exercise the visible drag/resize affordances, all four corner mappings, ghost peek and drawer dodge.
   const pip = cameraPage.getByTestId('cd-self-pip');
-  await cameraPage.getByRole('button', { name: 'Expand picture-in-picture', exact: true }).click();
+  await cameraPage.getByRole('button', { name: 'Expand self-view', exact: true }).click();
   await cameraPage.waitForTimeout(350);
   expect(await pip.locator('[class*="fside"], [class*="toolsBar"]').count()).toBe(0);
   await cameraPage.screenshot({ path: path.join(output, '1v1-pip-expanded.png') });
@@ -127,12 +127,12 @@ try {
   await cameraPage.keyboard.down('Alt'); await expect(pip).toHaveAttribute('data-ghost', 'true'); await cameraPage.keyboard.up('Alt'); await expect(pip).not.toHaveAttribute('data-ghost');
   const beforeDrawer = await rect(pip);
   await cameraPage.getByTestId('log-button').click(); await cameraPage.waitForTimeout(400);
-  expect((await rect(pip)).x).toBeLessThan(beforeDrawer.x);
-  await cameraPage.screenshot({ path: path.join(output, '1v1-history-dodge.png') });
+  expect((await rect(pip)).x).toBe(beforeDrawer.x);
+  await cameraPage.screenshot({ path: path.join(output, '1v1-history-overlay.png') });
   await cameraPage.getByTestId('log-button').click(); await cameraPage.waitForTimeout(400);
   await cameraPage.getByTestId('cd-pip-grip').dblclick(); await expect(cameraPage.locator('[data-cd-layout="1v1-split"]')).toBeVisible();
   await cameraPage.getByTestId('cd-layout-pip').click();
-  results.push({ label: 'PiP interactions', corners: 4, resizeAspectLocked: true, expandedCameraClean: true, ghostPeek: true, drawerDodge: true, doubleClickSplit: true });
+  results.push({ label: 'PiP interactions', corners: 4, resizeAspectLocked: true, expandedCameraClean: true, ghostPeek: true, drawerOverlay: true, doubleClickSplit: true });
   await cameraPage.getByTestId('camera-on-feed').click();
   await cameraPage.locator('[data-testid="feed-0"] video').waitFor({ timeout: 20000 });
   await cameraPage.waitForFunction(() => document.querySelector('[data-testid="feed-0"] video')?.readyState >= 2);

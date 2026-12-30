@@ -29,7 +29,7 @@ it("hydrates persisted PiP layout preferences only after the matching initial ca
   const noop = () => {};
   const props: React.ComponentProps<typeof CommandDeckShell> = {
     topHud: { chip: "Live", startedAt: null, health: { q: "good", text: "Live" }, healthOpen: false, onHealth: noop, logOpen: false, logDot: false, onLog: noop, settingsOpen: false, onSettings: noop },
-    stage: { seatIds: [0, 1], mySeat: 0, turnSeat: 0, players: [], practice: false, drawerOpen: false, rotated180: false, onRotate180: noop, renderSeat: seat => <span>{seat}</span> },
+    stage: { seatIds: [0, 1], mySeat: 0, turnSeat: 0, players: [], practice: false, rotated180: false, onRotate180: noop, renderSeat: seat => <span>{seat}</span> },
     bottomBar: null,
   };
   const host = document.createElement("div"); document.body.append(host);

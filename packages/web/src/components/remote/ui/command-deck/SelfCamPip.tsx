@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import {
   PIP_ASPECT,
+  PIP_EXPANDED_MAX_WIDTH,
   clampPipWidth,
   computePipBounds,
   cornerPosition,
@@ -21,7 +22,6 @@ export type SelfCamPipProps = {
   mode?: "pip" | "hero" | "split" | "classic";
   splitIndex?: number;
   stageRef: RefObject<HTMLElement | null>;
-  drawerOpen: boolean;
   prefs: PipPrefs;
   onPrefsChange: (next: PipPrefs) => void;
   onSplit: () => void;
@@ -70,7 +70,6 @@ export function SelfCamPip({
   mode = "pip",
   splitIndex = 0,
   stageRef,
-  drawerOpen,
   prefs,
   onPrefsChange,
   onSplit,
@@ -86,7 +85,6 @@ export function SelfCamPip({
   const pipRef = useRef<HTMLDivElement>(null);
   const [stageRect, setStageRect] = useState<PipStageRect>({ width: 1280, height: 720 });
   const [topSafe, setTopSafe] = useState(64);
-  const [drawer, setDrawer] = useState<{ side: "left" | "right"; width: number } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [ghost, setGhost] = useState(false);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -95,22 +93,19 @@ export function SelfCamPip({
   const interactionRef = useRef<Interaction>({ kind: "idle" });
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Observe stage container size so PiP glides cleanly when window resizes or drawer pushes/opens.
+  // Observe the stage so the floating frame glides cleanly when the window resizes. Drawers overlay it and do not move it.
   // The stage is a parent ref: wait until its mount ref is attached before observing.
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
     const table = el.closest('[data-testid="remote-table"]');
     const hud = table?.querySelector<HTMLElement>('[data-testid="cd-top-hud"]');
-    const drawerNode = drawerOpen ? table?.querySelector<HTMLElement>('[data-layer="log"][aria-hidden="false"], [data-layer="insp"][aria-hidden="false"]') : null;
     const measure = () => {
       const rect = el.getBoundingClientRect();
       const width = rect.width || el.clientWidth || 1280;
       const height = rect.height || el.clientHeight || 720;
       const hudRect = hud?.getBoundingClientRect();
       setTopSafe(hudRect?.height ? Math.max(16, hudRect.bottom - rect.top + 10) : 64);
-      const drawerWidth = drawerNode?.getBoundingClientRect().width;
-      setDrawer(drawerWidth ? { side: drawerNode?.dataset.layer === "insp" ? "left" : "right", width: drawerWidth } : null);
       setStageRect(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
     };
     measure();
@@ -121,9 +116,8 @@ export function SelfCamPip({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     if (hud) ro.observe(hud);
-    if (drawerNode) ro.observe(drawerNode);
     return () => ro.disconnect();
-  }, [stageRef, drawerOpen, mode]);
+  }, [stageRef, mode]);
 
   // A layout change must not leave a delayed thumbnail click or ghost state behind.
   useEffect(() => {
@@ -139,7 +133,7 @@ export function SelfCamPip({
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
   }, []);
 
-  // Collapse expanded PiP on Escape or click outside.
+  // Collapse the expanded self-view on Escape or click outside.
   useEffect(() => {
     if (mode !== "pip" || !expanded) return;
     const onKey = (event: KeyboardEvent) => {
@@ -181,15 +175,14 @@ export function SelfCamPip({
     };
   }, [mode]);
 
-  const desiredWidth = expanded ? Math.min(520, Math.max(320, Math.round(stageRect.width * 0.38))) : clampPipWidth(resizeWidth ?? prefs.widthPx, stageRect.width);
-  const dockSafeBottom = desiredWidth + 16 > (stageRect.width - 800) / 2 ? 82 : 16;
-  const bounds = computePipBounds(stageRect, drawerOpen && !drawer, dockSafeBottom);
-  bounds.top = topSafe;
-  if (drawer?.side === "right") bounds.right = Math.max(bounds.left, stageRect.width - drawer.width - 16);
-  if (drawer?.side === "left") bounds.left = Math.min(bounds.right, drawer.width + 16);
   const baseWidth = clampPipWidth(resizeWidth ?? prefs.widthPx, stageRect.width);
-  const expandedWidth = Math.min(520, Math.max(320, Math.round(stageRect.width * 0.38)));
-  // The tray and drawers can leave less room than the preferred width, especially when expanded.
+  // Expand never makes a hand-resized frame smaller.
+  const expandedWidth = Math.max(baseWidth, Math.min(PIP_EXPANDED_MAX_WIDTH, Math.max(320, Math.round(stageRect.width * 0.38))));
+  const desiredWidth = expanded ? expandedWidth : baseWidth;
+  const dockSafeBottom = desiredWidth + 16 > (stageRect.width - 800) / 2 ? 82 : 16;
+  const bounds = computePipBounds(stageRect, dockSafeBottom);
+  bounds.top = topSafe;
+  // The HUD and dock can leave less room than the preferred width, especially on a short stage.
   const availableWidth = Math.max(1, Math.min(bounds.right - bounds.left, (bounds.bottom - bounds.top) * PIP_ASPECT));
   const activeWidth = Math.min(availableWidth, expanded && resizeWidth === null ? expandedWidth : baseWidth);
   const activeHeight = Math.round(activeWidth / PIP_ASPECT);
@@ -359,7 +352,7 @@ export function SelfCamPip({
       ref={pipRef}
       className={mode === "classic" ? cd.classicFrame : cd.pipFrame}
       role="region"
-      aria-label={mode === "pip" ? `${label} picture-in-picture` : `${label} camera and field`}
+      aria-label={mode === "pip" ? `${label} self-view` : `${label} camera and field`}
       data-testid={mode === "pip" ? "cd-self-pip" : `cd-seat-frame-${seat}`}
       data-cd-frame={mode}
       data-cd-hero={mode === "hero" ? seat : undefined}
@@ -377,6 +370,8 @@ export function SelfCamPip({
         transform: `translate3d(${Math.round(frame.x)}px, ${Math.round(frame.y)}px, 0)`,
       }}
       onPointerDownCapture={event => {
+        // Card notices and player tools are portaled out of the seat. React still bubbles their events here.
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if ((event.target as HTMLElement)?.closest("button, a, input, select, textarea, [data-pip-control]")) {
           if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
           clickTimerRef.current = null;
@@ -398,9 +393,9 @@ export function SelfCamPip({
       onPointerUp={event => finishInteraction(event, false)}
       onPointerCancel={event => finishInteraction(event, true)}
     >
-      {mode === "pip" ? <><div className={cd.pipGrip} title="Drag camera to any corner" aria-label="Drag camera to any corner" data-testid="cd-pip-grip"><span aria-hidden="true">⠿</span><span>{label}</span></div><div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
+      {mode === "pip" ? <><div className={cd.pipGrip} title="Drag self-view to any corner" aria-label="Drag self-view to any corner" data-testid="cd-pip-grip"><span aria-hidden="true">⠿</span><span>{label}</span></div><div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
         <button type="button" className={cd.pipCtrlBtn} data-pip-control=""
-          aria-label={expanded ? "Collapse picture-in-picture" : "Expand picture-in-picture"}
+          aria-label={expanded ? "Collapse self-view" : "Expand self-view"}
           aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>⤢</button>
         <button
           type="button"
@@ -455,8 +450,8 @@ export function SelfCamPip({
         data-pip-control=""
         data-testid="cd-pip-resize"
         data-resize-corner={resizeCorner}
-        aria-label="Resize picture-in-picture"
-        title="Drag to resize"
+        aria-label="Resize self-view"
+        title="Drag to resize self-view"
         onPointerDown={onResizePointerDown}
       /></> : null}
 

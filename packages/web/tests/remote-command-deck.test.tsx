@@ -73,19 +73,17 @@ describe("command-deck-mode rollback", () => {
 });
 
 describe("pip-state pure math helpers", () => {
-  it("clamps width within [200, min(560, stageWidth - 32)]", () => {
+  it("clamps width within [200, min(700, stageWidth - 32)]", () => {
     expect(clampPipWidth(100, 1280)).toBe(200);
     expect(clampPipWidth(500, 1280)).toBe(500);
-    expect(clampPipWidth(500, 1600)).toBe(500);
+    expect(clampPipWidth(900, 1600)).toBe(700);
     expect(clampPipWidth(300, 900)).toBe(300);
     expect(clampPipWidth(400, 900)).toBe(400);
   });
 
-  it("computes safe bounds accounting for top HUD, dock, and open drawer", () => {
-    const closed = computePipBounds({ width: 1280, height: 720 }, false, 16);
-    expect(closed).toEqual({ left: 16, top: 64, right: 1264, bottom: 704 });
-    const open = computePipBounds({ width: 1280, height: 720 }, true, 74);
-    expect(open).toEqual({ left: 16, top: 64, right: 924, bottom: 646 });
+  it("computes safe bounds accounting for top HUD and dock", () => {
+    expect(computePipBounds({ width: 1280, height: 720 }, 16)).toEqual({ left: 16, top: 64, right: 1264, bottom: 704 });
+    expect(computePipBounds({ width: 1280, height: 720 }, 74)).toEqual({ left: 16, top: 64, right: 1264, bottom: 646 });
   });
 
   it("snaps to the nearest corner with velocity projection", () => {
@@ -118,13 +116,11 @@ describe("SelfCamPip interaction state machine", () => {
     onSplit = vi.fn(),
     onSwap = vi.fn(),
     onRotate180 = vi.fn(),
-    drawerOpen = false,
   }: {
     initial?: PipPrefs;
     onSplit?: () => void;
     onSwap?: () => void;
     onRotate180?: () => void;
-    drawerOpen?: boolean;
   }) {
     const stageRef = useRef<HTMLDivElement>(null);
     const [prefs, setPrefs] = useState<PipPrefs>(initial);
@@ -132,7 +128,6 @@ describe("SelfCamPip interaction state machine", () => {
       <div ref={stageRef} style={{ width: 1280, height: 720 }}>
         <SelfCamPip
           stageRef={stageRef}
-          drawerOpen={drawerOpen}
           prefs={prefs}
           onPrefsChange={setPrefs}
           onSplit={onSplit}
@@ -195,10 +190,10 @@ describe("SelfCamPip interaction state machine", () => {
     expect(pip).not.toHaveAttribute("data-expanded");
   });
 
-  it("keeps an expanded PiP inside a short stage with an open drawer", () => {
+  it("keeps an expanded self-view inside a short stage", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 680, height: 300, top: 0, left: 0, right: 680, bottom: 300, x: 0, y: 0, toJSON() {} });
-    render(<PipHarness drawerOpen />);
-    fireEvent.click(screen.getByRole("button", { name: "Expand picture-in-picture" }));
+    render(<PipHarness />);
+    fireEvent.click(screen.getByRole("button", { name: "Expand self-view" }));
     const pip = screen.getByTestId("cd-self-pip");
     expect(Number.parseFloat(pip.style.width)).toBeLessThanOrEqual(308);
     expect(Number.parseFloat(pip.style.height)).toBeLessThanOrEqual(162);
@@ -283,7 +278,7 @@ function renderActivityTable(room: RemoteRoom) {
 }
 
 describe("Command Deck integration in RemoteTableScreen", () => {
-  it("renders 1v1 PiP by default in Activity, swaps hero/PiP, persists 180° rotation, and switches to Split", () => {
+  it("renders 1v1 Focus view by default in Activity, swaps hero/PiP, persists 180° rotation, and switches to Split", () => {
     renderActivityTable(makeRoom(2));
     expect(screen.getByTestId("command-deck-shell")).toBeInTheDocument();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-pip");
@@ -324,14 +319,14 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(document.querySelector(`.${s.holo}`)).toBeNull();
   });
 
-  it("renders 1-seat Solo Practice full-bleed hero without [PiP|Split]", () => {
+  it("renders 1-seat Solo Practice full-bleed hero without [Focus|Split]", () => {
     renderActivityTable(makeRoom(1));
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "practice");
     expect(screen.queryByTestId("cd-layout-toggle")).toBeNull();
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
   });
 
-  it.each(["button", "hotkey"])("opens both original 3D boards with the %s and returns to PiP without remounting cameras", method => {
+  it.each(["button", "hotkey"])("opens both original 3D boards with the %s and returns to Focus view without remounting cameras", method => {
     vi.useFakeTimers();
     renderActivityTable(makeRoom(2));
     const seats = [screen.getByTestId("seat-0"), screen.getByTestId("seat-1")];

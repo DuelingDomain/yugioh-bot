@@ -2602,7 +2602,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   /> : undefined;
 
   const chipText = `${formatLabel} · ${practice ? "Solo practice" : solo ? "Solo test" : `${seatCount} players`}${room.spectatorCount ? ` · ${room.spectatorCount} watching` : ""}`;
-  const matchTimerNode = match.clock?.minutes || setTimer ? <span className={s.topTimers}>
+  // Solo Practice is an unlimited sandbox: no match clock and no session timer anywhere.
+  const matchTimerNode = practice ? null : match.clock?.minutes || setTimer ? <span className={s.topTimers}>
     {!match.clock?.minutes || match.clock.offAt !== undefined ? <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} /> : null}
     <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
   </span> : undefined;
@@ -2739,7 +2740,6 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         turnSeat: turnShown,
         players,
         practice,
-        drawerOpen: layers.layer === "log" || layers.layer === "insp",
         rotated180: selfRotation.rotated,
         onRotate180: selfRotation.toggle,
         renderSeat: renderSeatPanel,
@@ -2767,7 +2767,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     <TableDrawer open={layers.layer === "log"} sticky={!activityUi} tab={drawerTab} onTab={setDrawerTab} onClose={() => layers.close("log")} admin={showAdmin}
       log={{ turns: logTurns, color: seat => COLORS[seat] ?? "var(--ink)", onCard: previewLogCard, onAddToDeck: (seat, id) => void addToDeck(seat, id), adding: false,
         undo: { label: undoText, enabled: canUndo, reason: newestUndo?.reason, onUndo: () => void doUndo() } }}
-      info={{ format: formatLabel, game: match.bestOf > 1 ? `Game ${match.games.length + 1} of ${match.bestOf}` : "Single game", time: <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} />, startingLp,
+      info={{ format: formatLabel, game: match.bestOf > 1 ? `Game ${match.games.length + 1} of ${match.bestOf}` : "Single game", time: practice ? null : <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} />, startingLp,
         order: players.map(p => ({ seat: p.seat, name: p.name, color: p.color, turn: p.seat === turnShown, lp: lpOf(p.seat), note: p.seat === turnShown ? "Turn" : p.seat === nextSeat ? "Next" : "" })),
         feeds: healthRows.map(row => ({ ...row, color: row.color, mode: isTournamentTable(room) && row.seat !== mySeat ? stateMode(room.state, row.seat) ?? "unknown" : undefined })), extras,
         declare: declareResult,

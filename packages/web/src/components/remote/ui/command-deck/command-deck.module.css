@@ -48,9 +48,10 @@
   --cd-z-stage: 1;
   --cd-z-seat-hud: 10;
   --cd-z-pip: 20;
-  --cd-z-top-hud: 30;
   --cd-z-chain-rail: 35;
   --cd-z-dock: 40;
+  --cd-z-notices: 41;
+  --cd-z-top-hud: 42;
   --cd-z-lens: 50;
   --cd-z-rail: 60;
   --cd-z-popover: 70;
@@ -215,12 +216,12 @@
 .lpPill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 10px;
+  gap: 9px;
+  height: 34px;
+  padding: 0 11px;
   border-radius: 8px;
   border: 1px solid var(--cd-border);
-  background: rgba(7, 11, 21, 0.72);
+  background: rgba(7, 11, 21, 0.82);
   color: var(--cd-ink);
   font-size: 12.5px;
   font-weight: 600;
@@ -248,8 +249,16 @@
   width: 8px;
   height: 8px;
   border-radius: 3px;
-  background: var(--c, var(--cd-primary-hi));
+  background: rgb(var(--c, 155 126 255));
   flex: none;
+}
+
+/* Name and total share one baseline, so the digits never ride above the name. */
+.lpText {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
 }
 
 .lpName {
@@ -257,21 +266,39 @@
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--cd-ink-muted);
+  font-size: 13px;
+  line-height: 24px;
 }
 
 .lpValue {
   font-family: var(--font-duel-display), Oxanium, sans-serif;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  font-size: 14px;
+  font-weight: 800;
+  font-size: 20px;
+  line-height: 24px;
   letter-spacing: 0.02em;
+  color: #fff;
 }
 
 .lpValue[data-low="true"] {
-  color: var(--cd-danger);
+  color: #ff7a6d;
 }
 
-/* Segmented [PiP | Split] Pill (1v1 only) */
+.lpTurn {
+  padding: 3px 5px;
+  border: 1px solid var(--cd-gold-hairline);
+  border-radius: 4px;
+  background: rgba(232, 185, 79, 0.16);
+  color: var(--cd-turn-gold);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  flex: none;
+}
+
+/* Segmented [Focus | Split] Pill (1v1 only) */
 .layoutSeg {
   display: inline-flex;
   align-items: center;
@@ -527,7 +554,7 @@
   opacity: 1;
 }
 
-/* ============ Self-Cam PiP (1v1 Only) ============ */
+/* ============ Floating self-view (1v1 Only) ============ */
 .pipFrame {
   position: absolute;
   top: 0;
@@ -691,6 +718,23 @@
 }
 
 /* ============ Underneath Horizontal HoloField Tray ============ */
+/* ============ Card notices: bottom-left, lifted above the dock when the two would meet ============ */
+.notices {
+  position: absolute;
+  top: var(--cd-top-safe);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--cd-z-notices);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 16px var(--cd-notice-bottom, 16px);
+  pointer-events: none;
+}
+
 /* ============ Bottom Command Dock Wrapper ============ */
 .dockWrap {
   position: relative;
@@ -824,6 +868,16 @@
   .lpName { max-width: 6ch; }
   .hudCluster { gap: 4px; padding: 4px 6px; }
 }
+@media (max-width: 959px) {
+  .lpTurn { display: none; }
+}
+/* The full labels and the large LP totals need about 1240px side by side; the admin badge needs more. */
+@container command-deck (max-width: 1260px) {
+  .hudMeta, .hudBtn kbd, .hudBtn > .actionLabel { display: none; }
+}
+@container command-deck (max-width: 1400px) {
+  .topHud:has(.hudAdmin) :is(.hudMeta, .hudBtn kbd, .hudBtn > .actionLabel) { display: none; }
+}
 @media (hover: none) {
   .pipToolbar, .spotlightBtn { opacity: 1; }
 }
@@ -848,7 +902,7 @@
 .stage[data-cd-layout] { position:absolute; inset:0; padding:0; }
 .stage[data-cd-layout="practice"] .heroSlot { height:100%; }
 .dockWrap { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100% - 28px); padding:0; background:none; }
-.topHud { flex-wrap:nowrap; gap:8px; }
+.topHud { flex-wrap:nowrap; gap:8px; align-items:stretch; }
 .hudCluster { flex:none; gap:3px; padding:4px; }
 .hudBtn { padding:0 7px; }
 .hudMeta { max-width:130px; }
@@ -862,6 +916,9 @@
 .pipResize { width:24px; height:24px; color:#c5b4ff; opacity:1; background:rgba(10,17,32,.8); border-radius:5px; }
 .pipResize::before { width:13px; height:13px; filter:drop-shadow(0 0 3px #7c5cff); }
 .pipResize[data-resize-corner="tl"],.pipResize[data-resize-corner="tr"] { top:2px; }
+/* Bottom-left self-view: the resize handle takes the top-right corner, so the toolbar makes room. */
+.pipFrame[data-cd-frame="pip"][data-corner="bl"] .pipToolbar { right:30px; }
+.pipFrame[data-cd-frame="pip"][data-corner="bl"] .pipGrip { max-width:calc(100% - 180px); }
 .classicFrame,.classicFrame > .pipBody { display:contents; }
 .seatActions { position:relative; }
 .seatActions summary { list-style:none; cursor:pointer; }

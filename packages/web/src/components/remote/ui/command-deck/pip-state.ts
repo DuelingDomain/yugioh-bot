@@ -22,7 +22,9 @@ export interface PipBounds {
 export const PIP_STORAGE_KEY = "dd-command-deck-pip:v1";
 export const PIP_ASPECT = 16 / 9;
 export const PIP_MIN_WIDTH = 200;
-export const PIP_MAX_WIDTH = 560;
+export const PIP_MAX_WIDTH = 700;
+/** Cap for the click-to-expand size. A larger hand-resized width wins over it. */
+export const PIP_EXPANDED_MAX_WIDTH = 624;
 export const PIP_DEFAULT_WIDTH = 260;
 
 export const DEFAULT_PIP_PREFS: PipPrefs = {
@@ -60,25 +62,23 @@ export function writePipPrefs(prefs: PipPrefs): void {
   }
 }
 
-/** Clamps PiP width to `[200, min(560, stageWidth - 32)]` (always keeping `min <= max`). */
+/** Clamps PiP width to `[200, min(700, stageWidth - 32)]` (always keeping `min <= max`). */
 export function clampPipWidth(widthPx: number, stageWidth: number): number {
   const maxByStage = stageWidth > 0 ? Math.floor(stageWidth - 32) : PIP_MAX_WIDTH;
   const max = Math.max(PIP_MIN_WIDTH, Math.min(PIP_MAX_WIDTH, maxByStage));
   return Math.max(PIP_MIN_WIDTH, Math.min(max, Math.round(widthPx)));
 }
 
-/** Computes safe-area snap bounds inside the stage container, clearing top HUD, dock, and open right drawer. */
+/** Computes safe-area snap bounds inside the stage container, clearing top HUD and dock. Drawers overlay the frame; they do not move it. */
 export function computePipBounds(
   stageRect: PipStageRect,
-  drawerOpen: boolean,
   dockSafeBottom: number,
 ): PipBounds {
   const inset = 16;
   const topSafe = 64;
-  const rightInset = drawerOpen ? 356 : inset;
   const left = inset;
   const top = topSafe;
-  const right = Math.max(left, stageRect.width - rightInset);
+  const right = Math.max(left, stageRect.width - inset);
   const bottom = Math.max(top, stageRect.height - Math.max(inset, dockSafeBottom));
   return { left, top, right, bottom };
 }
@@ -111,7 +111,7 @@ export function snapToNearestCorner(
   return best;
 }
 
-/** Computes top-left `(x, y)` coordinates for a PiP of `widthPx × heightPx` anchored to `corner` within `bounds`. */
+/** Computes top-left `(x, y)` coordinates for a floating frame of `widthPx × heightPx` anchored to `corner` within `bounds`. */
 export function cornerPosition(
   corner: PipCorner,
   widthPx: number,

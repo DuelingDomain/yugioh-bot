@@ -2445,10 +2445,13 @@
 .app[data-command-deck] .seatActions :is(.lp,.fboard) { display:none; }
 .app[data-command-deck] .seatActions .htlist { overflow:auto; }
 .app[data-command-deck] .drawer { z-index:60; }
+.app[data-command-deck] [data-cd-notices] .seatDock { --dock-anchor:deck; position:relative; inset:auto; width:280px; max-width:100%; max-height:min(100%,420px,var(--dock-cap,9999px)); flex:0 1 auto; min-height:0; justify-content:flex-end; }
 .app[data-command-deck] .bar { position:relative; inset:auto; margin:0; height:52px; display:flex; gap:10px; padding:8px 10px; background:rgba(10,17,32,.88); border-color:rgba(155,126,255,.28); }
 .app[data-command-deck] .bar :is(.dleft,.dright) { container:none; flex:none; overflow:visible; gap:8px; }
 .app[data-command-deck] .bar .dleft > .bturn { display:none; }
-.app[data-command-deck] .bar .ptshared { --pcol:32px; grid-template-columns:repeat(6,32px); gap:2px; width:202px; }
+/* Six equal pills with the same inset on both sides. */
+.app[data-command-deck] .bar .bphase { flex:none; justify-content:center; }
+.app[data-command-deck] .bar .ptshared { --pcol:32px; container-type:normal; display:grid; grid-template-columns:repeat(6,32px); gap:2px; flex:none; width:max-content; min-width:0; padding:3px; }
 .app[data-command-deck] .bar .pfull { display:none; }
 .app[data-command-deck] .bar .pabbr { display:inline; }
 .app[data-command-deck] .bar .pbox { height:30px; }
@@ -2472,3 +2475,9 @@
 /* The Command Deck drawer floats between the HUD and dock, keeping their controls reachable. */
 .app[data-command-deck] .drawer { top:64px; right:12px; bottom:82px; height:auto; width:min(340px,calc(100vw - 24px)); border:1px solid var(--line2); border-radius:14px; background:rgba(10,17,32,.96); box-shadow:0 20px 60px #0009; }
 .app[data-command-deck][data-drawer="log"] .drawer { bottom:auto; height:min(460px,calc(100dvh - 146px)); }
+/* Outweigh the Classic full-height drawer rules: drawers start under the HUD, so their own HUD button stays usable. */
+.app.app[data-command-deck] .drawer.drawer { top:64px; bottom:82px; background:#0a1120; }
+/* An open drawer overlays the table, so the dock keeps its size. */
+.app.app[data-command-deck] .bar .ubtn { padding:0 8px; }
+.app.app[data-command-deck] .bar .ubtn kbd { display:inline-block; }
+.app.app[data-command-deck][data-drawer="log"] .drawer.drawer { bottom:auto; }

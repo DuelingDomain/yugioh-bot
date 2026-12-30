@@ -41,7 +41,7 @@ export type CommandDeckTopHudProps = {
   give?: { active: boolean; onGive: () => void };
   /** 1v1 Virtual Field toggle (W); absent in practice and multi-seat tables. */
   field?: { open: boolean; onToggle: () => void };
-  /** 1v1 only: PiP vs 50/50 Split toggle. */
+  /** 1v1 only: Focus vs 50/50 Split toggle. */
   layout1v1?: { value: PipLayout; onChange: (next: PipLayout) => void };
   /** 1v1 only: compact LP pill cluster in top-left HUD. */
   lpSeats?: readonly HudLpSeat[];
@@ -71,6 +71,7 @@ function HudLpPill({ seat }: { seat: HudLpSeat }) {
         className={cd.lpPill}
         data-testid={`lp-pill-${seat.seat}`}
         data-turn={seat.turn ? "true" : undefined}
+        aria-current={seat.turn ? "true" : undefined}
         data-direct={directive ? "true" : undefined}
         disabled={!seat.canLp && !seat.pickPlate}
         aria-haspopup={seat.pickPlate ? undefined : "dialog"}
@@ -80,10 +81,13 @@ function HudLpPill({ seat }: { seat: HudLpSeat }) {
         onClick={onClick}
       >
         <span className={cd.lpPipDot} style={{ "--c": seat.color } as CSSProperties} />
-        <span className={cd.lpName}>{seat.name}</span>
-        <span className={cd.lpValue} data-low={seat.lp < 2500 ? "true" : undefined}>
-          {seat.lp.toLocaleString()}
+        <span className={cd.lpText}>
+          <span className={cd.lpName}>{seat.name}</span>
+          <span className={cd.lpValue} data-low={seat.lp < 2500 ? "true" : undefined}>
+            {seat.lp.toLocaleString()}
+          </span>
         </span>
+        {seat.turn ? <span className={cd.lpTurn} data-testid={`lp-turn-${seat.seat}`}>Turn</span> : null}
       </button>
       {prefill !== null && seat.canLp ? (
         <LpPopover
@@ -170,7 +174,7 @@ export function CommandDeckTopHud({
         ) : null}
       </div>
 
-      {/* Top-Right Glass Cluster: [PiP | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
+      {/* Top-Right Glass Cluster: [Focus | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
       <div className={cd.hudCluster} data-testid="cd-hud-right">
         <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles">Players ···</summary><div className={cd.seatActionsPanel} data-cd-seat-actions="" /></details>
         {layout1v1 ? (
@@ -180,9 +184,10 @@ export function CommandDeckTopHud({
               className={cd.layoutSegBtn}
               aria-pressed={layout1v1.value === "pip"}
               data-testid="cd-layout-pip"
+              title="Focus view"
               onClick={() => layout1v1.onChange("pip")}
             >
-              PiP
+              Focus
             </button>
             <button
               type="button"

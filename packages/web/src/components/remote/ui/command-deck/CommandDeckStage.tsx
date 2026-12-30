@@ -13,7 +13,6 @@ export type CommandDeckStageProps = {
   turnSeat: number;
   players: readonly Player[];
   practice: boolean;
-  drawerOpen: boolean;
   pipPrefs: PipPrefs;
   onPipPrefsChange: (next: PipPrefs) => void;
   onSplit: () => void;
@@ -33,7 +32,6 @@ export function CommandDeckStage({
   turnSeat,
   players,
   practice,
-  drawerOpen,
   pipPrefs,
   onPipPrefsChange,
   onSplit,
@@ -99,7 +97,7 @@ export function CommandDeckStage({
 
   const nameOf = (seat: number) => players.find(p => p.seat === seat)?.name ?? `Seat ${seat + 1}`;
 
-  // 1v1 hero vs pip seat selection (opponent is hero by default; self is PiP; Swap flips them).
+  // 1v1 hero vs pip seat selection (opponent is hero by default; self floats in Focus view; Swap flips them).
   const ownSeatIn1v1 = seatIds.includes(mySeat) ? mySeat : seatIds[0] ?? 0;
   const oppSeatIn1v1 = seatIds.find(s => s !== ownSeatIn1v1) ?? seatIds[1] ?? 1;
   const heroSeat1v1 = swapped ? ownSeatIn1v1 : oppSeatIn1v1;
@@ -163,7 +161,6 @@ export function CommandDeckStage({
               mode={fieldOpen ? "classic" : layoutMode === "1v1-split" ? "split" : seat === heroSeat1v1 ? "hero" : "pip"}
               splitIndex={index}
               stageRef={stageRef}
-              drawerOpen={drawerOpen}
               prefs={pipPrefs}
               onPrefsChange={onPipPrefsChange}
               onSplit={onSplit}
