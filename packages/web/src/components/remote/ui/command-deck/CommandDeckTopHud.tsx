@@ -206,7 +206,7 @@ export function CommandDeckTopHud({
           onClick={event => onLog(event.currentTarget)}
         >
           <Icon name="log" />
-          <span>History</span>
+          <span className={cd.actionLabel}>History</span>
           {logDot ? <span className={cd.hudUnread} aria-hidden="true" /> : null}
         </button>
 
@@ -259,6 +259,23 @@ export function CommandDeckTopHud({
           </button>
         ) : null}
 
+        {give || zones || underneathField ? (
+          <details className={cd.moreActions} onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector("summary")?.focus();
+              event.stopPropagation();
+            }
+          }}>
+            <summary className={cd.hudBtn} aria-label="More table actions" title="More table actions">•••</summary>
+            <div className={cd.morePanel}>
+              {give ? <button type="button" className={cd.hudBtn} aria-pressed={give.active} onClick={give.onGive}>Give Card</button> : null}
+              {zones ? <button type="button" className={cd.hudBtn} aria-pressed={zones.on} onClick={zones.onToggle}>Zones</button> : null}
+              {underneathField ? <button type="button" className={cd.hudBtn} aria-pressed={underneathField.open} onClick={underneathField.onToggle}>Field</button> : null}
+            </div>
+          </details>
+        ) : null}
+
         {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} /> : null}
 
         <button
@@ -274,7 +291,7 @@ export function CommandDeckTopHud({
           onClick={event => onSettings(event.currentTarget)}
         >
           <Icon name="gear" />
-          <span>Settings</span>
+          <span className={cd.actionLabel}>Settings</span>
         </button>
       </div>
     </header>

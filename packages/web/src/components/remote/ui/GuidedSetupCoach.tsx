@@ -93,7 +93,12 @@ export function GuidedSetupCoach({
   onStayInPractice,
 }: GuidedSetupCoachProps) {
   const { setup } = useDuelcamSetup(userId);
-  const [step, setStep] = useState<GuidedStep>(1);
+  const [step, setCurrentStep] = useState<GuidedStep>(1);
+  const [furthestStep, setFurthestStep] = useState<GuidedStep>(1);
+  const setStep = useCallback((next: GuidedStep) => {
+    setCurrentStep(next);
+    setFurthestStep(previous => Math.max(previous, next) as GuidedStep);
+  }, []);
   const [withoutZones, setWithoutZones] = useState(false);
   const [skippedCard, setSkippedCard] = useState(false);
 
@@ -182,6 +187,7 @@ export function GuidedSetupCoach({
               data-testid={`guided-step-${n}`}
               data-state={active ? "active" : done ? "done" : "todo"}
               aria-current={active ? "step" : undefined}
+              disabled={n > furthestStep && !(n === 2 && cameraLive)}
               onClick={() => setStep(n)}
             >
               {done ? <Check size={12} strokeWidth={2.4} className={s.stepIcon} aria-hidden /> : null}
@@ -245,7 +251,7 @@ export function GuidedSetupCoach({
               data-testid="guided-next"
               onClick={() => setStep(2)}
             >
-              Next: Zones
+              {cameraLive ? "Next: Zones" : "Continue without camera"}
               <ArrowRight size={14} strokeWidth={1.9} aria-hidden />
             </button>
           </div>

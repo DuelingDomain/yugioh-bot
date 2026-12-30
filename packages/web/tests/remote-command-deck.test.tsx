@@ -151,7 +151,8 @@ describe("SelfCamPip interaction state machine", () => {
           seat={0}
           label="Player 1"
         >
-          <div>Cam feed</div>
+          <div data-testid="nested-camera" data-pip-cam="0">Cam feed</div>
+          <button type="button" data-testid="nested-pile">Open pile</button>
         </SelfCamPip>
       </div>
     );
@@ -182,6 +183,32 @@ describe("SelfCamPip interaction state machine", () => {
     expect(pip).toHaveAttribute("data-expanded", "true");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(pip).not.toHaveAttribute("data-expanded");
+  });
+
+  it("ignores nested seat controls and cancels a pending expand before a toolbar action", () => {
+    vi.useFakeTimers();
+    render(<PipHarness />);
+    const pip = screen.getByTestId("cd-self-pip");
+    const pile = screen.getByTestId("nested-pile");
+    fireEvent.pointerDown(pile, { pointerId: 1, button: 0 });
+    fireEvent.pointerUp(pile, { pointerId: 1, button: 0 });
+    act(() => vi.advanceTimersByTime(250));
+    expect(pip).not.toHaveAttribute("data-expanded");
+    fireEvent.pointerDown(pip, { pointerId: 2, button: 0 });
+    fireEvent.pointerUp(pip, { pointerId: 2, button: 0 });
+    fireEvent.pointerDown(screen.getByTestId("cd-pip-swap"), { pointerId: 3, button: 0 });
+    fireEvent.click(screen.getByTestId("cd-pip-swap"));
+    act(() => vi.advanceTimersByTime(250));
+    expect(pip).not.toHaveAttribute("data-expanded");
+  });
+
+  it("keeps an expanded PiP inside a short stage with an open drawer", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 680, height: 300, top: 0, left: 0, right: 680, bottom: 300, x: 0, y: 0, toJSON() {} });
+    render(<PipHarness drawerOpen />);
+    fireEvent.click(screen.getByRole("button", { name: "Expand picture-in-picture" }));
+    const pip = screen.getByTestId("cd-self-pip");
+    expect(Number.parseFloat(pip.style.width)).toBeLessThanOrEqual(308);
+    expect(Number.parseFloat(pip.style.height)).toBeLessThanOrEqual(162);
   });
 
   it("ignores toolbar button clicks for expand/drag, supports Swap/180°, Alt ghost peek, and corner drag snap", () => {
@@ -306,6 +333,15 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.getByTestId("cd-stage")).not.toHaveAttribute("data-cd-spotlight");
   });
 
+  it("automatically spotlights a seat in a narrow multi-seat pane", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 680, height: 500, top: 0, left: 0, right: 680, bottom: 500, x: 0, y: 0, toJSON() {} });
+    renderActivityTable(makeRoom(4));
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-spotlight", "true");
+    expect(screen.getByTestId("cd-spotlight-strip").children).toHaveLength(3);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByTestId("cd-stage")).not.toHaveAttribute("data-cd-spotlight");
+  });
+
   it("renders 4-Way 2x2 simultaneous grid with Spotlight and no [PiP|Split]", () => {
     renderActivityTable(makeRoom(4));
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "4-way");
@@ -334,6 +370,17 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("cd-holofield-tray")).toBeNull();
     fireEvent.click(screen.getByTestId("cd-field-toggle"));
     expect(screen.getByTestId("cd-holofield-tray")).toBeInTheDocument();
+  });
+
+  it("does not treat a registered deck card as the guided camera test", () => {
+    window.history.replaceState({}, "", "/?guided=1");
+    const room = makeRoom(1);
+    room.state.seats[0].twin.push({ ref: "registered-card", cardId: 46986414, name: "Dark Magician", zone: "deck", faceUp: false } as typeof room.state.seats[0]["twin"][number]);
+    renderActivityTable(room);
+    fireEvent.click(screen.getByTestId("guided-next"));
+    fireEvent.click(screen.getByTestId("guided-skip-zones"));
+    expect(screen.queryByTestId("guided-card-verified")).toBeNull();
+    expect(screen.getByTestId("guided-skip-card")).toBeInTheDocument();
   });
 
   it("falls back to Classic UI when ?ui=classic is set", () => {

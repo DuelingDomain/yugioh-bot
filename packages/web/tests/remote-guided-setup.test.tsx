@@ -178,6 +178,20 @@ describe("GuidedSetupCoach", () => {
     );
   }
 
+  it("does not let the Ready tab complete an unvisited setup", () => {
+    render(<Harness />);
+    expect(screen.getByTestId("guided-step-4")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("guided-step-4"));
+    expect(readDuelcamSetup(42).duelcamSetupCompleted).toBe(false);
+    expect(screen.getByTestId("guided-setup-coach")).toHaveAttribute("data-step", "1");
+    fireEvent.click(screen.getByTestId("guided-next"));
+    expect(screen.getByTestId("guided-step-3")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("guided-skip-zones"));
+    expect(screen.getByTestId("guided-step-4")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("guided-skip-card"));
+    expect(readDuelcamSetup(42).duelcamSetupCompleted).toBe(true);
+  });
+
   it("walks through all 4 steps, persists rotation and completion per user, and returns to channel", () => {
     const onReturn = vi.fn();
     const onStay = vi.fn();

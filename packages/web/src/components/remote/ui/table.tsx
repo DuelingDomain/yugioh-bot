@@ -2561,8 +2561,13 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const selfRotation = useFeedRotation(playerId, mySeat >= 0 ? myCameraKey : undefined, myCameraLabel);
   const guidedQuery = useMemo(() => (typeof window === "undefined" ? { guided: false, returnTo: null } : readGuidedQuery(window.location.search)), []);
   const [guidedDismissed, setGuidedDismissed] = useState(false);
-  const guidedTestedCard = mySeat >= 0 ? state.seats[mySeat]?.twin.find(card => !card.token && (card.name || card.cardId !== undefined)) : undefined;
-  const guidedTestedCardName = guidedTestedCard ? cardName(guidedTestedCard, info(cardCode(guidedTestedCard))) : null;
+  // Only an actual camera identification satisfies the test, never a registered deck/proxy.
+  const [guidedTestedCardName, setGuidedTestedCardName] = useState<string | null>(null);
+  useEffect(() => {
+    if (guidedQuery.guided && subject?.from === "camera" && subject.seat === mySeat && subject.name) {
+      setGuidedTestedCardName(subject.name);
+    }
+  }, [guidedQuery.guided, subject, mySeat]);
   const guidedCameraLive = mySeat >= 0 && Boolean(hub.sourceFor(mySeat) || (activityUi && companionCameraMode() && companion.live) || hub.cameraOn);
   const guidedTurnCameraOn = mySeat < 0 ? undefined : activityUi && companionCameraMode()
     ? () => { void companion.open(); }

@@ -48,6 +48,19 @@ export function CommandDeckStage({
 }: CommandDeckStageProps) {
   const internalStageRef = useRef<HTMLElement>(null);
   const stageRef = externalStageRef ?? internalStageRef;
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const width = stage.getBoundingClientRect().width;
+      setCompact(width > 0 && width < 760);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [stageRef]);
   const [swapped, setSwapped] = useState(false);
   const [spotlightSeat, setSpotlightSeat] = useState<number | null>(null);
 
@@ -58,19 +71,19 @@ export function CommandDeckStage({
 
   // Exit spotlight on Escape or if seat count drops to <= 2.
   useEffect(() => {
-    if (spotlightSeat === null) return;
+    if (spotlightSeat === null && !compact) return;
     if (!is3Way && !is4Way) {
       setSpotlightSeat(null);
       return;
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setSpotlightSeat(null);
+        setSpotlightSeat(-1);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [spotlightSeat, is3Way, is4Way]);
+  }, [spotlightSeat, is3Way, is4Way, compact]);
 
   const layoutMode = practice || seatCount === 1
     ? "practice"
@@ -82,7 +95,7 @@ export function CommandDeckStage({
 
   const activeSpotlight = (is3Way || is4Way) && spotlightSeat !== null && seatIds.includes(spotlightSeat)
     ? spotlightSeat
-    : null;
+    : (is3Way || is4Way) && compact && spotlightSeat === null ? (seatIds.includes(mySeat) ? mySeat : seatIds[0]) : null;
 
   const nameOf = (seat: number) => players.find(p => p.seat === seat)?.name ?? `Seat ${seat + 1}`;
 
@@ -104,11 +117,12 @@ export function CommandDeckStage({
           type="button"
           className={cd.spotlightBtn}
           aria-pressed={focused}
+          aria-label={focused ? "Return to grid view" : `Spotlight ${nameOf(seat)}`}
           data-testid={`cd-spotlight-${seat}`}
           title={focused ? "Return to grid view (Esc)" : `Spotlight ${nameOf(seat)}`}
-          onClick={() => setSpotlightSeat(prev => (prev === seat ? null : seat))}
+          onClick={() => setSpotlightSeat(focused ? -1 : seat)}
         >
-          {focused ? "Grid" : "Spotlight"}
+          {focused ? "Grid" : "⤢"}
         </button>
         {renderSeat(seat)}
       </div>

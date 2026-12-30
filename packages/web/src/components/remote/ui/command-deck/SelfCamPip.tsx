@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import {
   PIP_ASPECT,
   clampPipWidth,
@@ -80,21 +80,32 @@ export function SelfCamPip({
 }: SelfCamPipProps) {
   const pipRef = useRef<HTMLDivElement>(null);
   const [stageRect, setStageRect] = useState<PipStageRect>({ width: 1280, height: 720 });
+  const [topSafe, setTopSafe] = useState(64);
+  const [drawer, setDrawer] = useState<{ side: "left" | "right"; width: number } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [ghost, setGhost] = useState(false);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
   const [resizeWidth, setResizeWidth] = useState<number | null>(null);
+  const suppressClickRef = useRef(false);
   const interactionRef = useRef<Interaction>({ kind: "idle" });
   const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Observe stage container size so PiP glides cleanly when window resizes or drawer pushes/opens.
-  useLayoutEffect(() => {
+  // The stage is a parent ref: wait until its mount ref is attached before observing.
+  useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
+    const table = el.closest('[data-testid="remote-table"]');
+    const hud = table?.querySelector<HTMLElement>('[data-testid="cd-top-hud"]');
+    const drawerNode = drawerOpen ? table?.querySelector<HTMLElement>('[data-layer="log"][aria-hidden="false"], [data-layer="insp"][aria-hidden="false"]') : null;
     const measure = () => {
       const rect = el.getBoundingClientRect();
       const width = rect.width || el.clientWidth || 1280;
       const height = rect.height || el.clientHeight || 720;
+      const hudRect = hud?.getBoundingClientRect();
+      setTopSafe(hudRect?.height ? Math.max(16, hudRect.bottom - rect.top + 10) : 64);
+      const drawerWidth = drawerNode?.getBoundingClientRect().width;
+      setDrawer(drawerWidth ? { side: drawerNode?.dataset.layer === "insp" ? "left" : "right", width: drawerWidth } : null);
       setStageRect(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
     };
     measure();
@@ -104,8 +115,10 @@ export function SelfCamPip({
     }
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    if (hud) ro.observe(hud);
+    if (drawerNode) ro.observe(drawerNode);
     return () => ro.disconnect();
-  }, [stageRef]);
+  }, [stageRef, drawerOpen]);
 
   // Clear pending click timer on unmount.
   useEffect(() => () => {
@@ -154,10 +167,15 @@ export function SelfCamPip({
   }, []);
 
   const dockSafeBottom = stageRect.width >= 1180 ? 16 : 74;
-  const bounds = computePipBounds(stageRect, drawerOpen, dockSafeBottom);
+  const bounds = computePipBounds(stageRect, drawerOpen && !drawer, dockSafeBottom);
+  bounds.top = topSafe;
+  if (drawer?.side === "right") bounds.right = Math.max(bounds.left, stageRect.width - drawer.width - 16);
+  if (drawer?.side === "left") bounds.left = Math.min(bounds.right, drawer.width + 16);
   const baseWidth = clampPipWidth(resizeWidth ?? prefs.widthPx, stageRect.width);
   const expandedWidth = Math.min(520, Math.max(320, Math.round(stageRect.width * 0.38)));
-  const activeWidth = expanded && resizeWidth === null ? expandedWidth : baseWidth;
+  // The tray and drawers can leave less room than the preferred width, especially when expanded.
+  const availableWidth = Math.max(1, Math.min(bounds.right - bounds.left, (bounds.bottom - bounds.top) * PIP_ASPECT));
+  const activeWidth = Math.min(availableWidth, expanded && resizeWidth === null ? expandedWidth : baseWidth);
   const activeHeight = Math.round(activeWidth / PIP_ASPECT);
   const snapped = cornerPosition(prefs.corner, activeWidth, activeHeight, bounds);
   const pos = dragPos ?? snapped;
@@ -165,7 +183,9 @@ export function SelfCamPip({
 
   const onBodyPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 && event.pointerType === "mouse") return;
-    if ((event.target as HTMLElement | null)?.closest("[data-pip-control]")) return;
+    if ((event.target as HTMLElement | null)?.closest("[data-pip-control], button, a, input, select, textarea, [role=button]")) return;
+    if (expanded && (event.target as HTMLElement)?.closest("[data-pip-cam]")) return;
+    suppressClickRef.current = true;
     interactionRef.current = {
       kind: "arming",
       pointerId: event.pointerId,
@@ -325,12 +345,32 @@ export function SelfCamPip({
         height: activeHeight,
         transform: `translate3d(${Math.round(pos.x)}px, ${Math.round(pos.y)}px, 0)`,
       }}
-      onPointerDown={onBodyPointerDown}
+      onPointerDownCapture={event => {
+        if ((event.target as HTMLElement)?.closest("button, a, input, select, textarea, [data-pip-control]")) {
+          if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+          clickTimerRef.current = null;
+          suppressClickRef.current = false;
+          return;
+        }
+        suppressClickRef.current = false;
+        onBodyPointerDown(event);
+        // The thumbnail gesture owns the press; expand first to identify cards on the feed.
+        if (interactionRef.current.kind === "arming") event.stopPropagation();
+      }}
+      onClickCapture={event => {
+        if (suppressClickRef.current) {
+          suppressClickRef.current = false;
+          event.stopPropagation();
+        }
+      }}
       onPointerMove={onBodyPointerMove}
       onPointerUp={event => finishInteraction(event, false)}
       onPointerCancel={event => finishInteraction(event, true)}
     >
       <div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
+        <button type="button" className={cd.pipCtrlBtn} data-pip-control=""
+          aria-label={expanded ? "Collapse picture-in-picture" : "Expand picture-in-picture"}
+          aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>⤢</button>
         <button
           type="button"
           className={cd.pipCtrlBtn}

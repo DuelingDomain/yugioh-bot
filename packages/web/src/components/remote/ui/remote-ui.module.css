@@ -2427,3 +2427,57 @@
 /* DuelCam with nothing revealed: Give card sits at the end of the LP buttons, so both seats keep the same height and their LP bars line up. */
 .app[data-activity] .seat .lpbtn button.lpgive{flex:none;width:auto;padding:0 10px;font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;color:var(--ink2);white-space:nowrap}
 .app[data-activity] .seat .lpbtn button.lpgive:hover,.app[data-activity] .seat .lpbtn button.lpgive[aria-pressed=true]{border-color:var(--gold);color:var(--gold-ink)}
+
+/* Command Deck: undo the classic webcam ledge's fixed height budget, which can
+   make a 260 × 146 thumbnail's camera width negative. All overrides stay local. */
+.app[data-command-deck] .seat[data-wc] .sbody { width:100%; padding:0 6px 6px; gap:4px; }
+.app[data-command-deck] .seat[data-wc] .feedcol { display:contents; padding-bottom:0; }
+.app[data-command-deck] .seat[data-wc] .feedcol > .cams { flex:1 1 0; width:100%; max-width:none; max-height:none; min-height:0; aspect-ratio:auto; align-self:stretch; }
+.app[data-command-deck] .seat[data-wc] .fside { display:flex; flex-direction:column; flex:none; gap:4px; padding:4px 6px; border:0; background:rgb(10 17 32/.86); }
+.app[data-command-deck] .seat[data-wc] .sh { min-height:34px; flex-wrap:nowrap; gap:6px; padding:4px 8px; }
+.app[data-command-deck] .seat[data-wc] .sh .sctl { order:0; flex:none; }
+.app[data-command-deck] .seat[data-wc] .sh .nm { min-width:0; }
+.app[data-command-deck] .seat[data-wc] .sh .sinline { display:none; }
+.app[data-command-deck] .seat[data-wc] .sh .smore { display:inline-flex; }
+.app[data-command-deck] .seat[data-wc] .sh .smore .slbl { display:none; }
+.app[data-command-deck] [data-cd-tile] .sh { padding-right:48px; }
+.app[data-command-deck] [data-testid^="wc-piles-"] { display:flex; flex-wrap:wrap; gap:4px; padding-top:0; }
+.app[data-command-deck] [data-testid^="seat-pile-"] { height:24px; padding:0 7px; font-size:11px; }
+.app[data-command-deck] [data-testid^="seat-pile-"] img { width:12px; height:18px; }
+/* LP remains in each tile for practice/multi-seat. In 1v1 the Top HUD owns it. */
+.app[data-command-deck] :is([data-cd-layout="1v1-pip"],[data-cd-layout="1v1-split"]) .lp :is(.lpmain,.lpbar) { display:none; }
+.app[data-command-deck] :is([data-cd-layout="1v1-pip"],[data-cd-layout="1v1-split"]) .lp { padding:0; min-height:0; }
+
+/* A true camera thumbnail, with name/safety above and piles/hand revealed on
+   hover or keyboard focus. The expanded view restores the full seat controls. */
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .seat { display:block; height:100%; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .sbody { position:absolute; inset:0; height:100%; padding:0; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .sh { position:absolute; z-index:3; top:0; left:0; right:0; min-height:26px; padding:3px 7px; background:rgb(10 17 32/.86); }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .sh .nm { font-size:11px; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .sh :is(.tag,.hl,.sctl,.micI) { display:none; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) [data-testid^="camera-safety-"] button { height:22px; min-width:22px; padding:2px 4px; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) [data-testid^="camera-safety-"] :is(span,kbd) { display:none; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .fside { position:absolute; z-index:3; bottom:38px; left:4px; right:4px; max-height:50%; overflow:auto; border-radius:6px; opacity:0; pointer-events:none; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]):is(:hover,:focus-within) .fside { opacity:1; pointer-events:auto; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) :is(.feedTagRow,.camq,.toolsBtn,.rescanBtn,.camsel) { display:none; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .nofeed { padding:28px 6px; font-size:11px; }
+@media (hover:none) {
+  .app[data-command-deck] [data-cd-pip]:not([data-expanded]) .fside { opacity:1; pointer-events:auto; }
+}
+
+/* Classic mobile fixes the dock and changes seats to flex; the deck owns both dimensions. */
+.app[data-command-deck] .bar { position:relative; inset:auto; margin:0; }
+.app[data-command-deck] .seat[data-wc] { display:grid; grid-template-rows:auto minmax(0,1fr); }
+.app[data-command-deck] .seat[data-wc] .sbody { display:flex; flex-direction:column; flex:1 1 auto; }
+.app[data-command-deck] [data-cd-pip]:not([data-expanded]) .seat[data-wc] { display:block; }
+.app[data-command-deck] [data-cd-pip] .cams { border:0; border-radius:0; }
+
+.app[data-command-deck] .drawer { z-index:60; }
+.app[data-command-deck] [data-testid="cd-spotlight-strip"] .sh :is(.tag,.hl,.sctl,.micI) { display:none; }
+.app[data-command-deck] [data-testid="cd-spotlight-strip"] [data-testid^="camera-safety-"] :is(span,kbd) { display:none; }
+.app[data-command-deck] [data-testid="cd-spotlight-strip"] .lpn { --lp-size:22px; }
+
+/* The live setup needs a usable mat, not practice score/pile chrome. */
+.app[data-command-deck] [data-cd-layout="practice"]:has([data-testid="guided-setup-coach"]) .fside { display:none; }
+
+.app[data-command-deck] .seat.turn { --tg:232 185 79; border-color:#b59963; box-shadow:0 0 0 1px rgb(232 185 79/.18); }

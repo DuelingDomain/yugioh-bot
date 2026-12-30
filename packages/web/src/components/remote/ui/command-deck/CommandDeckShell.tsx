@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { CommandDeckTopHud, type CommandDeckTopHudProps } from "./CommandDeckTopHud";
 import { CommandDeckStage, type CommandDeckStageProps } from "./CommandDeckStage";
 import { readPipPrefs, writePipPrefs, type PipLayout, type PipPrefs } from "./pip-state";
@@ -19,6 +19,18 @@ export function CommandDeckShell({
   bottomBar,
   departureSlot,
 }: CommandDeckShellProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const hud = root?.querySelector<HTMLElement>('[data-testid="cd-top-hud"]');
+    if (!root || !hud) return;
+    const measure = () => root.style.setProperty("--cd-top-safe", `${Math.max(60, hud.offsetTop + hud.offsetHeight + 10)}px`);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(hud);
+    return () => observer.disconnect();
+  }, []);
   const [pipPrefs, setPipPrefs] = useState<PipPrefs>(() => readPipPrefs());
 
   useEffect(() => {
@@ -49,7 +61,7 @@ export function CommandDeckShell({
   const is1v1 = stage.seatIds.length === 2 && !stage.practice;
 
   return (
-    <div className={cd.cdRoot} data-command-deck="" data-testid="command-deck-shell">
+    <div ref={rootRef} className={cd.cdRoot} data-command-deck="" data-testid="command-deck-shell">
       {departureSlot}
       <CommandDeckTopHud
         {...topHud}
