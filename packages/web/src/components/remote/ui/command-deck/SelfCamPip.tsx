@@ -17,6 +17,9 @@ const DRAG_DEADZONE_PX = 6;
 const DOUBLE_CLICK_MS = 220;
 
 export type SelfCamPipProps = {
+  /** The same frame owns a seat in all layouts, so cameras never remount. */
+  mode?: "pip" | "hero" | "split";
+  splitIndex?: number;
   stageRef: RefObject<HTMLElement | null>;
   drawerOpen: boolean;
   prefs: PipPrefs;
@@ -64,6 +67,8 @@ type Interaction =
     };
 
 export function SelfCamPip({
+  mode = "pip",
+  splitIndex = 0,
   stageRef,
   drawerOpen,
   prefs,
@@ -120,6 +125,15 @@ export function SelfCamPip({
     return () => ro.disconnect();
   }, [stageRef, drawerOpen]);
 
+  // A layout change must not leave a delayed thumbnail click or ghost state behind.
+  useEffect(() => {
+    if (mode === "pip") return;
+    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    clickTimerRef.current = null;
+    interactionRef.current = { kind: "idle" };
+    setExpanded(false); setGhost(false); setDragPos(null); setResizeWidth(null);
+  }, [mode]);
+
   // Clear pending click timer on unmount.
   useEffect(() => () => {
     if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
@@ -127,7 +141,7 @@ export function SelfCamPip({
 
   // Collapse expanded PiP on Escape or click outside.
   useEffect(() => {
-    if (!expanded) return;
+    if (mode !== "pip" || !expanded) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
@@ -145,10 +159,11 @@ export function SelfCamPip({
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("pointerdown", onOutside, true);
     };
-  }, [expanded]);
+  }, [expanded, mode]);
 
   // Alt-hold X-Ray Ghost Peek.
   useEffect(() => {
+    if (mode !== "pip") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Alt") setGhost(true);
     };
@@ -164,7 +179,7 @@ export function SelfCamPip({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, []);
+  }, [mode]);
 
   const dockSafeBottom = stageRect.width >= 1180 ? 16 : 74;
   const bounds = computePipBounds(stageRect, drawerOpen && !drawer, dockSafeBottom);
@@ -182,6 +197,7 @@ export function SelfCamPip({
   const resizeCorner = innerResizeCorner(prefs.corner);
 
   const onBodyPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (mode !== "pip") return;
     if (event.button !== 0 && event.pointerType === "mouse") return;
     if ((event.target as HTMLElement | null)?.closest("[data-pip-control], button, a, input, select, textarea, [role=button]")) return;
     if (expanded && (event.target as HTMLElement)?.closest("[data-pip-cam]")) return;
@@ -326,14 +342,24 @@ export function SelfCamPip({
     }
   };
 
+  const splitWidth = Math.max(1, (stageRect.width - 32) / 2);
+  const frame = mode === "pip"
+    ? { width: activeWidth, height: activeHeight, x: pos.x, y: pos.y }
+    : mode === "split"
+      ? { width: splitWidth, height: Math.max(1, stageRect.height - topSafe - 10), x: 12 + splitIndex * (splitWidth + 8), y: topSafe }
+      : { width: stageRect.width, height: Math.max(1, stageRect.height - topSafe), x: 0, y: topSafe };
+
   return (
     <div
       ref={pipRef}
       className={cd.pipFrame}
       role="region"
-      aria-label={`${label} picture-in-picture`}
-      data-testid="cd-self-pip"
-      data-cd-pip={seat}
+      aria-label={mode === "pip" ? `${label} picture-in-picture` : `${label} camera and field`}
+      data-testid={mode === "pip" ? "cd-self-pip" : `cd-seat-frame-${seat}`}
+      data-cd-frame={mode}
+      data-cd-hero={mode === "hero" ? seat : undefined}
+      data-cd-split-seat={mode === "split" ? seat : undefined}
+      data-cd-pip={mode === "pip" ? seat : undefined}
       data-corner={prefs.corner}
       data-expanded={expanded ? "true" : undefined}
       data-dragging={dragPos !== null ? "true" : undefined}
@@ -341,9 +367,9 @@ export function SelfCamPip({
       data-ghost={ghost ? "true" : undefined}
       data-turn={isTurn ? "true" : undefined}
       style={{
-        width: activeWidth,
-        height: activeHeight,
-        transform: `translate3d(${Math.round(pos.x)}px, ${Math.round(pos.y)}px, 0)`,
+        width: frame.width,
+        height: frame.height,
+        transform: `translate3d(${Math.round(frame.x)}px, ${Math.round(frame.y)}px, 0)`,
       }}
       onPointerDownCapture={event => {
         if ((event.target as HTMLElement)?.closest("button, a, input, select, textarea, [data-pip-control]")) {
@@ -367,7 +393,7 @@ export function SelfCamPip({
       onPointerUp={event => finishInteraction(event, false)}
       onPointerCancel={event => finishInteraction(event, true)}
     >
-      <div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
+      {mode === "pip" ? <><div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
         <button type="button" className={cd.pipCtrlBtn} data-pip-control=""
           aria-label={expanded ? "Collapse picture-in-picture" : "Expand picture-in-picture"}
           aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>⤢</button>
@@ -427,7 +453,7 @@ export function SelfCamPip({
         aria-label="Resize picture-in-picture"
         title="Drag to resize"
         onPointerDown={onResizePointerDown}
-      />
+      /></> : null}
 
       <div className={cd.pipBody}>{children}</div>
     </div>

@@ -33,11 +33,11 @@ import { useAdminAccess } from "./admin-watch-list";
 import type { BoardReading, FeedHit, FeedMark, FeedPoint, FeedReticle, FeedStart } from "./feed";
 import type { PopAt, Rect, Tier } from "./popup";
 import { canFlipSummon, interpret, type MoveIntent, type VoiceIntent } from "./grammar";
-import { HoloField, type FieldDrag } from "./holo-field";
-import { useCommandDeckMode, useUnderneathFieldEnabled } from "@/lib/remote/command-deck-mode";
+import type { FieldDrag } from "./holo-field";
+import { useCommandDeckMode } from "@/lib/remote/command-deck-mode";
 import { useFeedRotation } from "@/lib/remote/feed-rotation";
 import { CommandDeckShell } from "./command-deck/CommandDeckShell";
-import cd from "./command-deck/command-deck.module.css";
+import { useFieldTransition } from "./command-deck/use-field-transition";
 import { GuidedSetupCoach, readGuidedQuery } from "./GuidedSetupCoach";
 import { judgeMove, landingForCell, landingLabel, type Landing } from "./placement";
 import { announceManualMove, onManualZoneRequest } from "@/lib/remote/manual-moves";
@@ -223,11 +223,10 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   // DuelCam duel screen (Green Room Match): a trimmed top bar, one shared phase track in the dock, no Tap mode notes.
   const activityUi = inActivity || inDiscordActivity();
   const commandDeckUi = useCommandDeckMode(activityUi);
-  const underneathFieldOptIn = useUnderneathFieldEnabled();
-  const [underneathFieldOpen, setUnderneathFieldOpen] = useState(() => underneathFieldOptIn);
-  useEffect(() => { setUnderneathFieldOpen(underneathFieldOptIn); }, [underneathFieldOptIn]);
-  // The virtual board (HoloField) exists only on the website. False: it is never mounted and nothing can open it. The board state (the twins) is still kept.
-  const showVirtualBoard = !activityUi;
+  // Field is an explicit, session-only 1v1 choice; legacy opt-in preferences never open it on boot.
+  const fieldAvailable = commandDeckUi && room.seatCount === 2 && !isPracticeRoom(room);
+  const field = useFieldTransition(fieldAvailable);
+  const showVirtualBoard = commandDeckUi ? field.open : !activityUi;
   const sayItsName = "";
   const hub = useVideoHub();
   // DuelCam: Discord blocks the camera in its frame, so "Turn camera on" opens the browser webcam companion instead.
@@ -699,7 +698,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const autoDetect = useCardDetection()?.autoDetect;
   diagRef.current = { autoDetect: autoDetect ?? null, videoRate: hub.videoRate, phoneCamera: hub.phones.some(item => item.seat === mySeat) };
   // With no virtual board, a choice saved in this browser has no effect.
-  const webcamOnly = !showVirtualBoard || multi || resolveWebcamOnly(choice);
+  const webcamOnly = commandDeckUi ? !field.open : !showVirtualBoard || multi || resolveWebcamOnly(choice);
   // One switch for the virtual board on my screen on the website (the Virtual board button, W, and the Settings drawer): it hides or shows the board of both seats. The choice is remembered per player.
   const setWebcamOnly = useCallback((next: boolean) => {
     setChoice(next);
@@ -1869,8 +1868,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const cancelChip = () => { if (proposal) setProposal(null); else cancelAttack(); };
 
   // ---- keyboard ----
-  const toggleView = commandDeckUi && underneathFieldOptIn
-    ? () => setUnderneathFieldOpen(open => !open)
+  const toggleView = commandDeckUi
+    ? fieldAvailable ? field.toggle : null
     : !showVirtualBoard || multi ? null : () => setWebcamOnly(!webcamOnly);
   const signalSeat = solo ? state.turnSeat : mySeat;
   const signalShown = live && !practice && (solo || mySeat >= 0) && maySignal(state, signalSeat);
@@ -2644,7 +2643,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       tapMiss={tray?.status === "empty" && tray.seat === seat && layers.layer === "tray" ? tray.tapMiss : undefined} holdSelection={(layers.layer === "tray" || layers.layer === "card") && ctx.current?.seat === seat} onAdd={mark => void addToDeck(seat, mark.cardCode)} onReset={resetFeed} onReadBoard={readBoardInto} prereadScope={prereadScope} prereadMemoryScope={seat === mySeat ? `${room.slug}:${state.match.games.length + 1}` : undefined}
       twin={twin} deckRegistered={!!(registration?.deckRegistered ?? registration?.deck)} deckListSizes={deck ? { deck: deck.main.length, extra: deck.extra.length } : undefined} info={info} extraZones={extraZones} facing={facing(seat)} boardSeats={state.seats} owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
       selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined} targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
-      warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} virtualBoard={commandDeckUi ? false : showVirtualBoard} webcamOnly={commandDeckUi ? true : seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} controls={ownControls && seat === mySeat ? <SeatControls overlay={zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined} onSettings={() => openSettings("camera")} /> : undefined} boardOff={boardOff(seat) ? {} : undefined}
+      warnRefs={warnRefs(seat)} twinCounts={twinCounts(seat)} pickPlate={plate} direct={direct} tournamentTable={isTournamentTable(room)} detectionMode={seat !== mySeat ? stateMode(room.state, seat) ?? "unknown" : undefined} playerId={playerId} viewScope={String(seatCount)} virtualBoard={commandDeckUi ? field.mounted : showVirtualBoard} webcamOnly={commandDeckUi ? !field.mounted : seatWebcam(seat)} onSettings={openSettings} onDock={onSeatDock} controls={ownControls && seat === mySeat ? <SeatControls overlay={zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined} onSettings={() => openSettings("camera")} /> : undefined} boardOff={!field.mounted && boardOff(seat) ? {} : undefined}
       onZoneCard={onZoneCard} onTapPile={autoPilesEnabled() ? (seat, zone) => { cancelRead(); openPile(seat, zone, null); } : undefined} onCamPick={onCamPick} hoverTip={hoverTip} onHoverEnd={clearCamHover} onCardMenu={onCardMenu}
       tokenSlots={!showVirtualBoard && !zonesOnCamera(seat) ? undefined : tokens.placing && !state.seats[seat]?.eliminated ? tokens.openSlots(seat) : control.giveSlots(seat)} onActivate={(key, card) => { if (tokens.placeAt(seat, key, card) || control.giveAt(seat, key, card)) return; if (picking && card && seat !== picking.seat && (card.zone === "monster" || card.zone === "extra-monster")) void declare(seat, card.ref); else if (!picking && (solo || seat === mySeat) && !isPile(key) && card && !card.token && live && !state.seats[seat]?.eliminated) openSubject(card, "board", undefined, true); else if (!picking && (solo || seat === mySeat) && !isPile(key)) openZonePicker(seat, key); else if (!picking && !card && (/^m[1-5]$/.test(key) || control.canGive && /^(s[1-5]|f)$/.test(key))) openZonePicker(seat, key, undefined, true, false, true); else if (card) openSubject(card); }}
       onAttack={(_key, card) => startAttack(seat, card)} onInspect={card => openSubject(card)} onPile={(zone, opener) => openPile(seat, zone, opener)} onDeck={(solo || seat === mySeat) && surrenderable(seat) ? el => { setDeckAt({ seat, rect: el.getBoundingClientRect() }); layers.toggle("deck", el); } : undefined} live={live} drag={fieldDrag(seat)} onPlate={() => { if (plate) void declare(seat); }}
@@ -2657,29 +2656,6 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         : !hub.cameraOn && !hub.starting ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} onClick={event => { event.stopPropagation(); void (hub.manual(seat) ? hub.useWebcam() : hub.enableCamera()); }} data-testid="camera-on-feed">Turn camera on</button> : undefined}
       emptyFeedText={hub.manual(seat) ? `No camera (manual). Use ${voiceRecognition ? "voice, " : ""}typing and ${showVirtualBoard ? "your board twin" : "the pile buttons"}.` : hub.health(seat).label === "Scan mode" ? `Scan mode · follow the ${showVirtualBoard ? "board twin and " : ""}log.` : bot ? "Test opponent. No camera." : seat === mySeat ? (hub.starting ? "Starting your camera…" : "Your camera is off.") : `Waiting for ${name(seat)}'s camera.`} />;
   };
-  const showUnderneathFieldTray = commandDeckUi && ((underneathFieldOptIn && underneathFieldOpen) || (showVirtualBoard && !webcamOnly));
-  const underneathFieldNode = showUnderneathFieldTray ? <>
-    {seatIds.map(seat => {
-      const registration = room.seats.find(item => item.seat === seat), deck = registration?.deck?.deck;
-      return <div key={seat} className={cd.holoTraySeat} data-testid={`cd-holofield-seat-${seat}`}>
-        <div className={cd.holoTraySeatHead}>
-          <span className={cd.lpPipDot} style={{ "--c": COLORS[seat] } as CSSProperties} />
-          <span>{name(seat)}</span>
-        </div>
-        <HoloField seat={seat} name={name(seat)} twin={state.seats[seat]?.twin ?? []} info={info} extraZones={extraZones} facing={facing(seat)}
-          rv={rv[seat] ?? "m1"} onRv={key => setRv(old => ({ ...old, [seat]: key }))} picking={!!picking && seat !== picking.seat}
-          selectedRef={picking?.seat === seat ? picking.ref : selected?.seat === seat ? selected.ref : undefined}
-          targetRef={attack?.targetSeat === seat ? attack.targetCardRef : undefined} freshRef={fresh}
-          warnRefs={warnRefs(seat)} onActivate={(key, card) => { if (tokens.placeAt(seat, key, card) || control.giveAt(seat, key, card)) return; if (picking && card && seat !== picking.seat && (card.zone === "monster" || card.zone === "extra-monster")) void declare(seat, card.ref); else if (!picking && (solo || seat === mySeat) && !isPile(key) && card && !card.token && live && !state.seats[seat]?.eliminated) openSubject(card, "board", undefined, true); else if (!picking && (solo || seat === mySeat) && !isPile(key)) openZonePicker(seat, key); else if (card) openSubject(card); }}
-          onAttack={(_key, card) => startAttack(seat, card)} onInspect={card => openSubject(card)} onPile={(zone, opener) => openPile(seat, zone, opener)}
-          onDeck={(solo || seat === mySeat) && surrenderable(seat) ? el => { setDeckAt({ seat, rect: el.getBoundingClientRect() }); layers.toggle("deck", el); } : undefined}
-          drag={fieldDrag(seat)} tokenSlots={tokens.placing && !state.seats[seat]?.eliminated ? tokens.openSlots(seat) : control.giveSlots(seat)}
-          rotated={seat !== mySeat} twinCounts={twinCounts(seat)} deckListSizes={deck ? { deck: deck.main.length, extra: deck.extra.length } : undefined}
-          deckRegistered={!!(registration?.deckRegistered ?? registration?.deck)} boardSeats={state.seats}
-          owners={state.seats.map(item => ({ seat: item.seat, name: name(item.seat), color: COLORS[item.seat] }))} />
-      </div>;
-    })}
-  </> : undefined;
   const bottomBarNode = !resultShown && (room.status === "ended" || (state.ended && !state.match)) ? null : <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={live && myTurn && !state.attack && !ownFirstPending} nextSeat={nextSeat} passHot={state.phase === "end"} practice={practice} mine={(!solo || practice) && mySeat === turnShown} turnIn={turnIn}
     activity={activityUi || commandDeckUi ? { canPhase: live && myTurn && !state.attack && turnShown >= 0, onPhase: phaseAsk.pick } : undefined}
     backTo={previousYgoPhase(state)} ask={phaseAsk.ask} onAsk={phaseAsk.setAsk} onAskYes={id => { phaseAsk.setAsk(null); phaseBack(id); }} onAskNo={() => phaseAsk.setAsk(null)} onPass={passTurn} dockRef={dockRef}
@@ -2716,11 +2692,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         onSettings: el => toggleDrawerTab("settings", el),
         zones: zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay, testId: ownControls ? "cd-zones-toggle" : "top-zones-toggle" } : undefined,
         give: control.canGive ? { active: control.giving, onGive: control.giveFromHand } : undefined,
-        underneathField: underneathFieldOptIn
-          ? { open: underneathFieldOpen, onToggle: () => setUnderneathFieldOpen(open => !open) }
-          : showVirtualBoard
-            ? { open: !webcamOnly, onToggle: () => setWebcamOnly(!webcamOnly) }
-            : undefined,
+        field: fieldAvailable ? { open: field.open, onToggle: field.toggle } : undefined,
         lpSeats: seatCount === 2 && !practice ? seatIds.map(seat => {
           const plate = !!picking && seat !== picking.seat && !state.seats[seat].eliminated;
           const direct = !solo && mySeat >= 0 && myTurn && live && state.phase === "battle" && !state.attack && seat !== mySeat && !state.seats[seat].eliminated ? { atk: directAtk } : undefined;
@@ -2753,12 +2725,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         renderSeat: renderSeatPanel,
         stageOverlays,
         guidedOverlay: guidedCoachNode,
-        underneathField: underneathFieldNode,
-        onCloseUnderneathField: underneathFieldOptIn
-          ? () => setUnderneathFieldOpen(false)
-          : showVirtualBoard
-            ? () => setWebcamOnly(true)
-            : undefined,
+        fieldOpen: field.open,
+        fieldMounted: field.mounted,
         stageRef: stage,
       }}
       bottomBar={bottomBarNode}
@@ -2791,7 +2759,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         feeds: healthRows.map(row => ({ ...row, color: row.color, mode: isTournamentTable(room) && row.seat !== mySeat ? stateMode(room.state, row.seat) ?? "unknown" : undefined })), extras,
         declare: declareResult,
         extra: !solo && !adminAccess && !inActivity ? <VisionFeedbackSetting promptOnly onChange={onFeedbackPref} /> : undefined }}
-      settings={<SettingsTab room={room} onClose={() => layers.close("log")} matchTimeControl={matchTimeControl} setup={cameraSetup} jump={settingsJump} onJumped={() => setSettingsJump(null)} board={!multi && showVirtualBoard ? { on: !webcamOnly, onChange: on => setWebcamOnly(!on) } : undefined} seatControls={ownControls}
+      settings={<SettingsTab room={room} onClose={() => layers.close("log")} matchTimeControl={matchTimeControl} setup={cameraSetup} jump={settingsJump} onJumped={() => setSettingsJump(null)} board={!commandDeckUi && !multi && showVirtualBoard ? { on: !webcamOnly, onChange: on => setWebcamOnly(!on) } : undefined} seatControls={ownControls}
         voice={voiceRecognition ? { mics: mic.devices, micId: mic.micId, onMic: mic.pickMic, ptt, onPtt: on => { setPtt(on); setHeld(false); }, recognition: voiceRecognition,
           method: <VoiceControls method={voice.method} onMethod={method => { setProposal(null); voice.pickMethod(method); }} logging={room.voiceDiagnosticsEnabled === true && !muted && live} last={diagnostics.last} recentIds={diagnostics.recentIds} onMark={diagnostics.mark} /> } : null} />}
       adminPanel={<AdminTab room={room} isAdmin={adminAccess === true} />} />

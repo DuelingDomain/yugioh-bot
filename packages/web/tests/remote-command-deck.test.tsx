@@ -7,9 +7,7 @@ import { join } from "node:path";
 import { ygoModule, type RemoteActionProposal, type RemoteRoom } from "@yugidraft/shared/remote";
 import {
   COMMAND_DECK_UI_KEY,
-  VIRTUAL_FIELD_KEY,
   isCommandDeckEnabled,
-  isUnderneathFieldEnabled,
 } from "../src/lib/remote/command-deck-mode";
 import {
   DEFAULT_PIP_PREFS,
@@ -23,6 +21,8 @@ import {
   writePipPrefs,
   type PipPrefs,
 } from "../src/components/remote/ui/command-deck/pip-state";
+import s from "../src/components/remote/ui/remote-ui.module.css";
+import { FIELD_TRANSITION_MS } from "../src/components/remote/ui/command-deck/use-field-transition";
 import { SelfCamPip } from "../src/components/remote/ui/command-deck/SelfCamPip";
 import { RemoteTableScreen } from "../src/components/remote/ui/table";
 import * as remoteRoom from "../src/components/remote/ui/use-remote-room";
@@ -51,7 +51,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("command-deck-mode rollback & field opt-in gates", () => {
+describe("command-deck-mode rollback", () => {
   it("enables Command Deck by default in Activity unless ?ui=classic or localStorage override is set", () => {
     expect(isCommandDeckEnabled(true)).toBe(true);
     localStorage.setItem(COMMAND_DECK_UI_KEY, "classic");
@@ -69,14 +69,7 @@ describe("command-deck-mode rollback & field opt-in gates", () => {
     expect(isCommandDeckEnabled(false)).toBe(true);
   });
 
-  it("keeps underneath HoloField off by default and honors ?field=1 or localStorage", () => {
-    expect(isUnderneathFieldEnabled()).toBe(false);
-    localStorage.setItem(VIRTUAL_FIELD_KEY, "1");
-    expect(isUnderneathFieldEnabled()).toBe(true);
-    localStorage.clear();
-    window.history.replaceState({}, "", "/?field=1");
-    expect(isUnderneathFieldEnabled()).toBe(true);
-  });
+
 });
 
 describe("pip-state pure math helpers", () => {
@@ -299,7 +292,10 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.getByTestId("lp-pill-1")).toBeInTheDocument();
     expect(screen.getByTestId("log-button")).toBeInTheDocument();
     expect(screen.queryByTestId("cd-holofield-tray")).toBeNull();
-    expect(screen.queryByTestId("cd-field-toggle")).toBeNull();
+    expect(screen.getByTestId("cd-field-toggle")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByTestId("field-0")).toBeNull();
+    expect(screen.queryByTestId("field-1")).toBeNull();
+    expect(screen.getByTestId("seat-1")).toHaveAttribute("data-wc");
 
     // Opponent is hero, self (seat 0) is PiP; Swap flips them.
     expect(screen.getByTestId("cd-self-pip")).toHaveAttribute("data-cd-pip", "0");
@@ -358,18 +354,103 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
   });
 
-  it("docks horizontal HoloField underneath when opted in via localStorage and toggles cleanly", () => {
-    localStorage.setItem(VIRTUAL_FIELD_KEY, "1");
+  it.each(["button", "hotkey"])("opens both original 3D boards with the %s and returns to PiP without remounting cameras", method => {
+    vi.useFakeTimers();
     renderActivityTable(makeRoom(2));
-    expect(screen.getByTestId("cd-field-toggle")).toBeInTheDocument();
-    expect(screen.getByTestId("cd-holofield-tray")).toBeInTheDocument();
-    expect(screen.getByTestId("field-0")).toBeInTheDocument();
-    expect(screen.getByTestId("field-1")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("cd-holofield-close"));
+    const seats = [screen.getByTestId("seat-0"), screen.getByTestId("seat-1")];
+    const feeds = [screen.getByTestId("feed-0"), screen.getByTestId("feed-1")];
+    const toggle = () => method === "button" ? fireEvent.click(screen.getByTestId("cd-field-toggle")) : fireEvent.keyDown(document.body, { key: "w" });
+    toggle();
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "true");
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-split");
+    expect(screen.getByTestId("cd-layout-split")).toHaveAttribute("aria-pressed", "true");
+    for (const seat of [0, 1]) {
+      expect(screen.getByTestId(`seat-${seat}`)).toBe(seats[seat]);
+      expect(screen.getByTestId(`feed-${seat}`)).toBe(feeds[seat]);
+      expect(seats[seat]).not.toHaveAttribute("data-wc");
+      const wrap = screen.getByTestId(`fwrap-${seat}`);
+      const holo = wrap.querySelector(`:scope > .${s.holo}`)!;
+      expect(holo).toContainElement(screen.getByTestId(`field-${seat}`));
+      expect(holo.querySelectorAll(`:scope > .${s.corner}`)).toHaveLength(4);
+      expect(holo.querySelector(`:scope > .${s.fplate}`)).not.toBeNull();
+      expect(wrap.querySelector(`:scope > .${s.projector}`)).not.toBeNull();
+      expect(seats[seat]).toContainElement(screen.getByTestId(`split-${seat}`));
+      expect(seats[seat].style.getPropertyValue("--split")).toBe("0.6400");
+    }
     expect(screen.queryByTestId("cd-holofield-tray")).toBeNull();
+    expect(screen.getByTestId("cd-top-hud")).toBeInTheDocument();
+    expect(screen.getByTestId("cd-dock-wrap")).toContainElement(screen.getByTestId("rail"));
+    // Split is already active while Field is open; pressing it must not replace prior PiP.
+    fireEvent.click(screen.getByTestId("cd-layout-split"));
+    expect(readPipPrefs().layout).toBe("pip");
+    toggle();
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "false");
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-pip");
+    expect(screen.getByTestId("field-0")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(FIELD_TRANSITION_MS));
+    for (const seat of [0, 1]) {
+      expect(screen.queryByTestId(`field-${seat}`)).toBeNull();
+      expect(screen.queryByTestId(`split-${seat}`)).toBeNull();
+      expect(screen.getByTestId(`seat-${seat}`)).toBe(seats[seat]);
+      expect(screen.getByTestId(`feed-${seat}`)).toBe(feeds[seat]);
+      expect(seats[seat]).toHaveAttribute("data-wc");
+    }
+  });
+
+  it("restores prior split preference, preserves a dragged seam, and lets PiP close Field", () => {
+    vi.useFakeTimers();
+    localStorage.setItem("dd-remote-split:2:0", "0.55");
+    writePipPrefs({ ...DEFAULT_PIP_PREFS, layout: "split", corner: "tl", widthPx: 320 });
+    renderActivityTable(makeRoom(2));
     fireEvent.click(screen.getByTestId("cd-field-toggle"));
-    expect(screen.getByTestId("cd-holofield-tray")).toBeInTheDocument();
+    expect(screen.getByTestId("seat-0").style.getPropertyValue("--split")).toBe("0.5500");
+    fireEvent.keyDown(document.body, { key: "W" });
+    act(() => vi.advanceTimersByTime(FIELD_TRANSITION_MS));
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-split");
+    fireEvent.keyDown(document.body, { key: "w" });
+    fireEvent.click(screen.getByTestId("cd-layout-pip"));
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "false");
+    act(() => vi.advanceTimersByTime(FIELD_TRANSITION_MS));
+    expect(screen.getByTestId("cd-self-pip")).toHaveAttribute("data-corner", "tl");
+    expect(readPipPrefs()).toEqual({ ...DEFAULT_PIP_PREFS, layout: "pip", corner: "tl", widthPx: 320 });
+    expect(screen.queryByTestId("field-0")).toBeNull();
+  });
+
+  it("cancels an unfinished close when Field is reopened", () => {
+    vi.useFakeTimers();
+    renderActivityTable(makeRoom(2));
+    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    const board = screen.getByTestId("field-0");
+    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    act(() => vi.advanceTimersByTime(100));
+    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    act(() => vi.advanceTimersByTime(FIELD_TRANSITION_MS));
+    expect(screen.getByTestId("field-0")).toBe(board);
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "true");
+  });
+
+  it("removes the boards immediately when reduced motion is requested", () => {
+    vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    renderActivityTable(makeRoom(2));
+    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    expect(screen.getByTestId("field-0")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    expect(screen.queryByTestId("field-0")).toBeNull();
+  });
+
+  it.each([1, 2, 3, 4] as const)("ignores legacy field opt-ins on boot for %i seats and gates the toggle to 1v1", count => {
+    window.history.replaceState({}, "", "/?field=1");
+    localStorage.setItem("dd-duelcam-virtual-field", "1");
+    localStorage.setItem("dd-remote-webcam-only:v1:1", "0");
+    renderActivityTable(makeRoom(count));
+    expect(document.querySelector(`.${s.holo}`)).toBeNull();
+    if (count === 2) expect(screen.getByTestId("cd-field-toggle")).toHaveAttribute("aria-pressed", "false");
+    else {
+      expect(screen.queryByRole("button", { name: "Field" })).toBeNull();
+      fireEvent.keyDown(document.body, { key: "w" });
+      expect(document.querySelector(`.${s.holo}`)).toBeNull();
+      expect(document.querySelector('[data-field-open="true"]')).toBeNull();
+    }
   });
 
   it("does not treat a registered deck card as the guided camera test", () => {
@@ -388,6 +469,8 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     renderActivityTable(makeRoom(2));
     expect(screen.queryByTestId("command-deck-shell")).toBeNull();
     expect(screen.getByTestId("remote-table")).not.toHaveAttribute("data-command-deck");
+    fireEvent.keyDown(document.body, { key: "w" });
+    expect(screen.queryByTestId("field-1")).toBeNull();
   });
 
   it("enforces Dueling Domain Brand DNA (obsidian-navy, Sovereign Violet, antique gold; zero cold Cobalt blue)", () => {

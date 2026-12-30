@@ -39,8 +39,8 @@ export type CommandDeckTopHudProps = {
   onSettings: (el: HTMLElement) => void;
   zones?: { on: boolean; onToggle: () => void; testId?: string };
   give?: { active: boolean; onGive: () => void };
-  /** Opt-in underneath HoloField toggle (W). Omitted when opt-in is disabled so no W shortcut or button exists. */
-  underneathField?: { open: boolean; onToggle: () => void };
+  /** 1v1 Virtual Field toggle (W); absent in practice and multi-seat tables. */
+  field?: { open: boolean; onToggle: () => void };
   /** 1v1 only: PiP vs 50/50 Split toggle. */
   layout1v1?: { value: PipLayout; onChange: (next: PipLayout) => void };
   /** 1v1 only: compact LP pill cluster in top-left HUD. */
@@ -118,7 +118,7 @@ export function CommandDeckTopHud({
   onSettings,
   zones,
   give,
-  underneathField,
+  field,
   layout1v1,
   lpSeats,
   leave,
@@ -242,16 +242,16 @@ export function CommandDeckTopHud({
           </button>
         ) : null}
 
-        {underneathField ? (
+        {field ? (
           <button
             type="button"
-            className={`${cd.hudBtn} ${cd.cdHideCompact}`}
-            aria-pressed={underneathField.open}
+            className={cd.hudBtn}
+            aria-pressed={field.open}
             aria-label="Field"
             aria-keyshortcuts="W"
             data-testid="cd-field-toggle"
-            title={underneathField.open ? "Hide the virtual field tray (W)" : "Show the virtual field tray underneath (W)"}
-            onClick={underneathField.onToggle}
+            title={field.open ? "Hide the virtual field (W)" : "Show the virtual field (W)"}
+            onClick={field.onToggle}
           >
             <Icon name="layers" />
             <span>Field</span>
@@ -259,7 +259,7 @@ export function CommandDeckTopHud({
           </button>
         ) : null}
 
-        {give || zones || underneathField ? (
+        {give || zones ? (
           <details className={cd.moreActions} onKeyDown={event => {
             if (event.key === "Escape") {
               event.currentTarget.open = false;
@@ -271,7 +271,6 @@ export function CommandDeckTopHud({
             <div className={cd.morePanel}>
               {give ? <button type="button" className={cd.hudBtn} aria-pressed={give.active} onClick={give.onGive}>Give Card</button> : null}
               {zones ? <button type="button" className={cd.hudBtn} aria-pressed={zones.on} onClick={zones.onToggle}>Zones</button> : null}
-              {underneathField ? <button type="button" className={cd.hudBtn} aria-pressed={underneathField.open} onClick={underneathField.onToggle}>Field</button> : null}
             </div>
           </details>
         ) : null}

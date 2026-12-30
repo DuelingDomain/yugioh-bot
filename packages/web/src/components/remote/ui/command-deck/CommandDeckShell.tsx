@@ -43,12 +43,17 @@ export function CommandDeckShell({
   }, []);
 
   const setLayout = useCallback((layout: PipLayout) => {
+    // Field temporarily displays Split without overwriting the prior camera layout.
+    if (topHud.field?.open) {
+      if (layout === "split") return;
+      topHud.field.onToggle();
+    }
     setPipPrefs(prev => {
       const next = { ...prev, layout };
       writePipPrefs(next);
       return next;
     });
-  }, []);
+  }, [topHud.field]);
 
   const toggleSplit = useCallback(() => {
     setPipPrefs(prev => {
@@ -65,7 +70,7 @@ export function CommandDeckShell({
       {departureSlot}
       <CommandDeckTopHud
         {...topHud}
-        layout1v1={is1v1 ? { value: pipPrefs.layout, onChange: setLayout } : undefined}
+        layout1v1={is1v1 ? { value: stage.fieldOpen ? "split" : pipPrefs.layout, onChange: setLayout } : undefined}
       />
       <CommandDeckStage
         {...stage}

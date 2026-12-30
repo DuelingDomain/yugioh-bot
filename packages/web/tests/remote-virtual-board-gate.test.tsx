@@ -76,14 +76,17 @@ const noBoard = () => {
   expect(screen.queryByTestId("view-board")).toBeNull();
 };
 
-it("has no virtual board in the Activity, and nothing brings it back", () => {
+it("starts with no virtual board in the Activity and opens it only with the explicit 1v1 toggle", async () => {
   localStorage.setItem("dd-remote-webcam-only:v1:1", "0");
   localStorage.setItem("dd-remote-view:1:2:0", "field");
   const { api } = table({ activity: true });
   noBoard();
-  fireEvent.keyDown(document.body, { key: "w" }); noBoard();
+  fireEvent.keyDown(document.body, { key: "w" });
+  expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "true");
+  expect(screen.getByTestId("field-1")).toBeInTheDocument();
+  fireEvent.keyDown(document.body, { key: "w" });
+  await vi.waitFor(noBoard);
   act(() => detect(true)); noBoard();
-  fireEvent.keyDown(document.body, { key: "w" }); noBoard();
   act(() => { api.tokens.start(token); }); noBoard();
   fireEvent.keyDown(document.body, { key: "Escape" });
   expect(screen.queryByTestId("token-bar")).toBeNull();
@@ -92,7 +95,7 @@ it("has no virtual board in the Activity, and nothing brings it back", () => {
   expect(screen.queryByTestId("give-bar")).toBeNull();
   fireEvent.click(screen.getByTestId("settings-button"));
   expect(screen.queryByTestId("board-row")).toBeNull();
-  expect(document.querySelector('[aria-keyshortcuts="W"],[title*="(W)"]')).toBeNull();
+  expect(screen.getByTestId("cd-field-toggle")).toHaveAttribute("aria-keyshortcuts", "W");
 });
 
 it("has pile buttons on each seat in the Activity that open the pile viewer and the Deck menu", () => {

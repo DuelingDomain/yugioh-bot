@@ -3,7 +3,6 @@
 import { useSyncExternalStore } from "react";
 
 export const COMMAND_DECK_UI_KEY = "dd-duelcam-ui";
-export const VIRTUAL_FIELD_KEY = "dd-duelcam-virtual-field";
 
 const listeners = new Set<() => void>();
 const notify = () => { for (const listener of listeners) listener(); };
@@ -12,7 +11,7 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   if (typeof window === "undefined") return () => { listeners.delete(listener); };
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === COMMAND_DECK_UI_KEY || event.key === VIRTUAL_FIELD_KEY) listener();
+    if (event.key === null || event.key === COMMAND_DECK_UI_KEY) listener();
   };
   const onPop = () => listener();
   window.addEventListener("storage", onStorage);
@@ -55,38 +54,11 @@ export function useCommandDeckMode(activityUi: boolean): boolean {
   );
 }
 
-/**
- * Opt-in gate for docking the existing horizontal HoloField underneath the camera stage in DuelCam.
- * Disabled by default; enabled when `?field=1` or `localStorage["dd-duelcam-virtual-field"] === "1"`.
- */
-export function isUnderneathFieldEnabled(): boolean {
-  const param = queryParam("field");
-  if (param === "1") return true;
-  if (param === "0") return false;
-  return storageItem(VIRTUAL_FIELD_KEY) === "1";
-}
-
-export function useUnderneathFieldEnabled(): boolean {
-  return useSyncExternalStore(
-    subscribe,
-    () => isUnderneathFieldEnabled(),
-    () => false,
-  );
-}
-
 /** Programmatically toggle stored preferences (useful in tests and settings). */
 export function setCommandDeckUiPref(mode: "command-deck" | "classic" | null) {
   try {
     if (mode === null) window.localStorage.removeItem(COMMAND_DECK_UI_KEY);
     else window.localStorage.setItem(COMMAND_DECK_UI_KEY, mode);
-  } catch { /* storage blocked */ }
-  notify();
-}
-
-export function setUnderneathFieldPref(enabled: boolean) {
-  try {
-    if (enabled) window.localStorage.setItem(VIRTUAL_FIELD_KEY, "1");
-    else window.localStorage.removeItem(VIRTUAL_FIELD_KEY);
   } catch { /* storage blocked */ }
   notify();
 }

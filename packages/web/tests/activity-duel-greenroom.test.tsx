@@ -76,12 +76,13 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.getAllByRole("list", { name: /phases/i })).toHaveLength(1);
   expect(screen.queryByTestId("phase-track-0")).toBeNull();
   expect(screen.queryByTestId("phase-track-1")).toBeNull();
-  // No logo link out of a running duel, no "Remote Duel" crumb, no virtual board and no Field (W) switch.
+  // No logo link out of a running duel, no "Remote Duel" crumb, no virtual board on boot; Field (W) is an explicit opt-in.
   expect(screen.queryByRole("link", { name: /Leave the table/ })).toBeNull();
   expect(screen.queryByText("Remote Duel")).toBeNull();
   expect(within(dock).queryByRole("button", { name: "My field" })).toBeNull();
   expect(screen.queryByTestId("view-board")).toBeNull();
   expect(screen.queryByTestId("field-1")).toBeNull();
+  expect(screen.getByTestId("cd-field-toggle")).toHaveAttribute("aria-pressed", "false");
   expect(screen.getByTestId("seat-1")).toHaveAttribute("data-wc");
 });
 

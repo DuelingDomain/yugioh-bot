@@ -21,9 +21,8 @@ export type CommandDeckStageProps = {
   renderSeat: (seat: number) => ReactNode;
   stageOverlays?: ReactNode;
   guidedOverlay?: ReactNode;
-  /** Optional underneath horizontal HoloField tray (only rendered when opt-in is enabled and open). */
-  underneathField?: ReactNode;
-  onCloseUnderneathField?: () => void;
+  fieldOpen?: boolean;
+  fieldMounted?: boolean;
   stageRef?: React.RefObject<HTMLElement | null>;
 };
 
@@ -42,8 +41,8 @@ export function CommandDeckStage({
   renderSeat,
   stageOverlays,
   guidedOverlay,
-  underneathField,
-  onCloseUnderneathField,
+  fieldOpen = false,
+  fieldMounted = false,
   stageRef: externalStageRef,
 }: CommandDeckStageProps) {
   const internalStageRef = useRef<HTMLElement>(null);
@@ -88,7 +87,7 @@ export function CommandDeckStage({
   const layoutMode = practice || seatCount === 1
     ? "practice"
     : is1v1
-      ? (pipPrefs.layout === "split" ? "1v1-split" : "1v1-pip")
+      ? (fieldOpen || pipPrefs.layout === "split" ? "1v1-split" : "1v1-pip")
       : is3Way
         ? "3-way"
         : "4-way";
@@ -103,7 +102,6 @@ export function CommandDeckStage({
   const ownSeatIn1v1 = seatIds.includes(mySeat) ? mySeat : seatIds[0] ?? 0;
   const oppSeatIn1v1 = seatIds.find(s => s !== ownSeatIn1v1) ?? seatIds[1] ?? 1;
   const heroSeat1v1 = swapped ? ownSeatIn1v1 : oppSeatIn1v1;
-  const pipSeat1v1 = swapped ? oppSeatIn1v1 : ownSeatIn1v1;
 
   // 3-way ordering: put my seat at bottom center, other two in top row.
   const bottomSeat3 = seatIds.includes(mySeat) ? mySeat : seatIds[2] ?? seatIds[0];
@@ -139,6 +137,8 @@ export function CommandDeckStage({
         aria-label="Duel table"
         data-testid="cd-stage"
         data-cd-layout={layoutMode}
+        data-field-open={is1v1 && fieldOpen ? "true" : "false"}
+        data-field-mounted={is1v1 && fieldMounted ? "true" : undefined}
         data-cd-spotlight={activeSpotlight !== null ? "true" : undefined}
       >
         {guidedOverlay ? (
@@ -153,12 +153,13 @@ export function CommandDeckStage({
           <div className={cd.heroSlot} data-cd-hero={seatIds[0]}>
             {seatIds.map(seat => renderSeat(seat))}
           </div>
-        ) : layoutMode === "1v1-pip" ? (
-          <>
-            <div className={cd.heroSlot} data-cd-hero={heroSeat1v1}>
-              {renderSeat(heroSeat1v1)}
-            </div>
+        ) : is1v1 ? (
+          // Stable keyed wrappers keep each SeatPanel and live video attached across every layout.
+          seatIds.map((seat, index) => (
             <SelfCamPip
+              key={seat}
+              mode={layoutMode === "1v1-split" ? "split" : seat === heroSeat1v1 ? "hero" : "pip"}
+              splitIndex={index}
               stageRef={stageRef}
               drawerOpen={drawerOpen}
               prefs={pipPrefs}
@@ -168,18 +169,12 @@ export function CommandDeckStage({
               onSwap={() => setSwapped(prev => !prev)}
               rotated180={rotated180}
               onRotate180={onRotate180}
-              isTurn={pipSeat1v1 === turnSeat}
-              seat={pipSeat1v1}
-              label={nameOf(pipSeat1v1)}
+              isTurn={seat === turnSeat}
+              seat={seat}
+              label={nameOf(seat)}
             >
-              {renderSeat(pipSeat1v1)}
-            </SelfCamPip>
-          </>
-        ) : layoutMode === "1v1-split" ? (
-          seatIds.map(seat => (
-            <div key={seat} className={cd.seatTile} data-cd-split-seat={seat}>
               {renderSeat(seat)}
-            </div>
+            </SelfCamPip>
           ))
         ) : activeSpotlight !== null ? (
           <>
@@ -221,24 +216,6 @@ export function CommandDeckStage({
         )}
       </main>
 
-      {underneathField ? (
-        <section className={cd.holoTray} data-testid="cd-holofield-tray" aria-label="Virtual field">
-          <div className={cd.holoTrayHead}>
-            <span className={cd.holoTrayTitle}>Virtual Field</span>
-            {onCloseUnderneathField ? (
-              <button
-                type="button"
-                className={cd.pipCtrlBtn}
-                data-testid="cd-holofield-close"
-                onClick={onCloseUnderneathField}
-              >
-                Hide field
-              </button>
-            ) : null}
-          </div>
-          <div className={cd.holoTrayGrid}>{underneathField}</div>
-        </section>
-      ) : null}
     </>
   );
 }
