@@ -388,3 +388,12 @@ describe("SettingsTab Run Guided Setup again", () => {
     });
   });
 });
+
+it("shows a recoverable guided-setup error when practice creation fails", async () => {
+  navMocks.createPracticeTable.mockRejectedValueOnce(new Error("Practice unavailable"));
+  const room = practiceRoom({ status: "active", startedAt: Date.now() });
+  render(<VideoHubProvider room={room}><SettingsTab room={room} voice={null} setup={{ room, isAdmin: false, collecting: false, onCameraOff: vi.fn(), onFeedbackPref: vi.fn() }} /></VideoHubProvider>);
+  await act(async () => { fireEvent.click(screen.getByTestId("run-guided-setup")); });
+  expect(screen.getByRole("alert")).toHaveTextContent("Practice unavailable");
+  expect(screen.getByTestId("run-guided-setup")).toBeEnabled();
+});

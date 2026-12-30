@@ -100,7 +100,7 @@ export function placeLpPopover(anchor: Rect, seat: Rect, avoid: readonly Rect[],
 /** What the popover must not cover: the phases, the bottom bar and an open card inspector or card popup. */
 const KEEP_VISIBLE = '[data-testid^="phase-track"],[data-testid="rail"],[data-layer="insp"],[data-layer="card"]';
 
-type Props = { /** The LP total that opened it. */ anchor: RefObject<HTMLButtonElement | null>; seat: number; name: string; you: boolean; lp: number;
+type Props = { placement?: "auto" | "below"; /** The LP total that opened it. */ anchor: RefObject<HTMLButtonElement | null>; seat: number; name: string; you: boolean; lp: number;
   /** Text already in the box, such as the attacker's ATK of a direct attack. */ prefill?: string; onLp: OnLp; undo?: LpUndo; onClose: () => void };
 
 /** One popover at a time: a new one closes the one before. */
@@ -112,7 +112,7 @@ export function LpPopover(props: Props) {
   return <><span ref={marker} hidden />{root ? createPortal(<LpPanel {...props} floating={root === document.body} />, root) : null}</>;
 }
 
-function LpPanel({ anchor, seat, name, you, lp, prefill = "", onLp, undo, onClose, floating }: Props & { floating: boolean }) {
+function LpPanel({ anchor, seat, name, you, lp, prefill = "", onLp, undo, onClose, floating, placement = "auto" }: Props & { floating: boolean }) {
   const [text, setText] = useState(prefill); const [refused, setRefused] = useState(false);
   // Changes on their way to the server. The newest undo entry is not known until they arrive.
   const [sending, setSending] = useState(0);
@@ -142,7 +142,9 @@ function LpPanel({ anchor, seat, name, you, lp, prefill = "", onLp, undo, onClos
       const visual = window.visualViewport, x = visual?.offsetLeft ?? 0, y = visual?.offsetTop ?? 0;
       const view = { left: x + EDGE, top: y + EDGE, right: x + (visual?.width ?? window.innerWidth) - EDGE, bottom: y + (visual?.height ?? window.innerHeight) - EDGE };
       const avoid = Array.from(document.querySelectorAll(KEEP_VISIBLE), el => el.getBoundingClientRect()).filter(rect => rect.width && rect.height && overlaps(rect, view));
-      const next = placeLpPopover(own, area, avoid, node.offsetWidth, node.offsetHeight, view);
+      const next = placement === "below"
+        ? { left: Math.max(view.left, Math.min(own.left, view.right - node.offsetWidth)), top: Math.min(own.bottom + GAP, Math.max(view.top, view.bottom - node.offsetHeight)) }
+        : placeLpPopover(own, area, avoid, node.offsetWidth, node.offsetHeight, view);
       setAt(old => old && old.left === next.left && old.top === next.top ? old : next);
     };
     place();
@@ -177,8 +179,8 @@ function LpPanel({ anchor, seat, name, you, lp, prefill = "", onLp, undo, onClos
   return <div ref={box} className={s.pop} role="dialog" aria-label={whose} data-testid="lp-popover" data-seat={seat} data-floating={floating || undefined} onKeyDown={onKey}
     style={at ? { left: at.left, top: at.top } : { left: EDGE, top: EDGE, visibility: "hidden" }}>
     <div className={s.head}><h3>{whose}</h3><b data-testid="lp-popover-total">{lp}</b></div>
-    <input ref={field} className={s.field} type="text" autoComplete="off" spellCheck={false} enterKeyHint="done" placeholder="−2800, +1000 or =2800" aria-label={`Change ${you ? "your" : `${name}'s`} LP`}
-      aria-describedby={hint} aria-invalid={refused || undefined} value={text} onChange={event => { setText(event.target.value); setRefused(false); }} />
+    <div className={s.entry}><input ref={field} className={s.field} type="text" autoComplete="off" spellCheck={false} enterKeyHint="done" placeholder="−2800, +1000 or =2800" aria-label={`Change ${you ? "your" : `${name}'s`} LP`}
+      aria-describedby={hint} aria-invalid={refused || undefined} value={text} onChange={event => { setText(event.target.value); setRefused(false); }} /><button type="button" className={s.apply} disabled={!input || tooHigh} onClick={() => { if (input && !tooHigh) { apply(input); close(); } }}>Apply</button></div>
     <p id={hint} className={s.preview} role="status" data-bad={refused || undefined} data-testid="lp-preview">
       {tooHigh ? `LP cannot go above ${LP_MAX}` : input ? `${lp} → ${totalAfter(lp, delta)} (${delta ? sg(delta) : "no change"})`
         : refused ? "Not an amount. Use −2800, +1000, =2800 or /2" : "A number alone sets the total. Enter applies."}</p>

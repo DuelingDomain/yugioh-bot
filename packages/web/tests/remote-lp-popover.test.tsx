@@ -117,7 +117,7 @@ it("changes LP from the table: a step, an exact total from the newest LP, and Un
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: () => undefined, configurable: true });
   const action = vi.fn(async (_: RemoteAction) => room);
   const newest = structuredClone(room); newest.state.seats[1].resources.lp = 7000;
-  vi.spyOn(remoteRoom, "useRemoteRoom").mockReturnValue({ room, action, operation: vi.fn(), transaction: vi.fn(async (work: (latest: RemoteRoom) => unknown) => work(newest)) } as unknown as remoteRoom.RoomController);
+  vi.spyOn(remoteRoom, "useRemoteRoom").mockReturnValue({ room, action, operation: vi.fn(), transaction: vi.fn(async (work: (latest: RemoteRoom, send: typeof action) => unknown) => work(newest, action)) } as unknown as remoteRoom.RoomController);
   vi.spyOn(watcher, "AutoFieldWatcher").mockReturnValue(<></>); vi.spyOn(scanReview, "PhoneScanReview").mockReturnValue(<></>);
   render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />);
   expect(screen.queryByRole("button", { name: "Player 2 minus 500" })).toBeNull();
@@ -125,9 +125,27 @@ it("changes LP from the table: a step, an exact total from the newest LP, and Un
   fireEvent.click(screen.getByRole("button", { name: "Player 2 minus 500" }));
   await waitFor(() => expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ type: "lp.change", actorSeat: 0, seat: 1, delta: -500 }), undefined));
   type("2800"); enter();
-  await waitFor(() => expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ type: "lp.change", seat: 1, delta: -4200 }), undefined));
+  await waitFor(() => expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ type: "lp.change", seat: 1, delta: -4200 })));
   fireEvent.click(total); fireEvent.click(screen.getByTestId("lp-undo"));
   await waitFor(() => expect(action).toHaveBeenLastCalledWith(expect.objectContaining({ type: "undo", targetActionId: room.state.undoHistory!.at(-1)!.actionId }), undefined));
   fireEvent.click(screen.getByRole("button", { name: "Player 1, 8000 life points. Change LP" }));
   expect(screen.getByTestId("lp-undo")).toHaveAttribute("title", "Your last LP change was on Player 2's LP");
+});
+
+it("serializes two rapid halves against the updated LP total", async () => {
+  const { createRoomMutationQueue } = await import("../src/lib/remote/room-mutations");
+  let room: RemoteRoom = { ...tapRoom(), lastEventAt: Date.now(), startedAt: Date.now() };
+  const post = vi.fn(async (action: Parameters<typeof applyTap>[1]) => { await Promise.resolve(); room = applyTap(room, action); return room; });
+  const queue = createRoomMutationQueue(() => room, post);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ phones: [], modes: [] })));
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.spyOn(remoteRoom, "useRemoteRoom").mockReturnValue({ room, ...queue, operation: vi.fn() } as unknown as remoteRoom.RoomController);
+  vi.spyOn(watcher, "AutoFieldWatcher").mockReturnValue(<></>);
+  vi.spyOn(scanReview, "PhoneScanReview").mockReturnValue(<></>);
+  render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />);
+  fireEvent.click(screen.getByTestId("lp-pill-0"));
+  fireEvent.click(screen.getByRole("button", { name: "Halve your LP" }));
+  fireEvent.click(screen.getByRole("button", { name: "Halve your LP" }));
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect(room.state.seats[0].resources.lp).toBe(2000);
 });

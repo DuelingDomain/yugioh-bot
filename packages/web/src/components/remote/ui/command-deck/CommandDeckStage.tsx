@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import type { Player } from "../chrome";
 import { SelfCamPip } from "./SelfCamPip";
 import type { PipPrefs } from "./pip-state";
+import s from "../remote-ui.module.css";
 import cd from "./command-deck.module.css";
 
 export type CommandDeckStageProps = {
@@ -131,12 +132,13 @@ export function CommandDeckStage({
     <>
       <main
         ref={stageRef}
-        className={cd.stage}
+        className={fieldOpen ? s.stage : cd.stage}
         id="stage"
         tabIndex={-1}
         aria-label="Duel table"
         data-testid="cd-stage"
-        data-cd-layout={layoutMode}
+        data-cd-layout={fieldOpen ? undefined : layoutMode}
+        data-classic-field={fieldOpen || undefined}
         data-field-open={is1v1 && fieldOpen ? "true" : "false"}
         data-field-mounted={is1v1 && fieldMounted ? "true" : undefined}
         data-cd-spotlight={activeSpotlight !== null ? "true" : undefined}
@@ -158,7 +160,7 @@ export function CommandDeckStage({
           seatIds.map((seat, index) => (
             <SelfCamPip
               key={seat}
-              mode={layoutMode === "1v1-split" ? "split" : seat === heroSeat1v1 ? "hero" : "pip"}
+              mode={fieldOpen ? "classic" : layoutMode === "1v1-split" ? "split" : seat === heroSeat1v1 ? "hero" : "pip"}
               splitIndex={index}
               stageRef={stageRef}
               drawerOpen={drawerOpen}

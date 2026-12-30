@@ -28,8 +28,10 @@ function soloTable() {
   return screen.getByTestId("seat-1");
 }
 
-it("keeps the bot's virtual board on at a website 1v1 table", () => {
-  expect(soloTable()).not.toHaveAttribute("data-wc");
+it("defaults the website 1v1 table to camera-only Command Deck", async () => {
+  expect(soloTable()).toHaveAttribute("data-wc");
+  expect(screen.getByTestId("command-deck-shell")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByTestId("field-1")).toBeNull());
 });
 
 it("defaults the virtual board off in the Activity and toggles it cleanly with W in 1v1 Command Deck", async () => {
@@ -48,5 +50,5 @@ it("defaults the virtual board off in the Activity and toggles it cleanly with W
   expect(screen.getByTestId("field-1")).toBeInTheDocument();
   fireEvent.keyDown(document.body, { key: "w" });
   await waitFor(() => expect(bot).toHaveAttribute("data-wc"));
-  expect(screen.queryByTestId("field-1")).toBeNull();
+  await waitFor(() => expect(screen.queryByTestId("field-1")).toBeNull());
 });

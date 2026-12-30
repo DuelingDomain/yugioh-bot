@@ -21,8 +21,8 @@ export interface PipBounds {
 
 export const PIP_STORAGE_KEY = "dd-command-deck-pip:v1";
 export const PIP_ASPECT = 16 / 9;
-export const PIP_MIN_WIDTH = 180;
-export const PIP_MAX_WIDTH = 440;
+export const PIP_MIN_WIDTH = 200;
+export const PIP_MAX_WIDTH = 560;
 export const PIP_DEFAULT_WIDTH = 260;
 
 export const DEFAULT_PIP_PREFS: PipPrefs = {
@@ -60,9 +60,9 @@ export function writePipPrefs(prefs: PipPrefs): void {
   }
 }
 
-/** Clamps PiP width to `[180, min(440, stageWidth * 0.34)]` (always keeping `min <= max`). */
+/** Clamps PiP width to `[200, min(560, stageWidth - 32)]` (always keeping `min <= max`). */
 export function clampPipWidth(widthPx: number, stageWidth: number): number {
-  const maxByStage = stageWidth > 0 ? Math.floor(stageWidth * 0.34) : PIP_MAX_WIDTH;
+  const maxByStage = stageWidth > 0 ? Math.floor(stageWidth - 32) : PIP_MAX_WIDTH;
   const max = Math.max(PIP_MIN_WIDTH, Math.min(PIP_MAX_WIDTH, maxByStage));
   return Math.max(PIP_MIN_WIDTH, Math.min(max, Math.round(widthPx)));
 }

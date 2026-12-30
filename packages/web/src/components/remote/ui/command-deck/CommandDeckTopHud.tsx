@@ -88,6 +88,7 @@ function HudLpPill({ seat }: { seat: HudLpSeat }) {
       {prefill !== null && seat.canLp ? (
         <LpPopover
           anchor={btnRef}
+          placement="below"
           seat={seat.seat}
           name={seat.name}
           you={seat.you}
@@ -157,7 +158,7 @@ export function CommandDeckTopHud({
           </span>
         ) : null}
 
-        {lpSeats && lpSeats.length === 2 ? (
+        {lpSeats && lpSeats.length > 0 ? (
           <>
             <span className={cd.hudDivider} aria-hidden="true" />
             <div className={cd.lpCluster} role="group" aria-label="Life points" data-testid="cd-lp-cluster">
@@ -171,6 +172,7 @@ export function CommandDeckTopHud({
 
       {/* Top-Right Glass Cluster: [PiP | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
       <div className={cd.hudCluster} data-testid="cd-hud-right">
+        <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles">Players ···</summary><div className={cd.seatActionsPanel} data-cd-seat-actions="" /></details>
         {layout1v1 ? (
           <div className={cd.layoutSeg} role="group" aria-label="Camera layout" data-testid="cd-layout-toggle">
             <button

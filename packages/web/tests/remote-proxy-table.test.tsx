@@ -43,7 +43,7 @@ it("saves a drag of a controlled card as a layout with no log dot, and a drop on
     }
     await act(async () => { view.rerender(<RemoteTableScreen slug={slug} hybridEnabled={false} />); });
   };
-  const dot = () => screen.getAllByRole("button", { name: /log/i }).map(button => button.innerHTML).join();
+  const dot = () => screen.getByTestId("log-button").innerHTML;
   const quiet = dot();
   await drag(center("M3"), { x: .5, y: .12 });
   expect(sent).toEqual([{ type: "twin.layout", actorSeat: 0, seat: 0, cardRef: "given", layout: { x: expect.closeTo(.5, 2), y: expect.any(Number) } }]);

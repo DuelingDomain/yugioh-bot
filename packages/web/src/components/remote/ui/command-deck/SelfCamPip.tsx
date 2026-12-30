@@ -18,7 +18,7 @@ const DOUBLE_CLICK_MS = 220;
 
 export type SelfCamPipProps = {
   /** The same frame owns a seat in all layouts, so cameras never remount. */
-  mode?: "pip" | "hero" | "split";
+  mode?: "pip" | "hero" | "split" | "classic";
   splitIndex?: number;
   stageRef: RefObject<HTMLElement | null>;
   drawerOpen: boolean;
@@ -123,7 +123,7 @@ export function SelfCamPip({
     if (hud) ro.observe(hud);
     if (drawerNode) ro.observe(drawerNode);
     return () => ro.disconnect();
-  }, [stageRef, drawerOpen]);
+  }, [stageRef, drawerOpen, mode]);
 
   // A layout change must not leave a delayed thumbnail click or ghost state behind.
   useEffect(() => {
@@ -181,7 +181,8 @@ export function SelfCamPip({
     };
   }, [mode]);
 
-  const dockSafeBottom = stageRect.width >= 1180 ? 16 : 74;
+  const desiredWidth = expanded ? Math.min(520, Math.max(320, Math.round(stageRect.width * 0.38))) : clampPipWidth(resizeWidth ?? prefs.widthPx, stageRect.width);
+  const dockSafeBottom = desiredWidth + 16 > (stageRect.width - 800) / 2 ? 82 : 16;
   const bounds = computePipBounds(stageRect, drawerOpen && !drawer, dockSafeBottom);
   bounds.top = topSafe;
   if (drawer?.side === "right") bounds.right = Math.max(bounds.left, stageRect.width - drawer.width - 16);
@@ -202,6 +203,9 @@ export function SelfCamPip({
     if ((event.target as HTMLElement | null)?.closest("[data-pip-control], button, a, input, select, textarea, [role=button]")) return;
     if (expanded && (event.target as HTMLElement)?.closest("[data-pip-cam]")) return;
     suppressClickRef.current = true;
+    // Capture at the grip immediately: a fast first move can already be outside the frame.
+    // The deadzone still decides whether this gesture is a click or a drag.
+    try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
     interactionRef.current = {
       kind: "arming",
       pointerId: event.pointerId,
@@ -327,12 +331,13 @@ export function SelfCamPip({
       clickTimerRef.current = null;
     }
     setExpanded(false);
+    setResizeWidth(activeWidth);
     const dirX: 1 | -1 = resizeCorner === "tl" || resizeCorner === "bl" ? -1 : 1;
     interactionRef.current = {
       kind: "resizing",
       pointerId: event.pointerId,
       startX: event.clientX,
-      startWidth: baseWidth,
+      startWidth: activeWidth,
       dirX,
     };
     try {
@@ -347,12 +352,12 @@ export function SelfCamPip({
     ? { width: activeWidth, height: activeHeight, x: pos.x, y: pos.y }
     : mode === "split"
       ? { width: splitWidth, height: Math.max(1, stageRect.height - topSafe - 10), x: 12 + splitIndex * (splitWidth + 8), y: topSafe }
-      : { width: stageRect.width, height: Math.max(1, stageRect.height - topSafe), x: 0, y: topSafe };
+      : { width: stageRect.width, height: stageRect.height, x: 0, y: 0 };
 
   return (
     <div
       ref={pipRef}
-      className={cd.pipFrame}
+      className={mode === "classic" ? cd.classicFrame : cd.pipFrame}
       role="region"
       aria-label={mode === "pip" ? `${label} picture-in-picture` : `${label} camera and field`}
       data-testid={mode === "pip" ? "cd-self-pip" : `cd-seat-frame-${seat}`}
@@ -366,7 +371,7 @@ export function SelfCamPip({
       data-resizing={resizeWidth !== null ? "true" : undefined}
       data-ghost={ghost ? "true" : undefined}
       data-turn={isTurn ? "true" : undefined}
-      style={{
+      style={mode === "classic" ? undefined : {
         width: frame.width,
         height: frame.height,
         transform: `translate3d(${Math.round(frame.x)}px, ${Math.round(frame.y)}px, 0)`,
@@ -393,7 +398,7 @@ export function SelfCamPip({
       onPointerUp={event => finishInteraction(event, false)}
       onPointerCancel={event => finishInteraction(event, true)}
     >
-      {mode === "pip" ? <><div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
+      {mode === "pip" ? <><div className={cd.pipGrip} title="Drag camera to any corner" aria-label="Drag camera to any corner" data-testid="cd-pip-grip"><span aria-hidden="true">⠿</span><span>{label}</span></div><div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
         <button type="button" className={cd.pipCtrlBtn} data-pip-control=""
           aria-label={expanded ? "Collapse picture-in-picture" : "Expand picture-in-picture"}
           aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>⤢</button>

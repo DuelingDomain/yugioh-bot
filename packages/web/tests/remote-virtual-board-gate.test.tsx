@@ -154,7 +154,8 @@ it("picks a zone with the zone buttons when the camera has no zone grid", async 
   expect(sent(action)).toContainEqual(expect.objectContaining({ type: "twin.place", seat: 1, give: true, card: expect.objectContaining({ slot: 3 }) }));
 });
 
-it("keeps the virtual board on the website table", () => {
+it("keeps the virtual board on the website Classic fallback", () => {
+  localStorage.setItem("dd-duelcam-ui", "classic");
   const { api } = table({ activity: false });
   const seat = screen.getByTestId("seat-1");
   expect(screen.getByTestId("field-1")).toBeInTheDocument();

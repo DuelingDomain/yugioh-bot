@@ -83,10 +83,12 @@ export function useControlChange({ act, room, live, extraZones, layers, info, na
 
   /** "Take control" from the card menu. A Spell, Trap or Field Spell on the field goes to the first free zone of its row; a monster asks for its zone. A card in a Graveyard also asks its position. */
   const take = (taker: number, fromSeat: number, card: TwinCard) => {
-    const row = rowFor(card), free = freeZones(taker, row), revive = inPile(card);
-    if (!free.length) { toast(fullText(taker, row)); return false; }
+    const preferred = rowFor(card), preferredFree = freeZones(taker, preferred), revive = inPile(card);
+    const row = preferredFree.length ? preferred : (["monster", "spell-trap", "field"] as const).find(candidate => freeZones(taker, candidate).length);
+    if (!row) { toast(fullText(taker, preferred)); return false; }
+    const free = freeZones(taker, row);
     // A monster that is used as a Continuous Spell can go to either row: ask.
-    if (!revive && (free.length === 1 || row === "spell-trap" && !isMonsterInfo(info(cardCode(card))))) moveNow(solo ? taker : mySeat, fromSeat, taker, card, row, free[0]);
+    if (row === preferred && !revive && (free.length === 1 || row === "spell-trap" && !isMonsterInfo(info(cardCode(card))))) moveNow(solo ? taker : mySeat, fromSeat, taker, card, row, free[0]);
     else open({ step: "place", taker, from: fromSeat, card, revive, row });
     return true;
   };

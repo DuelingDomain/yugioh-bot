@@ -52,11 +52,12 @@ it("takes a Spell/Trap to the first free Spell & Trap Zone and a Field Spell to 
   expect(table.card(1, "field").ownerSeat).toBeUndefined();
 });
 
-it("says why a Field Spell cannot be taken while my Field Zone is occupied", () => {
+it("offers another row when the preferred Field Zone is occupied", () => {
   const table = mount(put(put(tapRoom(), 0, { ref: "mine", zone: "field", cardId: 2 }), 1, { ref: "theirs", zone: "field", cardId: 2 }));
   act(() => { table.get().take(0, 1, table.card(1, "theirs")); });
   expect(table.sent).toEqual([]);
-  expect(table.toast).toHaveBeenCalledWith(expect.stringContaining("already a card in your Field Zone"));
+  expect(screen.getByTestId("control-row-monster")).toHaveAttribute("aria-pressed", "true");
+  expect(table.toast).not.toHaveBeenCalled();
 });
 
 it("asks for the zone of a taken monster, and can place it in a Spell & Trap Zone", async () => {
@@ -118,4 +119,15 @@ it("the give dialog sends the chosen row, face and position", async () => {
   click("give-face-down");
   await act(async () => { click("give-choose-zone"); });
   expect(table.sent[2]).toMatchObject({ zone: "field", give: true, seat: 1, card: { cardId: 2, faceUp: false } });
+});
+
+it("opens another row when all Main Monster Zones are occupied", async () => {
+  let room = tapRoom();
+  for (let slot = 1; slot <= 5; slot++) room.state.seats[0].twin.push({ ref: `m${slot}`, zone: "monster", slot, cardId: 100 + slot, faceUp: true, position: "attack" });
+  room = put(room, 1, { ref: "theirs", zone: "monster", slot: 1, cardId: 1 });
+  const table = mount(room);
+  act(() => { expect(table.get().take(0, 1, table.card(1, "theirs"))).toBe(true); });
+  expect(screen.getByTestId("control-row-spell-trap")).toHaveAttribute("aria-pressed", "true");
+  await act(async () => { click("control-zone-S3"); });
+  expect(table.sent[0]).toMatchObject({ type: "twin.control", zone: "spell-trap", slot: 3 });
 });

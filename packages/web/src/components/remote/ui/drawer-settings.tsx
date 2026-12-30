@@ -367,6 +367,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
   const playing = room.mySeat >= 0;
   const userId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
   const [guidedBusy, setGuidedBusy] = useState(false);
+  const [guidedError, setGuidedError] = useState<string | null>(null);
   const runGuidedSetup = useCallback(async () => {
     if (userId === undefined || guidedBusy) return;
     resetDuelcamSetup(userId);
@@ -375,11 +376,14 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
       onClose?.();
       return;
     }
+    setGuidedError(null);
     setGuidedBusy(true);
     try {
       const practice = await createPracticeTable();
       const returnTo = remoteTableHref(room.slug);
       remoteNavigate(`/duels/remote/${encodeURIComponent(practice.slug)}?guided=1&returnTo=${encodeURIComponent(returnTo)}`);
+    } catch (error) {
+      setGuidedError(error instanceof Error ? error.message : "Could not open guided setup. Try again.");
     } finally {
       setGuidedBusy(false);
     }
@@ -435,6 +439,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
         {ids.map(id => <button key={id} type="button" className={d.chip} data-testid={`settings-jump-${id}`} onClick={() => go(id)}>{SECTION_LABELS[id] ?? id}</button>)}
       </nav>
     </div> : null}
+    {guidedError ? <p role="alert" data-testid="guided-setup-error">{guidedError}</p> : null}
     <div ref={body}>
       {grouped ? <div className={d.bentoGrid} data-testid="settings-cards">
         <CameraSourceCard room={room} />

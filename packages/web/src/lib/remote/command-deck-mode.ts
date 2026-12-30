@@ -35,14 +35,12 @@ function storageItem(key: string): string | null {
 
 /**
  * Presentation gate for DuelCam Command Deck:
- * - Active by default when `activityUi === true` UNLESS `?ui=classic` or `localStorage["dd-duelcam-ui"] === "classic"` is set.
- * - Website (`activityUi === false`) stays Classic UNLESS `?ui=command-deck` is explicitly set.
+ * Defaults to Command Deck on both website and Activity. Browser overrides apply after hydration.
  */
-export function isCommandDeckEnabled(activityUi: boolean): boolean {
+export function isCommandDeckEnabled(_activityUi: boolean): boolean {
   const param = queryParam("ui");
   if (param === "classic") return false;
   if (param === "command-deck") return true;
-  if (!activityUi) return false;
   return storageItem(COMMAND_DECK_UI_KEY) !== "classic";
 }
 
@@ -50,7 +48,7 @@ export function useCommandDeckMode(activityUi: boolean): boolean {
   return useSyncExternalStore(
     subscribe,
     () => isCommandDeckEnabled(activityUi),
-    () => activityUi,
+    () => true,
   );
 }
 

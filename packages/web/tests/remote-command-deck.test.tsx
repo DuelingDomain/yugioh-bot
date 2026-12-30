@@ -63,8 +63,8 @@ describe("command-deck-mode rollback", () => {
     expect(isCommandDeckEnabled(true)).toBe(false);
   });
 
-  it("keeps Website Classic by default unless ?ui=command-deck is explicitly set", () => {
-    expect(isCommandDeckEnabled(false)).toBe(false);
+  it("enables Website Command Deck by default with a Classic override", () => {
+    expect(isCommandDeckEnabled(false)).toBe(true);
     window.history.replaceState({}, "", "/?ui=command-deck");
     expect(isCommandDeckEnabled(false)).toBe(true);
   });
@@ -73,12 +73,12 @@ describe("command-deck-mode rollback", () => {
 });
 
 describe("pip-state pure math helpers", () => {
-  it("clamps width within [180, min(440, stageWidth * 0.34)]", () => {
-    expect(clampPipWidth(100, 1280)).toBe(180);
-    expect(clampPipWidth(500, 1280)).toBe(435);
-    expect(clampPipWidth(500, 1600)).toBe(440);
+  it("clamps width within [200, min(560, stageWidth - 32)]", () => {
+    expect(clampPipWidth(100, 1280)).toBe(200);
+    expect(clampPipWidth(500, 1280)).toBe(500);
+    expect(clampPipWidth(500, 1600)).toBe(500);
     expect(clampPipWidth(300, 900)).toBe(300);
-    expect(clampPipWidth(400, 900)).toBe(306);
+    expect(clampPipWidth(400, 900)).toBe(400);
   });
 
   it("computes safe bounds accounting for top HUD, dock, and open drawer", () => {
@@ -313,38 +313,15 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
   });
 
-  it("renders 3-Way simultaneous grid with wings and 1-click Spotlight without [PiP|Split]", () => {
-    renderActivityTable(makeRoom(3));
-    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "3-way");
-    expect(screen.queryByTestId("cd-layout-toggle")).toBeNull();
-    expect(screen.getByTestId("cd-3way-top")).toBeInTheDocument();
-    expect(screen.getByTestId("cd-3way-bottom")).toBeInTheDocument();
-    expect(screen.getByTestId("cd-3way-wing-left")).toBeInTheDocument();
-    expect(screen.getByTestId("cd-3way-wing-right")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("cd-spotlight-1"));
-    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-spotlight", "true");
-    expect(screen.getByTestId("cd-spotlight-strip")).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByTestId("cd-stage")).not.toHaveAttribute("data-cd-spotlight");
-  });
-
-  it("automatically spotlights a seat in a narrow multi-seat pane", () => {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 680, height: 500, top: 0, left: 0, right: 680, bottom: 500, x: 0, y: 0, toJSON() {} });
-    renderActivityTable(makeRoom(4));
-    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-spotlight", "true");
-    expect(screen.getByTestId("cd-spotlight-strip").children).toHaveLength(3);
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByTestId("cd-stage")).not.toHaveAttribute("data-cd-spotlight");
-  });
-
-  it("renders 4-Way 2x2 simultaneous grid with Spotlight and no [PiP|Split]", () => {
-    renderActivityTable(makeRoom(4));
-    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "4-way");
-    expect(screen.queryByTestId("cd-layout-toggle")).toBeNull();
-    expect(screen.getAllByTestId(/^seat-\d$/)).toHaveLength(4);
-    fireEvent.click(screen.getByTestId("cd-spotlight-2"));
-    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-spotlight", "true");
+  it.each([3, 4] as const)("uses only the original Classic UI for %i seats", count => {
+    renderActivityTable(makeRoom(count));
+    expect(screen.queryByTestId("command-deck-shell")).toBeNull();
+    expect(screen.queryByTestId("cd-top-hud")).toBeNull();
+    expect(screen.getByTestId("remote-table")).not.toHaveAttribute("data-command-deck");
+    expect(screen.getAllByTestId(/^seat-\d$/)).toHaveLength(count);
+    expect(screen.queryByTestId("view-board")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "w" });
+    expect(document.querySelector(`.${s.holo}`)).toBeNull();
   });
 
   it("renders 1-seat Solo Practice full-bleed hero without [PiP|Split]", () => {
@@ -359,11 +336,12 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     renderActivityTable(makeRoom(2));
     const seats = [screen.getByTestId("seat-0"), screen.getByTestId("seat-1")];
     const feeds = [screen.getByTestId("feed-0"), screen.getByTestId("feed-1")];
-    const toggle = () => method === "button" ? fireEvent.click(screen.getByTestId("cd-field-toggle")) : fireEvent.keyDown(document.body, { key: "w" });
+    const toggle = () => method === "button" ? fireEvent.click(screen.queryByTestId("cd-field-toggle") ?? screen.getByTestId("view-board")) : fireEvent.keyDown(document.body, { key: "w" });
     toggle();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "true");
-    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-split");
-    expect(screen.getByTestId("cd-layout-split")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("classic-field-shell")).toBeInTheDocument();
+    expect(screen.queryByTestId("cd-top-hud")).toBeNull();
+    expect(screen.getByTestId("remote-table")).not.toHaveAttribute("data-command-deck");
     for (const seat of [0, 1]) {
       expect(screen.getByTestId(`seat-${seat}`)).toBe(seats[seat]);
       expect(screen.getByTestId(`feed-${seat}`)).toBe(feeds[seat]);
@@ -375,14 +353,10 @@ describe("Command Deck integration in RemoteTableScreen", () => {
       expect(holo.querySelector(`:scope > .${s.fplate}`)).not.toBeNull();
       expect(wrap.querySelector(`:scope > .${s.projector}`)).not.toBeNull();
       expect(seats[seat]).toContainElement(screen.getByTestId(`split-${seat}`));
-      expect(seats[seat].style.getPropertyValue("--split")).toBe("0.6400");
+      expect(seats[seat].querySelector(`.${s.sh}`)).not.toBeNull();
     }
     expect(screen.queryByTestId("cd-holofield-tray")).toBeNull();
-    expect(screen.getByTestId("cd-top-hud")).toBeInTheDocument();
-    expect(screen.getByTestId("cd-dock-wrap")).toContainElement(screen.getByTestId("rail"));
-    // Split is already active while Field is open; pressing it must not replace prior PiP.
-    fireEvent.click(screen.getByTestId("cd-layout-split"));
-    expect(readPipPrefs().layout).toBe("pip");
+    expect(screen.queryByTestId("cd-dock-wrap")).toBeNull();
     toggle();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "false");
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-pip");
@@ -397,44 +371,45 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     }
   });
 
-  it("restores prior split preference, preserves a dragged seam, and lets PiP close Field", () => {
+  it("restores prior split preference and preserves a dragged seam", () => {
     vi.useFakeTimers();
     localStorage.setItem("dd-remote-split:2:0", "0.55");
     writePipPrefs({ ...DEFAULT_PIP_PREFS, layout: "split", corner: "tl", widthPx: 320 });
     renderActivityTable(makeRoom(2));
-    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    fireEvent.click(screen.queryByTestId("cd-field-toggle") ?? screen.getByTestId("view-board"));
     expect(screen.getByTestId("seat-0").style.getPropertyValue("--split")).toBe("0.5500");
     fireEvent.keyDown(document.body, { key: "W" });
     act(() => vi.advanceTimersByTime(FIELD_TRANSITION_MS));
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-split");
     fireEvent.keyDown(document.body, { key: "w" });
-    fireEvent.click(screen.getByTestId("cd-layout-pip"));
+    fireEvent.click(screen.getByTestId("view-board"));
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "false");
     act(() => vi.advanceTimersByTime(FIELD_TRANSITION_MS));
-    expect(screen.getByTestId("cd-self-pip")).toHaveAttribute("data-corner", "tl");
-    expect(readPipPrefs()).toEqual({ ...DEFAULT_PIP_PREFS, layout: "pip", corner: "tl", widthPx: 320 });
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-split");
+    expect(readPipPrefs()).toEqual({ ...DEFAULT_PIP_PREFS, layout: "split", corner: "tl", widthPx: 320 });
     expect(screen.queryByTestId("field-0")).toBeNull();
   });
 
   it("cancels an unfinished close when Field is reopened", () => {
     vi.useFakeTimers();
     renderActivityTable(makeRoom(2));
-    fireEvent.click(screen.getByTestId("cd-field-toggle"));
-    const board = screen.getByTestId("field-0");
-    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    fireEvent.click(screen.queryByTestId("cd-field-toggle") ?? screen.getByTestId("view-board"));
+    const feed = screen.getByTestId("feed-0");
+    fireEvent.click(screen.queryByTestId("cd-field-toggle") ?? screen.getByTestId("view-board"));
     act(() => vi.advanceTimersByTime(100));
-    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    fireEvent.click(screen.queryByTestId("cd-field-toggle") ?? screen.getByTestId("view-board"));
     act(() => vi.advanceTimersByTime(FIELD_TRANSITION_MS));
-    expect(screen.getByTestId("field-0")).toBe(board);
+    expect(screen.getByTestId("feed-0")).toBe(feed);
+    expect(screen.getByTestId("field-0")).toBeInTheDocument();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-field-open", "true");
   });
 
   it("removes the boards immediately when reduced motion is requested", () => {
     vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     renderActivityTable(makeRoom(2));
-    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    fireEvent.click(screen.queryByTestId("cd-field-toggle") ?? screen.getByTestId("view-board"));
     expect(screen.getByTestId("field-0")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("cd-field-toggle"));
+    fireEvent.click(screen.queryByTestId("cd-field-toggle") ?? screen.getByTestId("view-board"));
     expect(screen.queryByTestId("field-0")).toBeNull();
   });
 
@@ -483,4 +458,16 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(css).toContain("#e8b94f");
     expect(css.toLowerCase()).not.toContain("#3b82f6");
   });
+});
+
+it("restarts guided setup in the current practice without creating a room and has no dice control", () => {
+  const room = makeRoom(1);
+  renderActivityTable(room);
+  expect(screen.queryByTestId("guided-setup-coach")).toBeNull();
+  expect(screen.queryByRole("button", { name: /coin.*die/i })).toBeNull();
+  fireEvent.click(screen.getByTestId("settings-button"));
+  fireEvent.click(screen.getByTestId("run-guided-setup"));
+  expect(screen.getByTestId("guided-setup-coach")).toBeInTheDocument();
+  expect(screen.getByTestId("remote-table")).not.toHaveAttribute("data-open-layer");
+  expect(fetch).not.toHaveBeenCalledWith(expect.stringMatching(/\/create/), expect.anything());
 });

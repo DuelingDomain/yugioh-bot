@@ -25,6 +25,7 @@ import { LifePoints } from "@/components/duel/life-points";
 import { LpPopover, type LpUndo, type OnLp } from "./lp-popover";
 import { usePrefersReducedMotion } from "@/lib/motion";
 import s from "./remote-ui.module.css";
+import { createPortal } from "react-dom";
 import type { SeatFocus } from "./seat-focus";
 
 /** DuelCam default webcam share of a seat with the virtual field on (the field takes the rest). */
@@ -38,6 +39,7 @@ export function DetectionBadge({ seat, name, mode }: { seat: number; name: strin
 }
 
 export type SeatPanelProps = {
+  minimal?: boolean;
   /** Called with this seat's notification slot (a portal target) when it mounts and unmounts. Not rendered in webcam only. */
   onDock?: (seat: number, node: HTMLElement | null) => void;
   index: number; seat: number; name: string; color: string; you: boolean; turn: boolean; next: boolean; speaking: boolean; frozen: boolean; eliminated: boolean;
@@ -103,6 +105,8 @@ function useSplit(key: string) {
 }
 
 export function SeatPanel(p: SeatPanelProps) {
+  const [actionsRoot, setActionsRoot] = useState<Element | null>(null);
+  useEffect(() => { setActionsRoot(p.minimal ? document.querySelector("[data-cd-seat-actions]") : null); }, [p.minimal]);
   const [fieldViewPref, setFieldView, swapping] = useFieldView(`dd-remote-view:${p.playerId ?? "local"}:${p.viewScope ?? "x"}:${p.seat}`);
   const [split, setSplit] = useSplit(`dd-remote-split:${p.viewScope ?? "x"}:${p.seat}`);
   const [splitBox, setSplitBox] = useState<SplitBox | null>(null);
@@ -172,8 +176,45 @@ export function SeatPanel(p: SeatPanelProps) {
   const headerSafety = !!p.activity && !p.you && !!p.safetyControls && !p.focus;
   const low = p.lp < 2500; const width = Math.min(100, Math.max(0, (p.lp / Math.max(1, p.startingLp)) * 100));
   const classes = [s.seat, s[`s${p.index}`], p.turn ? s.turn : "", p.you ? s.mine : "", p.turn && p.turnIn ? s.turnIn : "", p.next ? s.next : "", p.speaking ? s.speak : "", p.frozen ? s.frozen : "", p.eliminated ? s.out : ""].filter(Boolean).join(" ");
+  const cameraTools = <CameraToolsMenu seat={p.seat} name={p.name} you={p.you} onSettings={p.onSettings} scan={scan} advice={advice} warn={p.health.q === "bad"} onToken={p.onToken} onProxy={p.onProxy} onRescan={p.you ? undefined : p.onRescan} setup={p.you ? p.cameraSetup : undefined} />;
+  const side = <div className={s.fside}>
+        {splitOn ? <SeatSplitter seat={p.seat} name={p.name} seatRef={seatRef} box={splitBox} split={splitShown} onMeasure={setSplitBox} onSplit={setSplit} onGrab={() => { if (!fieldView) return; setFieldView(false, false); return () => setFieldView(true, false); }} /> : null}
+        {p.track}
+        {p.boardOff && !p.you && !p.activity ? <TapBoardNote underLp /> : null}
+        {targeting ? null : cardList}
+        {noBoard ? p.onPile ? <SeatPiles seat={p.seat} name={p.name} twin={p.twin} info={p.info} own={!!p.onDeck || p.you && !!p.live} onPile={p.onPile} onDeck={p.onDeck} deckListSizes={p.deckListSizes} /> : null : <div className={s.fboard}>
+        <div className={s.fwrap} data-testid={`fwrap-${p.seat}`} data-mat={`board-${p.seat}`}>
+          <div className={s.holo}>
+            <i className={`${s.corner} ${s.a}`} /><i className={`${s.corner} ${s.b}`} /><i className={`${s.corner} ${s.c}`} /><i className={`${s.corner} ${s.d}`} />
+            <button type="button" ref={p.plateRef} className={`${s.fplate} ${p.pickPlate ? s.pick : ""}`} tabIndex={p.pickPlate ? 0 : -1} data-plate={p.seat} onClick={p.onPlate}
+              aria-label={p.pickPlate ? `Attack ${p.name} directly` : `${p.name}, ${p.lp} life points`}><span className={s.pip} />{p.name} <span className={s.num}>{p.lp}</span></button>
+            <HoloField seat={p.seat} name={p.name} twin={p.twin} info={p.info} extraZones={p.extraZones} facing={p.facing} rv={p.rv} onRv={p.onRv} picking={p.picking} selectedRef={p.selectedRef} targetRef={p.targetRef}
+              freshRef={p.freshRef} warnRefs={p.warnRefs} onActivate={p.onActivate} onAttack={p.onAttack} onInspect={p.onInspect} onPile={p.onPile} onDeck={p.onDeck} drag={p.drag} tokenSlots={p.tokenSlots} rotated={!p.you} twinCounts={p.twinCounts} deckListSizes={p.deckListSizes} deckRegistered={p.deckRegistered} boardSeats={p.boardSeats} owners={p.owners} />
+          </div>
+          <div className={s.projector} />
+        </div>
+        </div>}
+        {p.hand ? <HandStrip seat={p.seat} name={p.name} hand={compact ? { ...p.hand, tray: true, trail: piles, quietEmpty: p.activity } : p.activity ? { ...p.hand, quietEmpty: true } : p.hand} /> : null}
+        {p.minimal ? null : <div className={s.lp} data-testid={`lp-${p.seat}`} data-mat={`lp-${p.seat}`}>
+          {p.thinkingSince !== undefined ? <div className={s.thinkrow}><ThinkingChip since={p.thinkingSince} seat={p.seat} who={p.name} /></div> : null}
+          <div className={s.lpmain}>
+            <span className={s.lpl}>LP</span>
+            <button type="button" ref={lpButton} className={`${s.lpn} ${low ? s.low : ""} ${delta < 0 ? s.loss : delta > 0 ? s.gain : ""}`} data-lp-seat={p.seat} disabled={!p.canLp} title={directive ? "Attack directly" : `Change ${p.you ? "your" : `${p.name}'s`} LP`}
+              aria-label={`${p.name}, ${p.lp} life points. ${p.pickPlate ? "Attack directly" : "Change LP"}`} aria-haspopup={p.pickPlate ? undefined : "dialog"} aria-expanded={p.pickPlate ? undefined : lpText !== null} onClick={() => { if (lpText !== null) setLpText(null); else onDirect(); }}>
+              <LifePoints value={p.lp} reducedMotion={reduced} showChange={false} />
+              <span className={s.lpt} aria-hidden="true" data-testid={`lp-value-${p.seat}`}>{p.lp}</span>
+            </button>
+            {lpText !== null && p.canLp ? <LpPopover anchor={lpButton} seat={p.seat} name={p.name} you={p.you} lp={p.lp} prefill={lpText} onLp={p.onLp} undo={p.lpUndo} onClose={() => setLpText(null)} /> : null}
+            <span className={`${s.lpd} ${s.num} ${delta ? s.show : ""} ${delta > 0 ? s.gain : ""}`} aria-hidden="true">{delta ? sg(delta) : ""}</span>
+          </div>
+          <div className={`${s.lpbar} ${low ? s.low : ""}`}><i style={{ width: `${width}%` }} /></div>
+          {/* DuelCam with no hand row: Give card ends the LP row, so no extra row and both LP bars line up. */}
+          {p.activity && p.hand?.give && quietGive(p.hand, compact) ? <div className={s.lpbtn}><button type="button" className={s.lpgive} aria-pressed={p.hand.give.active} data-testid={`give-open-${p.seat}`} onClick={p.hand.give.onGive}
+            title="Give a card to this player: a monster, Spell or Trap (for example a Kaiju, or a card that an effect places on their field)">Give card</button></div> : null}
+        </div>}
+      </div>;
   return <section ref={seatRef} className={classes} aria-label={`${p.name}'s seat`} style={{ "--c": p.color, ...(splitShown !== null ? { "--split": splitShown.toFixed(4) } : {}) } as React.CSSProperties} data-testid={`seat-${p.seat}`} data-mine={p.you || undefined} data-turn={p.turn || undefined} data-split={splitShown !== null ? "" : undefined} data-view={fieldView ? "field" : "camera"} data-wc={compact || undefined} data-nocam={(!compact && !!p.focus) || undefined} data-big={p.focus?.big || undefined} data-tile={p.focus?.tile || undefined} data-swapping={swapping || undefined}>
-    <header className={s.sh}>
+    {p.minimal ? null : <header className={s.sh}>
       <span className={s.pip} /><h2 className={s.nm} style={{ margin: 0 }} data-pick={p.focus && !p.focus.big ? "" : undefined} onClick={p.focus && !p.focus.big ? p.focus.onPick : undefined}>{p.name}</h2>
       {p.you ? <span className={`${s.tag} ${s.you}`}>YOU</span> : null}
       {p.hand ? null : piles}
@@ -191,13 +232,13 @@ export function SeatPanel(p: SeatPanelProps) {
         aria-label={`${p.name} feed: ${p.health.label}${p.health.detail ? `, ${p.health.detail}` : ""}. Open feed health`} onClick={event => p.onHealth(event.currentTarget)}>
         <span className={s.sig}><i /><i /><i /><i /></span><i className={s.hlt}>{p.health.label}</i>
       </button>
-    </header>
+    </header>}
     {p.focus?.tile ? <button type="button" className={s.tileTap} aria-label={`Show ${p.name}`} onClick={p.focus.onPick} /> : null}
     {p.onDock ? <NotifyDock seat={p.seat} lp={p.lp} who={p.name} onSlot={p.onDock} view={`${compact ? "webcam" : "both"}:${fieldView ? "field" : "camera"}`} /> : null}
     <div className={s.sbody}>
-      <Feed tapMiss={p.tapMiss} tapBanner={!p.activity} safetyControls={p.safetyControls} safetyRow={!headerSafety} seat={p.seat} name={p.name} you={p.you} rotated={p.rotated} health={p.health} marks={p.marks} reticles={p.reticles} onBegin={p.onBegin} onMiss={p.onMiss} onSearch={p.onSearch} onPoint={p.onPoint} onSelect={p.onSelect} holdSelection={p.holdSelection} onAdd={p.onAdd} onReset={p.onReset} onReadBoard={p.onReadBoard} onZoneCard={p.onZoneCard} onTapPile={p.onTapPile} onPick={compact ? p.onCamPick : undefined} openZones={compact ? openZones : undefined} hoverTip={p.hoverTip} onHoverEnd={p.onHoverEnd} silentHover={!p.webcamOnly} onCardMenu={p.onCardMenu} emptyText={p.emptyFeedText} emptyAction={p.emptyFeedAction} playerId={p.playerId} prereadScope={p.live ? p.prereadScope : undefined} prereadMemoryScope={p.prereadMemoryScope} twin={p.twin} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode}
+      <Feed minimal={p.minimal} tapMiss={p.tapMiss} tapBanner={!p.activity && !p.minimal} safetyControls={p.safetyControls} safetyRow={!headerSafety && !p.minimal} seat={p.seat} name={p.name} you={p.you} rotated={p.rotated} health={p.health} marks={p.marks} reticles={p.reticles} onBegin={p.onBegin} onMiss={p.onMiss} onSearch={p.onSearch} onPoint={p.onPoint} onSelect={p.onSelect} holdSelection={p.holdSelection} onAdd={p.onAdd} onReset={p.onReset} onReadBoard={p.onReadBoard} onZoneCard={p.onZoneCard} onTapPile={p.onTapPile} onPick={compact ? p.onCamPick : undefined} openZones={compact ? openZones : undefined} hoverTip={p.hoverTip} onHoverEnd={p.onHoverEnd} silentHover={!p.webcamOnly} onCardMenu={p.onCardMenu} emptyText={p.emptyFeedText} emptyAction={p.emptyFeedAction} playerId={p.playerId} prereadScope={p.live ? p.prereadScope : undefined} prereadMemoryScope={p.prereadMemoryScope} twin={p.twin} announcedMode={p.detectionMode === "unknown" ? undefined : p.detectionMode}
         extra={<>
-          <CameraToolsMenu seat={p.seat} name={p.name} you={p.you} onSettings={p.onSettings} scan={scan} advice={advice} warn={p.health.q === "bad"} onToken={p.onToken} onProxy={p.onProxy} onRescan={p.you ? undefined : p.onRescan} setup={p.you ? p.cameraSetup : undefined} />
+          {p.minimal ? null : cameraTools}
           {fieldView ? <button type="button" className={s.swapcam} tabIndex={-1} aria-label="Camera view: show the camera large again" data-testid={`swap-cam-${p.seat}`} onClick={() => setFieldView(false)} /> : null}
           {targeting ? cardList : null}
           {compact && missingPiles.length ? <div className={s.wcoffmat} role="status" data-testid={`wc-off-mat-${p.seat}`}>{`${missingPiles.map(zone => zone === "DECK" ? "Deck" : "Extra Deck").join(" and ")} not on the mat`}</div> : null}
@@ -228,42 +269,7 @@ export function SeatPanel(p: SeatPanelProps) {
               {p.onDeckFlag ? <button type="button" className={s.dwbtn} data-layer-opener data-testid="deck-warning-open" onClick={event => p.onDeckFlag?.(event.currentTarget)}>Review</button> : null}</> : null}
           </div>
         </>} />
-      <div className={s.fside}>
-        {splitOn ? <SeatSplitter seat={p.seat} name={p.name} seatRef={seatRef} box={splitBox} split={splitShown} onMeasure={setSplitBox} onSplit={setSplit} onGrab={() => { if (!fieldView) return; setFieldView(false, false); return () => setFieldView(true, false); }} /> : null}
-        {p.track}
-        {p.boardOff && !p.you && !p.activity ? <TapBoardNote underLp /> : null}
-        {targeting ? null : cardList}
-        {noBoard ? p.onPile ? <SeatPiles seat={p.seat} name={p.name} twin={p.twin} info={p.info} own={!!p.onDeck || p.you && !!p.live} onPile={p.onPile} onDeck={p.onDeck} deckListSizes={p.deckListSizes} /> : null : <div className={s.fboard}>
-        <div className={s.fwrap} data-testid={`fwrap-${p.seat}`} data-mat={`board-${p.seat}`}>
-          <div className={s.holo}>
-            <i className={`${s.corner} ${s.a}`} /><i className={`${s.corner} ${s.b}`} /><i className={`${s.corner} ${s.c}`} /><i className={`${s.corner} ${s.d}`} />
-            <button type="button" ref={p.plateRef} className={`${s.fplate} ${p.pickPlate ? s.pick : ""}`} tabIndex={p.pickPlate ? 0 : -1} data-plate={p.seat} onClick={p.onPlate}
-              aria-label={p.pickPlate ? `Attack ${p.name} directly` : `${p.name}, ${p.lp} life points`}><span className={s.pip} />{p.name} <span className={s.num}>{p.lp}</span></button>
-            <HoloField seat={p.seat} name={p.name} twin={p.twin} info={p.info} extraZones={p.extraZones} facing={p.facing} rv={p.rv} onRv={p.onRv} picking={p.picking} selectedRef={p.selectedRef} targetRef={p.targetRef}
-              freshRef={p.freshRef} warnRefs={p.warnRefs} onActivate={p.onActivate} onAttack={p.onAttack} onInspect={p.onInspect} onPile={p.onPile} onDeck={p.onDeck} drag={p.drag} tokenSlots={p.tokenSlots} rotated={!p.you} twinCounts={p.twinCounts} deckListSizes={p.deckListSizes} deckRegistered={p.deckRegistered} boardSeats={p.boardSeats} owners={p.owners} />
-          </div>
-          <div className={s.projector} />
-        </div>
-        </div>}
-        {p.hand ? <HandStrip seat={p.seat} name={p.name} hand={compact ? { ...p.hand, tray: true, trail: piles, quietEmpty: p.activity } : p.activity ? { ...p.hand, quietEmpty: true } : p.hand} /> : null}
-        <div className={s.lp} data-testid={`lp-${p.seat}`} data-mat={`lp-${p.seat}`}>
-          {p.thinkingSince !== undefined ? <div className={s.thinkrow}><ThinkingChip since={p.thinkingSince} seat={p.seat} who={p.name} /></div> : null}
-          <div className={s.lpmain}>
-            <span className={s.lpl}>LP</span>
-            <button type="button" ref={lpButton} className={`${s.lpn} ${low ? s.low : ""} ${delta < 0 ? s.loss : delta > 0 ? s.gain : ""}`} data-lp-seat={p.seat} disabled={!p.canLp} title={directive ? "Attack directly" : `Change ${p.you ? "your" : `${p.name}'s`} LP`}
-              aria-label={`${p.name}, ${p.lp} life points. ${p.pickPlate ? "Attack directly" : "Change LP"}`} aria-haspopup={p.pickPlate ? undefined : "dialog"} aria-expanded={p.pickPlate ? undefined : lpText !== null} onClick={() => { if (lpText !== null) setLpText(null); else onDirect(); }}>
-              <LifePoints value={p.lp} reducedMotion={reduced} showChange={false} />
-              <span className={s.lpt} aria-hidden="true" data-testid={`lp-value-${p.seat}`}>{p.lp}</span>
-            </button>
-            {lpText !== null && p.canLp ? <LpPopover anchor={lpButton} seat={p.seat} name={p.name} you={p.you} lp={p.lp} prefill={lpText} onLp={p.onLp} undo={p.lpUndo} onClose={() => setLpText(null)} /> : null}
-            <span className={`${s.lpd} ${s.num} ${delta ? s.show : ""} ${delta > 0 ? s.gain : ""}`} aria-hidden="true">{delta ? sg(delta) : ""}</span>
-          </div>
-          <div className={`${s.lpbar} ${low ? s.low : ""}`}><i style={{ width: `${width}%` }} /></div>
-          {/* DuelCam with no hand row: Give card ends the LP row, so no extra row and both LP bars line up. */}
-          {p.activity && p.hand?.give && quietGive(p.hand, compact) ? <div className={s.lpbtn}><button type="button" className={s.lpgive} aria-pressed={p.hand.give.active} data-testid={`give-open-${p.seat}`} onClick={p.hand.give.onGive}
-            title="Give a card to this player: a monster, Spell or Trap (for example a Kaiju, or a card that an effect places on their field)">Give card</button></div> : null}
-        </div>
-      </div>
+      {p.minimal ? actionsRoot ? createPortal(<section className={s.seatActions}><h3>{p.name}</h3>{p.controls}{cameraTools}{p.safetyControls ? <CameraSafetyControls seat={p.seat} name={p.name} compact /> : null}{side}</section>, actionsRoot) : null : side}
     </div>
   </section>;
 }

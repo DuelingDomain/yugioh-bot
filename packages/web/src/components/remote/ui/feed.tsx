@@ -103,7 +103,8 @@ function FirstRunHint({ camRef }: { camRef: { current: HTMLElement | null } }) {
   return <div className={s.firstHint} role="status" data-testid="first-run-hint"><span><span className={s.hintClick}>Click a card to see it and act</span><span className={s.hintTap}>Tap a card to see it and act</span></span><button type="button" onClick={dismiss} aria-label="Dismiss hint" data-testid="first-run-hint-close">Got it</button></div>;
 }
 
-export function Feed({ seat, name, you, rotated = false, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls, safetyRow = true, tapBanner = true }: {
+export function Feed({ seat, name, you, rotated = false, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls, safetyRow = true, tapBanner = true, minimal = false }: {
+  minimal?: boolean;
   seat: number; name: string; you: boolean; /** Show this feed rotated 180 degrees locally while keeping raw camera coordinates for inference and saved zones. */ rotated?: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
@@ -735,7 +736,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
       {source && !frozen && box && flash ? (() => { const vf = viewPt(flash.point); return <span key={flash.key} className={s.qflash} aria-hidden="true" data-testid="click-flash"
         style={{ left: box.left + vf.x * box.width, top: box.top + vf.y * box.height }} onAnimationEnd={() => setFlash(null)} />; })() : null}
     </div>
-    <div className={s.feedTagRow}><span className={s.ctag}><i /><span className={s.ctagText}>{you ? "YOUR FIELD CAM" : "FIELD CAM"}</span></span>{!you && source && (tapSeat || peerVision?.detect === "tap") ? <TapModeChip name={name} syncing={tapSeat && peerVision?.detect === "auto"} /> : null}{!you && source ? <PeerVisionChip stats={peerVision} name={name} /> : null}<span className={s.watcherStatusSlot} data-field-watcher-status-slot />{you ? <DevClipQuick /> : null}</div>
+    {minimal ? null : <div className={s.feedTagRow}><span className={s.ctag}><i /><span className={s.ctagText}>{you ? "YOUR FIELD CAM" : "FIELD CAM"}</span></span>{!you && source && (tapSeat || peerVision?.detect === "tap") ? <TapModeChip name={name} syncing={tapSeat && peerVision?.detect === "auto"} /> : null}{!you && source ? <PeerVisionChip stats={peerVision} name={name} /> : null}<span className={s.watcherStatusSlot} data-field-watcher-status-slot />{you ? <DevClipQuick /> : null}</div>}
     {source ? <div className={`${s.fctl} ${isFrozen ? s.fctlOn : ""}`} data-feed-toolbar>
       {isFrozen ? <>
         <span className={s.fzchip} role="status" data-testid="freeze-status" data-state={frozen.status}><Icon name={frozen.status === "detecting" ? "cam" : "check"} />{chip}</span>

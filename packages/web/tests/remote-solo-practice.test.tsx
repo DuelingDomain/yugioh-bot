@@ -56,6 +56,7 @@ it("shows one seat with no opponent controls and passes the turn to the same pla
 
 it("ends the practice after a confirmation and goes back", async () => {
   const { action } = table(practiceRoom());
+  fireEvent.click(screen.getByTestId("bar-more"));
   const end = screen.getByTestId("surrender-button");
   expect(end).toHaveTextContent("End practice");
   fireEvent.click(end);

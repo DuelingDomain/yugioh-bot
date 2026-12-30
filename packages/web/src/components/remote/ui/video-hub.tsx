@@ -135,7 +135,7 @@ const emptySnapshot: VideoSnapshot = { connection: ConnectionState.Disconnected,
 
 export function VideoHubProvider({ room, children }: { room: RemoteRoom; children: ReactNode }) {
   const solo = room.solo;
-  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[]}>(`remote-phones:${room.slug}`, async () => {
+  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
     if (!response.ok) return {phones:[],modes:[]};
     return response.json();

@@ -2428,112 +2428,47 @@
 .app[data-activity] .seat .lpbtn button.lpgive{flex:none;width:auto;padding:0 10px;font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;color:var(--ink2);white-space:nowrap}
 .app[data-activity] .seat .lpbtn button.lpgive:hover,.app[data-activity] .seat .lpbtn button.lpgive[aria-pressed=true]{border-color:var(--gold);color:var(--gold-ink)}
 
-/* Command Deck: undo the classic webcam ledge's fixed height budget, which can
-   make a 260 × 146 thumbnail's camera width negative. All overrides stay local. */
-.app[data-command-deck] .seat[data-wc] .sbody { width:100%; padding:0 6px 6px; gap:4px; }
-.app[data-command-deck] .seat[data-wc] .feedcol { display:contents; padding-bottom:0; }
-.app[data-command-deck] .seat[data-wc] .feedcol > .cams { flex:1 1 0; width:100%; max-width:none; max-height:none; min-height:0; aspect-ratio:auto; align-self:stretch; }
-.app[data-command-deck] .seat[data-wc] .fside { display:flex; flex-direction:column; flex:none; gap:4px; padding:4px 6px; border:0; background:rgb(10 17 32/.86); }
-.app[data-command-deck] .seat[data-wc] .sh { min-height:34px; flex-wrap:nowrap; gap:6px; padding:4px 8px; }
-.app[data-command-deck] .seat[data-wc] .sh .sctl { order:0; flex:none; }
-.app[data-command-deck] .seat[data-wc] .sh .nm { min-width:0; }
-.app[data-command-deck] .seat[data-wc] .sh .sinline { display:none; }
-.app[data-command-deck] .seat[data-wc] .sh .smore { display:inline-flex; }
-.app[data-command-deck] .seat[data-wc] .sh .smore .slbl { display:none; }
-.app[data-command-deck] [data-cd-tile] .sh { padding-right:48px; }
-.app[data-command-deck] [data-testid^="wc-piles-"] { display:flex; flex-wrap:wrap; gap:4px; padding-top:0; }
-.app[data-command-deck] [data-testid^="seat-pile-"] { height:24px; padding:0 7px; font-size:11px; }
-.app[data-command-deck] [data-testid^="seat-pile-"] img { width:12px; height:18px; }
-/* LP remains in each tile for practice/multi-seat. In 1v1 the Top HUD owns it. */
-.app[data-command-deck] :is([data-cd-layout="1v1-pip"],[data-cd-layout="1v1-split"]) .lp :is(.lpmain,.lpbar) { display:none; }
-.app[data-command-deck] :is([data-cd-layout="1v1-pip"],[data-cd-layout="1v1-split"]) .lp { padding:0; min-height:0; }
-
-/* A true camera thumbnail, with name/safety above and piles/hand revealed on
-   hover or keyboard focus. The expanded view restores the full seat controls. */
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .seat { display:block; height:100%; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .sbody { position:absolute; inset:0; height:100%; padding:0; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .sh { position:absolute; z-index:3; top:0; left:0; right:0; min-height:26px; padding:3px 7px; background:rgb(10 17 32/.86); }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .sh .nm { font-size:11px; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .sh :is(.tag,.hl,.sctl,.micI) { display:none; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) [data-testid^="camera-safety-"] button { height:22px; min-width:22px; padding:2px 4px; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) [data-testid^="camera-safety-"] :is(span,kbd) { display:none; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .fside { position:absolute; z-index:3; bottom:38px; left:4px; right:4px; max-height:50%; overflow:auto; border-radius:6px; opacity:0; pointer-events:none; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]):is(:hover,:focus-within) .fside { opacity:1; pointer-events:auto; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) :is(.feedTagRow,.camq,.toolsBtn,.rescanBtn,.camsel) { display:none; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .nofeed { padding:28px 6px; font-size:11px; }
-@media (hover:none) {
-  .app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .fside { opacity:1; pointer-events:auto; }
-}
-
-/* Classic mobile fixes the dock and changes seats to flex; the deck owns both dimensions. */
-.app[data-command-deck] .bar { position:relative; inset:auto; margin:0; }
-.app[data-command-deck] .seat[data-wc] { display:grid; grid-template-rows:auto minmax(0,1fr); }
-.app[data-command-deck] .seat[data-wc] .sbody { display:flex; flex-direction:column; flex:1 1 auto; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip]:not([data-expanded]) .seat[data-wc] { display:block; }
-.app[data-command-deck] [data-cd-layout]:not([data-field-mounted]) [data-cd-pip] .cams { border:0; border-radius:0; }
-
+/* Command Deck is a camera surface. Classic seat chrome is rendered only in Classic. */
+.app[data-command-deck] { --u:1px; --ground:#070b15; --p0:#0a1120; --p1:#101a2e; --p2:#17223c; --pen:#9b7eff; --vio:#7c5cff; }
+.app[data-command-deck] .seat { display:flex; flex-direction:column; height:100%; min-height:0; border:0; border-radius:0; box-shadow:none; background:#070b15; }
+.app[data-command-deck] .seat .sbody { display:flex; flex:1; width:100%; height:100%; min-height:0; padding:0; gap:0; }
+.app[data-command-deck] .seat .feedcol { display:flex; flex:1; width:100%; min-width:0; min-height:0; padding:0; }
+.app[data-command-deck] .seat .feedcol > .cams { flex:1; width:100%; height:100%; max-width:none; max-height:none; min-height:0; aspect-ratio:auto; border:0; border-radius:0; background:#070b15; }
+.app[data-command-deck] .seat .feedcol > :not(.cams) { display:none; }
+.app[data-command-deck] .seat :is(.camq,.camsel,.dwarn) { display:none; }
+.app[data-command-deck] [data-cd-pip] .nofeed { padding:36px 8px 10px; font-size:12px; gap:8px; }
+.app[data-command-deck] [data-cd-pip] .nofeed > .ic { width:22px; height:22px; }
+.app[data-command-deck] .seatActions { padding:10px; border-bottom:1px solid var(--line); min-width:0; }
+.app[data-command-deck] .seatActions h3 { margin:0 0 8px; font-size:14px; }
+.app[data-command-deck] .seatActions .toolsBar { position:static; display:flex; margin-bottom:8px; }
+.app[data-command-deck] .seatActions .fside { display:flex; flex-direction:column; width:100%; min-width:0; padding:8px 0 0; border:0; background:none; gap:8px; }
+.app[data-command-deck] .seatActions :is(.lp,.fboard) { display:none; }
+.app[data-command-deck] .seatActions .htlist { overflow:auto; }
 .app[data-command-deck] .drawer { z-index:60; }
-.app[data-command-deck] [data-testid="cd-spotlight-strip"] .sh :is(.tag,.hl,.sctl,.micI) { display:none; }
-.app[data-command-deck] [data-testid="cd-spotlight-strip"] [data-testid^="camera-safety-"] :is(span,kbd) { display:none; }
-.app[data-command-deck] [data-testid="cd-spotlight-strip"] .lpn { --lp-size:22px; }
-
-/* The live setup needs a usable mat, not practice score/pile chrome. */
-.app[data-command-deck] [data-cd-layout="practice"]:has([data-testid="guided-setup-coach"]) .fside { display:none; }
-
-.app[data-command-deck] .seat.turn { --tg:232 185 79; border-color:#b59963; box-shadow:0 0 0 1px rgb(232 185 79/.18); }
-
-/* Keep the camera column a real flex box in both 1v1 states, so its numeric
-   basis can interpolate even when Field opens from an already split layout. */
-.app[data-command-deck] :is([data-cd-layout="1v1-pip"],[data-cd-layout="1v1-split"]) .seat .feedcol {
-  display:flex; flex-direction:column; flex:1 1 100%; min-height:0; width:100%;
-  transition:flex-basis 320ms cubic-bezier(0.22,1,0.36,1);
-}
-
-/* Command Deck Field uses the original SeatPanel board and projector. Keep the
-   vertical seam at every viewport; classic mobile/landscape rules move it aside. */
-.app[data-command-deck] [data-field-mounted] .seat {
-  display:grid; grid-template-rows:auto minmax(0,1fr); height:100%;
-}
-.app[data-command-deck] [data-field-mounted] .seat .sbody {
-  display:flex; flex-direction:column; width:100%; height:auto; min-height:0;
-  padding:0 8px 8px; margin:0; gap:10px; align-self:stretch;
-}
-.app[data-command-deck] [data-field-mounted] .seat .feedcol {
-  display:flex; flex-direction:column; order:0; width:100%; min-height:0;
-  --cellw:calc(100cqw - 18px); flex:0 0 calc(var(--split,.64) * 100%);
-  padding-bottom:0; transition:flex-basis 320ms cubic-bezier(0.22,1,0.36,1);
-}
-.app[data-command-deck] [data-field-mounted] .seat .feedcol > .cams {
-  flex:1 1 0; width:100%; min-height:0; max-height:none; max-width:none;
-  aspect-ratio:auto; align-self:stretch;
-}
-.app[data-command-deck] [data-field-mounted] .seat .fside {
-  display:flex; flex-direction:column; position:relative; order:1;
-  flex:1 1 0; min-height:0; gap:4px; padding:0; border:0; background:none;
-  transform-origin:50% 0; transition:opacity 320ms cubic-bezier(0.22,1,0.36,1),transform 320ms cubic-bezier(0.22,1,0.36,1);
-}
-.app[data-command-deck] [data-field-mounted] .seat .fboard {
-  display:flex; flex-direction:column; order:0; flex:1 1 0; min-height:0;
-  align-self:stretch; container:fboard/size;
-}
-.app[data-command-deck] [data-field-mounted] .seat .fwrap {
-  display:block; order:0; align-self:center; flex:none; max-width:100%;
-  --fw:100cqw; --fh:calc(100cqh - 28px); --gf:.5;
-  --fcw:max(0px,min((var(--fw) - 18px) / (7 + 6 * var(--gf)),(var(--fh) - 18px - (var(--fr) - 1) * var(--gp)) / (var(--fr) * 1.458)));
-  width:calc((7 + 6 * var(--gf)) * var(--fcw) + 18px);
-  height:calc(var(--fr) * 1.458 * var(--fcw) + (var(--fr) - 1) * var(--gp) + 18px);
-}
-.app[data-command-deck] [data-field-mounted] .seat .splitter { display:flex; }
-.app[data-command-deck] [data-field-open="true"] .fside { animation:cd-field-unfold 320ms cubic-bezier(0.22,1,0.36,1); }
-.app[data-command-deck] [data-field-open="false"][data-field-mounted] .seat .feedcol { flex-basis:100%; }
-.app[data-command-deck] [data-field-open="false"][data-field-mounted] .fside { opacity:0; transform:translateY(12px) scaleY(.92); pointer-events:none; }
-/* Interpolate an existing camera column from its full height on first board mount. */
-@starting-style {
-  .app[data-command-deck] [data-field-open="true"] .seat .feedcol { flex-basis:100%; }
-}
-@keyframes cd-field-unfold { from { opacity:0; transform:translateY(12px) scaleY(.92); } to { opacity:1; transform:none; } }
-/* The seam follows the pointer directly; only layout toggles should glide. */
-.app[data-command-deck] [data-field-mounted] .seat:has(.splitter[data-dragging]) .feedcol { transition:none; }
-@media (prefers-reduced-motion:reduce) {
-  .app[data-command-deck] [data-field-mounted] .seat :is(.feedcol,.fside) { transition:none; animation:none; }
-}
+.app[data-command-deck] .bar { position:relative; inset:auto; margin:0; height:52px; display:flex; gap:10px; padding:8px 10px; background:rgba(10,17,32,.88); border-color:rgba(155,126,255,.28); }
+.app[data-command-deck] .bar :is(.dleft,.dright) { container:none; flex:none; overflow:visible; gap:8px; }
+.app[data-command-deck] .bar .dleft > .bturn { display:none; }
+.app[data-command-deck] .bar .ptshared { --pcol:32px; grid-template-columns:repeat(6,32px); gap:2px; width:202px; }
+.app[data-command-deck] .bar .pfull { display:none; }
+.app[data-command-deck] .bar .pabbr { display:inline; }
+.app[data-command-deck] .bar .pbox { height:30px; }
+.app[data-command-deck] .bar .ubtn { width:auto; min-width:90px; height:32px; }
+.app[data-command-deck] .bar .ubtn .ic { display:none; }
+.app[data-command-deck] .bar :is(.pback,.btn.sm,.pass) { height:32px; font-size:13px; padding:0 9px; }
+.app[data-command-deck] .bar .pass { background:#7c5cff; border-color:#9b7eff; color:white; }
+.app[data-command-deck] .bar .pass:disabled { background:rgba(124,92,255,.15); color:var(--ink3); }
+.app[data-command-deck] .bar .pass > :not(:first-child) { display:none; }
+.app[data-command-deck] .bar .dpanel:not([data-open]) { display:flex; }
+.app[data-command-deck] .bar .bsig { overflow:visible; }
+.app[data-command-deck] .bar .bsig [aria-haspopup=menu] { width:auto; padding:0 9px; gap:5px; font-size:12px; }
+.app[data-command-deck] .bar .bsig kbd { display:inline; }
+.app[data-command-deck] .bar [data-testid="hand-effect-button"] { display:none; }
+.app[data-command-deck] .bar .dmore > .bmoreBtn { height:30px; width:28px; }
+.app[data-command-deck] .bar .pconfirm { bottom:calc(100% + 8px); }
+/* Animate the presentation around the same SeatPanel/Feed/video DOM nodes. */
+.app [data-classic-field] .seat { animation:classic-reveal 280ms ease-out; }
+@keyframes classic-reveal { from { opacity:.35; transform:translateY(8px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion:reduce) { .app [data-classic-field] .seat { animation:none; } }
+/* The Command Deck drawer floats between the HUD and dock, keeping their controls reachable. */
+.app[data-command-deck] .drawer { top:64px; right:12px; bottom:82px; height:auto; width:min(340px,calc(100vw - 24px)); border:1px solid var(--line2); border-radius:14px; background:rgba(10,17,32,.96); box-shadow:0 20px 60px #0009; }
+.app[data-command-deck][data-drawer="log"] .drawer { bottom:auto; height:min(460px,calc(100dvh - 146px)); }
