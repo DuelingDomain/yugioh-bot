@@ -192,7 +192,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
   const hub = useVideoHub(), grid = useZoneGrid();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
   const phone = hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop");
-  const choose = hub.cameraOn && hub.devices.length > 1, side = !!grid.setCalibration && hasCamera;
+  const choose = (hub.cameraOn || hub.captureLost) && hub.devices.length > 1, side = !!grid.setCalibration && hasCamera;
   const inActivity = !!useActivityTableSlot();
   // DuelCam Activity: the switch opens or stops the browser companion; the in-frame camera is blocked by Discord.
   const [companion] = useState(companionCameraMode);
@@ -230,7 +230,7 @@ function CameraSourceCard({ room }: { room: RemoteRoom }) {
     : phone ? ["Phone", phone.paired ? "Connected" : "Waiting for your phone", !!phone.paired]
     : companion ? ["Webcam", browser.live ? "Connected" : browser.pair ? (browser.pair.paired ? "Camera lost" : "Waiting for your browser") : "Off", !!browser.live]
     : ["Webcam", hub.starting ? "Starting" : hub.cameraOn ? "Connected" : "Off", hub.cameraOn];
-  const choose = !companion && hub.cameraOn && hub.devices.length > 1;
+  const choose = !companion && (hub.cameraOn || hub.captureLost) && hub.devices.length > 1;
   return <Bento id="camera" title="Camera Source">
     <p className={d.bentoStatus} role="status" data-testid="camera-source-status"><i data-on={on || undefined} aria-hidden="true" />{source}<small>· {status}</small></p>
     <div data-testid="camera-source"><PhonePairing room={room} short /></div>
