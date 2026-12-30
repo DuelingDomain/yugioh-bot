@@ -15,7 +15,8 @@ import { PHONE_CAMERA_ENABLED } from "./hidden-controls";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { clearDevice } from "@/lib/remote/camera-device-client";
 import { adminWatchHref, useAdminWatchTables } from "./admin-watch-list";
-import { remoteFormatName } from "./create";
+import { createPracticeTable, remoteFormatName, remoteTableHref } from "./create";
+import { resetDuelcamSetup } from "@/lib/remote/duelcam-setup";
 import { CARD_READERS, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode } from "./recognition-backend";
 import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import { RecognitionBadge, RecordingBadge, useRecognitionGpuStatus } from "./recognition-setting";
@@ -23,7 +24,7 @@ import type { CameraMenuSetup } from "./camera-tools-menu";
 import { useVideoHub } from "./video-hub";
 import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
-import { inActivity } from "@/lib/activity/runtime";
+import { inActivity, remoteNavigate } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
 import { rememberOverlayBeforeAuto } from "./mat-transition";
 import d from "./table-drawer.module.css";
@@ -242,15 +243,19 @@ function CameraSourceCard({ room }: { room: RemoteRoom }) {
 }
 
 /** Playmat Setup card: direction (facing you or overhead), flip, a sideways mat, and Set up zones (the zone studio). */
-function PlaymatCard({ onClose }: { onClose?: () => void }) {
+function PlaymatCard({ onClose, onRunGuidedSetup, guidedBusy }: { onClose?: () => void; onRunGuidedSetup?: () => void; guidedBusy?: boolean }) {
   const hub = useVideoHub(), grid = useZoneGrid();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
   const canZones = hasCamera && !!grid.calibrate;
   return <Bento id="playmat" title="Playmat Setup">
     {hasCamera && grid.setCalibration ? <FieldOrientationSettings compact calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} />
       : <p className={d.bentoNote}>Turn your camera on to set the playmat direction and zones.</p>}
-    <button type="button" className={d.bentoBtn} disabled={!canZones} data-testid="zone-grid-adjust" onClick={() => { grid.calibrate?.(); closeOnPhone(onClose); }}>
-      <Icon name="grid" />Set up zones</button>
+    <div className={d.btns}>
+      <button type="button" className={d.bentoBtn} disabled={!canZones} data-testid="zone-grid-adjust" onClick={() => { grid.calibrate?.(); closeOnPhone(onClose); }}>
+        <Icon name="grid" />Set up zones</button>
+      {onRunGuidedSetup ? <button type="button" className={d.bentoBtn} disabled={guidedBusy} data-testid="run-guided-setup" onClick={onRunGuidedSetup}>
+        {guidedBusy ? "Opening…" : "Run Guided Setup again"}</button> : null}
+    </div>
   </Bento>;
 }
 
@@ -341,6 +346,7 @@ export type DrawerSettingsProps = {
   /** The one virtual board switch for my screen (1v1 only: absent on a 3-way or 4-way table). The W key and the top bar button do the same. */ board?: { on: boolean; onChange: (on: boolean) => void };
   /** DuelCam 1v1 or solo: my seat header has the mat switches (Auto-detect, Overlay, GPU / CPU). */ seatControls?: boolean;
   /** Scroll to this section when it changes (`n` makes a repeat of the same section count). */ jump?: { id: string; n: number } | null; /** Closes the drawer (Fit and Adjust use it on a phone, so the calibration view shows). */ onClose?: () => void; /** The scroll is done: the table forgets the jump, so a later open of the tab starts at the top. */ onJumped?: () => void;
+  /** Optional handler when the player chooses "Run Guided Setup again" in Settings. */ onRunGuidedSetup?: () => void;
 };
 
 /** The section names in the order of the page. A chip shows only for a section that is on this page. */
@@ -351,7 +357,7 @@ const SECTION_LABELS: Record<string, string> = { camera: "Camera", board: "Board
  * The search box hides the rows that do not match; the chips jump to a section. Hotkeys show next to the rows that have one.
  * The webcam "Camera" menu keeps only quick actions (camera on/off, scan, read, freeze, token).
  */
-export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatControls, jump, onJumped, onClose }: DrawerSettingsProps) {
+export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatControls, jump, onJumped, onClose, onRunGuidedSetup }: DrawerSettingsProps) {
   const hub = useVideoHub();
   const hoverFreeze = useHoverFreeze();
   const phone = hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop");
@@ -359,6 +365,25 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
   // DuelCam Activity: the browser companion sends the video, so the in-frame camera lock has nothing to lock.
   const [companion] = useState(companionCameraMode);
   const playing = room.mySeat >= 0;
+  const userId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
+  const [guidedBusy, setGuidedBusy] = useState(false);
+  const runGuidedSetup = useCallback(async () => {
+    if (userId === undefined || guidedBusy) return;
+    resetDuelcamSetup(userId);
+    if (onRunGuidedSetup) {
+      onRunGuidedSetup();
+      onClose?.();
+      return;
+    }
+    setGuidedBusy(true);
+    try {
+      const practice = await createPracticeTable();
+      const returnTo = remoteTableHref(room.slug);
+      remoteNavigate(`/duels/remote/${encodeURIComponent(practice.slug)}?guided=1&returnTo=${encodeURIComponent(returnTo)}`);
+    } finally {
+      setGuidedBusy(false);
+    }
+  }, [userId, guidedBusy, onRunGuidedSetup, onClose, room.slug]);
   // DuelCam 1v1 or solo, my own seat: my seat header has Auto-detect, Overlay and GPU/CPU (the board follows Auto-detect),
   // so the page shows three cards (Camera Source, Playmat Setup, Overlay HUD) without those switches.
   const grouped = inActivity && playing && !!seatControls;
@@ -413,7 +438,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
     <div ref={body}>
       {grouped ? <div className={d.bentoGrid} data-testid="settings-cards">
         <CameraSourceCard room={room} />
-        <PlaymatCard onClose={onClose} />
+        <PlaymatCard onClose={onClose} onRunGuidedSetup={userId !== undefined ? () => void runGuidedSetup() : undefined} guidedBusy={guidedBusy} />
         <Bento id="overlay" title="Overlay HUD"><MatOverlayControls chips /></Bento>
       </div> : <>
       <Group id="camera" title="Camera">
@@ -421,6 +446,11 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
         <Row label="Camera source" stack testId="camera-source"><PhonePairing room={room} /></Row>
         <VideoRateRow />
         {!companion && hub.cameraLock ? <CameraLockRow lock={hub.cameraLock} /> : null}
+        {playing && userId !== undefined ? <Row label="Guided setup" note="Walk through camera, 180° flip, zones, and a quick card test." testId="guided-setup-row">
+          <button type="button" className={d.mini} disabled={guidedBusy} data-testid="run-guided-setup" onClick={() => void runGuidedSetup()}>
+            {guidedBusy ? "Opening…" : "Run Guided Setup again"}
+          </button>
+        </Row> : null}
       </Group>
       {board ? <Group id="board" title="Board">
         <Row label={<>Virtual board <span className={d.beta}>BETA</span></>} keys="W" note="Shows or hides the virtual board under both webcams. The board keeps running. Remembered for you." testId="board-row">

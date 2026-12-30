@@ -30,6 +30,27 @@ it.each([
 });
 it.each(["", "-", "=", "abc", "+0", "--500", "5+5", "/3", "12.5", "1000000"])("refuses %j", text => expect(parseLpInput(text)).toBeNull());
 
+it.each([
+  ["-3000+2500", 8000, -500],
+  ["-1800-2400", 8000, -4200],
+  ["+1000+500", 8000, 1500],
+  ["+2500-3000", 8000, -500],
+  ["-(3000-2500)", 8000, -500],
+  ["+(1800+2400)", 8000, 4200],
+  ["=3000-2500", 8000, -7500],
+  ["=1800+2400", 8000, -3800],
+  ["=8000/2", 8000, -4000],
+  ["=3725/2", 8000, -6137],
+])("parses battle-math expression %s at %i LP as a change of %i", (text, lp, delta) => {
+  const parsed = parseLpInput(text);
+  expect(parsed).not.toBeNull();
+  expect(lpDelta(parsed!, lp)).toBe(delta);
+});
+
+it.each(["=2500-3000", "=8000/0", "-3000+3000", "-(500-500)", "-8000/2"])("refuses invalid battle-math %j", text => {
+  expect(parseLpInput(text)).toBeNull();
+});
+
 it("previews the total while typing, sends one relative delta on Enter and gives the focus back", () => {
   const onLp = vi.fn(); render(<Seat onLp={onLp} />);
   const opener = screen.getByText("LP 1"); fireEvent.click(opener);

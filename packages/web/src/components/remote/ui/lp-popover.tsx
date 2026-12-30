@@ -28,14 +28,50 @@ export function lpUndoState(newest: RemoteUndoEntry | undefined, seat: number, n
   return { enabled: true, title: "Take back your last LP change" };
 }
 
-/** Reads the LP box: -2800 and +1000 change the total, =2800 and 2800 set it, /2 (÷2, half) halves it. Null for anything else. */
+/**
+ * Reads the LP box:
+ * - `-2800` and `+1000` change the total
+ * - `=2800` and `2800` set it
+ * - `/2` (`÷2`, `half`) halves it
+ * - Signed single-operator battle math: `-3000+2500`, `+1000+500`, `-(3000-2500)`, `+(1800+2400)`, `=3000-2500`, `=8000/2`
+ * Returns null for anything else.
+ */
 export function parseLpInput(raw: string): LpInput | null {
-  const text = raw.replace(/[\s,]/g, "").replace(/[−–]/g, "-").toLowerCase();
-  if (text === "/2" || text === "÷2" || text === "half") return { kind: "half" };
-  const match = /^([-+=]?)(\d+)$/.exec(text); if (!match) return null;
-  const amount = Number(match[2]); if (amount > LP_MAX) return null;
-  if (match[1] === "" || match[1] === "=") return { kind: "exact", lp: amount };
-  return amount ? { kind: "change", delta: match[1] === "-" ? -amount : amount } : null;
+  const text = raw.replace(/[\s,]/g, "").replace(/[−–]/g, "-").replace(/÷/g, "/").toLowerCase();
+  if (text === "/2" || text === "half") return { kind: "half" };
+  const simple = /^([-+=]?)(\d+)$/.exec(text);
+  if (simple) {
+    const amount = Number(simple[2]); if (amount > LP_MAX) return null;
+    if (simple[1] === "" || simple[1] === "=") return { kind: "exact", lp: amount };
+    return amount ? { kind: "change", delta: simple[1] === "-" ? -amount : amount } : null;
+  }
+  // Parenthesized signed expression: -(3000-2500), +(1800+2400), =(3000-2500)
+  const paren = /^([-+=])\((\d+)([+-])(\d+)\)$/.exec(text);
+  if (paren) {
+    const a = Number(paren[2]), b = Number(paren[4]);
+    if (a > LP_MAX || b > LP_MAX) return null;
+    const inner = paren[3] === "+" ? a + b : a - b;
+    if (paren[1] === "=") return inner >= 0 && inner <= LP_MAX ? { kind: "exact", lp: inner } : null;
+    const delta = paren[1] === "-" ? -inner : inner;
+    return delta !== 0 && Math.abs(delta) <= LP_MAX ? { kind: "change", delta } : null;
+  }
+  // Signed single-operator expression: -3000+2500, +1000+500, =3000-2500, =8000/2
+  const expr = /^([-+=])(\d+)([+\-/])(\d+)$/.exec(text);
+  if (!expr) return null;
+  const lead = expr[1], a = Number(expr[2]), op = expr[3], b = Number(expr[4]);
+  if (a > LP_MAX || b > LP_MAX) return null;
+  if (op === "/") {
+    if (lead !== "=" || b === 0) return null;
+    const value = Math.ceil(a / b);
+    return value >= 0 && value <= LP_MAX ? { kind: "exact", lp: value } : null;
+  }
+  if (lead === "=") {
+    const value = op === "+" ? a + b : a - b;
+    return value >= 0 && value <= LP_MAX ? { kind: "exact", lp: value } : null;
+  }
+  const first = lead === "-" ? -a : a;
+  const delta = op === "+" ? first + b : first - b;
+  return delta !== 0 && Math.abs(delta) <= LP_MAX ? { kind: "change", delta } : null;
 }
 
 /** The change one input makes to this LP. Half rounds the new total up (3725 becomes 1863). */

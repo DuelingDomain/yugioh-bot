@@ -1,0 +1,395 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import {
+  PIP_ASPECT,
+  clampPipWidth,
+  computePipBounds,
+  cornerPosition,
+  innerResizeCorner,
+  snapToNearestCorner,
+  type PipPrefs,
+  type PipStageRect,
+} from "./pip-state";
+import cd from "./command-deck.module.css";
+
+const DRAG_DEADZONE_PX = 6;
+const DOUBLE_CLICK_MS = 220;
+
+export type SelfCamPipProps = {
+  stageRef: RefObject<HTMLElement | null>;
+  drawerOpen: boolean;
+  prefs: PipPrefs;
+  onPrefsChange: (next: PipPrefs) => void;
+  onSplit: () => void;
+  swapped: boolean;
+  onSwap: () => void;
+  rotated180: boolean;
+  onRotate180: () => void;
+  isTurn: boolean;
+  seat: number;
+  label: string;
+  children: ReactNode;
+};
+
+type Interaction =
+  | { kind: "idle" }
+  | {
+      kind: "arming";
+      pointerId: number;
+      startX: number;
+      startY: number;
+      originX: number;
+      originY: number;
+    }
+  | {
+      kind: "dragging";
+      pointerId: number;
+      startX: number;
+      startY: number;
+      originX: number;
+      originY: number;
+      lastX: number;
+      lastY: number;
+      lastT: number;
+      vx: number;
+      vy: number;
+    }
+  | {
+      kind: "resizing";
+      pointerId: number;
+      startX: number;
+      startWidth: number;
+      dirX: 1 | -1;
+    };
+
+export function SelfCamPip({
+  stageRef,
+  drawerOpen,
+  prefs,
+  onPrefsChange,
+  onSplit,
+  swapped,
+  onSwap,
+  rotated180,
+  onRotate180,
+  isTurn,
+  seat,
+  label,
+  children,
+}: SelfCamPipProps) {
+  const pipRef = useRef<HTMLDivElement>(null);
+  const [stageRect, setStageRect] = useState<PipStageRect>({ width: 1280, height: 720 });
+  const [expanded, setExpanded] = useState(false);
+  const [ghost, setGhost] = useState(false);
+  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
+  const [resizeWidth, setResizeWidth] = useState<number | null>(null);
+  const interactionRef = useRef<Interaction>({ kind: "idle" });
+  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Observe stage container size so PiP glides cleanly when window resizes or drawer pushes/opens.
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const width = rect.width || el.clientWidth || 1280;
+      const height = rect.height || el.clientHeight || 720;
+      setStageRect(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+      return () => window.removeEventListener("resize", measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [stageRef]);
+
+  // Clear pending click timer on unmount.
+  useEffect(() => () => {
+    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+  }, []);
+
+  // Collapse expanded PiP on Escape or click outside.
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setExpanded(false);
+      }
+    };
+    const onOutside = (event: PointerEvent) => {
+      if (pipRef.current && !pipRef.current.contains(event.target as Node)) {
+        setExpanded(false);
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onOutside, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onOutside, true);
+    };
+  }, [expanded]);
+
+  // Alt-hold X-Ray Ghost Peek.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Alt") setGhost(true);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "Alt") setGhost(false);
+    };
+    const onBlur = () => setGhost(false);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  const dockSafeBottom = stageRect.width >= 1180 ? 16 : 74;
+  const bounds = computePipBounds(stageRect, drawerOpen, dockSafeBottom);
+  const baseWidth = clampPipWidth(resizeWidth ?? prefs.widthPx, stageRect.width);
+  const expandedWidth = Math.min(520, Math.max(320, Math.round(stageRect.width * 0.38)));
+  const activeWidth = expanded && resizeWidth === null ? expandedWidth : baseWidth;
+  const activeHeight = Math.round(activeWidth / PIP_ASPECT);
+  const snapped = cornerPosition(prefs.corner, activeWidth, activeHeight, bounds);
+  const pos = dragPos ?? snapped;
+  const resizeCorner = innerResizeCorner(prefs.corner);
+
+  const onBodyPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    if ((event.target as HTMLElement | null)?.closest("[data-pip-control]")) return;
+    interactionRef.current = {
+      kind: "arming",
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: pos.x,
+      originY: pos.y,
+    };
+  };
+
+  const onBodyPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = interactionRef.current;
+    if (state.kind === "idle" || state.pointerId !== event.pointerId) return;
+
+    if (state.kind === "resizing") {
+      const dx = (event.clientX - state.startX) * state.dirX;
+      const nextWidth = clampPipWidth(state.startWidth + dx, stageRect.width);
+      setResizeWidth(nextWidth);
+      return;
+    }
+
+    const dx = event.clientX - state.startX;
+    const dy = event.clientY - state.startY;
+
+    if (state.kind === "arming") {
+      if (Math.hypot(dx, dy) <= DRAG_DEADZONE_PX) return;
+      if (clickTimerRef.current) {
+        clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+      }
+      setExpanded(false);
+      try {
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      } catch {
+        /* jsdom / synthetic pointer */
+      }
+      interactionRef.current = {
+        kind: "dragging",
+        pointerId: state.pointerId,
+        startX: state.startX,
+        startY: state.startY,
+        originX: state.originX,
+        originY: state.originY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        lastT: performance.now(),
+        vx: 0,
+        vy: 0,
+      };
+      setDragPos({ x: state.originX + dx, y: state.originY + dy });
+      return;
+    }
+
+    if (state.kind === "dragging") {
+      const now = performance.now();
+      const dt = Math.max(8, now - state.lastT);
+      const vx = (event.clientX - state.lastX) / dt;
+      const vy = (event.clientY - state.lastY) / dt;
+      state.lastX = event.clientX;
+      state.lastY = event.clientY;
+      state.lastT = now;
+      state.vx = vx;
+      state.vy = vy;
+      setDragPos({ x: state.originX + dx, y: state.originY + dy });
+    }
+  };
+
+  const finishInteraction = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const state = interactionRef.current;
+    if (state.kind === "idle" || state.pointerId !== event.pointerId) return;
+    interactionRef.current = { kind: "idle" };
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      }
+    } catch {
+      /* ignore */
+    }
+
+    if (state.kind === "resizing") {
+      const finalWidth = resizeWidth;
+      setResizeWidth(null);
+      if (!cancelled && finalWidth !== null && finalWidth !== prefs.widthPx) {
+        onPrefsChange({ ...prefs, widthPx: finalWidth });
+      }
+      return;
+    }
+
+    if (state.kind === "dragging") {
+      const finalPos = dragPos ?? pos;
+      setDragPos(null);
+      if (!cancelled) {
+        const cx = finalPos.x + activeWidth / 2;
+        const cy = finalPos.y + activeHeight / 2;
+        const nextCorner = snapToNearestCorner(cx, cy, state.vx, state.vy, bounds);
+        if (nextCorner !== prefs.corner) {
+          onPrefsChange({ ...prefs, corner: nextCorner });
+        }
+      }
+      return;
+    }
+
+    if (state.kind === "arming" && !cancelled) {
+      if (clickTimerRef.current) {
+        clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+        setExpanded(false);
+        onSplit();
+      } else {
+        clickTimerRef.current = setTimeout(() => {
+          clickTimerRef.current = null;
+          setExpanded(prev => !prev);
+        }, DOUBLE_CLICK_MS);
+      }
+    }
+  };
+
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (event.button !== 0 && event.pointerType === "mouse") return;
+    if (clickTimerRef.current) {
+      clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    setExpanded(false);
+    const dirX: 1 | -1 = resizeCorner === "tl" || resizeCorner === "bl" ? -1 : 1;
+    interactionRef.current = {
+      kind: "resizing",
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth: baseWidth,
+      dirX,
+    };
+    try {
+      pipRef.current?.setPointerCapture?.(event.pointerId);
+    } catch {
+      /* jsdom */
+    }
+  };
+
+  return (
+    <div
+      ref={pipRef}
+      className={cd.pipFrame}
+      role="region"
+      aria-label={`${label} picture-in-picture`}
+      data-testid="cd-self-pip"
+      data-cd-pip={seat}
+      data-corner={prefs.corner}
+      data-expanded={expanded ? "true" : undefined}
+      data-dragging={dragPos !== null ? "true" : undefined}
+      data-resizing={resizeWidth !== null ? "true" : undefined}
+      data-ghost={ghost ? "true" : undefined}
+      data-turn={isTurn ? "true" : undefined}
+      style={{
+        width: activeWidth,
+        height: activeHeight,
+        transform: `translate3d(${Math.round(pos.x)}px, ${Math.round(pos.y)}px, 0)`,
+      }}
+      onPointerDown={onBodyPointerDown}
+      onPointerMove={onBodyPointerMove}
+      onPointerUp={event => finishInteraction(event, false)}
+      onPointerCancel={event => finishInteraction(event, true)}
+    >
+      <div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
+        <button
+          type="button"
+          className={cd.pipCtrlBtn}
+          data-pip-control=""
+          data-testid="cd-pip-swap"
+          aria-pressed={swapped}
+          title={swapped ? "Return opponent to main view" : "Swap your camera to main view"}
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            onSwap();
+          }}
+        >
+          Swap
+        </button>
+        <button
+          type="button"
+          className={cd.pipCtrlBtn}
+          data-pip-control=""
+          data-testid="cd-pip-split"
+          title="Switch to 50/50 split view"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            setExpanded(false);
+            onSplit();
+          }}
+        >
+          Split
+        </button>
+        <button
+          type="button"
+          className={cd.pipCtrlBtn}
+          data-pip-control=""
+          data-testid="cd-pip-rotate"
+          aria-pressed={rotated180}
+          title="Rotate your camera 180° (saved)"
+          onPointerDown={event => event.stopPropagation()}
+          onClick={event => {
+            event.stopPropagation();
+            onRotate180();
+          }}
+        >
+          180°
+        </button>
+      </div>
+
+      <button
+        type="button"
+        className={cd.pipResize}
+        data-pip-control=""
+        data-testid="cd-pip-resize"
+        data-resize-corner={resizeCorner}
+        aria-label="Resize picture-in-picture"
+        title="Drag to resize"
+        onPointerDown={onResizePointerDown}
+      />
+
+      <div className={cd.pipBody}>{children}</div>
+    </div>
+  );
+}

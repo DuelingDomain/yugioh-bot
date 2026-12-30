@@ -1,0 +1,845 @@
+/* DuelCam Command Deck — Dueling Domain Brand DNA (Obsidian-Navy, Sovereign Violet, Hairline Antique Gold) */
+
+.cdRoot {
+  /* Obsidian-Navy Surfaces */
+  --cd-canvas: var(--ground, #070b15);
+  --cd-glass: rgba(10, 17, 32, 0.86);
+  --cd-glass-strong: rgba(10, 17, 32, 0.95);
+  --cd-glass-hover: rgba(20, 31, 56, 0.92);
+  --cd-blur: blur(16px);
+
+  /* Borders & Elevation */
+  --cd-border: var(--line, rgba(148, 163, 214, 0.14));
+  --cd-border-strong: var(--line2, rgba(148, 163, 214, 0.24));
+  --cd-shadow-pill: 0 10px 30px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --cd-shadow-pop: 0 22px 58px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(143, 122, 255, 0.16);
+
+  /* Typography */
+  --cd-ink: var(--ink, #eceaf4);
+  --cd-ink-muted: var(--ink2, #b8bccd);
+  --cd-ink-dim: var(--ink3, #868ca3);
+
+  /* Sovereign Violet Primary */
+  --cd-primary: var(--vio, #6d52f5);
+  --cd-primary-hover: #7c5cff;
+  --cd-primary-hi: var(--vio2, #9b7eff);
+  --cd-primary-soft: rgba(124, 92, 255, 0.16);
+  --cd-primary-line: var(--vio-line, rgba(143, 122, 255, 0.44));
+
+  /* Hairline Antique Gold — active-turn rims & proxy outlines */
+  --cd-turn-gold: #e8b94f;
+  --cd-gold-hairline: #b59963;
+  --cd-turn-glow: rgba(232, 185, 79, 0.30);
+
+  /* Status Semantics */
+  --cd-live-green: var(--em, #4fd19b);
+  --cd-warn: var(--warn, #f0b24f);
+  --cd-danger: var(--lossd, #e45a4d);
+
+  /* Geometry & Safe Areas */
+  --cd-radius-pill: 12px;
+  --cd-radius-pop: 14px;
+  --cd-hud-inset: 12px;
+  --cd-top-safe: 60px;
+  --cd-dock-h: 54px;
+  --cd-dock-safe: 74px;
+
+  /* Strict Z-Index Scale */
+  --cd-z-stage: 1;
+  --cd-z-seat-hud: 10;
+  --cd-z-pip: 20;
+  --cd-z-top-hud: 30;
+  --cd-z-chain-rail: 35;
+  --cd-z-dock: 40;
+  --cd-z-lens: 50;
+  --cd-z-rail: 60;
+  --cd-z-popover: 70;
+  --cd-z-modal: 90;
+
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  height: 100dvh;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(1100px 680px at 50% 42%, rgba(109, 82, 245, 0.14), transparent 72%),
+    radial-gradient(880px 460px at 50% 108%, rgba(232, 185, 79, 0.05), transparent 70%),
+    var(--cd-canvas);
+  color: var(--cd-ink);
+}
+
+/* ============ Top Floating HUD ============ */
+.topHud {
+  position: absolute;
+  top: var(--cd-hud-inset);
+  left: var(--cd-hud-inset);
+  right: var(--cd-hud-inset);
+  z-index: var(--cd-z-top-hud);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+  min-width: 0;
+}
+
+.hudCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--cd-radius-pill);
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass);
+  backdrop-filter: var(--cd-blur);
+  -webkit-backdrop-filter: var(--cd-blur);
+  box-shadow: var(--cd-shadow-pill);
+  pointer-events: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hudDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--cd-border-strong);
+  flex: none;
+}
+
+.hudMeta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cd-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.hudBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cd-ink-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.hudBtn:hover {
+  background: var(--cd-glass-hover);
+  border-color: var(--cd-border-strong);
+  color: var(--cd-ink);
+}
+
+.hudBtn[aria-pressed="true"],
+.hudBtn[aria-expanded="true"] {
+  background: var(--cd-primary-soft);
+  border-color: var(--cd-primary-line);
+  color: var(--cd-ink);
+}
+
+.hudBtn kbd {
+  font-size: 10px;
+  padding: 1px 4px;
+  opacity: 0.78;
+}
+
+.hudDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cd-live-green);
+  box-shadow: 0 0 8px currentColor;
+  color: var(--cd-live-green);
+  flex: none;
+}
+
+.hudDot[data-q="warn"] {
+  background: var(--cd-warn);
+  color: var(--cd-warn);
+}
+
+.hudDot[data-q="bad"] {
+  background: var(--cd-danger);
+  color: var(--cd-danger);
+}
+
+.hudDot[data-q="off"] {
+  background: var(--cd-ink-dim);
+  color: var(--cd-ink-dim);
+  box-shadow: none;
+}
+
+.hudUnread {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cd-turn-gold);
+  box-shadow: 0 0 8px var(--cd-turn-gold);
+}
+
+.hudZoneDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cd-ink-dim);
+}
+
+.hudBtn[aria-pressed="true"] .hudZoneDot {
+  background: var(--cd-primary-hi);
+  box-shadow: 0 0 7px var(--cd-primary-hi);
+}
+
+/* Top-Left LP Pill Cluster (1v1) */
+.lpCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lpPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border);
+  background: rgba(7, 11, 21, 0.72);
+  color: var(--cd-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.lpPill:hover:not(:disabled) {
+  border-color: var(--cd-primary-line);
+  background: var(--cd-glass-hover);
+}
+
+.lpPill[data-turn="true"] {
+  border-color: var(--cd-gold-hairline);
+  box-shadow: 0 0 0 1px var(--cd-turn-glow);
+}
+
+.lpPill[data-direct="true"] {
+  border-color: var(--cd-danger);
+  box-shadow: 0 0 12px rgba(228, 90, 77, 0.42);
+  color: #ffb4ac;
+}
+
+.lpPipDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--c, var(--cd-primary-hi));
+  flex: none;
+}
+
+.lpName {
+  max-width: 11ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--cd-ink-muted);
+}
+
+.lpValue {
+  font-family: var(--font-duel-display), Oxanium, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+}
+
+.lpValue[data-low="true"] {
+  color: var(--cd-danger);
+}
+
+/* Segmented [PiP | Split] Pill (1v1 only) */
+.layoutSeg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border-strong);
+  background: rgba(7, 11, 21, 0.72);
+}
+
+.layoutSegBtn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cd-ink-muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.layoutSegBtn:hover {
+  color: var(--cd-ink);
+}
+
+.layoutSegBtn[aria-pressed="true"] {
+  background: var(--cd-primary);
+  color: #fff;
+  box-shadow: 0 2px 10px rgba(109, 82, 245, 0.42);
+}
+
+.hudAdmin {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cd-gold-hairline);
+  background: rgba(232, 185, 79, 0.14);
+  color: var(--cd-turn-gold);
+  white-space: nowrap;
+}
+
+/* Guided Setup Coach slot (top-center under Top HUD) */
+.guidedSlot {
+  position: absolute;
+  top: var(--cd-top-safe);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--cd-z-top-hud) - 2);
+  pointer-events: none;
+  max-width: min(720px, calc(100% - 32px));
+}
+
+.guidedSlot > * {
+  pointer-events: auto;
+}
+
+/* ============ Stage Layouts ============ */
+.stage {
+  position: relative;
+  z-index: var(--cd-z-stage);
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: grid;
+}
+
+.stage[data-cd-layout="1v1-pip"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: 0;
+}
+
+.stage[data-cd-layout="1v1-split"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  padding: var(--cd-top-safe) 12px 10px;
+}
+
+.stage[data-cd-layout="practice"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--cd-top-safe) 12px 10px;
+}
+
+.stage[data-cd-layout="3-way"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: var(--cd-top-safe) 10px 10px;
+}
+
+.stage[data-cd-layout="4-way"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: var(--cd-top-safe) 8px 10px;
+}
+
+.stage[data-cd-spotlight="true"] {
+  grid-template-columns: minmax(0, 2.1fr) minmax(220px, 0.9fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  padding: var(--cd-top-safe) 10px 10px;
+}
+
+.threeTopRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.threeBottomRow {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr) minmax(140px, 1fr);
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.threeWing {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--cd-border);
+  background: rgba(10, 17, 32, 0.45);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wingTitle {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cd-ink-dim);
+}
+
+.wingTurnList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wingTurnRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cd-ink-muted);
+}
+
+.wingTurnRow[data-turn="true"] {
+  color: var(--cd-turn-gold);
+  font-weight: 700;
+}
+
+.spotlightFilmstrip {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 6px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.seatTile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.heroSlot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.spotlightBtn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: var(--cd-z-seat-hud);
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass);
+  color: var(--cd-ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.seatTile:hover .spotlightBtn,
+.seatTile:focus-within .spotlightBtn,
+.spotlightBtn[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.spotlightBtn:hover,
+.spotlightBtn[aria-pressed="true"] {
+  border-color: var(--cd-primary-line);
+  color: var(--cd-ink);
+  background: var(--cd-primary-soft);
+}
+
+/* Make SeatPanel blend seamlessly inside Command Deck slots */
+.stage [data-testid^="seat-"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 12px;
+  border-color: var(--cd-border);
+  background: #070b15;
+}
+
+.stage[data-cd-layout="1v1-pip"] .heroSlot [data-testid^="seat-"] {
+  border-radius: 0;
+  border-width: 0;
+}
+
+/* Whisper-quiet empty GY/Banished pills unless hovered or populated */
+.stage [data-testid^="wc-piles-"] button[data-empty] {
+  opacity: 0.42;
+  transition: opacity 140ms ease;
+}
+
+.stage [data-testid^="wc-piles-"]:hover button[data-empty],
+.stage [data-testid^="wc-piles-"] button[data-empty]:focus-visible {
+  opacity: 1;
+}
+
+/* ============ Self-Cam PiP (1v1 Only) ============ */
+.pipFrame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--cd-z-pip);
+  border-radius: 14px;
+  border: 1.5px solid var(--cd-border-strong);
+  background: #070b15;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(148, 163, 214, 0.12);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.pipFrame[data-turn="true"] {
+  border-color: var(--cd-turn-gold);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68), 0 0 0 2px var(--cd-turn-glow);
+}
+
+.pipFrame[data-dragging="true"],
+.pipFrame[data-resizing="true"] {
+  transition: none;
+  cursor: grabbing;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.78), 0 0 0 2px var(--cd-primary-line);
+}
+
+.pipFrame[data-ghost="true"] {
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.pipBody {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.pipBody [data-testid^="seat-"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.pipToolbar {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass-strong);
+  backdrop-filter: var(--cd-blur);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.pipFrame:hover .pipToolbar,
+.pipFrame:focus-within .pipToolbar,
+.pipFrame[data-expanded="true"] .pipToolbar {
+  opacity: 1;
+}
+
+.pipCtrlBtn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cd-ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pipCtrlBtn:hover {
+  background: var(--cd-glass-hover);
+  border-color: var(--cd-border-strong);
+  color: var(--cd-ink);
+}
+
+.pipCtrlBtn[aria-pressed="true"] {
+  background: var(--cd-primary-soft);
+  border-color: var(--cd-primary-line);
+  color: var(--cd-primary-hi);
+}
+
+.pipResize {
+  position: absolute;
+  z-index: 5;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--cd-ink-muted);
+  opacity: 0.7;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+
+.pipResize::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-style: solid;
+  border-color: currentColor;
+  border-width: 2px 0 0 2px;
+}
+
+.pipResize:hover {
+  opacity: 1;
+  color: var(--cd-primary-hi);
+}
+
+.pipResize[data-resize-corner="tl"] {
+  top: 2px;
+  left: 2px;
+  cursor: nwse-resize;
+}
+
+.pipResize[data-resize-corner="tr"] {
+  top: 2px;
+  right: 2px;
+  cursor: nesw-resize;
+}
+.pipResize[data-resize-corner="tr"]::before {
+  border-width: 2px 2px 0 0;
+}
+
+.pipResize[data-resize-corner="bl"] {
+  bottom: 2px;
+  left: 2px;
+  cursor: nesw-resize;
+}
+.pipResize[data-resize-corner="bl"]::before {
+  border-width: 0 0 2px 2px;
+}
+
+.pipResize[data-resize-corner="br"] {
+  bottom: 2px;
+  right: 2px;
+  cursor: nwse-resize;
+}
+.pipResize[data-resize-corner="br"]::before {
+  border-width: 0 2px 2px 0;
+}
+
+/* ============ Underneath Horizontal HoloField Tray ============ */
+.holoTray {
+  position: relative;
+  z-index: var(--cd-z-seat-hud);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass-strong);
+  backdrop-filter: var(--cd-blur);
+  -webkit-backdrop-filter: var(--cd-blur);
+  max-height: 36vh;
+  overflow-x: auto;
+  overflow-y: auto;
+}
+
+.holoTrayHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.holoTrayTitle {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cd-ink-muted);
+}
+
+.holoTrayGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.holoTraySeat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--cd-border);
+  background: rgba(7, 11, 21, 0.72);
+  min-width: 0;
+}
+
+.holoTraySeatHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cd-ink-muted);
+}
+
+/* ============ Bottom Command Dock Wrapper ============ */
+.dockWrap {
+  position: relative;
+  z-index: var(--cd-z-dock);
+  padding: 6px 12px 10px;
+  background: linear-gradient(180deg, transparent, rgba(7, 11, 21, 0.92) 32%);
+}
+
+.dockWrap [data-testid="rail"] {
+  background: var(--cd-glass);
+  backdrop-filter: var(--cd-blur);
+  -webkit-backdrop-filter: var(--cd-blur);
+  border: 1px solid var(--cd-border-strong);
+  border-radius: 14px;
+  box-shadow: var(--cd-shadow-pill);
+}
+
+/* Remove duplicate History button from BottomBar in Command Deck (unified History lives in Top-Right HUD) */
+.dockWrap [data-testid="history-button"] {
+  display: none !important;
+}
+
+/* ============ 4-Tier Responsive Breakpoints ============ */
+
+/* Tier 2: Discord Standard (960px - 1279px) */
+@media (max-width: 1279px) {
+  .hudMeta {
+    max-width: 120px;
+  }
+  .hudBtn kbd {
+    display: none;
+  }
+  .lpName {
+    max-width: 8ch;
+  }
+  .threeBottomRow {
+    grid-template-columns: minmax(110px, 0.85fr) minmax(0, 2.3fr) minmax(110px, 0.85fr);
+  }
+}
+
+/* Tier 3: Discord Compact (640px - 959px) */
+@media (max-width: 959px) {
+  .hudMeta {
+    display: none;
+  }
+  .cdHideCompact {
+    display: none;
+  }
+  .threeBottomRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .threeWing {
+    display: none;
+  }
+  .stage[data-cd-spotlight="true"] {
+    grid-template-columns: minmax(0, 1.6fr) minmax(170px, 0.8fr);
+  }
+}
+
+/* Tier 4: Mobile / Tiny (< 640px) */
+@media (max-width: 639px) {
+  .topHud {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+  .hudCluster {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .hudBtn {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .lpName {
+    display: none;
+  }
+  .stage[data-cd-layout="1v1-split"],
+  .stage[data-cd-layout="4-way"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dockWrap {
+    padding: 4px 6px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipFrame,
+  .hudBtn,
+  .lpPill,
+  .layoutSegBtn {
+    transition: none;
+  }
+}

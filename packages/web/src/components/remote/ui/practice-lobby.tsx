@@ -11,6 +11,7 @@ import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { readDuelcamSetup, useDuelcamSetup } from "@/lib/remote/duelcam-setup";
 import { cameraPermissionGranted, markCameraReady } from "./camera-choice";
 import { remoteFormatName, useSavedDecks } from "./create";
+import { readGuidedQuery } from "./GuidedSetupCoach";
 import type { LobbySetup } from "./lobby-checklist";
 import { CameraStep } from "./lobby-parts";
 import { remoteRetentionNotice } from "./retention-notice";
@@ -30,6 +31,9 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
   const { setup, complete } = useDuelcamSetup(user);
   /** Finished before this screen opened: no camera step is shown, so the camera opens once, at the table. */
   const [returning] = useState(() => readDuelcamSetup(user).duelcamSetupCompleted);
+  /** First-boot guided setup (`?guided=1`) skips the lobby and opens the live 1-seat table with GuidedSetupCoach. */
+  const [guided] = useState(() => typeof window !== "undefined" && readGuidedQuery(window.location.search).guided);
+  const autoStart = returning || guided;
   const [failed, setFailed] = useState(false);
   const [camera, setCamera] = useState<LobbySetup | null>(null);
   const issues = me?.deck?.validation.issues ?? [];
@@ -42,14 +46,14 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
   // One automatic start. After a refusal the player presses Start practice, so a broken table does not send again and again.
   const auto = useRef(false);
   useEffect(() => {
-    if (!me || auto.current || issues.length || !setup.duelcamSetupCompleted) return;
+    if (!me || auto.current || issues.length || (!setup.duelcamSetupCompleted && !guided)) return;
     auto.current = true;
     void (async () => {
       // The table turns the camera on by itself when the browser already allows it. The camera step leaves the same mark.
-      if (returning && setup.camera && await cameraPermissionGranted()) markCameraReady(room.slug, true);
+      if (autoStart && setup.camera && await cameraPermissionGranted()) markCameraReady(room.slug, true);
       await start();
     })();
-  }, [me, issues.length, setup.duelcamSetupCompleted, setup.camera, returning, room.slug, start]);
+  }, [me, issues.length, setup.duelcamSetupCompleted, setup.camera, autoStart, guided, room.slug, start]);
   const press = () => {
     // Start with a working camera and no zones is the choice to go on without them, so the setup is not asked again.
     if (camera?.camera && !setup.duelcamSetupCompleted) { auto.current = true; complete({ withoutZones: true }); }
@@ -58,8 +62,8 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
   const leave = <SheetButton kind="quiet" block disabled={busy} onClick={() => void operation("close")} data-testid="practice-leave">Leave</SheetButton>;
   const alert = error ? <div className={cx(ui.banner, ui.bannerBad)} role="alert"><AlertTriangle size={16} strokeWidth={1.7} aria-hidden /><div className={ui.bannerBody}>{error}</div></div> : null;
 
-  if (returning && !failed && !issues.length) return <div className={sheetPage} data-testid="practice-starting">
-    <div className={p.starting} role="status"><h1 className={p.title}>Solo practice</h1><p className={ui.hint}>Starting with your saved camera setup…</p></div>
+  if (autoStart && !failed && !issues.length) return <div className={sheetPage} data-testid="practice-starting">
+    <div className={p.starting} role="status"><h1 className={p.title}>{guided ? "Guided camera setup" : "Solo practice"}</h1><p className={ui.hint}>{guided ? "Opening live practice table for your setup…" : "Starting with your saved camera setup…"}</p></div>
   </div>;
 
   const green = !!activity;
