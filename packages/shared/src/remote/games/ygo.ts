@@ -16,6 +16,48 @@ import { applyRemoteEffectTracking, availableEffectCandidates } from "../effect-
 import { battleEnteredThisTurn, ygoBattleAllowed, ygoPhases as phases } from "../phases.js";
 export { ygoBattleAllowed } from "../phases.js";
 
+/** The mirrored Extra Monster Zone slot in the facing seat's view (1 <-> 2). */
+export const remoteMirrorEmzSlot = (slot: number): 1 | 2 => (slot === 1 ? 2 : 1);
+
+/**
+ * The seat that faces `seat` and shares its Extra Monster Zones:
+ * 2-player pairs 0<->1; 3-player pairs 0<->1 (seat 2 is unpaired); 4-player pairs 0<->1 and 2<->3.
+ */
+export function remoteFacingSeat(seat: number, seatCount: number): number | null {
+  if (seatCount === 2) return seat === 0 ? 1 : seat === 1 ? 0 : null;
+  if (seatCount === 3) return seat === 0 ? 1 : seat === 1 ? 0 : null;
+  if (seatCount === 4) return seat >= 0 && seat < 4 ? seat ^ 1 : null;
+  return null;
+}
+
+/** Checks whether an Extra Monster Zone slot is occupied on either `seatIndex` or its facing seat (ordinary cards and proxies). */
+export function remoteEmzSlotOccupant(
+  seats: readonly RemoteSeatState[],
+  seatCount: number,
+  seatIndex: number,
+  slot: number,
+  exceptRef?: string,
+  materials: readonly string[] = [],
+): { seat: number; card: TwinCard } | undefined {
+  const physicalSlot = remotePhysicalSlot("extra-monster", slot);
+  if (physicalSlot === undefined) return undefined;
+  const own = seats[seatIndex];
+  const ownCard = own?.twin.find(card =>
+    card.ref !== exceptRef && !materials.includes(card.ref) &&
+    card.zone === "extra-monster" && remotePhysicalSlot(card.zone, card.slot) === physicalSlot
+  );
+  if (ownCard) return { seat: seatIndex, card: ownCard };
+  const facingIndex = remoteFacingSeat(seatIndex, seatCount);
+  const facing = facingIndex !== null ? seats[facingIndex] : undefined;
+  if (!facing || facing.eliminated) return undefined;
+  const mirrored = remoteMirrorEmzSlot(physicalSlot);
+  const facingCard = facing.twin.find(card =>
+    card.ref !== exceptRef &&
+    card.zone === "extra-monster" && remotePhysicalSlot(card.zone, card.slot) === mirrored
+  );
+  return facingCard ? { seat: facingIndex!, card: facingCard } : undefined;
+}
+
 const zones = [
   { id: "monster", name: "Monster", shape: "row" }, { id: "spell-trap", name: "Spell / Trap", shape: "row" },
   { id: "extra-monster", name: "Extra Monster", shape: "row" }, { id: "field", name: "Field", shape: "single" },
@@ -309,14 +351,19 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
     if (shape === "row" && physicalSlot === undefined) return;
     if (context?.replay) return;
     const twins = materials.length ? s.twin.filter(card => !materials.includes(card.ref)) : s.twin;
-    const facing = zone === "extra-monster" && physicalSlot && next.seats[s.seat ^ 1];
-    const proxy = remoteProxyInSlot(twins, { zone, slot }, exceptRef) || (facing &&
-      remoteProxyInSlot(facing.twin, { zone, slot: physicalSlot === 1 ? 2 : 1 }, exceptRef));
+    const facingIndex = zone === "extra-monster" && physicalSlot !== undefined ? remoteFacingSeat(s.seat, next.seatCount) : null;
+    const facing = facingIndex !== null ? next.seats[facingIndex] : undefined;
+    const mirroredSlot = physicalSlot !== undefined ? remoteMirrorEmzSlot(physicalSlot) : undefined;
+    const proxy = remoteProxyInSlot(twins, { zone, slot }, exceptRef) || (facing && !facing.eliminated && mirroredSlot !== undefined &&
+      remoteProxyInSlot(facing.twin, { zone, slot: mirroredSlot }, exceptRef));
     if (proxy) remoteAssert(false, remoteProxyClashMessage(proxy), 409, "TWIN_SLOT_OCCUPIED");
     // A Trap Monster holds its Spell & Trap Zone; Pendulum Zones 1/2 are S1/S5.
     const heldSlot = zone === "spell-trap" ? physicalSlot : zone === "pendulum" ? (physicalSlot === 1 ? 1 : physicalSlot === 2 ? 5 : undefined) : undefined;
     // An Xyz goes on top of its materials: their slot is free for it.
-    remoteAssert(!s.twin.some(card => card.ref !== exceptRef && !materials.includes(card.ref) && (card.zone === zone &&
+    const facingOccupied = Boolean(facing && !facing.eliminated && mirroredSlot !== undefined &&
+      facing.twin.some(card => card.ref !== exceptRef && card.zone === "extra-monster" &&
+        remotePhysicalSlot(card.zone, card.slot) === mirroredSlot));
+    remoteAssert(!facingOccupied && !s.twin.some(card => card.ref !== exceptRef && !materials.includes(card.ref) && (card.zone === zone &&
       (shape === "single" || remotePhysicalSlot(card.zone, card.slot) === physicalSlot) ||
       card.trapZone !== undefined && card.trapZone === heldSlot)),
     "Physical field slot is occupied", 409, "TWIN_SLOT_OCCUPIED");

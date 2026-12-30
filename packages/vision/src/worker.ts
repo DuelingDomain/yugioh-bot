@@ -21,16 +21,32 @@ import { validateIndexProfile } from './profile';
 import type { CardReader, GameProfile, LoadedIndex, IndexMeta, RecognizeOptions, DetectOptions, PeekOptions, ReadAllOptions, PrepareOptions, BackendStatus } from './types';
 import type { RGBAImage } from './pixels';
 import {fitMat, type MatFitOptions} from './mat-fit';
-const scope = self as unknown as DedicatedWorkerGlobalScope;
+type Role='both'|'scene'|'read';
+type WorkerRequest = {id:number;type:'fitToMat';frame:ImageData|ImageBitmap;opts?:MatFitOptions} | { id: number; type: 'checkWebGpu' } | { id: number; type: 'init'; profile: GameProfile; backend: 'auto' | 'wasm'; runtimeBase: string; role?: Role; threads?: number; reader?:CardReader; reportGpuLoss?:boolean } | {id:number;type:'prepare';opts?:PrepareOptions} | {id:number;type:'aiCrop';token:string} | { id: number; type: 'detect'; frame: ImageBitmap | ImageData; opts?:DetectOptions } | { id: number; type: 'recognize'; frames: (ImageBitmap | ImageData)[]; opts?: RecognizeOptions } | {id:number;type:'peek';frame:ImageBitmap|ImageData;opts:PeekOptions} | {id:number;type:'readAll';frame:ImageBitmap|ImageData;opts:ReadAllOptions};
+export interface WorkerRuntimeDeps {
+  createModelSession?: typeof createModelSession;
+  detect?: typeof detect;
+  embedImages?: typeof embedImages;
+  openHybrid?: typeof import('./hybrid-loader').openHybrid;
+  learningIntervalMs?: number;
+}
+export function createWorkerRuntime(
+  scope: { postMessage(message: unknown): void; onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null },
+  deps: WorkerRuntimeDeps = {},
+) {
+const openSession = deps.createModelSession ?? createModelSession;
+const runDetect = deps.detect ?? detect;
+const runEmbedImages = deps.embedImages ?? embedImages;
 let pipeline: RecognitionPipeline | undefined;
 let detectorSession:ModelSession|undefined,detectorLoading:Promise<ModelSession>|undefined,embedderSession:ModelSession|undefined;
+let currentEmbedderPromise: Promise<ModelSession> | undefined;
+let currentEmbedderWarm: Promise<void> | undefined;
 /**
  * 'both': one worker runs every request (phones, low memory, WASM by default).
  * 'scene': the detector only, for outline passes; 'read': the embedder and index, its own detector
  * created only when a read has no outline. A split recognizer runs one of each, so a detector pass
  * never waits behind a read (client.ts).
  */
-type Role='both'|'scene'|'read';
 let configuration:{profile:GameProfile;backend:'auto'|'wasm';runtimeBase:string;role:Role;threads?:number;reader?:CardReader;reportGpuLoss:boolean}|undefined;
 let hybridSessions:ModelSession[]=[];
 let readerNote:string|undefined;
@@ -38,7 +54,7 @@ const DETECTOR_GPU_OUTPUTS=[CARD_DETECTOR.outputs.heat,CARD_DETECTOR.outputs.box
 const onGpuDeviceLost = (reason: string) => scope.postMessage({ type: 'gpu-device-lost', reason });
 function ensureDetector():Promise<ModelSession> {
   const {profile,backend,runtimeBase,threads,reportGpuLoss}=configuration!;
-  detectorLoading??=createModelSession(profile.detector.url,profile.detector.sha256,backend,runtimeBase,profile.detector.webgpu,{threads,gpuOutputs:DETECTOR_GPU_OUTPUTS,onGpuDeviceLost:reportGpuLoss?onGpuDeviceLost:undefined})
+  detectorLoading??=openSession(profile.detector.url,profile.detector.sha256,backend,runtimeBase,profile.detector.webgpu,{threads,gpuOutputs:DETECTOR_GPU_OUTPUTS,onGpuDeviceLost:reportGpuLoss?onGpuDeviceLost:undefined})
     .then(session=>detectorSession=session,error=>{detectorLoading=undefined;throw error;});
   return detectorLoading;
 }
@@ -57,7 +73,12 @@ async function initializeDetector(profile:GameProfile,backend:'auto'|'wasm',runt
   if(role==='read')return;
   const detector=await ensureDetector();
   // The scene worker serves outlines straight away: compile its kernels outside placement latency.
-  if(role==='scene')await detect(detector,Tensor,{width:448,height:448,data:new Uint8ClampedArray(448*448*4).fill(114)},448);
+  if(role==='scene')await runDetect(detector,Tensor,{width:448,height:448,data:new Uint8ClampedArray(448*448*4).fill(114)},448);
+}
+function hybridCompatibilityReason(): string | undefined {
+  if (!pipeline || !('compatibilityReason' in pipeline) || typeof pipeline.compatibilityReason !== 'function') return undefined;
+  return (pipeline as { compatibilityReason: (opts?: { gallery?: PrepareOptions['sessionGallery'] }) => string | undefined })
+    .compatibilityReason({ gallery: preparedOptions.sessionGallery });
 }
 function backendStatus(): BackendStatus {
   const models = ([['detector',detectorSession],['embedder',embedderSession],...hybridSessions.map((s,i)=>[i?'hybrid-light':'hybrid-first',s] as const)] as const).flatMap(([model,session])=>session?[{
@@ -67,8 +88,13 @@ function backendStatus(): BackendStatus {
   const failed = models.filter(m => m.backend === 'wasm' && m.fallbackReason);
   const reasons = failed.length > 1 && new Set(failed.map(m => m.fallbackReason)).size === 1
     ? [failed[0].fallbackReason!] : failed.map(m => `${m.model}: ${m.fallbackReason}`);
+  const compatibilityReason = hybridCompatibilityReason();
+  const activeReader: CardReader | undefined = configuration?.reader === 'hybrid'
+    ? (hybridSessions.length > 0 && !compatibilityReason ? 'hybrid' : 'current')
+    : configuration?.reader;
   return { backend: models.length > 0 && models.every(m => m.backend === 'webgpu') ? 'webgpu' : 'wasm',
-    fallbackReason: reasons.length ? reasons.join('; ') : undefined, models, ...(readerNote?{readerNote}:{}) };
+    fallbackReason: reasons.length ? reasons.join('; ') : undefined, models, ...(readerNote?{readerNote}:{}),
+    ...(activeReader?{activeReader}:{}), ...(compatibilityReason?{compatibilityReason}:{}) };
 }
 function reply(message: object) {
   scope.postMessage({ ...message, backendStatus: backendStatus(), detectorBackend: detectorSession?.backend, role: configuration?.role });
@@ -116,15 +142,21 @@ async function initialize(profile: GameProfile, backend: 'auto' | 'wasm', runtim
     const role=configuration!.role;
     const detector = role==='read' ? lazyDetector : detectorSession!;
     const gpuLost = configuration!.reportGpuLoss ? onGpuDeviceLost : undefined;
-    const openCurrentEmbedder = async () => (embedderSession ??= await createModelSession(profile.embedding.url, profile.embedding.sha256, backend, runtimeBase, profile.embedding.webgpu, {threads:configuration!.threads,gpuCheck:embeddingGpuCheck(profile.embedding),onGpuDeviceLost:gpuLost}));
+    const openCurrentEmbedder = () => (currentEmbedderPromise ??= openSession(profile.embedding.url, profile.embedding.sha256, backend, runtimeBase, profile.embedding.webgpu, {threads:configuration!.threads,gpuCheck:embeddingGpuCheck(profile.embedding),onGpuDeviceLost:gpuLost})
+      .then(session => embedderSession = session, error => { currentEmbedderPromise = undefined; throw error; }));
+    const warmCurrentEmbedder = () => {
+      currentEmbedderWarm ??= openCurrentEmbedder()
+        .then(session => runEmbedImages(session, Tensor, profile.embedding, [{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]))
+        .then(() => undefined, error => { currentEmbedderWarm = undefined; throw error; });
+      return currentEmbedderWarm;
+    };
     // When Hybrid is active, defer loading the legacy DINOv2 embedder until a fallback or compatibility path actually needs it.
-    let currentEmbedderPromise: Promise<ModelSession> | undefined;
     const embedder: ModelSession = configuration!.reader === 'hybrid'
       ? {
           get backend() { return embedderSession?.backend ?? 'wasm'; },
           get fallbackReason() { return embedderSession?.fallbackReason; },
           get gpuDiagnostics() { return embedderSession?.gpuDiagnostics; },
-          run: async feeds => (await (currentEmbedderPromise ??= openCurrentEmbedder())).run(feeds),
+          run: async feeds => (await openCurrentEmbedder()).run(feeds),
           release: async () => { await embedderSession?.release().catch(() => {}); },
         }
       : await openCurrentEmbedder();
@@ -144,18 +176,10 @@ async function initialize(profile: GameProfile, backend: 'auto' | 'wasm', runtim
       const {loadHybridOrCurrent}=await import('./hybrid');
       const current=pipeline;
       pipeline=await loadHybridOrCurrent(current,async()=>{
-        const {openHybrid}=await import('./hybrid-loader');
-        return openHybrid([profile,index,detector,embedder,Tensor,fullArtIndex],current,runtimeBase,configuration!.threads,note=>{readerNote=note;},sessions=>{hybridSessions=sessions;},backend,gpuLost);
+        const openHybridFn = deps.openHybrid ?? (await import('./hybrid-loader')).openHybrid;
+        return openHybridFn([profile,index,detector,embedder,Tensor,fullArtIndex],current,runtimeBase,configuration!.threads,note=>{readerNote=note;},sessions=>{hybridSessions=sessions;},backend,gpuLost);
       },note=>{readerNote=note;});
     }
-    // Compile kernels outside placement/click latency. Never use this warm-up as evidence.
-    if (hybridSessions.length > 0) {
-      const { duelSightModel } = await import('./hybrid-models');
-      await embedImages(hybridSessions[0], Tensor, duelSightModel, [{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
-    } else {
-      await embedImages(embedder,Tensor,profile.embedding,[{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
-    }
-    await detect(detector,Tensor,{width:448,height:448,data:new Uint8ClampedArray(448*448*4).fill(114)},448);
     prepareSearch(index);if(fullArtIndex)prepareSearch(fullArtIndex);
     clearInterval(learningTimer);
     learningCache=new LearningCache(async()=>{
@@ -167,13 +191,38 @@ async function initialize(profile: GameProfile, backend: 'auto' | 'wasm', runtim
       const value:LearningSnapshot={version:String(raw.version),references:raw.references.filter((r:any)=>compatible(r) && typeof r.chosenCardId==='string' && Array.isArray(r.embedding) && r.embedding.length===index.meta.dim && r.embedding.every(Number.isFinite)).slice(0,512).map((r:any)=>({cardId:r.chosenCardId,embedding:r.embedding,space:r.space})),confusions:raw.confusions.filter((r:any)=>compatible(r) && typeof r.a==='string' && typeof r.b==='string').slice(0,256)};
       return value;
     });
-    void learningCache.refresh();
-    learningTimer=setInterval(()=>{void learningCache?.refresh();},60_000);
+    const syncLearning = () => {
+      if (!pipeline || !learningCache) return;
+      const learning = learningCache.current();
+      pipeline.setLearning({...learning,references:[...learning.references,...(preparedOptions.sessionGallery??[]).filter(r=>!r.embedding.modelId).map(r=>({cardId:r.cardId,embedding:r.embedding.values,space:r.embedding.space}))]});
+    };
+    await learningCache.refresh().catch(() => undefined);
+    syncLearning();
+    // Compile kernels outside placement/click latency. Never use this warm-up as evidence.
+    if (hybridSessions.length > 0) {
+      const { duelSightModel } = await import('./hybrid-models');
+      await runEmbedImages(hybridSessions[0], Tensor, duelSightModel, [{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
+      if (hybridCompatibilityReason()) await warmCurrentEmbedder();
+    } else {
+      await runEmbedImages(embedder,Tensor,profile.embedding,[{width:8,height:8,data:new Uint8ClampedArray(8*8*4).fill(128)}]);
+    }
+    // The read worker loads its own detector lazily only when a read arrives without an outline.
+    if (role !== 'read') {
+      await runDetect(detector,Tensor,{width:448,height:448,data:new Uint8ClampedArray(448*448*4).fill(114)},448);
+    }
+    learningTimer=setInterval(()=>{
+      void learningCache?.refresh().then(() => {
+        syncLearning();
+        if (hybridSessions.length > 0 && hybridCompatibilityReason() && !embedderSession) {
+          void warmCurrentEmbedder().catch(() => undefined);
+        }
+      }).catch(() => undefined);
+    }, deps.learningIntervalMs ?? 60_000);
 
   } catch (error) {
     await Promise.all(hybridSessions.map(s=>s.release().catch(()=>{})));hybridSessions=[];
     await embedderSession?.release().catch(()=>{});
-    embedderSession=undefined;pipeline=undefined;throw error;
+    embedderSession=undefined;currentEmbedderPromise=undefined;currentEmbedderWarm=undefined;pipeline=undefined;throw error;
   }
 }
 const sceneRefiner=new SceneRefiner();
@@ -206,9 +255,8 @@ async function jpeg(image:RGBAImage,width:number,maxBytes:number):Promise<string
     return btoa(binary);
   }
 }
-type Request = {id:number;type:'fitToMat';frame:ImageData|ImageBitmap;opts?:MatFitOptions} | { id: number; type: 'checkWebGpu' } | { id: number; type: 'init'; profile: GameProfile; backend: 'auto' | 'wasm'; runtimeBase: string; role?: Role; threads?: number; reader?:CardReader; reportGpuLoss?:boolean } | {id:number;type:'prepare';opts?:PrepareOptions} | {id:number;type:'aiCrop';token:string} | { id: number; type: 'detect'; frame: ImageBitmap | ImageData; opts?:DetectOptions } | { id: number; type: 'recognize'; frames: (ImageBitmap | ImageData)[]; opts?: RecognizeOptions } | {id:number;type:'peek';frame:ImageBitmap|ImageData;opts:PeekOptions} | {id:number;type:'readAll';frame:ImageBitmap|ImageData;opts:ReadAllOptions};
 let queue = Promise.resolve();
-scope.onmessage = (event: MessageEvent<Request>) => {
+scope.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const message = event.data, receivedAt=performance.now();
   // The ONNX sessions are never run concurrently. Failed requests do not poison the queue.
   queue = queue.then(async () => {
@@ -220,14 +268,14 @@ scope.onmessage = (event: MessageEvent<Request>) => {
         if(!configuration)throw new Error('Recognizer has not initialized');
         if (message.type === 'checkWebGpu') {
           const { profile, backend, runtimeBase, threads, reportGpuLoss } = configuration;
-          const embedder = embedderSession ??= await createModelSession(profile.embedding.url, profile.embedding.sha256, backend, runtimeBase, profile.embedding.webgpu, {threads,gpuCheck:embeddingGpuCheck(profile.embedding),onGpuDeviceLost:reportGpuLoss?onGpuDeviceLost:undefined});
+          const embedder = embedderSession ??= await openSession(profile.embedding.url, profile.embedding.sha256, backend, runtimeBase, profile.embedding.webgpu, {threads,gpuCheck:embeddingGpuCheck(profile.embedding),onGpuDeviceLost:reportGpuLoss?onGpuDeviceLost:undefined});
           const detectorSession = await ensureDetector();
           const timings: Record<string, number> = {};
           let start = performance.now();
-          await embedImages(embedder, Tensor, profile.embedding, [{ width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).fill(128) }]);
+          await runEmbedImages(embedder, Tensor, profile.embedding, [{ width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).fill(128) }]);
           timings.embedder = performance.now() - start;
           start = performance.now();
-          await detect(detectorSession, Tensor, { width: 448, height: 448, data: new Uint8ClampedArray(448 * 448 * 4).fill(114) }, 448);
+          await runDetect(detectorSession, Tensor, { width: 448, height: 448, data: new Uint8ClampedArray(448 * 448 * 4).fill(114) }, 448);
           timings.detector = performance.now() - start;
           reply({ id: message.id, result: { ...backendStatus(), timingsMs: timings, runtime: runtimeDiagnostics() } }); return;
         }
@@ -256,6 +304,15 @@ scope.onmessage = (event: MessageEvent<Request>) => {
             const gallery=(message.opts.sessionGallery??[]).filter(r=>configuration!.reader==='hybrid'||!r.embedding?.modelId);
             if(gallery.length>512 || gallery.some(r=>typeof r.cardId!=='string'||!['art-box','whole-card'].includes(r.embedding?.space)||!Array.isArray(r.embedding?.values)||![configuration!.profile.embedding.dim,...(configuration!.reader==='hybrid'?[128]:[])].includes(r.embedding.values.length)||!r.embedding.values.every(Number.isFinite)||r.embedding.modelId!==undefined&&typeof r.embedding.modelId!=='string'))throw new Error('Invalid session gallery');
             preparedOptions={...message.opts,...(message.opts.sessionGallery?{sessionGallery:gallery}:{}),priors:message.opts.priors?{...message.opts.priors,voiceMentioned:undefined}:undefined};
+          }
+          if (hybridSessions.length > 0 && hybridCompatibilityReason() && !embedderSession) {
+            const { profile, backend, runtimeBase, threads, reportGpuLoss } = configuration;
+            const gpuLost = reportGpuLoss ? onGpuDeviceLost : undefined;
+            currentEmbedderWarm ??= (currentEmbedderPromise ??= openSession(profile.embedding.url, profile.embedding.sha256, backend, runtimeBase, profile.embedding.webgpu, { threads, gpuCheck: embeddingGpuCheck(profile.embedding), onGpuDeviceLost: gpuLost })
+              .then(session => embedderSession = session, error => { currentEmbedderPromise = undefined; throw error; }))
+              .then(session => runEmbedImages(session, Tensor, profile.embedding, [{ width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).fill(128) }]))
+              .then(() => undefined, error => { currentEmbedderWarm = undefined; throw error; });
+            await currentEmbedderWarm;
           }
           reply({id:message.id,result:{backend:backendStatus().backend}});return;}
         if(learningCache) {
@@ -290,3 +347,6 @@ scope.onmessage = (event: MessageEvent<Request>) => {
     }
   });
 };
+return { dispose: () => { clearInterval(learningTimer); } };
+}
+if (typeof self !== 'undefined') createWorkerRuntime(self as unknown as DedicatedWorkerGlobalScope);

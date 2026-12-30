@@ -2600,7 +2600,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   </span> : undefined;
   const leaveActions = inActivity && room.status !== "ended" ? { practice, onSurrender: canSurrender ? (el: HTMLElement) => openLeave("game", el) : undefined, onQuit: canQuit ? (el: HTMLElement) => openLeave("match", el) : undefined } : undefined;
   const departureSlot = <div className={s.departureSlot}>
-    <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={watchedRoom} transaction={watchedTransaction} reviewingPile={reviewingPile}
+    <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={watchedRoom} transaction={watchedTransaction} reviewingPile={reviewingPile} rotated={selfRotation.rotated}
       compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)} suppressTapDepartures={activityUi && (multi || autoDetect !== true)}
       onOpenPile={zone => { cancelRead(); setPile({ seat: mySeat, zone }); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin === true && feedbackPref.collectionEnabled} />
   </div>;
@@ -2637,7 +2637,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     const registration = room.seats.find(item => item.seat === seat), deck = registration?.deck?.deck;
     const plate = !!picking && seat !== picking.seat && !state.seats[seat].eliminated;
     const direct = !solo && mySeat >= 0 && myTurn && live && state.phase === "battle" && !state.attack && seat !== mySeat && !state.seats[seat].eliminated ? { atk: directAtk } : undefined;
-    return <SeatPanel key={seat} index={seat} seat={seat} focus={commandDeckUi ? undefined : seatFocus(seat)} name={name(seat)} safetyControls={seat !== mySeat && !solo && room.seats.find(item => item.seat === seat)?.userId != null} onRescan={seat !== mySeat && mySeat >= 0 && !solo && !isTournamentTable(room) && room.seats.find(item => item.seat === seat)?.userId != null ? () => hub.requestRescan(seat).then(rescanText) : undefined} color={COLORS[seat]} you={seat === mySeat} turn={seat === turnShown} next={seat === nextSeat && seatCount > 2}
+    return <SeatPanel key={seat} index={seat} seat={seat} focus={commandDeckUi ? undefined : seatFocus(seat)} name={name(seat)} safetyControls={seat !== mySeat && !solo && room.seats.find(item => item.seat === seat)?.userId != null} onRescan={seat !== mySeat && mySeat >= 0 && !solo && !isTournamentTable(room) && room.seats.find(item => item.seat === seat)?.userId != null ? () => hub.requestRescan(seat).then(rescanText) : undefined} color={COLORS[seat]} you={seat === mySeat} rotated={seat === mySeat && selfRotation.rotated} turn={seat === turnShown} next={seat === nextSeat && seatCount > 2}
       speaking={seat === mySeat && voice.speaking} frozen={hub.health(seat).label === "Frozen"} eliminated={!!state.seats[seat]?.eliminated} lp={lpOf(seat)} startingLp={startingLp}
       health={hub.health(seat)} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
       marks={liveMarks(seat)} reticles={reticles[seat] ?? []} onBegin={beginRead} onMiss={noCard} onSearch={searchHere} onPoint={(sd, x, y, point) => void startRead(sd, x, y, { point })} onSelect={(sd, hit) => void startRead(sd, hit.x, hit.y, { hit })}

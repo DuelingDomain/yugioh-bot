@@ -84,3 +84,21 @@ it.each(["top", "bottom", "left", "right"] as const)("turns a %s-side grid with 
     expect(turnCalibration(turned).orientation).toEqual(saved.orientation);
   }
 });
+
+it("turns a legacy calibration with missing orientation deterministically without half-flipping", () => {
+  const legacy = createFieldCalibration(grid().corners);
+  expect(legacy.orientation).toBeUndefined();
+  const turned = turnCalibration(legacy);
+  expect(turned.orientation).toEqual({ playerSide: "top", mirrored: false });
+  for (const at of [{ x: .1, y: .1 }, { x: .9, y: .1 }, { x: .4, y: .8 }]) {
+    const real = fieldMatPoint(at, legacy), shown = fieldMatPoint(at, turned);
+    expect(shown.x).toBeCloseTo(1 - real.x);
+    expect(shown.y).toBeCloseTo(1 - real.y);
+  }
+  const roundTrip = turnCalibration(turned);
+  for (const at of [{ x: .1, y: .1 }, { x: .4, y: .8 }]) {
+    const real = fieldMatPoint(at, legacy), back = fieldMatPoint(at, roundTrip);
+    expect(back.x).toBeCloseTo(real.x);
+    expect(back.y).toBeCloseTo(real.y);
+  }
+});

@@ -42,6 +42,21 @@ export function facingSeat(seat: number, count: number): number | null {
   return null;
 }
 
+/** The card on the facing seat (if any) occupying the mirrored Extra Monster Zone for `seat` and `slot` (covers both ordinary cards and proxies). */
+export function facingEmzOccupant(
+  seats: readonly { seat: number; twin: readonly TwinCard[] }[],
+  seat: number,
+  slot: number,
+  exceptRef?: string,
+): { card: TwinCard; holder: number } | undefined {
+  const other = facingSeat(seat, seats.length);
+  if (other === null) return undefined;
+  const mirrored = mirrorEmz(slot);
+  const holder = seats.find(s => s.seat === other) ?? seats[other];
+  const card = holder?.twin.find(c => c.ref !== exceptRef && c.zone === "extra-monster" && c.slot === mirrored);
+  return card ? { card, holder: holder.seat } : undefined;
+}
+
 /** Foundation zone + slot for a cell. */
 export function foundationZone(z: ZoneKey): { zone: string; slot?: number } {
   if (z === "gy") return { zone: "graveyard" };

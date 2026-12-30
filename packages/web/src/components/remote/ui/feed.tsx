@@ -20,6 +20,7 @@ import { DevClipQuick } from "./dev-clip-quick";
 import { setMarkers } from "./set-markers";
 import {fieldCenter,fieldZoneCells,fieldZoneLocation,mapFieldZone,onMat,zoneCellAt} from '@yugidraft/vision';
 import { noteTapFrame, tapMemoryFor } from "@/lib/remote/tap-memory";
+import { turnPoint } from "@/lib/remote/feed-rotation";
 import { useTapToIdentify, useZoneGrid, useGridPreference, useHoverFreeze, currentZoneGrid, useFieldDebugEnabled } from "@/lib/remote/zone-grid";
 import s from "./remote-ui.module.css";
 import { isTypingTarget } from "@/lib/typing-target";
@@ -102,8 +103,8 @@ function FirstRunHint({ camRef }: { camRef: { current: HTMLElement | null } }) {
   return <div className={s.firstHint} role="status" data-testid="first-run-hint"><span><span className={s.hintClick}>Click a card to see it and act</span><span className={s.hintTap}>Tap a card to see it and act</span></span><button type="button" onClick={dismiss} aria-label="Dismiss hint" data-testid="first-run-hint-close">Got it</button></div>;
 }
 
-export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls, safetyRow = true, tapBanner = true }: {
-  seat: number; name: string; you: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
+export function Feed({ seat, name, you, rotated = false, health, marks, reticles, onBegin, onPoint, onMiss, onSearch, onSelect, onAdd, onReset, onReadBoard, holdSelection, extra, onZoneCard, onTapPile, onPick, hoverTip, silentHover, onHoverEnd, onCardMenu, below, emptyText, emptyAction, prereadScope, prereadMemoryScope, twin, announcedMode, playerId, openZones, tapMiss, safetyControls, safetyRow = true, tapBanner = true }: {
+  seat: number; name: string; you: boolean; /** Show this feed rotated 180 degrees locally while keeping raw camera coordinates for inference and saved zones. */ rotated?: boolean; health: Health; marks: FeedMark[]; reticles: FeedReticle[];
   /** A click landed on the live feed. Returns the id used to discard stale reads. */
   onBegin: (seat: number, start: FeedStart) => number | void;
   /** A click that found no outlined card. The table reads at that point. */
@@ -300,16 +301,19 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   useEffect(() => { if (frozen?.canvas && holder.current) holder.current.replaceChildren(frozen.canvas); }, [frozen?.canvas]);
 
   const noteFrame = () => { const element = video.current; if (element?.videoWidth) noteTapFrame(seat, element.videoWidth, element.videoHeight); };
+  const viewPt = useCallback((p: Pt): Pt => rotated ? turnPoint(p) : p, [rotated]);
+  const viewQuad = useCallback((quad: Pt[]): Pt[] => rotated ? quad.map(turnPoint) : quad, [rotated]);
   const point = useCallback((clientX: number, clientY: number): Pt | null => {
     const area = cam.current; if (!area || !box) return null;
     const rect = area.getBoundingClientRect();
     const x = (clientX - rect.left - box.left) / box.width; const y = (clientY - rect.top - box.top) / box.height;
-    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null;
-  }, [box]);
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return rotated ? turnPoint({ x, y }) : { x, y };
+  }, [box, rotated]);
   const anchorOf = useCallback((quad: Pt[]) => {
-    const rect = cam.current!.getBoundingClientRect(); const b = bounds(quad); const bx = box ?? { left: 0, top: 0, width: rect.width, height: rect.height };
+    const rect = cam.current!.getBoundingClientRect(); const b = bounds(viewQuad(quad)); const bx = box ?? { left: 0, top: 0, width: rect.width, height: rect.height };
     return { left: rect.left + bx.left + b.left * bx.width, right: rect.left + bx.left + b.right * bx.width, top: rect.top + bx.top + b.top * bx.height, bottom: rect.top + bx.top + b.bottom * bx.height };
-  }, [box]);
+  }, [box, viewQuad]);
 
   const feedRect = useCallback((): Rect => {
     const rect = cam.current!.getBoundingClientRect(); const bx = box ?? { left: 0, top: 0, width: rect.width, height: rect.height };
@@ -318,9 +322,10 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   /** A card-sized box around a click, until the real outline is known. */
   const around = useCallback((p: Pt): Rect => {
     const feed = feedRect(); const h = (feed.bottom - feed.top) * CARD_H; const w = h * CARD_ASPECT;
-    const cx = feed.left + p.x * (feed.right - feed.left); const cy = feed.top + p.y * (feed.bottom - feed.top);
+    const vp = viewPt(p);
+    const cx = feed.left + vp.x * (feed.right - feed.left); const cy = feed.top + vp.y * (feed.bottom - feed.top);
     return { left: cx - w / 2, right: cx + w / 2, top: cy - h / 2, bottom: cy + h / 2 };
-  }, [feedRect]);
+  }, [feedRect, viewPt]);
 
   // Cached identity alone cannot prove a copy: verify the other outline in
   // the exact captured frame. These local reads only run for explicit clicks.
@@ -633,9 +638,10 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
   const boxStyle: CSSProperties = box ? { left: box.left, top: box.top, width: box.width, height: box.height } : { display: "none" };
   const rect = (x: number, y: number, quad?: Pt[]) => {
     if (!box) return { display: "none" } as const;
-    if (quad) { const b = bounds(quad); return { left: box.left + b.left * box.width, top: box.top + b.top * box.height, width: (b.right - b.left) * box.width, height: (b.bottom - b.top) * box.height }; }
+    if (quad) { const b = bounds(viewQuad(quad)); return { left: box.left + b.left * box.width, top: box.top + b.top * box.height, width: (b.right - b.left) * box.width, height: (b.bottom - b.top) * box.height }; }
+    const vp = viewPt({ x, y });
     const h = box.height * CARD_H; const w = h * CARD_ASPECT;
-    return { left: box.left + x * box.width - w / 2, top: box.top + y * box.height - h / 2, width: w, height: h };
+    return { left: box.left + vp.x * box.width - w / 2, top: box.top + vp.y * box.height - h / 2, width: w, height: h };
   };
   const shown = hover >= 0 ? hover : active;
   const spot = frozen?.cards.find(c => c.id === selected) ?? (shown >= 0 ? frozen?.cards[shown] : undefined);
@@ -671,36 +677,36 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       }}
       data-testid={`feed-${seat}`} data-remote-seat={seat} data-pip-cam={seat} data-pip-name={name}
       style={{ cursor: !source ? "default" : hover >= 0 || liveHover ? "pointer" : "crosshair" }}>
-      {source ? <video ref={video} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
+      {source ? <video ref={video} autoPlay playsInline muted aria-hidden="true" style={rotated ? { transform: "rotate(180deg)" } : undefined} data-rotated={rotated ? "true" : undefined} /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
         <Icon name="cam" /><span>{emptyText}</span>{emptyAction}
       </div>}
-      {frozen ? <div className={s.still} style={boxStyle} data-testid="frozen-frame"><div className={s.stillCanvas} ref={holder} /><i className={s.stillScan} hidden={frozen.status !== "detecting"} /></div> : null}
+      {frozen ? <div className={s.still} style={boxStyle} data-testid="frozen-frame"><div className={s.stillCanvas} ref={holder} style={rotated ? { transform: "rotate(180deg)" } : undefined} /><i className={s.stillScan} hidden={frozen.status !== "detecting"} /></div> : null}
       <div className={s.grain} />
       {tip && tipContent && !frozen ? <div className={s.peek2} ref={tipBox} data-testid="hover-tip" style={{ left: tip.left, top: tip.top, transform: tip.flip ? "translateX(calc(-100% - 28px))" : undefined }} aria-hidden="true">
         <b>{tipContent.label}</b>{tipContent.detail ? <em>{tipContent.detail}</em> : null}{tipContent.hint && tip.wide ? <span className={s.peekKey} data-testid="hover-tip-key"><kbd>E</kbd>{tipContent.hint}</span> : null}</div> : null}
-      {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} visible={(gridOn && !tapSeat) || !!openZones?.length} openZones={openZones} onControlsEnter={calmHover} /> : null}
+      {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} visible={(gridOn && !tapSeat) || !!openZones?.length} rotated={rotated} openZones={openZones} onControlsEnter={calmHover} /> : null}
       {source && !frozen && you ? <FirstRunHint camRef={cam} /> : null}
-      <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} frozen={isFrozen} onProxyEnter={calmHover} />
-      {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} /> : null}
+      <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} frozen={isFrozen} rotated={rotated} onProxyEnter={calmHover} />
+      {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} rotated={rotated} /> : null}
       {source && !frozen && liveHover && box ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="live-hover-quads">
-        <polygon points={liveHover.quad.map(pt => `${pt.x},${pt.y}`).join(" ")} className={`${s.qpoly} ${s.qhot}`} data-testid="live-hover-quad" />
+        <polygon points={viewQuad(liveHover.quad).map(pt => `${pt.x},${pt.y}`).join(" ")} className={`${s.qpoly} ${s.qhot}`} data-testid="live-hover-quad" />
       </svg> : null}
       {frozen && frozen.status === "ready" ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="quads">
         <defs><mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1" height="1"><rect width="1" height="1" fill="#fff" />
-          {spot ? <polygon points={spot.quad.map(p => `${p.x},${p.y}`).join(" ")} fill="#000" /> : null}</mask></defs>
+          {spot ? <polygon points={viewQuad(spot.quad).map(p => `${p.x},${p.y}`).join(" ")} fill="#000" /> : null}</mask></defs>
         {spot ? <rect className={s.spot} width="1" height="1" mask={`url(#${maskId})`} /> : null}
-        {frozen.cards.map((card, index) => <polygon key={card.id} points={card.quad.map(p => `${p.x},${p.y}`).join(" ")} style={{ "--i": index } as CSSProperties}
+        {frozen.cards.map((card, index) => <polygon key={card.id} points={viewQuad(card.quad).map(p => `${p.x},${p.y}`).join(" ")} style={{ "--i": index } as CSSProperties}
           className={`${s.qpoly} ${card.kind === "face-down" ? s.qdown : ""} ${card.covered ? s.qcov : ""} ${index === shown ? s.qhot : ""} ${card.id === selected ? s.qon : ""}`} data-testid="quad" data-kind={card.kind} data-selected={card.id === selected} data-active={index === active} />)}
       </svg> : null}
       {frozen && frozen.status === "ready" ? <div className={s.qnums} style={boxStyle} aria-hidden="true">
-        {frozen.cards.map((card, index) => <span key={card.id} className={`${s.qn} ${index === shown || card.id === selected ? s.qnOn : ""}`} style={{ left: `${card.bounds.left * 100}%`, top: `${card.bounds.top * 100}%` }}>{index + 1}</span>)}
+        {frozen.cards.map((card, index) => { const b = bounds(viewQuad(card.quad)); return <span key={card.id} className={`${s.qn} ${index === shown || card.id === selected ? s.qnOn : ""}`} style={{ left: `${b.left * 100}%`, top: `${b.top * 100}%` }}>{index + 1}</span>; })}
       </div> : null}
-      {frozen && frozen.status === "ready" && peekLabel && shownCard && peekLabel.id === shownCard.id && !selected ? <div className={`${s.peek2} ${peekLabel.state === "loading" ? s.peek2Wait : ""} ${peekLabel.covered ? s.peek2Cov : ""}`} aria-live="off" data-testid="peek-label"
-        style={{ left: box ? box.left + shownCard.bounds.right * box.width + 8 : 0, top: box ? box.top + shownCard.bounds.top * box.height : 0, transform: shownCard.bounds.right > 0.7 ? "translateX(calc(-100% - 16px - " + ((shownCard.bounds.right - shownCard.bounds.left) * (box?.width ?? 0)) + "px))" : undefined }}>
+      {frozen && frozen.status === "ready" && peekLabel && shownCard && peekLabel.id === shownCard.id && !selected ? (() => { const sb = bounds(viewQuad(shownCard.quad)); return <div className={`${s.peek2} ${peekLabel.state === "loading" ? s.peek2Wait : ""} ${peekLabel.covered ? s.peek2Cov : ""}`} aria-live="off" data-testid="peek-label"
+        style={{ left: box ? box.left + sb.right * box.width + 8 : 0, top: box ? box.top + sb.top * box.height : 0, transform: sb.right > 0.7 ? "translateX(calc(-100% - 16px - " + ((sb.right - sb.left) * (box?.width ?? 0)) + "px))" : undefined }}>
         <b>{peekLabel.text}</b>
         {peekLabel.tier && peekLabel.state !== "loading" ? <em>{peekLabel.tier === "sure" ? "Sure" : peekLabel.tier === "not sure" ? "Not sure" : "Low match"}</em> : null}
         {peekLabel.covered ? <em>Covered</em> : null}
-      </div> : null}
+      </div>; })() : null}
       {board ? <div className={`${s.boardbar} ${board.state === "reading" ? s.boardbarWait : ""} ${board.state === "fail" ? s.boardbarFail : ""}`} role="status" data-testid="board-status" data-state={board.state}>
         <span>{board.text}</span>{board.state === "reading" ? <i aria-hidden="true" /> : <button type="button" onClick={() => setBoard(null)} aria-label="Dismiss"><Icon name="x" /></button>}
       </div> : null}
@@ -721,13 +727,13 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
           </span> : null}
         </div>;
       }) : null}
-      {source && miss && box ? <div className={s.miss} style={{ left: box.left + Math.min(0.88, Math.max(0.12, miss.x)) * box.width, top: box.top + miss.y * box.height }} role="status" data-testid="no-card">
+      {source && miss && box ? (() => { const vm = viewPt(miss); return <div className={s.miss} style={{ left: box.left + Math.min(0.88, Math.max(0.12, vm.x)) * box.width, top: box.top + vm.y * box.height }} role="status" data-testid="no-card">
         <span>No card here</span>
         <button type="button" onClick={() => { const at = miss; setMiss(null); onSearch(seat, { x: at.x, y: at.y, anchor: around(at), feed: feedRect() }); }} data-testid="no-card-search">Search card</button>
-      </div> : null}
+      </div>; })() : null}
       {source ? reticles.map(r => <div key={r.id} className={`${s.ret} ${r.state === "done" ? s.done : r.state === "fail" ? s.fail : ""}`} style={rect(r.x, r.y, r.quad)} data-testid="reticle"><i /><b className={s.sr}>{r.text}</b></div>) : null}
-      {source && !frozen && box && flash ? <span key={flash.key} className={s.qflash} aria-hidden="true" data-testid="click-flash"
-        style={{ left: box.left + flash.point.x * box.width, top: box.top + flash.point.y * box.height }} onAnimationEnd={() => setFlash(null)} /> : null}
+      {source && !frozen && box && flash ? (() => { const vf = viewPt(flash.point); return <span key={flash.key} className={s.qflash} aria-hidden="true" data-testid="click-flash"
+        style={{ left: box.left + vf.x * box.width, top: box.top + vf.y * box.height }} onAnimationEnd={() => setFlash(null)} />; })() : null}
     </div>
     <div className={s.feedTagRow}><span className={s.ctag}><i /><span className={s.ctagText}>{you ? "YOUR FIELD CAM" : "FIELD CAM"}</span></span>{!you && source && (tapSeat || peerVision?.detect === "tap") ? <TapModeChip name={name} syncing={tapSeat && peerVision?.detect === "auto"} /> : null}{!you && source ? <PeerVisionChip stats={peerVision} name={name} /> : null}<span className={s.watcherStatusSlot} data-field-watcher-status-slot />{you ? <DevClipQuick /> : null}</div>
     {source ? <div className={`${s.fctl} ${isFrozen ? s.fctlOn : ""}`} data-feed-toolbar>

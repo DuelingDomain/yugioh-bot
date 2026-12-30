@@ -24,6 +24,10 @@ export interface WebGpuDiagnostics {
 export interface BackendStatus {
   backend: 'webgpu' | 'wasm'; fallbackReason?: string;
   readerNote?: string;
+  /** Active reader engine when Hybrid is selected: 'current' when compatibility/fallback routes to legacy DINOv2, 'hybrid' when DuelSight/Light is active. */
+  activeReader?: CardReader;
+  /** Why Hybrid is currently delegating to Current (e.g. 'whole-card references', 'saved corrections'). */
+  compatibilityReason?: string;
   models: { model: string; backend: 'webgpu' | 'wasm'; fallbackReason?: string; gpu?: WebGpuDiagnostics }[];
 }
 export interface IdentityEmbedding { values:number[]; space:'art-box'|'whole-card'; modelId?:string }

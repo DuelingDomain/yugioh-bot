@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type C
 import { fieldMatPoint, hasExtraMonsterZones, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
 import { remoteProxyOnField } from "@yugidraft/shared/remote";
 import { fieldGridCells, useZoneGrid } from "@/lib/remote/zone-grid";
+import { turnCalibration, turnPoint } from "@/lib/remote/feed-rotation";
 import type { TapSpot } from "@/lib/remote/tap-memory";
 import { CARD_FILL, ProxyOverlay, ZONE_OF, type ProxySource } from "./proxy-overlay";
 import { cardCode, cardName, cellsFor, type TwinCard } from "./model";
@@ -23,7 +24,7 @@ export function FeedCardsProvider({ seats, info, ownerName, marks, tapSpot, prox
 }
 
 type Point = { x: number; y: number };
-type FeedProps = { seat: number; frame: CSSProperties | null; format: FieldFormat; read: () => FieldCalibration | undefined; tap?: boolean };
+type FeedProps = { seat: number; frame: CSSProperties | null; format: FieldFormat; read: () => FieldCalibration | undefined; tap?: boolean; rotated?: boolean };
 type ProxyProps = { /** The picture stands still: only the proxies show, since no paper card can. */ frozen?: boolean; /** The picture is shown turned half a way round. */ rotated?: boolean; /** The pointer moved from the picture onto a proxy. */ onProxyEnter?: () => void };
 /** A card is 59 by 86; the cell holds one card. Local units: the cell is 1 wide and CARD_RATIO tall. */
 const CARD_RATIO = 86 / 59;
@@ -77,7 +78,7 @@ export function FeedCards({ frozen, rotated, onProxyEnter, ...props }: FeedProps
   const data = useContext(Ctx), { seat, frame, format, read } = props;
   // Read also without a picture: the grid can arrive while the camera restarts.
   const calibration = useCalibration(read, true);
-  return <>{frozen ? null : <><FeedStats {...props} /><FeedChain {...props} /></>}
+  return <>{frozen ? null : <><FeedStats {...props} rotated={rotated} /><FeedChain {...props} rotated={rotated} /></>}
     {data ? <ProxyOverlay seat={seat} frame={frame} calibration={calibration} format={format} rotated={rotated} source={data} onEnter={onProxyEnter} /> : null}</>;
 }
 
@@ -86,10 +87,11 @@ export function FeedCards({ frozen, rotated, onProxyEnter, ...props }: FeedProps
  * mat, then a small "Chain N" badge while the chain is open. A card with no field cell (in hand, or no calibration) shows
  * the label at the top of the feed instead. Plain HTML, so it reads upright for everyone.
  */
-function FeedChain({ seat, frame, format, read, tap }: FeedProps) {
+function FeedChain({ seat, frame, format, read, tap, rotated }: FeedProps) {
   const data = useContext(Ctx);
   const { live, now } = useLiveMarks(data?.marks);
-  const calibration = useCalibration(read, !!frame);
+  const rawCalibration = useCalibration(read, !!frame);
+  const calibration = useMemo(() => rawCalibration && rotated ? turnCalibration(rawCalibration) : rawCalibration, [rawCalibration, rotated]);
   const emz = hasExtraMonsterZones(format);
   const cells = useMemo(() => fieldGridCells(format, calibration?.zoneSpacing, calibration?.zones), [format, calibration?.zoneSpacing, calibration?.zones]);
   const twin = data?.seats[seat]?.twin;
@@ -103,7 +105,8 @@ function FeedChain({ seat, frame, format, read, tap }: FeedProps) {
       const key = tap ? undefined : (Object.keys(ZONE_OF) as (keyof typeof ZONE_OF)[]).find(zone => placed[zone as keyof typeof placed]?.card?.ref === mark.ref);
       const cell = key ? cells.find(item => item.zone === ZONE_OF[key]) : undefined;
       const defense = key ? placed[key as keyof typeof placed]?.card?.position === "defense" : false;
-      const at = tap ? data?.tapSpot?.(seat, mark.ref) : calibration?.orientation && cell ? through(calibration, cell, { x: .5, y: .02 }) : null;
+      const rawTap = tap ? data?.tapSpot?.(seat, mark.ref) : undefined;
+      const at = tap ? (rawTap && rotated ? turnPoint(rawTap) : rawTap) : calibration?.orientation && cell ? through(calibration, cell, { x: .5, y: .02 }) : null;
       const fresh = isFresh(mark, now);
       if (at && inView(at)) {
         const corners = cell ? cardInCell(defense).corners.map(p => through(calibration!, cell, p)) : null;
@@ -117,9 +120,10 @@ function FeedChain({ seat, frame, format, read, tap }: FeedProps) {
   </div>;
 }
 
-function FeedStats({ seat, frame, format, read, tap }: FeedProps) {
+function FeedStats({ seat, frame, format, read, tap, rotated }: FeedProps) {
   const data = useContext(Ctx);
-  const calibration = useCalibration(read, !!frame);
+  const rawCalibration = useCalibration(read, !!frame);
+  const calibration = useMemo(() => rawCalibration && rotated ? turnCalibration(rawCalibration) : rawCalibration, [rawCalibration, rotated]);
   const emz = hasExtraMonsterZones(format);
   const cells = useMemo(() => fieldGridCells(format, calibration?.zoneSpacing, calibration?.zones), [format, calibration?.zoneSpacing, calibration?.zones]);
   const twin = data?.seats[seat]?.twin;
@@ -144,7 +148,7 @@ function FeedStats({ seat, frame, format, read, tap }: FeedProps) {
     for (const [key, card] of new Map([...counted, ...marked, ...items].map(item => [item.key, item.card]))) {
       const stats = items.find(item => item.key === key)?.stats, marks = marked.find(item => item.key === key)?.marks;
       const values = stats ? `${stats.atk}${stats.def !== undefined ? `/${stats.def}` : ""}` : "";
-      const doubt = identityDoubt(card), spot = frame ? data?.tapSpot?.(seat, key) : undefined;
+      const doubt = identityDoubt(card), rawSpot = frame ? data?.tapSpot?.(seat, key) : undefined, spot = rawSpot && rotated ? turnPoint(rawSpot) : rawSpot;
       if (spot) tapped.push(<span key={key} className={t.tapped} style={{ left: `${spot.x * 100}%`, top: `${spot.y * 100}%` }} data-testid="feed-tapped">
         {counterBadge(card)}
         {marks ? <MarkList marks={marks} big /> : null}

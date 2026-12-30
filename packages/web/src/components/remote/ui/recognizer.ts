@@ -22,6 +22,8 @@ export type ReadResult = {
   /** Set when this browser read the card itself. Names the kept crop: the tray can ask AI about it, and a confirmed choice can be saved as a training sample. */
   aiToken?: number;
   visionTimingsMs?: Record<string,number>;
+  /** Milliseconds spent waiting in the host read queue before local inference began. */
+  queueMs?: number;
   readerDiagnostics?:import("@yugidraft/vision").ReaderDiagnostics;
   backend?: string;
   /** Laplacian variance near the click on the frame that was read. Absent for reads made elsewhere (a phone, a peer). */
@@ -88,6 +90,7 @@ let recognizer: Promise<VisionRecognizer | null> | null = null;
 let warming: Promise<void> | null = null;
 let recognizerEpoch=0;
 let hybridCatalogFailed=false;
+let activeReaderPolicy: "current" | "hybrid" | undefined;
 const HYBRID_CATALOG_NOTE='Hybrid reader could not load. Using the current reader. Switch readers to retry.';
 /** Start on table open, without needing a local camera or waiting for a phone read. */
 export function prewarmRecognizer(): Promise<void> {
@@ -165,6 +168,7 @@ function loadRecognizer() {
       workers: "interactive",
       onBackendChange: status => {
         if (epoch !== recognizerEpoch) return;
+        if (status.activeReader) activeReaderPolicy = status.activeReader;
         if (status.models.length) {
           const retryable = status.models.some(model => model.fallbackReason && model.gpu?.adapter && !model.gpu.adapter.isFallbackAdapter);
           reportBackend(status, retryable);
@@ -261,7 +265,7 @@ export function readBoard(frame: HTMLCanvasElement, cards: ReadCard[], priors: P
 }
 
 function releaseRecognizer() {
-  const current = recognizer; recognizer = null; meta = null; warming = null;recognizerEpoch++;hybridCatalogFailed=false;for (const listener of readyListeners) listener();
+  const current = recognizer; recognizer = null; meta = null; warming = null;recognizerEpoch++;hybridCatalogFailed=false;activeReaderPolicy=undefined;for (const listener of readyListeners) listener();
   void current?.then(value => value?.dispose());
 }
 export function disposeRecognizer() {
@@ -443,16 +447,19 @@ export function readTapCard(frame: HTMLCanvasElement, point: { x: number; y: num
       const first = started - queuedAt > STALE_FRAME_MS ? fresh?.() ?? frame : frame;
       let read = await readCardNow(null, point, priors, signal, undefined, [first], own, true, true, nextCrop, false, limitAt);
       if (!signal.aborted) markReaderReady(recognizerEpoch);
-      // Hybrid already tries every turn on its first look, and a click with a next frame (not a tap) already tries every turn: a repeat would give the same read.
-      const everyTurn = cardReader() !== "hybrid" && !nextCrop;
+      // Hybrid already tries every turn on its first look unless compatibility/fallback is routing through Current,
+      // and a click with a next frame (not a tap) already tries every turn: a repeat would give the same read.
+      const effectiveReader = activeReaderPolicy ?? (read.readerDiagnostics?.model === "current" ? "current" : cardReader());
+      const everyTurn = effectiveReader !== "hybrid" && !nextCrop;
       for (const retry of everyTurn ? ["every turn", "newest frame"] as const : ["newest frame"] as const) {
         const tried = performance.now() - started;
         if (!tapMissed(read) || signal.aborted || performance.now() + tried > deadline) break;
-        const next = retry === "every turn" ? frame : fresh?.();
+        const next = retry === "every turn" ? first : fresh?.();
         if (!next) break;
         attempts++; retriedTaps.add(signal);
         read = await readCardNow(null, point, priors, signal, undefined, [next], own, true, true, nextCrop, retry === "every turn", limitAt);
       }
+      read.queueMs = Math.max(0, Math.round(started - queuedAt));
       if (cold) onStart?.(performance.now());
       return read;
     }

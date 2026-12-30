@@ -1687,6 +1687,11 @@ describe("B3 physical field slot guard", () => {
     s.act({ type: "twin.move", seat: 0, cardRef: "moving", zone, slot: 1, position: "defense" });
     s.act({ type: "twin.move", seat: 0, cardRef: "moving", zone });
     expect(s.room.state.seats[0].twin[0]).toMatchObject({ ref: "moving", zone, slot: 1, position: "defense" });
+    if (zone === "extra-monster") {
+      // Seat 1's EMZ1 is Seat 0's mirrored EMZ2, so Seat 0 cannot move into EMZ2 until Seat 1 vacates it.
+      expect(() => s.act({ type: "twin.move", seat: 0, cardRef: "moving", zone, slot: 2 })).toThrow(/occupied/i);
+      s.act({ type: "twin.move", actorSeat: 1, seat: 1, cardRef: "other-owner", zone: "graveyard" });
+    }
     const before = structuredClone(s.room.state.seats[0].twin);
     s.act({ type: "twin.move", seat: 0, cardRef: "moving", zone, slot: 2 });
     expect(s.room.state.seats[0].twin[0].slot).toBe(2);

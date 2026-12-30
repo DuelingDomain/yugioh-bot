@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useSyncExternalStore, type CSSProperties } from "react";
-import type { FieldCalibration, PlayerSide } from "@yugidraft/vision";
+import { DEFAULT_FIELD_ORIENTATION, type FieldCalibration, type PlayerSide } from "@yugidraft/vision";
 import { readCameraRotation, saveCameraRotation, subscribeDuelcamSetup, type SetupUser } from "./duelcam-setup";
 
 type Point = { x: number; y: number };
@@ -14,9 +14,11 @@ export const turnCorners = <T extends readonly Point[]>(corners: T): T => corner
 /**
  * The same zones on the same mat, written for the turned picture. The same call goes both ways.
  * Saved zones always belong to the camera's own picture: turn them to draw or edit, and turn them back to save.
+ * Legacy records with no `orientation` default to `DEFAULT_FIELD_ORIENTATION` before flipping so corners and side stay consistent.
  */
 export function turnCalibration(grid: FieldCalibration): FieldCalibration {
-  return { ...grid, corners: turnCorners(grid.corners), ...(grid.orientation ? { orientation: { ...grid.orientation, playerSide: oppositeSide(grid.orientation.playerSide) } } : {}) };
+  const orientation = grid.orientation ?? DEFAULT_FIELD_ORIENTATION;
+  return { ...grid, corners: turnCorners(grid.corners), orientation: { ...orientation, playerSide: oppositeSide(orientation.playerSide) } };
 }
 
 const TURNED: CSSProperties = { transform: "rotate(180deg)" };
