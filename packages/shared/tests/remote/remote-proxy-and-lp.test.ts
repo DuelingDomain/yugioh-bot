@@ -137,3 +137,17 @@ it("lists a camera read that corrected its own placement in the Undo of that pla
   expect(t.room().events.find(event => event.id === undo)?.action).toMatchObject({ alsoUndid: [read] });
   expect([placed, read].every(id => remoteUndoneActionIds(t.room().events).has(id))).toBe(true);
 });
+
+it("gives a Spell to an opponent's Spell & Trap Zone and a Field Spell to their Field Zone", () => {
+  const t = table();
+  t.send(0, { type: "twin.place", seat: 1, zone: "spell-trap", give: true, card: { ref: "mst", cardId: 5318639, name: "Mystical Space Typhoon", slot: 3, faceUp: false } });
+  t.send(0, { type: "twin.place", seat: 1, zone: "field", give: true, card: { ref: "valley", cardId: 47355498, name: "Necrovalley", faceUp: true } });
+  const twin = (ref: string) => t.state().seats[1].twin.find(card => card.ref === ref);
+  expect(twin("mst")).toMatchObject({ zone: "spell-trap", slot: 3, faceUp: false, ownerSeat: 0 });
+  expect(twin("valley")).toMatchObject({ zone: "field", faceUp: true, ownerSeat: 0, cardId: 47355498 });
+  expect(twin("valley")).not.toHaveProperty("slot");
+  // The Field Zone holds one card, and a Field Zone give takes no slot.
+  expect(() => t.send(2, { type: "twin.place", seat: 1, zone: "field", give: true, card: { ref: "valley-2", cardId: 47355498, name: "Necrovalley", faceUp: true } })).toThrow(/proxy/);
+  expect(() => t.send(0, { type: "twin.place", seat: 2, zone: "field", give: true, card: { ref: "valley-3", cardId: 47355498, name: "Necrovalley", faceUp: true, slot: 1 } })).toThrow(/Field Zone/);
+  expect(t.service.replay(t.slug, "g", t.users[0])).toEqual(t.state());
+});

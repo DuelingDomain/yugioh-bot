@@ -439,14 +439,17 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         // A card given from the hand (a Kaiju, Lava Golem): it appears on the opponent's field as a proxy that the giver owns. Nothing physical backs it there.
         remoteAssert(!context?.replay || context.givenCards === 1, "Invalid remote action");
         const card = action.card, to = seat(action.seat);
-        remoteAssert(action.seat !== action.actorSeat && action.source !== "auto" && !card.token && !card.nameCandidates && (action.zone === "monster" || action.zone === "spell-trap") &&
-          card.slot !== undefined && card.slot >= 1 && card.slot <= 5, "A given card goes into a free Main Monster or Spell & Trap Zone of an opponent", 409);
+        // A row zone needs its slot; the Field Zone (a Field Spell that an effect places on the other side) has none.
+        const row = action.zone === "monster" || action.zone === "spell-trap";
+        remoteAssert(action.seat !== action.actorSeat && action.source !== "auto" && !card.token && !card.nameCandidates &&
+          (row ? card.slot !== undefined && card.slot >= 1 && card.slot <= 5 : action.zone === "field" && card.slot === undefined),
+          "A given card goes into a free Main Monster Zone, Spell & Trap Zone or Field Zone of an opponent", 409);
         const giver = seat(action.actorSeat);
         remoteAssert(!next.seats.some(o => o.twin.some(c => c.ref === card.ref && !(o === giver && c.zone === "hand"))) && to.twin.length < 100, "Duplicate card ref or field is full", 409);
         giver.twin = giver.twin.filter(c => c.ref !== card.ref);
         freeSlot(to, action.zone, card.slot);
         // Only the card's own fields cross: nothing a client adds (publicIdentity, bestMatch, a hold) is kept.
-        const given: TwinCard = { ref: card.ref, slot: card.slot, faceUp: card.faceUp, position: card.position, zone: action.zone, ownerSeat: action.actorSeat };
+        const given: TwinCard = { ref: card.ref, ...(row ? { slot: card.slot } : {}), faceUp: card.faceUp, position: card.position, zone: action.zone, ownerSeat: action.actorSeat };
         for (const key of ["cardId", "passcode", "name", "race"] as const) if (card[key] !== undefined) (given as Record<string, unknown>)[key] = card[key];
         // A face-down card keeps its identity for its owner only, as with any control change.
         if (!remotePublicCard(given)) {
