@@ -1,4 +1,4 @@
-import type { RemoteAction, RemoteActionProposal, TwinCard } from "./actions.js";
+import type { RemoteAction, RemoteActionProposal, RemoteProxyLayout, TwinCard } from "./actions.js";
 import type { AttackHints, AttackResolution } from "./attack-resolver.js";
 import type { RemoteDeckChecks, RemoteDeckRegistration, RemoteFormat, RemoteReductionContext } from "./deck-checks.js";
 
@@ -58,6 +58,11 @@ export type RemotePosition = {
   revealedHand?: RemoteRevealedHand;
   /** Table option "Who goes first". Absent on older tables: digital dice. */
   firstPlayer?: RemoteFirstPlayerMode;
+  /**
+   * Where each proxy is drawn on its controller's camera feed, by `remoteProxyLayoutKey(seat, ref)`. Presentation only.
+   * It lives beside the cards, not on them, so a move of a proxy never conflicts with the Undo of a game action.
+   */
+  proxyLayouts?: Record<string, RemoteProxyLayout>;
   /** Pending physical origin choice. No pile is changed until the owner answers. */
   twinConfirmation?: RemoteTwinConfirmation;
   twinConfirmationQueue?: RemoteTwinConfirmation[];

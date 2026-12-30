@@ -41,6 +41,19 @@ export const twinCardSchema = z.strictObject({
 });
 const effectSource = z.strictObject({ cardId: cardId.optional(), cardRef: id.optional(), name: z.string().trim().min(1).max(200).optional() })
   .refine(source=>!!(source.cardId || source.cardRef || source.name), "Identify the effect source");
+/** The size limits of a proxy on a camera feed, relative to a card that fills its zone: never smaller than a readable card. */
+export const REMOTE_PROXY_SCALE = { min: 0.9, max: 1.5 } as const;
+/**
+ * Where a proxy (a card that another player owns) is drawn on its controller's camera feed.
+ * `x`/`y`: the centre of the card in the camera picture (0 to 1 of its width and height); without them the proxy sits on its zone.
+ * `scale`: its size relative to a card that fills its zone. Presentation only: no game rule reads it.
+ */
+export const remoteProxyLayoutSchema = z.strictObject({
+  x: z.number().min(0).max(1).optional(), y: z.number().min(0).max(1).optional(),
+  scale: z.number().min(REMOTE_PROXY_SCALE.min).max(REMOTE_PROXY_SCALE.max).optional(),
+}).refine(layout => (layout.x === undefined) === (layout.y === undefined), "A free position needs x and y")
+  .refine(layout => layout.x !== undefined || layout.scale !== undefined, "An empty placement is a reset: send null");
+export type RemoteProxyLayout = z.infer<typeof remoteProxyLayoutSchema>;
 export const remoteActionEventSchema = z.discriminatedUnion("type", [
   ...remoteMatchActionSchemas,
   z.strictObject({ ...meta, type: z.literal("hand.add"), cardId, source: z.enum(["deck", "gy", "banish", "extra", "field", "unknown"]), by: z.strictObject({cardId, name: z.string().trim().min(1).max(200)}).optional() }),
@@ -163,6 +176,12 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...meta, type: z.literal("twin.remove"), seat: remoteSeatSchema, cardRef: id, source: z.literal("auto").optional() }),
   /** Add or remove counters on a card on the field (one generic kind). The count never goes below 0 or above 99, and the card loses them when it leaves the field. */
   z.strictObject({ ...meta, type: z.literal("twin.counters"), seat: remoteSeatSchema, cardRef: id, delta: z.number().int().min(-99).max(99).refine(n => n !== 0, "A counter change needs a step") }),
+  /**
+   * Move or resize a proxy on its controller's camera feed (`seat` holds it). `layout: null` puts it back on its zone at normal size.
+   * Its controller or its owner sends it. Presentation only: no Undo entry, no log line, and it never makes another write stale.
+   * A drop on another zone is a real move (`twin.move`), not this action.
+   */
+  z.strictObject({ ...meta, type: z.literal("twin.layout"), seat: remoteSeatSchema, cardRef: id, layout: remoteProxyLayoutSchema.nullable() }),
   z.strictObject({ ...meta, type: z.literal("log.note"), text: z.string().trim().min(1).max(500) }),
   /** A player chains or responds ("response", "I chain"). Public room signal only: it changes nothing on the board. */
   z.strictObject({ ...meta, type: z.literal("chain.respond") }),

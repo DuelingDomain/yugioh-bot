@@ -28,6 +28,23 @@ export function remoteProxyInSlot(twins: readonly TwinCard[], land: { zone: stri
   ));
 }
 
+const PROXY_ZONES: ReadonlySet<string> = new Set(["monster", "extra-monster", "spell-trap", "field", "pendulum"]);
+/** A card on `seat`'s field that another player owns: it shows there as a proxy, with no physical card on that mat. */
+export const remoteProxyOnField = (card: TwinCard, seat: number): boolean =>
+  !card.token && card.ownerSeat !== undefined && card.ownerSeat !== seat && PROXY_ZONES.has(card.zone);
+export const remoteProxyLayoutKey = (seat: number, ref: string): string => `${seat}:${ref}`;
+/** The saved placement of a proxy on its controller's camera feed, if a player moved or resized it. */
+export const remoteProxyLayoutOf = (state: Pick<RemoteState, "proxyLayouts">, seat: number, ref: string) => state.proxyLayouts?.[remoteProxyLayoutKey(seat, ref)];
+/** Drop the placements of proxies that left their field (returned, sent away, given again elsewhere). An empty map is absent. */
+export function pruneRemoteProxyLayouts(state: RemoteState): void {
+  if (!state.proxyLayouts) return;
+  for (const key of Object.keys(state.proxyLayouts)) {
+    const cut = key.indexOf(":"), seat = Number(key.slice(0, cut)), ref = key.slice(cut + 1);
+    if (!state.seats[seat]?.twin.some(card => card.ref === ref && remoteProxyOnField(card, seat))) delete state.proxyLayouts[key];
+  }
+  if (!Object.keys(state.proxyLayouts).length) delete state.proxyLayouts;
+}
+
 export function remoteProxyClashMessage(card: TwinCard, catalogName?: string): string {
   const name = card.faceUp || card.publicIdentity ? card.name ?? catalogName ?? "an unidentified card" : "a face-down card";
   return `This zone has ${name} (proxy). Move your card to a free zone.`;

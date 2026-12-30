@@ -167,6 +167,8 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry, fieldDepar
     if (activated) delete activated.revealExpired;
     // Device reports belong to the table; even a coalesced camera action must not undo them.
     copy.detection = structuredClone(state.detection ?? {});
+    // Where a proxy is drawn on a camera picture is not a game action: no Undo moves it back, and a drag never blocks an Undo.
+    if (state.proxyLayouts) copy.proxyLayouts = structuredClone(state.proxyLayouts); else delete copy.proxyLayouts;
     for (const origin of copy.effectTracking?.origins ?? []) if (origin.pool) delete origin.candidates;
     copy.ended = state.ended; copy.winnerSeat = state.winnerSeat;
     copy.match = structuredClone(state.match);

@@ -10,7 +10,7 @@ import { resolveAttack } from "../attack-resolver.js";
 import { parseRemoteCommand } from "../command-parser.js";
 import { initialDeckChecks, isInRemoteDeck, remotePhysicalSlot, remotePublicCard, type RemoteReductionContext } from "../deck-checks.js";
 import { applyLiveDeckChecks } from "../live-deck-checks.js";
-import { cameraTwinGuardOn, clearTwinConfirmation, guardTwinPlacement, obsoleteCameraTwinAction, parkRemoteFieldDeparture, remoteFieldZone, remoteProxyClashMessage, remoteProxyInSlot, sameTwinIdentity } from "../twin-placement.js";
+import { cameraTwinGuardOn, clearTwinConfirmation, guardTwinPlacement, obsoleteCameraTwinAction, parkRemoteFieldDeparture, pruneRemoteProxyLayouts, remoteFieldZone, remoteProxyClashMessage, remoteProxyInSlot, remoteProxyLayoutKey, remoteProxyOnField, sameTwinIdentity } from "../twin-placement.js";
 
 import { applyRemoteEffectTracking, availableEffectCandidates } from "../effect-tracking.js";
 import { battleEnteredThisTurn, ygoBattleAllowed, ygoPhases as phases } from "../phases.js";
@@ -157,6 +157,27 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
     if (action.reason === "start" && state.detection?.[action.actorSeat]?.mode === action.mode) return state;
     return { ...cloneRemoteCurrent(state), detection: { ...state.detection, [action.actorSeat]: { mode: action.mode, at } }, updatedAt: at };
   }
+  if (action.type === "twin.layout") {
+    // Where a proxy is drawn. Like a device report it makes no Undo entry, settles no pending confirmation and is not part of the game record a player reads.
+    remoteAssert(!state.ended, "Game has ended", 409);
+    remoteAssert(!state.seats[action.actorSeat].eliminated, "Actor seat is eliminated", 403);
+    const holder = state.seats[action.seat];
+    const card = holder && !holder.eliminated ? holder.twin.find(c => c.ref === action.cardRef) : undefined;
+    remoteAssert(card && remoteProxyOnField(card, action.seat), "Only a proxy on the field can be moved on the camera picture", 409);
+    remoteAssert(action.actorSeat === action.seat || action.actorSeat === card.ownerSeat, "Only the controller or the owner can move this proxy", 403);
+    const key = remoteProxyLayoutKey(action.seat, action.cardRef), old = state.proxyLayouts?.[key];
+    const round = (n: number) => Math.round(n * 10000) / 10000;
+    const layout = action.layout ? { ...(action.layout.x !== undefined && action.layout.y !== undefined ? { x: round(action.layout.x), y: round(action.layout.y) } : {}),
+      ...(action.layout.scale !== undefined && action.layout.scale !== 1 ? { scale: round(action.layout.scale) } : {}) } : {};
+    const empty = !Object.keys(layout).length;
+    if (empty ? !old : JSON.stringify(old) === JSON.stringify(layout)) return state;
+    const next = cloneRemoteCurrent(state);
+    next.proxyLayouts = { ...next.proxyLayouts };
+    if (empty) delete next.proxyLayouts[key]; else next.proxyLayouts[key] = layout;
+    pruneRemoteProxyLayouts(next);
+    next.updatedAt = at;
+    return next;
+  }
   // A seat that left cannot touch the match flow (Ready, Not ready, a first-choice pick, Continue) or stall a countdown. The clock check stays open to everyone.
   if (state.seats[action.actorSeat].accountDeleted && action.type !== "side.timeout" && /^(match|side)\./.test(action.type)) remoteAssert(false, "You left this match", 403, "LEFT_MATCH");
   if (action.type === "player.leave") remoteAssert(!state.seats[action.actorSeat].accountDeleted, "You already left this match", 409, "ALREADY_LEFT");
@@ -205,7 +226,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       const entry = state.undoHistory?.find(item => item.actionId === action.targetActionId);
       remoteAssert(entry && isRemoteTimerEdit(entry.action), "Undo is unavailable during siding", 409, "UNDO_UNAVAILABLE");
     }
-    if (!context?.replay || context.undoVersion === 1) return undoRemoteAction(state, action, fieldDeparturesOn);
+    if (!context?.replay || context.undoVersion === 1) { const undone = undoRemoteAction(state, action, fieldDeparturesOn); pruneRemoteProxyLayouts(undone); return undone; }
     // Preserve the semantics of already accepted legacy events, including cross-seat undo.
     const undo = state.undo;
     remoteAssert(undo && undo.actionId === action.targetActionId && at - undo.at <= 5000, "Undo expired or action is no longer the latest reversible action", 409, "UNDO_UNAVAILABLE");
@@ -890,6 +911,8 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   }
   // After merges and eliminations, so no hold or link points to a card that is gone.
   clearZoneLinks(next, at, givenCardsOn);
+  // A proxy that left its field takes its saved place on the camera picture with it.
+  pruneRemoteProxyLayouts(next);
   // Apply the ordinary hand and deck accounting first, then retire the ref visible in the hand.
   if(action.type==="twin.move" && action.setRef){
     const {seat,cardRef,setRef}=action;
