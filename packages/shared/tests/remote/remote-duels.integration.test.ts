@@ -3232,7 +3232,8 @@ it('persists one named automatic departure with destination correction and norma
 it("retains each actor's last twenty actions across this and the previous turn without a clock limit", () => {
   let state = ygoModule.initialState({seatCount:2});
   const act = (input: Record<string, unknown>) => state = ygoModule.reduce(state, remoteActionSchema.parse({actorSeat:0,at:100000,idempotencyKey:"unused",...input}));
-  for(let i=0;i<21;i++) act({type:"lp.change",seat:0,delta:-10,reason:"cost",idempotencyKey:`cost-${i}`});
+  // A different reason keeps each change its own Undo step (quick equal changes join into one).
+  for(let i=0;i<21;i++) act({type:"lp.change",seat:0,delta:-10,reason:`cost ${i}`,idempotencyKey:`cost-${i}`});
   expect(ygoModule.parseCommand({text:"undo",actorSeat:0,state})).toMatchObject({type:"undo",targetActionId:"cost-20"});
   expect(() => act({type:"undo",targetActionId:"cost-20",actorSeat:1})).toThrow(/own/i);
   expect(() => act({type:"undo",targetActionId:"cost-0"})).toThrow(/20|recent/i);
@@ -4074,7 +4075,8 @@ it('stores undo positions once with atomic legacy upgrade and reference lifetime
   db.prepare('update remote_tables set state_json=? where id=?').run(JSON.stringify(legacy), stateRow().id);
   const call = () => createRemoteDuelService(db, {dataDirectory:deckData});
   const act = (id: string) => call().act(session.room.slug,'g',users[0],{baseSeq:call().get(session.room.slug,'g',users[0]).lastSeq,
-    action:remoteActionSchema.parse({type:'lp.change',seat:0,reason:'effect',actorSeat:0,delta:100,idempotencyKey:id})},3000);
+    // A different reason keeps each change its own Undo step (quick equal changes join into one).
+    action:remoteActionSchema.parse({type:'lp.change',seat:0,reason:'effect '+id,actorSeat:0,delta:100,idempotencyKey:id})},3000);
   const count = () => (db.prepare('select count(*) n from remote_values').get() as {n:number}).n;
   // A rollback can leave a version-1 row with full positions. Roll-forward reads it.
   db.prepare('update remote_tables set state_json=? where id=?').run(JSON.stringify({...legacy,storageVersion:1}),stateRow().id);

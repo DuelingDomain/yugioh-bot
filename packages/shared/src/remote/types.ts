@@ -71,6 +71,8 @@ export type RemoteUndoEntry = {
   actionId: string; actorSeat: number; at: number; turn: number; order: number; action: RemoteAction; cards: string[];
   /** Both actions are reversed atomically when the linked placement is undone. */
   handPlacementId?: string; undoWith?: string; handKnownId?: string;
+  /** Later actions that joined this entry (quick LP changes in a row, a camera read that corrects its own placement): one Undo reverses them all. */
+  merged?: string[];
   /** Server-only snapshots and dependency tracking; omitted from client history. */
   before?: RemotePosition; after?: RemotePosition; blockedBy?: string[]; blocked?: boolean;
   undone?: boolean; reason?: string;

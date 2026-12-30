@@ -926,7 +926,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   // Camera placements may retain an existing physical ref. History must point to the card actually placed.
   const remembered = action.type === "twin.place" && deckAction.type === "twin.place"
     ? { ...action, card: { ...action.card, ref: deckAction.card.ref } } : action.type === "effect.activated" ? deckAction : action;
-  rememberRemoteAction(state, next, remembered, correctedFallbackId ?? linkedHandActivation?.actionId, handKnownId);
+  rememberRemoteAction(state, next, remembered, correctedFallbackId ?? linkedHandActivation?.actionId, handKnownId, !context?.replay || context.lpUndoMerge === 1);
   return next;
 }
 export const ygoModule: GameModule = {

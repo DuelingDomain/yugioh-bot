@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { migratedMemoryDatabase } from "../helpers/memory-database.js";
 import { seedUser } from "../helpers/identity.js";
 import { createRemoteDuelService } from "../../src/services/remote-duels.js";
-import { projectRemoteSpectator, remoteActionSchema, remoteProxyLayoutOf } from "../../src/remote/index.js";
+import { projectRemoteSpectator, remoteActionSchema, remoteProxyLayoutOf, remoteUndoHistory, remoteUndoneActionIds, REMOTE_LP_MERGE_MS } from "../../src/remote/index.js";
 
 const data = mkdtempSync(join(tmpdir(), "remote-proxy-lp-"));
 mkdirSync(join(data, "card-scripts"));
@@ -96,4 +96,44 @@ it("syncs where a proxy is drawn to every player, with no Undo entry, no stale w
   expect(t.state().seats[0].twin.find(card => card.ref === "kaiju")).toMatchObject({ zone: "graveyard" });
   expect(t.state().proxyLayouts).toBeUndefined();
   expect(t.service.replay(t.slug, "g", t.users[0])).toEqual(t.state());
+});
+
+it("joins quick LP changes into one Undo step and marks every joined change as undone", () => {
+  const t = table();
+  const lp = () => t.state().seats[1].resources.lp;
+  const own = () => remoteUndoHistory(t.state(), 0);
+  const taps = [-500, -500, -500].map(delta => t.send(0, { type: "lp.change", seat: 1, delta, reason: "damage" }));
+  expect(lp()).toBe(6500);
+  expect(own()).toHaveLength(1);
+  expect(own()[0]).toMatchObject({ actionId: taps[0], merged: taps.slice(1), action: { type: "lp.change", seat: 1, delta: -1500 } });
+
+  // A change after the pause, a change on another seat and a change by another player are their own steps.
+  t.wait(REMOTE_LP_MERGE_MS + 1);
+  const late = t.send(0, { type: "lp.change", seat: 1, delta: -1000, reason: "damage" });
+  const otherSeat = t.send(0, { type: "lp.change", seat: 0, delta: 300, reason: "gain" });
+  t.send(1, { type: "lp.change", seat: 2, delta: -300, reason: "damage" });
+  t.send(0, { type: "lp.change", seat: 2, delta: -300, reason: "damage" });
+  expect(own().map(entry => entry.actionId)).toEqual(["k7", otherSeat, late, taps[0]]);
+  expect(remoteUndoHistory(t.room(1).state, 1)).toHaveLength(1);
+
+  // One Undo takes back the three joined taps, and the log can strike all three.
+  for (const id of ["k7", otherSeat, late]) t.send(0, { type: "undo", targetActionId: id });
+  const undo = t.send(0, { type: "undo", targetActionId: taps[0] });
+  expect(lp()).toBe(8000);
+  const events = t.room().events;
+  expect(events.find(event => event.id === undo)?.action).toMatchObject({ type: "undo", targetActionId: taps[0], alsoUndid: taps.slice(1) });
+  const undone = remoteUndoneActionIds(events);
+  for (const id of [...taps, late, otherSeat]) expect(undone.has(id)).toBe(true);
+  expect(t.service.replay(t.slug, "g", t.users[0])).toEqual(t.state());
+});
+
+it("lists a camera read that corrected its own placement in the Undo of that placement, so the log strikes both", () => {
+  const t = table();
+  const placed = t.send(0, { type: "twin.place", seat: 0, zone: "monster", source: "auto", card: { ref: "seen", cardId: 5318639, slot: 1 } });
+  const read = t.send(0, { type: "card.identified", seat: 0, cardRef: "seen", cardId: 14558127, zone: "monster", slot: 1, source: "auto" });
+  expect(remoteUndoHistory(t.state(), 0)).toMatchObject([{ actionId: placed, merged: [read] }]);
+  const undo = t.send(0, { type: "undo", targetActionId: placed });
+  expect(t.state().seats[0].twin).toEqual([]);
+  expect(t.room().events.find(event => event.id === undo)?.action).toMatchObject({ alsoUndid: [read] });
+  expect([placed, read].every(id => remoteUndoneActionIds(t.room().events).has(id))).toBe(true);
 });
