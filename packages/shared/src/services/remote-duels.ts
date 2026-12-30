@@ -31,6 +31,10 @@ import { applyRemoteTimeEvent, isRemoteTimerEdit, remoteConfiguredMatchMinutes, 
 
 export const REMOTE_IDLE_WARNING_MS = 8 * 60_000;
 export const REMOTE_IDLE_CLOSE_MS = 10 * 60_000;
+/** A solo practice table that has started has no idle time limit: its player tests for as long as they want. A practice lobby that never started still closes. */
+export const remoteHasNoIdleLimit = (room: { seatCount: number; status: string }) => room.seatCount === 1 && room.status === "active";
+/** The same rule for a query that names `remote_tables` as `t`. */
+export const REMOTE_NO_IDLE_LIMIT_SQL = "(t.practice=1 and t.status='active')";
 /** Spectators on one table. Each one is a video stream per camera from the SFU; see docs/remote-duels/contract.md. */
 export const REMOTE_SPECTATOR_CAP = 10;
 /** A slot is free this long after the viewer's last room poll (30 s while connected), for a browser that left without saying so. */
@@ -310,8 +314,9 @@ export function createRemoteDuelService(db: Database.Database, options: {
       "Tournament match is unavailable", 409, "TOURNAMENT_MATCH_UNAVAILABLE");
     remoteAssert(requestedSeat === undefined || requestedSeat === (userId === row.created_by ? 0 : 1), "Seat is unavailable", 409, "SEAT_UNAVAILABLE");
   }
-  /** One rule for "closed for inactivity", shared by the sweep and every request: a table that started less than the close time ago is never idle. */
-  const idleExpired = (row: { last_event_at: number; started_at: number | null }, now: number) =>
+  /** One rule for "closed for inactivity", shared by the sweep and every request: a table that started less than the close time ago is never idle, and a started practice table never is. */
+  const idleExpired = (row: { seat_count: SeatCount; status: RemoteStatus; last_event_at: number; started_at: number | null }, now: number) =>
+    !remoteHasNoIdleLimit({ seatCount: row.seat_count, status: row.status }) &&
     now - row.last_event_at >= REMOTE_IDLE_CLOSE_MS && !(row.started_at !== null && now - row.started_at < REMOTE_IDLE_CLOSE_MS);
   function closeIdle(row: TableRow, now: number) {
     append(row, { type: "table.ended", reason: "idle" }, now, null, null, false);
@@ -719,7 +724,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert((row.visibility === "public" || actorOwner(userId) || instanceMember(row, userId, now)) && !row.solo && db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS), "Remote table not found", 404, "REMOTE_NOT_FOUND");
       }
       // `recorded`: some seated player is a record user, so every seated player's own camera is recorded (the recording route asks this, not only the actor's own listing).
-      return { slug: row.slug, status: row.status, solo: !!row.solo, lastEventAt: row.last_event_at, lastSeq: row.last_seq, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator", recorded: isRemoteTableRecorded(rows.map(s => s.userId)) };
+      return { slug: row.slug, status: row.status, seatCount: row.seat_count, solo: !!row.solo, lastEventAt: row.last_event_at, lastSeq: row.last_seq, seat: seat?.seat ?? null, displayName: seat?.displayName ?? "Spectator", recorded: isRemoteTableRecorded(rows.map(s => s.userId)) };
     },
     /**
      * Who may hold LiveKit media now, for non-solo tables that are live or ended in the last 15 minutes: the seated users and the live spectator slots.
@@ -1381,7 +1386,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
           writeSideTimeout(row, before, Math.max(now, before.updatedAt));
           changed.push(table(loadTable(row.slug, row.guild_id)));
         }
-        const due = db.prepare(`select ${tableColumns} from remote_tables t where t.status!='ended' and t.last_event_at<=?`).all(now - REMOTE_IDLE_WARNING_MS) as TableRow[];
+        const due = db.prepare(`select ${tableColumns} from remote_tables t where t.status!='ended' and t.last_event_at<=? and not ${REMOTE_NO_IDLE_LIMIT_SQL}`).all(now - REMOTE_IDLE_WARNING_MS) as TableRow[];
         for (const row of due) {
           // A table that started less than the close time ago is never closed as idle, whatever its last event says.
           if (idleExpired(row, now)) closeIdle(row, now);

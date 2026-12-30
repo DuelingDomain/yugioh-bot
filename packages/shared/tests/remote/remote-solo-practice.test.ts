@@ -74,6 +74,23 @@ it("opens a real one-seat table: no bot, no dice, no clock, and turns come back 
   expect(t.service.list("g", t.userId, "live")).toEqual([expect.objectContaining({ slug: t.slug, seatCount: 1 })]);
 });
 
+it("has no idle time limit once it has started; a practice lobby and a two-seat table still close", () => {
+  const t = practice();
+  const lobby = t.service.create({ guildId: "g", userId: t.userId, displayName: "A", gameId: "ygo", seatCount: 1, solo: true }, 3000);
+  const pair = t.service.create({ guildId: "g", userId: t.userId, displayName: "A", gameId: "ygo", seatCount: 2 }, 3000);
+  const warned = t.service.sweepIdle(3000 + 8 * 60_000).map(x => x.slug);
+  expect(warned.sort()).toEqual([lobby.slug, pair.slug].sort());
+  const closed = t.service.sweepIdle(3000 + 10 * 60_000).filter(x => x.status === "ended").map(x => x.slug);
+  expect(closed.sort()).toEqual([lobby.slug, pair.slug].sort());
+  const day = 24 * 60 * 60_000;
+  expect(t.service.sweepIdle(day)).toEqual([]);
+  expect(t.room()).toMatchObject({ status: "active", idleWarningAt: null });
+  // A player who comes back after a long break goes on: the request does not close the table either.
+  t.service.act(t.slug, "g", t.userId, { baseSeq: t.room().lastSeq, action: remoteActionSchema.parse({ type: "turn.end", actorSeat: 0, idempotencyKey: "back" }) }, 2 * day);
+  expect(t.room()).toMatchObject({ status: "active", state: { turn: 2 } });
+  expect(t.service.connectionAccess(t.slug, "g", t.userId)).toMatchObject({ status: "active", seatCount: 1 });
+});
+
 it("goes on at 0 LP, takes it back with Undo, and ends only when the player ends it", () => {
   const t = practice();
   const lost = t.send({ type: "lp.change", seat: 0, delta: -8000, reason: "manual" });

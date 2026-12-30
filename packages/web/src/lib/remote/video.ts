@@ -12,6 +12,7 @@ import {FieldTrackCache,FIELD_BACKS_TOPIC,FIELD_TRACKS_TOPIC,emptyBacks} from '.
 import type {RemoteFieldTracks} from '@yugidraft/shared/remote';
 import { FIELD_CAMERA } from "@/components/remote/ui/camera-choice";
 import { RemoteVoice } from "./voice";
+import { NO_CAMERA_MESSAGE, TABLE_VIDEO_DOWN_MESSAGE, cameraBlocked, cameraErrorMessage } from "./camera-hotplug";
 import { REMOTE_TABLE_TALK } from "./table-talk";
 import { keepCameraAuto, optimizeRecognitionCapture, releaseCameraLock } from './camera-lock';
 import { CAMERA_PUBLISH, applyCameraRate, capSendResolution, cpuLimited, lowPlayoutDelay, publishCamera, republishAsFallback, watchCpuLimit, watchEncoder } from './video-profile';
@@ -339,6 +340,8 @@ export class RemoteVideo {
     const devices = await Room.getLocalDevices("videoinput", false);
     this.patch({ devices, cameraId: await this.camera?.getDeviceId() ?? this.snapshot.cameraId });
   }
+  /** A webcam was plugged in or removed: list the cameras, and drop a "no webcam" message that no longer holds. */
+  camerasChanged(devices: MediaDeviceInfo[]) { this.patch({ devices, ...(devices.length && this.snapshot.error === NO_CAMERA_MESSAGE ? { error: "" } : {}) }); }
   private async stopCamera(camera: LocalVideoTrack | undefined) {
     if (!camera) return;
     // A stale camera (replaced while it was starting) must not wipe the state of the current one.
@@ -373,16 +376,19 @@ export class RemoteVideo {
       const previous = this.camera; this.camera = undefined; this.readyTrack = undefined; this.preparing = undefined; this.cameraGone();
       await this.stopCamera(previous); await this.room.disconnect();
       const response = await fetch(`/api/remote/${encodeURIComponent(this.options.slug)}/livekit${capture ? "" : "?receive=1"}`, { method: "POST", cache: "no-store" });
-      const credentials = await response.json();
-      if (!response.ok) throw new Error(credentials.error ?? "Video is unavailable");
+      // A proxy 503 has no JSON body.
+      const credentials = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(credentials.error ?? TABLE_VIDEO_DOWN_MESSAGE);
       if (credentials.seat !== this.options.seat || credentials.room !== `remote-${this.options.slug}`) throw new Error("Video membership changed; reload the table");
       if (this.closed || epoch !== this.epoch) return;
       this.patch({ connection: ConnectionState.Connecting });
-      await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false });
+      await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false }).catch(error => { throw new Error(TABLE_VIDEO_DOWN_MESSAGE, { cause: error }); });
       if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
       if (capture) {
-      const camera = await createLocalVideoTrack({ deviceId: deviceId ? { exact: deviceId } : undefined,
-        facingMode: "environment", resolution: FIELD_CAMERA });
+      const open = (id: string) => createLocalVideoTrack({ deviceId: id ? { exact: id } : undefined, facingMode: "environment", resolution: FIELD_CAMERA });
+      // The picked camera can be unplugged since: then the default camera opens.
+      const camera = await open(deviceId).catch(error => { if (!deviceId || cameraBlocked(error)) throw error; return open(""); })
+        .catch(error => { throw new Error(cameraErrorMessage(error), { cause: error }); });
       if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); await this.room.disconnect(); return; }
       this.camera = camera;
       // SDK restarts (unmute, device change, foreground recovery) must release the old UVC controls first.

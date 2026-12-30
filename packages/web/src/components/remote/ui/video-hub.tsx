@@ -11,7 +11,8 @@ import { RemoteVideo, type VideoSnapshot } from "@/lib/remote/video";
 import type { RescanReply, RescanResult } from "@/lib/remote/video-protocol";
 import type { CameraTraffic } from "@/lib/remote/video-stats";
 import { cardInfo, loadCards } from "./catalog";
-import { FIELD_CAMERA_CONSTRAINTS, readSavedCamera, saveCamera, savedCameraIfPresent } from "./camera-choice";
+import { readSavedCamera, saveCamera, savedCameraIfPresent } from "./camera-choice";
+import { CAMERA_UNPLUGGED_MESSAGE, cameraErrorMessage, listCameras, openCamera, watchCameras } from "@/lib/remote/camera-hotplug";
 import { companionCameraMode } from "./companion-camera";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
 import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
@@ -276,27 +277,35 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const epoch = localEpoch.current;
     await stopped;
     if (epoch !== localEpoch.current) return;
-    const any = FIELD_CAMERA_CONSTRAINTS;
-    // A remembered camera can be gone (unplugged, or the id changed). Fall back to the default camera instead of failing.
-    const wanted = deviceId || await savedCameraIfPresent(setupUser) || readSavedCamera(setupUser);
+    // The picked camera can be unplugged since. The browser hides the ids before permission; only a list with ids can say it is gone.
+    const live = deviceId ? await listCameras().catch(() => []) : [];
+    const gone = live.some(d => d.deviceId) && !live.some(d => d.deviceId === deviceId);
+    // A remembered camera can be gone too (unplugged, or the id changed): openCamera then falls back to the default camera.
+    const wanted = (gone ? "" : deviceId) || await savedCameraIfPresent(setupUser) || readSavedCamera(setupUser);
     if (epoch !== localEpoch.current) return;
-    const media = wanted
-      ? await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: wanted }, ...any }, audio: false }).catch(() => navigator.mediaDevices.getUserMedia({ video: any, audio: false }))
-      : await navigator.mediaDevices.getUserMedia({ video: any, audio: false });
+    const media = await openCamera(wanted);
     if (epoch !== localEpoch.current) { media.getTracks().forEach(track => track.stop()); return; }
     localRef.current = media;
     try { await optimizeRecognitionCapture(media.getVideoTracks()[0]); }
     catch (error) { media.getTracks().forEach(t => t.stop()); if (localRef.current === media) localRef.current = null; throw error; }
     if (epoch !== localEpoch.current) { media.getTracks().forEach(track => track.stop()); return; }
     setLocal(media); setLocalCamera(media.getVideoTracks()[0]?.getSettings().deviceId ?? deviceId);
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    if (epoch === localEpoch.current) setLocalDevices(devices.filter(d => d.kind === "videoinput"));
+    // An unplugged webcam ends its track. Turn the camera off, so "Turn camera on" shows again (track.stop() does not fire this).
+    media.getVideoTracks()[0]?.addEventListener?.("ended", () => { if (localRef.current !== media) return; void stopLocal(); setLocalError(CAMERA_UNPLUGGED_MESSAGE); });
+    const devices = await listCameras();
+    if (epoch === localEpoch.current) setLocalDevices(devices);
   }, [stopLocal, setupUser]);
+
+  useEffect(() => watchCameras(cameras => {
+    setLocalDevices(cameras);
+    if (cameras.length) setLocalError("");
+    controller?.camerasChanged(cameras);
+  }), [controller]);
 
   const connected = snap.connection === ConnectionState.Connected;
   const guard = useCallback(async (work: () => Promise<unknown>) => {
     setStarting(true); setLocalError("");
-    try { await work(); } catch (e) { const message = e instanceof Error ? e.message : "Camera unavailable"; setLocalError(message); controller?.fail(e); }
+    try { await work(); } catch (e) { const message = cameraErrorMessage(e); setLocalError(message); controller?.fail(new Error(message)); }
     finally { setStarting(false); }
   }, [controller]);
 
