@@ -40,9 +40,9 @@ function MyCameraGroup({ setup, close }: { setup: CameraMenuSetup; close: () => 
  * Camera: turn it on or off, retry video. Cards: Scan field now, Read board, Freeze picture, Token (an opponent's menu: Token, Ask them to scan again, Freeze).
  * The last row opens the Settings drawer (at Camera for my own seat). Every setting lives there: camera choice, side, board, zones, detection, admin.
  */
-export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, onRescan, setup, onSettings }: {
+export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, onProxy, onRescan, setup, onSettings }: {
   seat: number; name: string; you: boolean; scan: FieldScanState | null; advice: ScanAdvice; /** A bad or lost feed: the button shows a warning dot. */ warn: boolean;
-  onToken?: () => void; onRescan?: () => Promise<string>;
+  onToken?: () => void; /** Solo practice: put a card without a paper copy on my field. */ onProxy?: () => void; onRescan?: () => Promise<string>;
   /** My own seat only: the camera on/off action. */ setup?: CameraMenuSetup;
   /** Opens the Settings drawer at a section ("camera" for my camera, "cards" for another seat). */ onSettings?: (section: string) => void;
 }) {
@@ -100,6 +100,7 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
         {you ? <Row icon="card" hint="R" aria-keyshortcuts="R" disabled={!seatLive} data-testid={`camera-read-${seat}`} sub={seatLive ? "Freezes the picture, then reads every card" : "Turn the camera on to read the board."} onClick={() => { close(); feedTool(seat, "read"); }}>Read board</Row> : null}
         <Row icon="snow" hint="F" aria-keyshortcuts="F" disabled={!seatLive} data-testid={`camera-freeze-${seat}`} sub={seatLive ? undefined : "Turn the camera on to freeze the picture."} onClick={() => { close(); feedTool(seat, "freeze"); }}>Freeze picture</Row>
         {onToken ? <Row icon="coin" data-testid={`camera-token-${seat}`} onClick={() => { close(); onToken(); }}>{`Token on ${who} field`}</Row> : null}
+        {onProxy ? <Row icon="plus" data-testid={`camera-proxy-${seat}`} sub="A card you do not have on paper" onClick={() => { close(); onProxy(); }}>Add proxy card</Row> : null}
         {!you && onRescan ? <Row icon="refresh" data-testid={`field-rescan-${seat}`} data-sent={note || undefined} sub={note || undefined} onClick={() => { if (!note) void onRescan().then(setNote); }}>{`Ask ${name} to scan again`}</Row> : null}
       </Group>
       {onSettings ? <div className={s.toolsFoot}>

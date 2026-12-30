@@ -268,7 +268,9 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
       if(tableKey.current!==slug)return null;
       // A lost connection is not a refusal: no error text. The queue retries with the same key; the shared "Reconnecting…" notice shows.
       if(isTransientError(e)){noteWriteLost();console.warn('[remote] action not sent, connection lost',e);return null;}
-      noteRemoteActionError(e);setError((e as Error).message);
+      noteRemoteActionError(e);
+      // A camera write that lost a race is sent again by the field watcher with a fresh sequence: no toast for a refusal the player cannot act on.
+      if(!(payload.cam?.by==='camera'&&(e as {code?:string}).code==='STALE_SEQUENCE'))setError((e as Error).message);
       if (e && (e as {code?: string}).code === "STALE_SEQUENCE" && (roomRef.current?.lastSeq ?? 0) > attemptedSeq) return null;
       try{await refreshAfterWrite();}catch{/* Keep the failed action recoverable during a network outage. */}
       return null;

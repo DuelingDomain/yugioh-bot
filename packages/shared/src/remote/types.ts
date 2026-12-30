@@ -5,7 +5,8 @@ import type { RemoteDeckChecks, RemoteDeckRegistration, RemoteFormat, RemoteRedu
 import type { RemoteEffectTracking } from "./effect-tracking.js";
 import type { RemoteBestOf, RemoteFirstPlayerMode, RemoteMatch, RemoteMatchMinutes, RemoteOpening, RemoteTimeEvent } from "./match-contract.js";
 
-export type SeatCount = 2 | 3 | 4;
+/** 1 is the solo practice table: one player, no opponent. Every other table has 2 to 4 seats. */
+export type SeatCount = 1 | 2 | 3 | 4;
 export type RemoteRevealedHand = 'until-played' | 'one-turn';
 export type RemoteVisibility = 'public' | 'private';
 export const REMOTE_DETECTION_DEFAULT = "tap";

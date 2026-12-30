@@ -27,6 +27,11 @@ export function ensureRemoteMatch(state: RemoteState): RemoteState {
   return state;
 }
 
+/** The game is over when one living player is left. A solo practice table (one seat) goes on until its player ends it. */
+export function remoteGameDecided(state: Pick<RemoteState, "seatCount" | "seats">): boolean {
+  return state.seats.filter(s => !s.eliminated).length <= (state.seatCount === 1 ? 0 : 1);
+}
+
 export function finishRemoteGame(state: RemoteState, winnerSeat: number | null, reason: RemoteGameResult["reason"], at: number): void {
   const match = state.match;
   match.games.push({ n: match.games.length + 1, winnerSeat, reason, endedAt: at });
@@ -201,6 +206,7 @@ function advance(state: RemoteState, at: number, initialState: GameModule["initi
 /** Called before game-end/elimination guards: a losing seat must still be able to side and choose. */
 export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initialState: GameModule["initialState"], context?: RemoteReductionContext): RemoteState | null {
   if (!input.type.startsWith("match.") && !input.type.startsWith("side.")) return null;
+  remoteAssert(state.seatCount !== 1, "A practice table has no match result or side decking", 409);
   const gameTimer = context?.matchTimerReset === 1 && !state.tournament;
   const parsed = remoteMatchActionSchema.safeParse(input);
   remoteAssert(parsed.success, "Invalid match action");
@@ -244,7 +250,7 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
       loser.twin = [];
       if (next.attack && [next.attack.attackerSeat, next.attack.targetSeat].includes(loser.seat)) next.attack = null;
       const living = next.seats.filter(s => !s.eliminated);
-      if (living.length <= 1) finishRemoteGame(next, living[0]?.seat ?? null, "lp", at);
+      if (remoteGameDecided(next)) finishRemoteGame(next, living[0]?.seat ?? null, "lp", at);
       return next;
     }
     pending.confirmed.push(action.actorSeat);

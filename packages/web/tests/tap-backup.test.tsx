@@ -2,7 +2,7 @@
 import React, { useRef, useState, useSyncExternalStore } from 'react';
 import { writeFileSync } from 'node:fs';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectRemoteState, type RemoteActionProposal, type TwinCard } from '@yugidraft/shared/remote';
 import { createRoomMutationQueue } from '../src/lib/remote/room-mutations';
 import { createManualCorrections, correctionsFor, type CorrectionObservation } from '../src/lib/remote/manual-corrections';
@@ -22,6 +22,7 @@ import { RemoteTableScreen } from '../src/components/remote/ui/table';
 import { loadCards } from '../src/components/remote/ui/catalog';
 import { Feed } from '../src/components/remote/ui/feed';
 import * as videoHub from '../src/components/remote/ui/video-hub';
+import { publishOwnMat, setAutoPiles } from '../src/lib/remote/auto-piles';
 import { clearZoneGrid, currentZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference } from '../src/lib/remote/zone-grid';
 import { createFieldCalibration, fieldZoneCells } from '@yugidraft/vision';
 import { useTokens } from '../src/components/remote/ui/token-ui';
@@ -84,7 +85,9 @@ it('restores each player’s own and opponent grid choices independently', () =>
   localStorage.removeItem('dd-zone-grid:v1:4101:own');
 });
 
-afterEach(() => { cleanup(); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+// Older cases here are about automatic piles; the default (off) has its own cases.
+beforeEach(() => setAutoPiles(true));
+afterEach(() => { cleanup(); setAutoPiles(undefined); sessionStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const monster = (ref='paper'): TwinCard => ({ref,cardId:46986414,name:'Dark Magician',zone:'monster',slot:1,faceUp:true,position:'attack'});
 const placementCard=(ref='paper')=>{const {zone,...card}=monster(ref);return card;};
 const observed = (overrides: Partial<CorrectionObservation> = {}): CorrectionObservation => ({id:'outline',ref:'paper',zone:'monster',slot:1,faceDown:false,position:'attack',removed:false,resting:true,...overrides});
@@ -766,6 +769,26 @@ describe('remote table Tap reads', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it.each([[true, 0], [true, 1], [false, 0]] as const)("reads a card in a pile region with automatic piles off and changes nothing (Tap: %s, saved pile cards: %s)", async (tap, saved) => {
+    setAutoPiles(false);
+    const { area, post } = await setup(tap, saved ? { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "graveyard",
+      card: { ...placementCard(), cardId: card.id, name: card.name } } } : {});
+    const calibration = createFieldCalibration([{x:0,y:0},{x:1,y:1}], {playerSide:'bottom',mirrored:false});
+    // The mat lies so that the fixture's card, in the middle of the picture, is on the Graveyard.
+    const cell = fieldZoneCells().find(cell => cell.zone === "GY")!, dx = .5 - cell.x - cell.w / 2, dy = .5 - cell.y - cell.h / 2;
+    const moved = createFieldCalibration([{x:dx,y:dy},{x:1+dx,y:1+dy}], {playerSide:'bottom',mirrored:false});
+    expect(calibration.orientation).toEqual(moved.orientation);
+    act(() => { publishOwnMat(0, moved); if (!tap) publishZoneGrid({ ownSeat: 0, format: "normal", calibration: moved, placed: true, tracks: [] }); });
+    try {
+      fireEvent.click(area, { clientX: 640, clientY: 360 });
+      expect(await screen.findByTestId("popover-name")).toHaveTextContent(card.name);
+      expect((await screen.findAllByText(card.effectText)).length).toBeGreaterThan(0);
+      await act(async () => { await pause(300); });
+      expect(screen.queryByRole("dialog", { name: /graveyard/i })).toBeNull();
+      expect(post).not.toHaveBeenCalled();
+    } finally { publishOwnMat(0, undefined); clearZoneGrid(); }
+  });
+
   it("saves a confirmed front read for the existing face-down S5 twin", async () => {
     const { area, post } = await setup(false, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "spell-trap",
       card: { ref: "glare", slot: 5, faceUp: false, position: "attack" } } });
@@ -807,19 +830,13 @@ describe('remote table Tap reads', () => {
     expect(screen.queryByTestId("card-popover")).toBeNull();
   });
 
-  it("brings back the destination board for give-control from the Tap camera view", async () => {
+  it("gives control to the only opponent in one click from the Tap camera view", async () => {
     const { post } = await setup(true, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster",
       card: { ...placementCard(), cardId: card.id, name: card.name } } });
-    const destination = screen.getByTestId("seat-1");
-    expect(destination).toHaveAttribute("data-wc");
     fireEvent.click(within(screen.getByTestId("wc-cards-0")).getByRole("button", { name: new RegExp(card.name) }));
-    fireEvent.click(await screen.findByRole("button", { name: "Give control" }));
-    expect(destination).not.toHaveAttribute("data-wc");
-    const slot = destination.querySelector<HTMLElement>('[data-zone="m2"][data-token-slot]');
-    expect(slot).not.toBeNull();
-    fireEvent.click(slot!);
+    fireEvent.click(await screen.findByRole("button", { name: "Give control →" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({
-      type: "twin.control", cardRef: "paper", toSeat: 1, zone: "monster", slot: 2,
+      type: "twin.control", cardRef: "paper", toSeat: 1, zone: "monster", slot: 1,
     }), expect.any(String)));
   });
 

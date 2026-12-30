@@ -355,8 +355,11 @@ test.describe("remote duels screen, solo", () => {
     await expect(page.getByTestId("phase-main1")).toHaveAttribute("aria-current", "step");
     await expect(page.getByTestId("banner")).toBeVisible();
     const lp = page.getByTestId("lp-value-0"); const before = Number((await lp.textContent())?.replace(/\D/g, ""));
+    // The LP total opens the quick LP popover; the step buttons are in it.
+    await page.locator('[data-lp-seat="0"]').click();
     await page.getByRole("button", { name: "E2E Alice minus 500" }).click();
     await expect(lp).toContainText(String(before - 500));
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("undo")).toBeEnabled();
     await page.keyboard.press("Control+z");
     await expect(lp).toContainText(String(before));
@@ -1564,7 +1567,7 @@ test.describe("Remote Duel on the Duels screens (flag on)", () => {
     await expect(page).toHaveURL(/\/duels\/new$/);
     await expect(page.getByTestId("remote-setup")).toHaveCount(0);
     await remoteRadio(page).click();
-    await page.getByTestId("create-solo").check();
+    // A 1v1 room: solo practice has its own short start screen without the lobby.
     await page.getByTestId("create-room").click();
     await expect(page).toHaveURL(/\/duels\/remote\/[^/]+$/);
     await expect(page.getByTestId("remote-lobby-room")).toBeVisible();
@@ -1584,10 +1587,10 @@ test.describe("Remote Duel on the Duels screens (flag on)", () => {
         for (const [w, h] of [[1920, 1080], [1440, 900], [1366, 768], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await shot(page, `lobby-deck-on-${w}x${h}`); }
       }
     }
-    // The new table is listed on the Duels page. It is yours and solo, so it is still being set up, not open to join.
+    // The new table is listed on the Duels page. It is yours, and one seat is still open.
     await page.goto("/duels");
     await expect(page.getByText("Your table").first()).toBeVisible();
-    await expect(page.getByText("Setting up").first()).toBeVisible();
+    await expect(page.getByText("Open", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Remote", { exact: true }).first()).toBeVisible();
     await shot(page, "duels-with-table-1920");
   });
@@ -1672,8 +1675,10 @@ test.describe("remote duels screen, two players on LiveKit", () => {
       // Alice changes her LP and undoes it. A player can only undo their own actions, so Bob's screen follows.
       const lp = (page: Page) => page.getByTestId("lp-value-0");
       const before = Number((await lp(b).textContent())?.replace(/\D/g, ""));
+      await a.locator('[data-lp-seat="0"]').click();
       await a.getByRole("button", { name: "E2E Alice minus 500" }).click();
       await expect(lp(a)).toContainText(String(before - 500));
+      await a.keyboard.press("Escape");
       await expect(lp(b)).toContainText(String(before - 500));
       await expect(a.getByTestId("undo")).toBeEnabled();
       await a.getByTestId("undo").click();
@@ -2278,6 +2283,8 @@ test('field watcher owner: one card completes the full physical lifecycle',async
   await page.addInitScript(()=>{
     const calibration={version:1,layout:3,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'top',mirrored:false}};
     for(const suffix of ['',':device:field-test-camera'])localStorage.setItem(`dd-field-watcher:v1:900000000000000001:101:0${suffix}`,JSON.stringify({enabled:true,calibration,placed:true}));
+    // These tests follow cards into the Graveyard and Banished piles: automatic pile tracking is off by default.
+    localStorage.setItem('dd-remote-auto-piles','1');
   });
   await page.addInitScript(mode=>localStorage.setItem('dd-remote-recognition-mode',mode),process.env.E2E_RECOGNITION_MODE??'cpu');
   if(process.env.E2E_SCENARIO_CHOICE==='1')await page.addInitScript(()=>(window as any).fieldScenarioTier='low match');
@@ -2649,6 +2656,8 @@ test('field watcher automatic: Set backs, deck stacks, and revealed Sets keep fa
   await page.addInitScript(()=>{
     const calibration={version:1,layout:3,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'top',mirrored:false}};
     for(const suffix of ['',':device:field-test-camera'])localStorage.setItem(`dd-field-watcher:v1:900000000000000001:101:0${suffix}`,JSON.stringify({enabled:true,calibration,placed:true}));
+    // These tests follow cards into the Graveyard and Banished piles: automatic pile tracking is off by default.
+    localStorage.setItem('dd-remote-auto-piles','1');
   });
   await page.addInitScript(mode=>localStorage.setItem('dd-remote-recognition-mode',mode),process.env.E2E_RECOGNITION_MODE??'cpu');
   await page.goto(`/duels/remote/${slug}`);
@@ -2656,7 +2665,7 @@ test('field watcher automatic: Set backs, deck stacks, and revealed Sets keep fa
   await expect(page.getByTestId('field-watcher-status')).toContainText('Watching field',{timeout:60_000});
   await expect.poll(()=>page.locator('video').first().evaluate((v:HTMLVideoElement)=>v.videoWidth)).toBe(1280);
   const room=async()=>context.request.get(`/api/remote/${slug}`).then(r=>r.json());
-  await expect.poll(async()=>Number((await page.getByTestId('field-watcher-status').getAttribute('title'))?.match(/Detector (\d+) ms/)?.[1]??0),{timeout:40_000}).toBeGreaterThan(0);
+  await expect.poll(async()=>Number((await page.getByTestId('field-watcher-details').textContent())?.match(/Detector (\d+) ms/)?.[1]??0),{timeout:40_000}).toBeGreaterThan(0);
   await page.evaluate(()=>((window as any).fieldTest).texture());
   // A moving draw crosses the field; it must never create a Set or prompt.
   await page.evaluate(async()=>{
@@ -3409,7 +3418,7 @@ test.describe("remote duels screen, match timer", () => {
       await expect(guestTimer, "Bob sees his timer change").toHaveText(/^(19|20):\d\d$/);
       await expect(timer, "Alice receives Bob's timer change").toHaveText(/^(19|20):\d\d$/);
       await expect(watchTimer, "Carol receives Bob's timer change").toHaveText(/^(19|20):\d\d$/);
-      await expect(b.getByTestId("undo-label")).toContainText("set the timer to 20:00");
+      await expect(b.getByTestId("undo")).toHaveAttribute("aria-label", /set the timer to 20:00/);
       await b.getByTestId("undo").click();
       await expect(timer).toHaveText(/^(29|30):\d\d$/);
       // Time travel: 8 s before the end, then the server calls time at the real deadline.

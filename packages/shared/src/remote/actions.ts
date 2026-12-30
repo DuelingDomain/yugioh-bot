@@ -111,6 +111,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     fromRef: id.optional(),
     /** The actor gives this card to the seat's field: it shows there as a proxy owned by the actor. */
     give: z.literal(true).optional(),
+    /** Solo practice table only: the player puts a card on the own mat that has no paper card there. It shows as a proxy. */
+    practiceProxy: z.literal(true).optional(),
     originRequestRef: id.optional(),
     /** Explicit copy override, also retained for recorded origin answers. */
     anotherCopy: z.boolean().optional(),
@@ -245,6 +247,8 @@ export type TwinCard = z.infer<typeof twinCardSchema> & {
   equippedTo?: { seat: number; ref: string };
   /** Server-authored: the seat of the real owner while another player controls the card (Monster Reborn on their Graveyard, Change of Heart). Cleared when it returns. */
   ownerSeat?: number;
+  /** Server-authored: a card the player of a solo practice table added without a paper card. It disappears when it leaves the field. */
+  proxy?: true;
   /** Server-authored: what a face-down card was, kept for its owner while another player controls it. Never shown to anyone else. */
   ownerIdentity?: { cardId?: number; passcode?: number; name?: string; race?: string };
   /** Server-authored: Xyz materials under this card, bottom first (twin refs in zone "material"). */

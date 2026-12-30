@@ -6,6 +6,7 @@ import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { FieldOrientationControls } from "../field-orientation";
 import { defaultSideFor } from "@/lib/remote/zone-grid";
+import type { FeedRotation } from "@/lib/remote/feed-rotation";
 import s from "./lobby-camera-preview.module.css";
 import { ZoneRowDiagram } from "./zone-row-diagram";
 
@@ -15,7 +16,8 @@ import { ZoneRowDiagram } from "./zone-row-diagram";
  * With a saved calibration: one compact line with Recalibrate. The record is the one the table reads.
  * "Calibrated" means the zones were saved from the calibration dialog, so the side buttons show only then (to flip a saved side).
  */
-export function LobbyZonesStep({ live, calibrated, changed = false, skipped, calibration, onCalibrate, onCheck, onSkip, onChange }: {
+export function LobbyZonesStep({ live, calibrated, changed = false, rotation, skipped, calibration, onCalibrate, onCheck, onSkip, onChange }: {
+  /** The 180 degree turn of this camera: the side buttons follow the picture the player sees. */ rotation?: FeedRotation;
   live: boolean; calibrated: boolean; /** A saved calibration made with an older zone layout: it must be checked again. */ changed?: boolean; skipped: boolean; calibration?: FieldCalibration;
   onCalibrate(): void; onCheck?(): void; onSkip(): void; onChange(value: FieldCalibration): void;
 }) {
@@ -29,13 +31,13 @@ export function LobbyZonesStep({ live, calibrated, changed = false, skipped, cal
       <p className={calibrated ? s.zonesOk : s.zonesWarn} role="status" aria-live="polite">
         {calibrated ? <><Check size={15} strokeWidth={2} aria-hidden /> Calibrated</> : changed ? "Check needed" : live ? "Not set up" : "Camera is off"}
       </p>
-      {calibrated ? <SheetButton size="sm" onClick={onCalibrate} data-testid="lobby-cam-calibrate">Recalibrate</SheetButton> : null}
+      {calibrated ? <SheetButton size="sm" className={s.zoneButton} onClick={onCalibrate} data-testid="lobby-cam-calibrate">Recalibrate</SheetButton> : null}
     </div>
     {changed ? <>
       <p className={ui.hint} role="status" data-testid="lobby-cam-zones-changed">The zone layout changed. Check your zones.</p>
       <div className={s.zonesActions}>
-        <SheetButton kind="secondary" size="sm" disabled={!live} onClick={onCheck} data-testid="lobby-cam-check-zones">Check zones</SheetButton>
-        <SheetButton size="sm" disabled={!live} onClick={onCalibrate} data-testid="lobby-cam-calibrate">Recalibrate</SheetButton>
+        <SheetButton kind="secondary" size="sm" className={s.zoneButton} disabled={!live} onClick={onCheck} data-testid="lobby-cam-check-zones">Check zones</SheetButton>
+        <SheetButton size="sm" className={s.zoneButton} disabled={!live} onClick={onCalibrate} data-testid="lobby-cam-calibrate">Recalibrate</SheetButton>
       </div>
     </> : calibrated ? null : <>
       {state === "first" ? <><p className={ui.hint}>{live
@@ -43,10 +45,10 @@ export function LobbyZonesStep({ live, calibrated, changed = false, skipped, cal
         : "Optional. Turn on the camera to set up automatic card zones."}</p>{live ? <ZoneRowDiagram /> : null}</>
         : <p className={ui.hint}>At the table, you can choose your side and calibrate the zones.</p>}
       <div className={s.zonesActions}>
-        <SheetButton kind="secondary" size="sm" disabled={!live} onClick={onCalibrate} data-testid="lobby-cam-calibrate">Calibrate zones</SheetButton>
-        {state === "first" ? <SheetButton kind="quiet" size="sm" onClick={onSkip} data-testid="lobby-cam-zones-skip">Skip, set up at the table</SheetButton> : null}
+        <SheetButton kind="secondary" size="sm" className={s.zoneButton} disabled={!live} onClick={onCalibrate} data-testid="lobby-cam-calibrate">Calibrate zones</SheetButton>
+        {state === "first" ? <SheetButton kind="quiet" size="sm" className={s.zoneButton} onClick={onSkip} data-testid="lobby-cam-zones-skip">Continue without zones</SheetButton> : null}
       </div>
     </>}
-    {calibrated ? <FieldOrientationControls calibration={calibration} defaultSide={defaultSideFor("webcam")} confirmHint={false} onChange={onChange} /> : null}
+    {calibrated ? <FieldOrientationControls calibration={calibration && rotation ? rotation.grid(calibration) : calibration} defaultSide={rotation ? rotation.side(defaultSideFor("webcam")) : defaultSideFor("webcam")} confirmHint={false} onChange={grid => onChange(rotation ? rotation.grid(grid) : grid)} /> : null}
   </div>;
 }

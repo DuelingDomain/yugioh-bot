@@ -281,7 +281,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   const note = ended || siding ? null : readNote || (match.phase === "result" ? "This game is over. The next game starts soon." : snapshot.error || null);
 
   const getDiagnostics = useCallback(() => collectRemoteDiagnostics({ room, isActivity: inDiscordActivity() }), [room]);
-  return <CameraSafetyProvider slug={room.slug} getDiagnostics={getDiagnostics}><FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
+  return <CameraSafetyProvider slug={room.slug} getDiagnostics={getDiagnostics}><FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks} proxyLayouts={state.proxyLayouts}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
     <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
     <OkBanner hold={okHold} name={name} />
     <RollOverlay hold={rollHold} name={name} />

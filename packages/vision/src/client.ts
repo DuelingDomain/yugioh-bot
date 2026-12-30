@@ -24,7 +24,7 @@ export function fitToMat(frame:ImageData|ImageBitmap, options:MatFitOptions&{sig
   const {signal,workerUrl,...opts}=options;
   signal?.throwIfAborted();
   return new Promise((resolve,reject)=>{
-    const worker=new Worker(workerUrl??'/dev/vision-lab/assets/worker.js?v=mat-fit-v1',{type:'module',name:'mat-fit'});
+    const worker=new Worker(workerUrl??'/dev/vision-lab/assets/worker.js?v=mat-fit-v2',{type:'module',name:'mat-fit'});
     const finish=(error?:Error,result?:MatFitResult)=>{
       clearTimeout(timeout);signal?.removeEventListener('abort',abort);worker.terminate();
       if(error)reject(error);else resolve(result!);

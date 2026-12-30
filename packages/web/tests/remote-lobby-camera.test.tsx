@@ -68,7 +68,7 @@ it('with voice recognition off the dock hides say hints and keeps the confirm ch
   const noop=()=>{};
   const {container}=render(<>
     <VoxSection recognition={false} transcript={{text:'',live:false,result:'',ignored:false}} samples={[]} proposal={{id:-1,title:'Dark Magician attacks',sub:'',confirmLabel:'Declare'}} onConfirm={noop} onCancel={noop} onSample={noop}/>
-    <UndoSection recognition={false} label='' enabled={false} flash={0} histOpen={false} onUndo={noop} onHist={noop}/>
+    <UndoSection label='' enabled={false} flash={0} histOpen={false} onUndo={noop} onHist={noop}/>
   </>);
   expect(container.textContent).not.toMatch(/\bsay\b|listening/i);
   expect(screen.getByTestId('proposal-confirm').textContent).toContain('Declare');

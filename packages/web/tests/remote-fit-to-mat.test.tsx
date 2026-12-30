@@ -44,9 +44,30 @@ it('fits once in StrictMode, previews high confidence, flips both ways, and rele
 });
 it('ambiguous columns leave calibration untouched and explain how to place the grid',async()=>{
  worker.mockResolvedValue({...good,flags:{...good.flags,colWindowAmbiguous:true}});const {saved}=setup();
- await screen.findByText(/Show the whole mat width/);expect(saved).not.toHaveBeenCalled();
- expect(screen.getByText(/Turn on the zone grid and place it on your mat/)).toBeTruthy();
+ await screen.findByText(/Show the whole mat width/,{},{timeout:4000});expect(saved).not.toHaveBeenCalled();
+ expect(screen.getByText(/drag the grid onto your mat/)).toBeTruthy();
  expect(screen.getByRole('button',{name:'Fit to my mat'})).toBeEnabled();
+});
+it('looks again on a later frame, stops at once in the dark, and lets the player take over',async()=>{
+ worker.mockRejectedValueOnce(new Error('lost frame')).mockResolvedValue(good);const first=setup();
+ await waitFor(()=>expect(first.saved).toHaveBeenCalledTimes(1),{timeout:4000});expect(worker).toHaveBeenCalledTimes(2);cleanup();
+ worker.mockReset();worker.mockResolvedValue({...good,corners:null,reason:'too-dark'});setup();
+ await screen.findByText(/too dark. Add light/);expect(worker).toHaveBeenCalledTimes(1);cleanup();
+ worker.mockReset();worker.mockImplementation(()=>new Promise(()=>{}));setup();
+ fireEvent.click(await screen.findByRole('button',{name:'Stop, place it myself'}));
+ expect(screen.getByRole('button',{name:'Fit to my mat'})).toBeEnabled();
+});
+it('puts a mat-shaped start grid in the middle when no zones are printed, and never moves a placed one',async()=>{
+ worker.mockResolvedValue({...good,corners:null,reason:'too-few-zones'});const video=camera(),saved=vi.fn();
+ const view=render(<FieldCalibrationControl video={video} defaultSide="top" onSave={saved} onCancel={()=>{}}/>);
+ await screen.findByText(/No printed zones found. Adjust me/,{},{timeout:4000});
+ fireEvent.click(screen.getByRole('button',{name:'Save calibration'}));
+ const [a,b,c]=saved.mock.lastCall![0].corners;expect((b.x-a.x)*16/9/(c.y-b.y)).toBeCloseTo(2.1);expect(a.x+c.x).toBeCloseTo(1);view.unmount();
+ const placed=createFieldCalibration(corners!,{playerSide:'top',mirrored:false});
+ render(<FieldCalibrationControl video={video} initialCalibration={placed} onSave={saved} onCancel={()=>{}}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Fit to my mat'}));await screen.findByText(/No printed zones found/,{},{timeout:4000});
+ fireEvent.click(screen.getByRole('button',{name:'Save calibration'}));
+ saved.mock.lastCall![0].corners.forEach((p:{x:number;y:number},i:number)=>{expect(p.x).toBeCloseTo(corners![i].x);expect(p.y).toBeCloseTo(corners![i].y);});
 });
 it('cancelled requests cannot save a late high-confidence result',async()=>{
  let complete!:(value:MatFitResult)=>void;worker.mockImplementation(()=>new Promise(resolve=>{complete=resolve;}));

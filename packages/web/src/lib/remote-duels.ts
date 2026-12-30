@@ -156,6 +156,7 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
     const response=remoteJson(remoteRoomForViewer(result, actor.userId));response.headers.set('server-timing',timings.join(', '));return response;
   } catch (error) { return remoteError(error); }
 }
-export function remoteSeatCount(value: unknown): SeatCount {
-  remoteAssert(value === 2 || value === 3 || value === 4, "Seat count must be 2, 3 or 4"); return value;
+/** `solo`: one seat is only for the solo practice table. */
+export function remoteSeatCount(value: unknown, solo = false): SeatCount {
+  remoteAssert(value === 2 || value === 3 || value === 4 || (solo && value === 1), "Seat count must be 2, 3 or 4"); return value;
 }

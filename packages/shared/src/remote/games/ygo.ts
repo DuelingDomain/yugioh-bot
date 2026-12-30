@@ -1,7 +1,7 @@
 import { cloneRemoteCurrent } from "../position.js";
 import { applyRemoteGive, applyRemoteHand, HAND_ACTIVATION_FALLBACK_MS, HAND_ACTIVATION_LINK_MS, moveRemoteCardToHand, pendingRemoteHandActivations, reduceRemoteHandAction, restoreOwnerIdentity, sendGivenCardsHome } from "../hand.js";
 import { rememberRemoteAction, undoRemoteAction } from "../undo.js";
-import { ensureRemoteMatch, finishRemoteGame, initialRemoteMatch, reduceRemoteMatch, remoteActionLocksOwnFirst, remoteFirstPending, remoteOwnFirstPending, syncRemoteSideStart } from "../match.js";
+import { ensureRemoteMatch, finishRemoteGame, initialRemoteMatch, remoteGameDecided, reduceRemoteMatch, remoteActionLocksOwnFirst, remoteFirstPending, remoteOwnFirstPending, syncRemoteSideStart } from "../match.js";
 import { REMOTE_EXTRA_TURNS } from "../match-contract.js";
 import { isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteTimeLpLeaders, remoteTimeTurn } from "../match-clock.js";
 import { remoteActionEventSchema, remoteActionSchema, remoteActivationKey, remoteActivationNotice, remoteAssert, remoteOrderedPileContains, remoteSummonKinds, type RemoteAction, type TwinCard } from "../actions.js";
@@ -10,7 +10,7 @@ import { resolveAttack } from "../attack-resolver.js";
 import { parseRemoteCommand } from "../command-parser.js";
 import { initialDeckChecks, isInRemoteDeck, remotePhysicalSlot, remotePublicCard, type RemoteReductionContext } from "../deck-checks.js";
 import { applyLiveDeckChecks } from "../live-deck-checks.js";
-import { cameraTwinGuardOn, clearTwinConfirmation, guardTwinPlacement, obsoleteCameraTwinAction, parkRemoteFieldDeparture, pruneRemoteProxyLayouts, remoteFieldZone, remoteProxyClashMessage, remoteProxyInSlot, remoteProxyLayoutKey, remoteProxyOnField, sameTwinIdentity } from "../twin-placement.js";
+import { cameraTwinGuardOn, clearTwinConfirmation, guardTwinPlacement, obsoleteCameraTwinAction, parkRemoteFieldDeparture, pruneRemoteProxyLayouts, remoteCardIsProxy, remoteFieldZone, remoteProxyClashMessage, remoteProxyInSlot, remoteProxyLayoutKey, remoteProxyOnField, sameTwinIdentity } from "../twin-placement.js";
 
 import { applyRemoteEffectTracking, availableEffectCandidates } from "../effect-tracking.js";
 import { battleEnteredThisTurn, ygoBattleAllowed, ygoPhases as phases } from "../phases.js";
@@ -104,6 +104,9 @@ function clearZoneLinks(state: RemoteState, at: number, dropIfOwnerOut = false) 
       sendToGrave(state.seats, seat, card, dropIfOwnerOut);
     }
   }
+  // A practice proxy that left the field (to a pile, the hand or the Deck) disappears, like a token. Under an Xyz Monster it stays.
+  for (const seat of state.seats) if (seat.twin.some(card => card.proxy))
+    seat.twin = seat.twin.filter(card => !card.proxy || FIELD_ZONES.has(card.zone) || card.zone === "material");
   for (const seat of state.seats) for (const card of seat.twin) {
     const confirmed = card.identityConfirmed;
     const pendingOrigin = card.zone === "departing" ? card.departedFrom : undefined;
@@ -137,6 +140,8 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   remoteAssert(state.seats[action.actorSeat], "Invalid actor seat");
   if (!state.match) state = ensureRemoteMatch(cloneRemoteCurrent(state));
   if (isRemoteTimerEdit(action)) {
+    // A solo practice table has no clock.
+    if (state.seatCount === 1) return state;
     const edits = !context?.replay || context.matchTimerEdits === 1;
     const clock = state.match.clock;
     if (state.match.phase === "done" || clock?.result) return state;
@@ -319,7 +324,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   const parkDeparture = (s: RemoteSeatState, ref: string, zone: string, slot: number | undefined, incomingRef: string) => {
     const card = s.twin.find(c => c.ref === ref);
     const physicalSlot = remotePhysicalSlot(zone, slot);
-    remoteAssert(s.seat === action.actorSeat && card && !card.token && card.ownerSeat === undefined &&
+    remoteAssert(s.seat === action.actorSeat && card && !card.token && !remoteCardIsProxy(card) &&
       ref !== incomingRef && card.zone === zone && FIELD_ZONES.has(zone) &&
       (zone === "field" || physicalSlot !== undefined && physicalSlot === card.slot),
     "The departure must match the occupied field slot", 409, "TWIN_SLOT_OCCUPIED");
@@ -377,7 +382,8 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         const others = next.seats.filter(other => other.seat !== s.seat && !other.eliminated);
         next.match.pendingResult = { id: action.idempotencyKey, winnerSeat: others.length === 1 ? others[0].seat : null,
           confirmed: [action.actorSeat], lpSeat: s.seat };
-      } else s.eliminated = s.resources.lp === 0;
+      // A practice table goes on at 0 LP: the player corrects it or plays on.
+      } else s.eliminated = s.resources.lp === 0 && state.seatCount !== 1;
       break;
     }
     case "player.concede": next.seats[action.actorSeat].eliminated = true; break;
@@ -462,6 +468,21 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         // The card leaves the giver's hand and is checked against the giver's decklist. Effects and the receiver's hand are not touched.
         next = applyLiveDeckChecks(next, action, context);
         applyRemoteGive(next, action.actorSeat, card.cardId ?? card.passcode, context);
+        tokenAction = true; break;
+      }
+      if (action.practiceProxy) {
+        // Solo practice: no other player can give a card, so the player puts the proxy on the own mat. It costs no hand card and is no copy from the deck.
+        const card = action.card, row = action.zone === "monster" || action.zone === "spell-trap";
+        remoteAssert(state.seatCount === 1, "Only a practice table takes a proxy on its own mat", 409);
+        remoteAssert(action.source !== "auto" && !action.summon && !action.vacatedRef && !card.token && !card.nameCandidates && cardKnown(card) &&
+          (row ? card.slot !== undefined : action.zone === "field" && card.slot === undefined),
+          "A proxy is a named card in a free Main Monster Zone, Spell & Trap Zone or Field Zone", 409);
+        const own = ownField(action.seat);
+        remoteAssert(own.twin.length < 100 && !own.twin.some(c => c.ref === card.ref), "Duplicate card ref or field is full", 409);
+        freeSlot(own, action.zone, card.slot);
+        const placed: TwinCard = { ref: card.ref, ...(row ? { slot: card.slot } : {}), faceUp: card.faceUp, position: card.position, zone: action.zone, proxy: true };
+        for (const key of ["cardId", "passcode", "name", "race"] as const) if (card[key] !== undefined) (placed as Record<string, unknown>)[key] = card[key];
+        own.twin.push(placed);
         tokenAction = true; break;
       }
       const s = action.card.token ? tokenField(action.seat) : ownField(action.seat); validZone(action.zone);
@@ -573,6 +594,12 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
         "A face-down return needs a departed hand card and a fresh ref",409);
       // The camera never moves a card that another seat controls: its paper card is not in that zone.
       if (card.ownerSeat !== undefined && "source" in action && action.source === "auto" && (!context?.replay || context.givenCards === 1)) return state;
+      if (card.proxy) {
+        if ("source" in action && action.source === "auto") return state;
+        remoteAssert(action.type !== "twin.move" || !action.vacatedRef && !action.fieldDeparture, "A proxy has no paper card that left the field", 409);
+        // Table state only, like a token: no hand, Deck or effect tracking.
+        tokenAction = true;
+      }
       // A face-up flip by anyone shows the card the owner kept hidden.
       if (action.type === "twin.flip" && action.faceUp && card.ownerIdentity && (!context?.replay || context.givenCards === 1)) restoreOwnerIdentity(card);
       remoteAssert(card.token || action.type !== "twin.flip" || !action.tokenStats, "Only a token has ATK/DEF to set", 409);
@@ -809,6 +836,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       if (!card?.materials || !material) break;
       card.materials = card.materials.filter(ref => ref !== material.ref); if (!card.materials.length) delete card.materials;
       delete material.materialOf;
+      if (material.proxy) tokenAction = true;
       if (enteringPile("material", action.zone)) { s.twin.splice(s.twin.indexOf(material), 1); s.twin.push(material); }
       material.zone = action.zone;
       if (["hand", "deck", "extra"].includes(action.zone)) { delete material.publicIdentity; if (action.zone !== "hand") material.faceUp = false; delete material.pendulumUp; }
@@ -907,7 +935,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   }
   if (next.attack && (next.seats[next.attack.attackerSeat].eliminated || next.seats[next.attack.targetSeat].eliminated)) next.attack = null;
   const living = next.seats.filter(s => !s.eliminated);
-  if (!next.ended && living.length <= 1) finishRemoteGame(next, living[0]?.seat ?? null, action.type === "player.concede" ? "concede" : "lp", at);
+  if (!next.ended && remoteGameDecided(next)) finishRemoteGame(next, living[0]?.seat ?? null, action.type === "player.concede" ? "concede" : "lp", at);
   else if (action.type === "player.concede" || action.type === "lp.change" && next.seats[action.seat].eliminated) {
     const eliminatedSeat = action.type === "player.concede" ? action.actorSeat : action.seat;
     if (next.match.pendingResult?.lpSeat === undefined || next.match.pendingResult.lpSeat === eliminatedSeat) delete next.match.pendingResult;
@@ -933,10 +961,10 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   return next;
 }
 export const ygoModule: GameModule = {
-  id: "ygo", name: "Yu-Gi-Oh!", phases, seatsAllowed: [2, 3, 4],
+  id: "ygo", name: "Yu-Gi-Oh!", phases, seatsAllowed: [1, 2, 3, 4],
   resources: [{ id: "lp", name: "LP", start: 8000, min: 0, loseAtZero: true }], zones,
   initialState({ seatCount, firstSeat = 0, bestOf, tournament }) {
-    remoteAssert([2, 3, 4].includes(seatCount) && Number.isInteger(firstSeat) && firstSeat >= 0 && firstSeat < seatCount, "Invalid seats");
+    remoteAssert([1, 2, 3, 4].includes(seatCount) && Number.isInteger(firstSeat) && firstSeat >= 0 && firstSeat < seatCount, "Invalid seats");
     return { gameId: "ygo", seatCount, ...(tournament ? { tournament: true } : {}), detection: {}, match: initialRemoteMatch(seatCount, bestOf), phase: "draw", turn: 1, turnSeat: firstSeat, battleEntered: false, startedSeats: [firstSeat],
       seats: Array.from({ length: seatCount }, (_, seat) => ({ seat, resources: { lp: 8000 }, eliminated: false, twin: [], knownHand: [] })),
       ended: false, winnerSeat: null, attack: null, identified: null, deckChecks: initialDeckChecks(), showCardsSetFromDeck: true, revealedHand: "until-played", updatedAt: 0, undo: null };

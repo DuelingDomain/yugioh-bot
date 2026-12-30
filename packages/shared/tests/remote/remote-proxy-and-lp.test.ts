@@ -138,7 +138,7 @@ it("lists a camera read that corrected its own placement in the Undo of that pla
   expect([placed, read].every(id => remoteUndoneActionIds(t.room().events).has(id))).toBe(true);
 });
 
-it("gives a Spell to an opponent's Spell & Trap Zone and a Field Spell to their Field Zone", () => {
+it("gives a Spell to an opponent's Spell & Trap Zone and a Field Spell to their Field Zone, and a third player takes control of both", () => {
   const t = table();
   t.send(0, { type: "twin.place", seat: 1, zone: "spell-trap", give: true, card: { ref: "mst", cardId: 5318639, name: "Mystical Space Typhoon", slot: 3, faceUp: false } });
   t.send(0, { type: "twin.place", seat: 1, zone: "field", give: true, card: { ref: "valley", cardId: 47355498, name: "Necrovalley", faceUp: true } });
@@ -149,5 +149,12 @@ it("gives a Spell to an opponent's Spell & Trap Zone and a Field Spell to their 
   // The Field Zone holds one card, and a Field Zone give takes no slot.
   expect(() => t.send(2, { type: "twin.place", seat: 1, zone: "field", give: true, card: { ref: "valley-2", cardId: 47355498, name: "Necrovalley", faceUp: true } })).toThrow(/proxy/);
   expect(() => t.send(0, { type: "twin.place", seat: 2, zone: "field", give: true, card: { ref: "valley-3", cardId: 47355498, name: "Necrovalley", faceUp: true, slot: 1 } })).toThrow(/Field Zone/);
+  // Take control keeps the row: the Field Spell goes to the taker's Field Zone and the Set Spell stays face-down. Both stay their owner's cards.
+  t.send(2, { type: "twin.control", seat: 1, toSeat: 2, cardRef: "valley", zone: "field", faceUp: true });
+  t.send(2, { type: "twin.control", seat: 1, toSeat: 2, cardRef: "mst", zone: "spell-trap", slot: 2, faceUp: true });
+  const taken = (ref: string) => t.state().seats[2].twin.find(card => card.ref === ref);
+  expect(taken("valley")).toMatchObject({ zone: "field", faceUp: true, ownerSeat: 0 });
+  expect(taken("mst")).toMatchObject({ zone: "spell-trap", slot: 2, faceUp: false, ownerSeat: 0 });
+  expect(t.state().seats[1].twin).toEqual([]);
   expect(t.service.replay(t.slug, "g", t.users[0])).toEqual(t.state());
 });

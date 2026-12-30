@@ -46,5 +46,9 @@ export async function createRemoteRoom(input: {
   return room;
 }
 
+/** "Solo practice": a table with one seat and no opponent. Every entry point (DuelCam, the website's create screen) makes this one. */
+export const SOLO_PRACTICE = { seatCount: 1, solo: true } as const;
+export const createPracticeTable = () => createRemoteRoom({ ...SOLO_PRACTICE, format: "normal" });
+
 /** "Start a new table": a new 1v1 Advanced table of its own, with this person as host. It is not bound to a voice channel. */
 export const createOwnTable = () => createRemoteRoom({ seatCount: 2, solo: false, format: "normal" });

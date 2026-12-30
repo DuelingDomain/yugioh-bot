@@ -17,6 +17,7 @@ import { TapModeBanner, TapModeChip } from "./tap-mode-banner";
 import { ZoneGridOverlay, FieldDebugOverlay } from "./zone-grid";
 import { HubFeedCards } from "./feed-cards";
 import { DevClipQuick } from "./dev-clip-quick";
+import { setMarkers } from "./set-markers";
 import {fieldCenter,fieldZoneCells,fieldZoneLocation,mapFieldZone,onMat,zoneCellAt} from '@yugidraft/vision';
 import { noteTapFrame, tapMemoryFor } from "@/lib/remote/tap-memory";
 import { useTapToIdentify, useZoneGrid, useGridPreference, useHoverFreeze, currentZoneGrid, useFieldDebugEnabled } from "@/lib/remote/zone-grid";
@@ -679,7 +680,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
         <b>{tipContent.label}</b>{tipContent.detail ? <em>{tipContent.detail}</em> : null}{tipContent.hint && tip.wide ? <span className={s.peekKey} data-testid="hover-tip-key"><kbd>E</kbd>{tipContent.hint}</span> : null}</div> : null}
       {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} visible={(gridOn && !tapSeat) || !!openZones?.length} openZones={openZones} onControlsEnter={calmHover} /> : null}
       {source && !frozen && you ? <FirstRunHint camRef={cam} /> : null}
-      {!frozen ? <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} /> : null}
+      <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} frozen={isFrozen} onProxyEnter={calmHover} />
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} /> : null}
       {source && !frozen && liveHover && box ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="live-hover-quads">
         <polygon points={liveHover.quad.map(pt => `${pt.x},${pt.y}`).join(" ")} className={`${s.qpoly} ${s.qhot}`} data-testid="live-hover-quad" />
@@ -703,7 +704,7 @@ export function Feed({ seat, name, you, health, marks, reticles, onBegin, onPoin
       {board ? <div className={`${s.boardbar} ${board.state === "reading" ? s.boardbarWait : ""} ${board.state === "fail" ? s.boardbarFail : ""}`} role="status" data-testid="board-status" data-state={board.state}>
         <span>{board.text}</span>{board.state === "reading" ? <i aria-hidden="true" /> : <button type="button" onClick={() => setBoard(null)} aria-label="Dismiss"><Icon name="x" /></button>}
       </div> : null}
-      {source && !frozen ? backs.filter(back => back.zone !== 'DECK' && back.zone !== 'EXTRA').map(back => {
+      {source && !frozen ? setMarkers(backs, twin).map(back => {
         const r=rect(0,0,back.quad),rh=typeof r.height==='number'?r.height:0,rt=typeof r.top==='number'?r.top:0;
         const flip=box?rt+rh+30>(wrap.current?.clientHeight??0):false;
         return <div key={back.ref} className={`${s.lk} ${s.show}`} style={r}>

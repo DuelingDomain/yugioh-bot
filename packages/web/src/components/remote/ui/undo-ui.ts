@@ -36,7 +36,7 @@ export function actionCardRefs(action: AnyAction): string[] {
 }
 
 /**
- * The short label on the field Undo button. Returns null when the action has no short form,
+ * The short label of an undo entry (the history list and the "Undid" note). Returns null when the action has no short form,
  * so the caller falls back to the longer log line.
  */
 export function shortUndoLabel(event: { action: unknown }, cardName: (seat: number, ref: string) => string | undefined, name: (seat: number) => string): string | null {
@@ -62,14 +62,8 @@ export function shortUndoLabel(event: { action: unknown }, cardName: (seat: numb
   }
 }
 
-const SENT_LABEL: Record<string, string> = { graveyard: "Sent to GY", banished: "Banished", hand: "Sent to hand", deck: "Sent to deck" };
-/** A short text for the bottom-bar Undo chip when the action is a remove or a send; null for the rest (the caller keeps the longer log line). */
-export function undoChipText(event: { action: unknown }): string | null {
-  const a = event.action as AnyAction;
-  if (a.type === "twin.remove") return "Undo · Removed";
-  if (a.type === "twin.move" && SENT_LABEL[a.zone as string] && !a.setRef) return `Undo · ${SENT_LABEL[a.zone as string]}`;
-  return null;
-}
+/** What an Undo came to. `reason` is the text for the player: the known block reason or the server's refusal. */
+export type UndoResult = { ok: true } | { ok: false; reason: string };
 
 /**
  * The one place that knows how to go back a phase: phase.set to the earlier phase. The caller picks the target,

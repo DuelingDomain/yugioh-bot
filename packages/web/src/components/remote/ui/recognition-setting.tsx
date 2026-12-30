@@ -1,7 +1,9 @@
 "use client";
 
 import {useSetGuards,SET_GUARD_SETTINGS} from '@/lib/remote/set-card-settings';
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
+import { HealthDetailContext } from "./health-pill";
 import { SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
@@ -85,6 +87,7 @@ export function CardDetectionSetting() {
 /**
  * Where card recognition runs and the last read time: "GPU · 18 ms" or "CPU · 110 ms".
  * `phoneCamera`: the camera is a phone, but recognition still runs on this computer, so this computer's backend is shown.
+ * Inside a `HealthDetailContext` (the feed) it draws no badge: it fills the tooltip of the health pill.
  */
 export function RecognitionBadge({ phoneCamera = false, bare = false }: { phoneCamera?: boolean; bare?: boolean }) {
   const { mode, backend, ms, note, readerNote } = useRecognitionBackend();
@@ -106,6 +109,18 @@ export function RecognitionBadge({ phoneCamera = false, bare = false }: { phoneC
     note,
     "Change it in the camera menu.",
   ].filter(Boolean).join(" ");
+  // Beside the health pill of a camera, the details go in the pill's tooltip and a problem only colours its dot. The spoken notes stay outside it, because a closed tooltip is not announced.
+  const pill = useContext(HealthDetailContext), warn = !!readerNote || !gpu && mode !== "cpu" && !!note, onWarn = pill?.onWarn;
+  useEffect(() => { onWarn?.(warn); return () => onWarn?.(false); }, [onWarn, warn]);
+  if (pill) return <>
+    {pill.slot ? createPortal(<>
+      <p data-testid="recognition-backend" data-backend={backend ?? "pending"}>{label}</p>
+      <p>{title}</p>
+      {readerNote ? <p>{readerNote}</p> : null}
+    </>, pill.slot) : null}
+    {say ? <span className={s.srOnly} role="status" data-testid="recognition-note">{say}</span> : null}
+    {readerNote ? <span className={s.srOnly} role="status" data-testid="reader-note">{readerNote}</span> : null}
+  </>;
   return <>
     <span className={`${s.backendBadge} ${gpu ? s.backendGpu : ""} ${say ? s.backendWarn : ""}`} title={title} data-testid="recognition-backend" data-backend={backend ?? "pending"}>{label}</span>
     {say ? <span className={s.srOnly} role="status" data-testid="recognition-note">{say}</span> : null}

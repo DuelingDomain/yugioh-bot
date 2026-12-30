@@ -1,9 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { cardArt } from "./catalog";
 import { Icon } from "./icons";
-import type { LogCat, LogFilter, LogRow, LogTurn } from "./log-model";
+import { logRowShown, type LogFilter, type LogRow, type LogTurn } from "./log-model";
+import { sg } from "./model";
 import type { TableSeat } from "./drawers";
 import type { Health } from "./video-hub";
 import s from "./remote-ui.module.css";
@@ -12,10 +13,10 @@ import d from "./table-drawer.module.css";
 export type DrawerTab = "log" | "settings" | "info" | "admin";
 const TABS: { id: DrawerTab; label: string }[] = [{ id: "log", label: "Log" }, { id: "settings", label: "Settings" }, { id: "info", label: "Info" }];
 
-const FILTERS: { id: LogFilter; label: string }[] = [
-  { id: "all", label: "All" }, { id: "chain", label: "Chains" }, { id: "move", label: "Moves" }, { id: "lp", label: "LP" }, { id: "phase", label: "Phases" }, { id: "voice", label: "Voice" },
+const FILTERS: { id: LogFilter; label: string; title: string }[] = [
+  { id: "all", label: "All", title: "Every line, with chains and voice" }, { id: "play", label: "Moves & LP", title: "What the players did: cards, LP, phases and turns" },
+  { id: "detect", label: "Detections", title: "What the camera and the card reader did by themselves" },
 ];
-const keeps = (filter: LogFilter, cat: LogCat) => filter === "all" || filter === cat;
 
 export type DrawerFeed = { seat: number; name: string; color: string; health: Health };
 export type DrawerExtra = { key: string; name: string; health: Health; tag?: string };
@@ -24,7 +25,7 @@ export type TableDrawerProps = {
   open: boolean; tab: DrawerTab; onTab: (tab: DrawerTab) => void; onClose: () => void;
   /** Show the Admin tab. */ admin: boolean;
   log: {
-    turns: LogTurn[]; voiceFilter: boolean; color: (seat: number) => string;
+    turns: LogTurn[]; color: (seat: number) => string;
     /** Open the card inspector on a card (hover shows it, a click pins it). */
     onCard: (row: LogRow, mode: "hover" | "pin" | "leave") => void;
     onAddToDeck: (seat: number, cardId: number) => void; adding: boolean;
@@ -51,7 +52,10 @@ function Thumb({ row, onCard }: { row: LogRow; onCard: TableDrawerProps["log"]["
 
 /** The action text with the card name in bold. */
 function Text({ row }: { row: LogRow }) {
-  if (row.lp) return <>LP <span className={`${d.num} ${row.lp.to > row.lp.from ? d.up : ""}`}>{row.lp.from} → {row.lp.to}</span></>;
+  if (row.lp) {
+    const change = sg(row.lp.delta), at = row.rest.lastIndexOf(change);
+    return <>{row.rest.slice(0, at)}<span className={`${d.num} ${row.lp.delta > 0 ? d.up : ""}`}>{change}</span>{row.rest.slice(at + change.length)}</>;
+  }
   const at = row.cardName ? row.rest.indexOf(row.cardName) : -1;
   if (at < 0 || !row.cardName) return <>{row.rest}</>;
   return <>{row.rest.slice(0, at)}<b>{row.cardName}</b>{row.rest.slice(at + row.cardName.length)}</>;
@@ -59,14 +63,15 @@ function Text({ row }: { row: LogRow }) {
 
 function Entry({ row, p }: { row: LogRow; p: TableDrawerProps["log"] }) {
   const warn = !!row.notInDeck;
-  const cls = [d.ev, row.cat === "lp" ? d.lp : "", row.cat === "phase" ? d.ph : "", warn ? d.warn : "", row.fresh ? d.fresh : ""].join(" ");
-  return <li className={cls} data-testid="log-entry" data-kind={row.kind}>
+  const cls = [d.ev, row.cat === "lp" ? d.lp : "", row.cat === "phase" ? d.ph : "", warn ? d.warn : "", row.fresh ? d.fresh : "", row.undone ? d.undone : ""].join(" ");
+  return <li className={cls} data-testid="log-entry" data-kind={row.kind} data-undone={row.undone || undefined}>
     <time>{row.time}</time>
     <Thumb row={row} onCard={p.onCard} />
     <p>
-      {row.actor && row.actorSeat !== null ? <><span className={d.who} style={{ "--c": p.color(row.actorSeat) } as CSSProperties}>{row.actor}</span>{" "}</> : null}
+      {row.actor && row.actorSeat !== null ? <><span className={d.who} style={{ "--c": p.color(row.actorSeat) } as CSSProperties}>{row.actor}</span>{row.lp ? ": " : " "}</> : null}
       {warn ? <>· Not in decklist: <b>{row.cardName ?? `Card ${row.notInDeck!.cardId}`}</b></> : <Text row={row} />}
       {row.chain ? <span className={d.chain} data-testid="log-chain">Chain {row.chain}</span> : null}
+      {row.undone ? <span className={d.undoneTag}>Undone</span> : null}
       {warn ? <button type="button" className={`${s.btn} ${s.sm} ${d.add}`} disabled={p.adding} data-testid="log-add-deck" onClick={() => p.onAddToDeck(row.notInDeck!.seat, row.notInDeck!.cardId)}>Add to decklist</button> : null}
     </p>
   </li>;
@@ -75,13 +80,16 @@ function Entry({ row, p }: { row: LogRow; p: TableDrawerProps["log"] }) {
 function LogTab({ p }: { p: TableDrawerProps["log"] }) {
   const [filter, setFilter] = useState<LogFilter>("all");
   const [shut, setShut] = useState<Record<string, boolean>>({});
-  // Without voice the Voice pill goes, and a stale choice falls back to All.
-  const active = filter === "voice" && !p.voiceFilter ? "all" : filter;
-  const turns = p.turns.map(turn => ({ ...turn, shown: turn.rows.filter(row => keeps(active, row.cat)) })).filter(turn => active === "all" || turn.shown.length);
+  // The log opens as what still counts: undone actions and their Undo lines are hidden, never deleted.
+  const [showUndone, setShowUndone] = useState(false);
+  const turns = p.turns.map(turn => ({ ...turn, shown: turn.rows.filter(row => logRowShown(row, filter, showUndone)) })).filter(turn => filter === "all" || turn.shown.length);
   const first = p.turns[0]?.key;
   return <>
-    <div className={s.flt} role="group" aria-label="Filter the log">
-      {FILTERS.filter(item => p.voiceFilter || item.id !== "voice").map(item => <button type="button" key={item.id} aria-pressed={active === item.id} onClick={() => setFilter(item.id)}>{item.label}</button>)}
+    <div className={d.filters}>
+      <div className={d.pills} role="group" aria-label="Filter the log">
+        {FILTERS.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} title={item.title} onClick={() => setFilter(item.id)}>{item.label}</button>)}
+      </div>
+      <label className={d.showUndone} title="Undone actions stay in the log. This shows them struck through, with the Undo that took them back."><input type="checkbox" checked={showUndone} onChange={event => setShowUndone(event.target.checked)} data-testid="log-show-undone" />Show undone</label>
     </div>
     <div data-testid="log-list" aria-live="off">
       {turns.length ? turns.map(turn => {
@@ -141,6 +149,16 @@ function InfoTab({ p }: { p: TableDrawerProps["info"] }) {
   </>;
 }
 
+/** The same rules as the Undo button in the dock: a fixed label, the action in the tooltip, and a blocked look with the reason. */
+function DrawerUndo({ label, enabled, reason, onUndo }: TableDrawerProps["log"]["undo"]) {
+  const why = useId(), blocked = enabled && !!reason;
+  return <>
+    <button type="button" className={`${s.btn} ${s.sm} ${d.undoBtn}`} disabled={!enabled} aria-disabled={blocked || undefined} data-blocked={blocked || undefined} aria-describedby={blocked ? why : undefined} data-testid="drawer-undo" onClick={onUndo}
+      title={!enabled ? "Nothing to undo" : blocked ? `Cannot undo "${label}": ${reason}` : `Undo: ${label} (Ctrl+Z)`} aria-label={enabled ? `Undo: ${label}` : "Undo: nothing to undo"}><Icon name="undo" />Undo <kbd aria-hidden="true">Ctrl+Z</kbd></button>
+    {blocked ? <span className={s.sr} id={why}>{reason}</span> : null}
+  </>;
+}
+
 /**
  * The left drawer of the table, from the Log button or the Settings button: Log, Settings, Info and (for admins) Admin.
  * From 1100 px it pushes the table (the `data-drawer` flag on the app), below that it covers it, and on a phone it is a full sheet.
@@ -158,7 +176,7 @@ export function TableDrawer({ open, tab, onTab, onClose, admin, log, info, setti
     </div>
     <div className={s.db} id="drawer-panel" role="tabpanel" aria-labelledby={`drawer-tab-${shown}`}>{open ? <Fragment key={shown}>{body}</Fragment> : null}</div>
     {shown === "log" ? <div className={d.foot}>
-      <button type="button" className={`${s.btn} ${s.sm}`} disabled={!log.undo.enabled} title={log.undo.reason} data-testid="drawer-undo" onClick={log.undo.onUndo}><Icon name="undo" />Undo: {log.undo.label}</button>
+      <DrawerUndo {...log.undo} />
       <span>Newest first. Cards show their art.</span>
     </div> : null}
   </aside>;

@@ -76,43 +76,31 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.getAllByRole("list", { name: /phases/i })).toHaveLength(1);
   expect(screen.queryByTestId("phase-track-0")).toBeNull();
   expect(screen.queryByTestId("phase-track-1")).toBeNull();
-  // No logo link out of a running duel, no "Remote Duel" crumb. Field (W) toggles the virtual board independently.
+  // No logo link out of a running duel, no "Remote Duel" crumb, no virtual board and no Field (W) switch.
   expect(screen.queryByRole("link", { name: /Leave the table/ })).toBeNull();
   expect(screen.queryByText("Remote Duel")).toBeNull();
   expect(within(dock).queryByRole("button", { name: "My field" })).toBeNull();
-  const fieldBtn = screen.getByTestId("view-board");
-  expect(fieldBtn).toHaveAttribute("aria-pressed", "false");
-  const seat = screen.getByTestId("seat-1");
-  expect(seat).toHaveAttribute("data-wc");
-  // Field (W) requires Auto-detect to be enabled first.
-  fireEvent.keyDown(document.body, { key: "w" });
-  expect(seat).toHaveAttribute("data-wc");
-  fireEvent.click(fieldBtn);
-  expect(seat).toHaveAttribute("data-wc");
+  expect(screen.queryByTestId("view-board")).toBeNull();
+  expect(screen.queryByTestId("field-1")).toBeNull();
+  expect(screen.getByTestId("seat-1")).toHaveAttribute("data-wc");
 });
 
-it("opens the DuelCam virtual field and my overlay with Auto-detect, webcam-first (64 %), and closes them again with Auto-detect off", () => {
+it("turns my DuelCam overlay on with Auto-detect and puts it back with Auto-detect off, with no virtual board", () => {
   duel({ activity: true, source: true });
   const detect = (enabled: boolean) => act(() => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
-  // A stored board choice from the old Board switch does not open the board.
-  localStorage.setItem("dd-remote-webcam-only:v1:1", "0");
   act(() => writeGridPref(true, true, 1));
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
   detect(true);
   expect(readGridPref(true, 1)).toBe(true);
-  expect(seat).not.toHaveAttribute("data-wc");
-  // A camera or phone change hides the detection for a moment: the board stays open and the overlay is not touched.
+  expect(seat).toHaveAttribute("data-wc");
+  // A camera or phone change hides the detection for a moment: the overlay is not touched.
   act(() => publishFieldScan({ seat: null, enabled: false, loaded: false, scanning: false, ready: false }));
   detect(true);
-  expect(seat).not.toHaveAttribute("data-wc");
-  expect(seat).toHaveAttribute("data-split");
-  expect(Number(seat.style.getPropertyValue("--split"))).toBeCloseTo(0.64, 2);
-  // Enlarge field is hidden in DuelCam; Field (W) toggles the virtual field off while Auto-detect stays on.
-  expect(screen.queryByTestId("view-toggle-1")).toBeNull();
-  // Auto-detect off: the board closes and the overlay goes back to on, as it was before Auto-detect.
-  detect(false);
   expect(seat).toHaveAttribute("data-wc");
+  expect(screen.queryByTestId("view-toggle-1")).toBeNull();
+  // Auto-detect off: the overlay goes back to on, as it was before Auto-detect.
+  detect(false);
   expect(readGridPref(true, 1)).toBe(true);
   // With the overlay off before Auto-detect: on turns it on, off turns it off again.
   act(() => writeGridPref(true, false, 1));
@@ -147,12 +135,9 @@ it("toggles my playmat zones from my DuelCam seat header in Tap mode, with G too
   for (const rule of rules) expect(rule).not.toMatch(/gold|232 185 79|#e8b94f|#f3ca75/i);
 });
 
-it("shows no hand strip and no pile counts in DuelCam while nothing is revealed", () => {
+it("shows no hand strip in DuelCam while nothing is revealed", () => {
   duel({ activity: true });
-  for (const seat of [0, 1]) {
-    expect(screen.queryByTestId(`hand-count-${seat}`)).toBeNull();
-    expect(screen.queryByTestId(`wc-piles-${seat}`)).toBeNull();
-  }
+  for (const seat of [0, 1]) expect(screen.queryByTestId(`hand-count-${seat}`)).toBeNull();
   // Both seats end with their LP (no hand row), so the two LP bars line up. Give card moves into my LP row.
   expect(screen.queryByTestId("hand-strip-0")).toBeNull();
   expect(screen.queryByTestId("hand-strip-1")).toBeNull();
@@ -172,8 +157,6 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(auto).toHaveAttribute("aria-pressed", "false");
   expect(within(mine).getByTestId("seat-gpu-cpu")).toBeInTheDocument();
   expect(within(mine).getByTestId("seat-settings")).toBeInTheDocument();
-  // Field (W) lives in the header alongside Auto-detect so players can toggle the virtual field independently.
-  expect(within(mine).getByTestId("view-board")).toHaveAttribute("aria-pressed", "false");
   const setDetection = vi.fn();
   act(() => publishFieldScan({ seat: 0, enabled: false, loaded: true, scanning: false, ready: true, setDetection }));
   fireEvent.click(auto);
@@ -197,12 +180,18 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(mine.textContent).not.toMatch(/workaround|bypass|unlock/i);
 });
 
-it("shows Surrender directly in the DuelCam dock and keeps Quit match in More, with the same confirm", async () => {
+it("keeps Surrender out of the DuelCam signal row, behind the dock's More menu and the confirm", async () => {
   duel({ activity: true });
-  expect(within(screen.getByTestId("rail")).getByTestId("surrender-button")).toBeInTheDocument();
-  expect(within(screen.getByTestId("rail")).queryByTestId("quit-button")).toBeNull();
-  fireEvent.click(within(screen.getByTestId("rail")).getByTestId("surrender-button"));
+  const dock = within(screen.getByTestId("rail"));
+  expect(dock.queryByTestId("surrender-button")).toBeNull();
+  fireEvent.click(dock.getByTestId("bar-more"));
+  expect(within(dock.getByTestId("dock-signals")).queryByTestId("surrender-button")).toBeNull();
+  // A running game has nothing to quit: only Surrender.
+  expect(dock.queryByTestId("quit-button")).toBeNull();
+  fireEvent.click(dock.getByTestId("surrender-button"));
   await waitFor(() => expect(screen.getByTestId("remote-table")).toHaveAttribute("data-open-layer", "surrender"));
+  expect(screen.getByTestId("surrender-confirm")).toHaveTextContent("Surrender this game?");
+  expect(dock.queryByTestId("surrender-button")).toBeNull();
 });
 
 it("opens the browser camera companion, not getUserMedia, for 'Turn camera on' in DuelCam", async () => {

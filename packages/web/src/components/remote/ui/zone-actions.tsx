@@ -1,6 +1,6 @@
 'use client';
 import { useState, type ButtonHTMLAttributes } from 'react';
-import type { RemoteRoom } from '@yugidraft/shared/remote';
+import { remoteCardIsProxy, type RemoteRoom } from '@yugidraft/shared/remote';
 import { BigArt, CardText, PopupFrame, type PopAt } from './popup';
 import { ZoneCardPicker } from './zone-card-picker';
 import type { ZonePick, ZoneCardAction } from './zone-placement';
@@ -113,7 +113,7 @@ export function ZoneActions({ tokenOnly, room, seat, zone, at, deck, targetRef, 
         </>}
         {!tokenOnly && card && sends.length ? <div className={s.zaSend} role="group" aria-label="Send the card to"><span>Send to</span>
           {sends.map(m => <button type="button" key={m.id} className={`${s.btn} ${s.sm} ${s.q}`} disabled={busy} onClick={() => go(m)} data-testid={`zone-${m.id}`}>{SEND_LABELS[m.id] ?? m.label}</button>)}</div> : null}
-        {!tokenOnly && remove ? <Row icon="x" disabled={busy} onClick={() => go(remove)} data-testid={card?.ownerSeat === undefined ? "zone-remove" : "zone-remove-proxy"}>{remove.label}</Row> : null}
+        {!tokenOnly && remove ? <Row icon="x" disabled={busy} onClick={() => go(remove)} data-testid={!card || !remoteCardIsProxy(card) ? "zone-remove" : "zone-remove-proxy"}>{remove.label}</Row> : null}
         {!tokenOnly || /^m[1-5]$/.test(zone) ? <Row icon="coin" next primary={tokenOnly} data-autofocus={tokenOnly ? "" : undefined} disabled={busy} onClick={onToken} data-testid="zone-token">{!card && /^m[1-5]$/.test(zone) ? 'Add token here' : 'Add token'}</Row> : null}
         {tokenOnly && onGive ? <Row icon="hand" next primary={!/^m[1-5]$/.test(zone)} data-autofocus={/^m[1-5]$/.test(zone) ? undefined : ""} disabled={busy} onClick={() => { onClose(); onGive(); }} data-testid="zone-give-hand">Give a card from my hand here</Row> : null}
         {card && !tokenOnly && ['monster', 'extra-monster', 'spell-trap', 'field', 'pendulum'].includes(card.zone) ? <CountersRow count={card.counters ?? 0} disabled={busy} onChange={delta => action({ type: 'twin.counters', actorSeat, seat, cardRef: card.ref, delta })} /> : null}

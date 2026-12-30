@@ -5,7 +5,7 @@ import { remoteAssert, remoteOrderedPileContains, type RemoteAction } from "./ac
 import { remotePhysicalSlot, remotePublicCard } from "./deck-checks.js";
 import { isRemoteTimerEdit, remoteTimerDurationLabel, startRemoteMatchClock } from "./match-clock.js";
 import { REMOTE_EXTRA_TURNS } from "./match-contract.js";
-import { remoteFirstPending } from "./match.js";
+import { remoteFirstPending, remoteGameDecided } from "./match.js";
 import { parkRemoteFieldDeparture, remoteFieldZone } from "./twin-placement.js";
 import type { RemotePosition, RemoteState, RemoteUndoEntry } from "./types.js";
 
@@ -249,7 +249,7 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry, fieldDepar
     seat.accountDeleted = true; seat.eliminated = true; seat.twin = []; seat.knownHand = [];
   }
   const living = restored.seats.filter(s=>!s.eliminated);
-  restored.ended = living.length <= 1;
+  restored.ended = remoteGameDecided(restored);
   restored.winnerSeat = restored.ended ? living[0]?.seat ?? null : null;
   // In FFA, undoing an earlier elimination can reopen a game ended by another
   // player's later action. The three-way inverse keeps that later result, so
@@ -397,7 +397,7 @@ export function remoteUndoLabel(action: RemoteAction, position?: RemotePosition)
     case "time.set": return `Set the timer to ${remoteTimerDurationLabel(action.minutes)}`;
     case "time.off": return "Turned off the match timer";
     case "twin.move": return `${name} → ${action.deckPlacement === "top" ? "Top of Deck" : action.deckPlacement === "shuffle" ? "Deck (shuffle)" : zone(action.zone, action.slot)}`;
-    case "twin.place": return action.summon ? `${summonName(action.summon.kind)}: ${name} (${action.summon.materialRefs.length} material${action.summon.materialRefs.length === 1 ? "" : "s"})` : `${name} placed → ${zone(action.zone, action.card.slot)}`;
+    case "twin.place": return action.practiceProxy ? `${name} (proxy) placed → ${zone(action.zone, action.card.slot)}` : action.summon ? `${summonName(action.summon.kind)}: ${name} (${action.summon.materialRefs.length} material${action.summon.materialRefs.length === 1 ? "" : "s"})` : `${name} placed → ${zone(action.zone, action.card.slot)}`;
     case "twin.attach": return `${summonName(action.kind)}: ${name} (${action.materialRefs.length} material${action.materialRefs.length === 1 ? "" : "s"})`;
     case "twin.detach": return `${name}: material detached`;
     case "twin.flip": return action.tokenStats ? `${name} ATK/DEF set` : `${name} flipped ${action.faceUp ? "up" : "down"}`;

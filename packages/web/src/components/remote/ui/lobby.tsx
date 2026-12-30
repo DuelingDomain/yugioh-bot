@@ -19,6 +19,8 @@ import { publicOrigin, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { LobbyRulesForm, useLobbyRules } from "./lobby-rules";
 import { ActivityLobby } from "./activity-lobby";
+import { PracticeLobby } from "./practice-lobby";
+import { isPracticeRoom } from "./practice";
 import { CameraStep, LobbyActions } from "./lobby-parts";
 
 const formatName = remoteFormatName;
@@ -44,8 +46,14 @@ function CopyInvite({ slug }: { slug: string }) {
   </div>;
 }
 
-/** The setup room of a table that has not started: seats, decks, rules, camera, ready, start. */
-export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournament = null }: { ctl: RoomController; room: RemoteRoom; voiceRecognition?: boolean; /** Set for a paired player of a tournament match on this table. */ tournament?: RemoteTournamentLink | null }) {
+type LobbyRoomProps = { ctl: RoomController; room: RemoteRoom; voiceRecognition?: boolean; /** Set for a paired player of a tournament match on this table. */ tournament?: RemoteTournamentLink | null };
+/** The setup room of a table that has not started. A solo practice table has its own short start screen. */
+export function RemoteLobbyRoom(props: LobbyRoomProps) {
+  return isPracticeRoom(props.room) ? <PracticeLobby {...props} /> : <DuelLobbyRoom {...props} />;
+}
+
+/** The lobby of a duel: seats, decks, rules, camera, ready, start. */
+function DuelLobbyRoom({ ctl, room, voiceRecognition = false, tournament = null }: LobbyRoomProps) {
   const { operation, busy, error } = ctl;
   // DuelCam: the voice channel's table (Invite, More, seats and visibility here; Leave seat keeps the person watching).
   const activity = useActivityTableSlot();

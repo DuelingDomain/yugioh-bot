@@ -7,7 +7,7 @@ import { FlaskConical, KeyRound, List, Lock, Plus, RotateCcw, Swords } from "luc
 import type { ActivityElsewhere } from "@/lib/activity/instance-types";
 import { cx, SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
-import { createOwnTable, createRemoteRoom } from "@/components/remote/ui/create";
+import { createOwnTable, createPracticeTable } from "@/components/remote/ui/create";
 import { ActivityFooter, useActivitySession } from "./activity-shell";
 import { askInstance, wantsToWatch } from "./instance-client";
 import a from "./activity.module.css";
@@ -19,7 +19,7 @@ const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}
  * person makes it with the website's defaults and hosts it; the next ones take an open seat, or watch a full or running table
  * (Take seat when one opens). A person who left their seat in this Activity comes back as a watcher.
  * Only three cases stop here: a running duel at another table ("Return to your table"), a private channel table this
- * person has no seat at (start their own table), and an error (try again). The small actions (join by code, solo demo,
+ * person has no seat at (start their own table), and an error (try again). The small actions (join by code, solo practice,
  * my tables) show with each of them.
  */
 export function ActivityLaunchPad() {
@@ -53,8 +53,8 @@ export function ActivityLaunchPad() {
 
   const solo = async () => {
     setBusy(true); setError("");
-    try { router.push(tablePath((await createRemoteRoom({ seatCount: 2, solo: true, format: "normal" })).slug)); }
-    catch (e) { setError(e instanceof Error ? e.message : "Could not start the solo demo."); setBusy(false); }
+    try { router.push(tablePath((await createPracticeTable()).slug)); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not start solo practice."); setBusy(false); }
   };
 
   const startOwn = async () => {
@@ -92,7 +92,7 @@ export function ActivityLaunchPad() {
   </main>;
 }
 
-/** Join by code, Solo demo, My tables: small and secondary, never in the way. */
+/** Join by code, Solo practice, My tables: small and secondary, never in the way. */
 function SmallActions({ busy, onJoin, onSolo, onList }: { busy: boolean; onJoin: (code: string) => void; onSolo: () => void; onList: () => void }) {
   const [code, setCode] = useState("");
   const valid = /^[A-Za-z0-9_-]{1,100}$/.test(code.trim());
@@ -102,7 +102,7 @@ function SmallActions({ busy, onJoin, onSolo, onList }: { busy: boolean; onJoin:
       <SheetButton type="submit" size="sm" disabled={busy || !valid}><KeyRound size={15} strokeWidth={1.7} aria-hidden />Join</SheetButton>
     </form>
     <div className={a.smallLinks}>
-      <SheetButton size="sm" kind="quiet" disabled={busy} onClick={onSolo} data-testid="activity-solo"><FlaskConical size={15} strokeWidth={1.7} aria-hidden />Solo demo</SheetButton>
+      <SheetButton size="sm" kind="quiet" disabled={busy} onClick={onSolo} data-testid="activity-solo"><FlaskConical size={15} strokeWidth={1.7} aria-hidden />Solo practice</SheetButton>
       <SheetButton size="sm" kind="quiet" onClick={onList} data-testid="activity-my-tables"><List size={15} strokeWidth={1.7} aria-hidden />My tables and history</SheetButton>
     </div>
   </div>;

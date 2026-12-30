@@ -1,4 +1,4 @@
-import { ygoModule, type RemoteRoom, type RemoteState } from "@yugidraft/shared/remote";
+import { remoteCardIsProxy, ygoModule, type RemoteRoom, type RemoteState } from "@yugidraft/shared/remote";
 import type { CardInfo } from "./catalog";
 
 export type TwinCard = RemoteState["seats"][number]["twin"][number];
@@ -218,7 +218,7 @@ export { sameObservedCard };
 
 /** A tap rereads an existing copy unless the frame proves another one is present. */
 export function tappedFieldCard(twins:readonly TwinCard[],identity:{cardId?:number;passcode?:number;name?:string},rememberedRef?:string,witnesses:readonly {ref:string}[]=[]):TwinCard|undefined {
-  const copies=twins.filter(card=>card.faceUp&&!card.token&&card.ownerSeat===undefined&&
+  const copies=twins.filter(card=>card.faceUp&&!card.token&&!remoteCardIsProxy(card)&&
     ['monster','spell-trap','extra-monster','field','pendulum'].includes(card.zone)&&sameObservedCard(card,identity));
   return copies.find(card=>card.ref===rememberedRef)??copies.find(card=>!witnesses.some(witness=>witness.ref===card.ref));
 }

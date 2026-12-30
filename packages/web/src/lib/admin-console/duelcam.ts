@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { REMOTE_IDLE_CLOSE_MS } from "@yugidraft/shared/services";
+import { REMOTE_IDLE_CLOSE_MS, REMOTE_SEAT_COUNT_SQL } from "@yugidraft/shared/services";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { addDays, resolveDuelRange } from "./duel-range";
@@ -151,9 +151,9 @@ export function loadDuelCamAnalytics(db: Database.Database, guild: string, range
   const all = includeBots ? 1 : 0;
 
   const remoteRows = db.prepare(`
-    select t.id, t.slug, t.source, t.discord_instance_id, t.discord_guild_id, t.solo, t.seat_count,
+    select t.id, t.slug, t.source, t.discord_instance_id, t.discord_guild_id, t.solo, ${REMOTE_SEAT_COUNT_SQL},
       t.status, t.created_at, t.started_at, t.ended_at, t.end_reason,
-      exists(select 1 from remote_bot_seats rb where rb.table_id = t.id) as has_bot
+      (t.practice = 1 or exists(select 1 from remote_bot_seats rb where rb.table_id = t.id)) as has_bot
     from remote_tables t
     where t.guild_id = @guild and t.created_at >= @fromMs and t.created_at < @toMs
     order by t.created_at desc, t.id desc`)
@@ -257,7 +257,7 @@ export function loadDuelCamAnalytics(db: Database.Database, guild: string, range
     order by first_sign_in_at desc limit 6`).all() as { userId: number; name: string; joinedAt: number }[]);
 
   const liveRows = db.prepare(`
-    select id, slug, source, discord_instance_id, discord_guild_id, status, seat_count, solo, created_at, started_at
+    select id, slug, source, discord_instance_id, discord_guild_id, status, ${REMOTE_SEAT_COUNT_SQL}, solo, created_at, started_at
     from remote_tables
     where guild_id = ? and status in ('lobby', 'active') and last_event_at > ?
     order by last_event_at desc, id desc limit 20`).all(guild, now - REMOTE_IDLE_CLOSE_MS) as {

@@ -166,11 +166,11 @@ it("ignores the W and P hotkeys while a dialog or dock popover is open", async (
   expect(phoneCalls()).toBe(0);
 });
 
-it("gives a lone DuelCam player Try solo demo, the fan-made disclaimer and Privacy and Terms", async () => {
+it("gives a lone DuelCam player Solo practice, the fan-made disclaimer and Privacy and Terms", async () => {
   activityLobby();
   await act(async () => undefined);
   const demo = screen.getByTestId("lobby-solo-demo");
-  expect(demo).toHaveTextContent("Try solo demo");
+  expect(demo).toHaveTextContent("Solo practice");
   // Right under Ready and Start, in the same action panel.
   expect(screen.getByTestId("start").compareDocumentPosition(demo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await act(async () => { fireEvent.click(demo); });
@@ -187,7 +187,7 @@ it("gives a lone DuelCam player Try solo demo, the fan-made disclaimer and Priva
   for (const button of page.querySelectorAll("button")) expect(button.className).not.toMatch(/gold/i);
 });
 
-it("hides Try solo demo once another player sits down", async () => {
+it("hides Solo practice once another player sits down", async () => {
   const full = { ...room, seats: [...room.seats, { seat: 1, userId: 17, bot: false, displayName: "Guest", ready: false }] } as unknown as RemoteRoom;
   render(<ActivityTableSlotContext.Provider value={slot}><RemoteLobbyRoom room={full} ctl={ctl} /></ActivityTableSlotContext.Provider>);
   await act(async () => undefined);
