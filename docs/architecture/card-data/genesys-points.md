@@ -33,7 +33,7 @@ Both run immediately and weekly; worker shutdown drains the job before closing t
 | --- | --- |
 | `GENESYS_SYNC_CRON` | `0 6 * * 0` (Sunday 06:00) |
 | `GENESYS_SYNC_TIMEZONE` | `UTC` |
-| `GENESYS_LIST_EFFECTIVE_DATE` | Date of the matching bundled list (newest `2026-12-20`) |
+| `GENESYS_LIST_EFFECTIVE_DATE` | Date of the matching bundled list (newest `2026-12-04`) |
 | `GENESYS_LIST_REVISION` | Bundled verified revision, or previously committed mapping |
 
 The shared job coalesces overlapping ticks, reports failures, retries on the next
@@ -58,14 +58,10 @@ The checker uses the newest bundled fixture by default.
 
 Konami also shows the full current table at
 <https://www.yugioh-card.com/en/genesys/>. Compare it too, because it can differ
-from a blog post.
-
-The 2026-12-20 list changes one card from the 2026-12-04 list: Lightning Crash is
-30 in that table (the Magnificent Maestros post gives 20). The values were checked
-against the official page on 2026-12-31 by an automated agent, not by a person.
-The date is our estimate, because Konami gives none. It is before the changes
-that Konami announced for 2026-12-21, so a later list for them can replace it.
-Those announced changes are not in this list.
+from a blog post: on 2026-12-31 it gave Lightning Crash 30, but the Magnificent
+Maestros post gives 20. `genesys-official-page-2026-12-31.json` is a copy of that
+table. It is not verified until a person adds its hash to `VERIFIED_LISTS`. Give
+such an entry a date before the next announced list, so that list can replace it.
 
 Preferred fix (each new set): add the new official cards to a new fixture
 `genesys-official-<legal date>.json` (copy the previous one, keep YGOPRODeck's
