@@ -364,6 +364,7 @@ export class SpectatorVideo {
     if (document.visibilityState !== "visible") return;
     this.away = false; this.visibleSince = Date.now();
     if (this.closed || this.needsClick) return;
+    this.sync(); // A track that a hidden tab took on trust must now show a decoded frame, or the relay covers its seat.
     if (!this.wsMode && this.room.state !== ConnectionState.Connected) { this.reset("room"); void this.recover("room"); }
     // On the website the relay is only brought back here when it was in use: `plan` alone opens it the first time.
     if ((this.wsMode || this.relayOn) && !this.wsViewer?.connected) { this.reset("relay"); this.dropViewer(); void this.recover("relay"); }

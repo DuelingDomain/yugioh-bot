@@ -174,4 +174,12 @@ it("a spectator gets the video, gets it back after a lapsed slot, and stays out 
   release(); held = undefined;
   await new Promise(resolve => setTimeout(resolve, 700));
   expect([relay.stats().viewers, service.isSpectating(slug, "g", 103), seen()]).toEqual([0, true, [[0, "livekit"]]]);
+
+  // A new track that never decodes a frame: a hidden tab trusts it, but a visible one does not, and the relay shows the seat.
+  page.visibilityState = "hidden";
+  publication.videoTrack = { ...videoTrack, sid: "blank", getRTCStatsReport: async () => new Map([["in", { type: "inbound-rtp", kind: "video", framesDecoded: 0 }]]) };
+  room.emit(RoomEvent.TrackSubscribed, { kind: "video" });
+  expect(seen()).toEqual([[0, "blank"]]);
+  page.visibilityState = "visible"; page.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(seen()).toEqual([[0, "relay"]]), { timeout: 8000 });
 }, 100_000);
