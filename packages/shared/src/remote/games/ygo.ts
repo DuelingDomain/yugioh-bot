@@ -16,19 +16,8 @@ import { applyRemoteEffectTracking, availableEffectCandidates } from "../effect-
 import { battleEnteredThisTurn, ygoBattleAllowed, ygoPhases as phases } from "../phases.js";
 export { ygoBattleAllowed } from "../phases.js";
 
-/** The mirrored Extra Monster Zone slot in the facing seat's view (1 <-> 2). */
-export const remoteMirrorEmzSlot = (slot: number): 1 | 2 => (slot === 1 ? 2 : 1);
-
-/**
- * The seat that faces `seat` and shares its Extra Monster Zones:
- * 2-player pairs 0<->1; 3-player pairs 0<->1 (seat 2 is unpaired); 4-player pairs 0<->1 and 2<->3.
- */
-export function remoteFacingSeat(seat: number, seatCount: number): number | null {
-  if (seatCount === 2) return seat === 0 ? 1 : seat === 1 ? 0 : null;
-  if (seatCount === 3) return seat === 0 ? 1 : seat === 1 ? 0 : null;
-  if (seatCount === 4) return seat >= 0 && seat < 4 ? seat ^ 1 : null;
-  return null;
-}
+import { remoteFacingSeat, remoteMirrorEmzSlot } from "../twin-placement.js";
+export { remoteFacingSeat, remoteMirrorEmzSlot } from "../twin-placement.js";
 
 /** Checks whether an Extra Monster Zone slot is occupied on either `seatIndex` or its facing seat (ordinary cards and proxies). */
 export function remoteEmzSlotOccupant(
@@ -275,7 +264,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       const entry = state.undoHistory?.find(item => item.actionId === action.targetActionId);
       remoteAssert(entry && isRemoteTimerEdit(entry.action), "Undo is unavailable during siding", 409, "UNDO_UNAVAILABLE");
     }
-    if (!context?.replay || context.undoVersion === 1) { const undone = undoRemoteAction(state, action, fieldDeparturesOn, !context?.replay || context.matchTimerPause === 1); pruneRemoteProxyLayouts(undone); return undone; }
+    if (!context?.replay || context.undoVersion === 1) { const undone = undoRemoteAction(state, action, fieldDeparturesOn, !context?.replay || context.matchTimerPause === 1, !context?.replay); pruneRemoteProxyLayouts(undone); return undone; }
     // Preserve the semantics of already accepted legacy events, including cross-seat undo.
     const undo = state.undo;
     remoteAssert(undo && undo.actionId === action.targetActionId && at - undo.at <= 5000, "Undo expired or action is no longer the latest reversible action", 409, "UNDO_UNAVAILABLE");

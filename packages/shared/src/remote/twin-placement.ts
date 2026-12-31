@@ -2,6 +2,20 @@ import { remoteAssert, remoteOrderedPileContains, type RemoteAction, type TwinCa
 import { remotePhysicalSlot, type RemoteReductionContext } from "./deck-checks.js";
 import type { RemoteState } from "./types.js";
 
+/** The mirrored Extra Monster Zone slot in the facing seat's view (1 <-> 2). */
+export const remoteMirrorEmzSlot = (slot: number): 1 | 2 => (slot === 1 ? 2 : 1);
+
+/**
+ * The seat that faces `seat` and shares its Extra Monster Zones:
+ * 2-player pairs 0<->1; 3-player pairs 0<->1 (seat 2 is unpaired); 4-player pairs 0<->1 and 2<->3.
+ */
+export function remoteFacingSeat(seat: number, seatCount: number): number | null {
+  if (seatCount === 2) return seat === 0 ? 1 : seat === 1 ? 0 : null;
+  if (seatCount === 3) return seat === 0 ? 1 : seat === 1 ? 0 : null;
+  if (seatCount === 4) return seat >= 0 && seat < 4 ? seat ^ 1 : null;
+  return null;
+}
+
 type Identity = { cardId?: number; passcode?: number; name?: string; token?: unknown };
 const fold = (name?: string) => name?.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 export const remoteFieldZone = (zone: string) => ["monster", "spell-trap", "extra-monster", "field", "pendulum"].includes(zone);

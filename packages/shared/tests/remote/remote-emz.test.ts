@@ -85,6 +85,17 @@ describe("Fix #5a: count-aware facing-seat EMZ occupancy", () => {
     expect(state.seats[3].twin.find(c => c.ref === "s3-emz2")?.slot).toBe(2);
   });
 
+  it("refuses an Undo that puts a card back into a zone the facing seat now uses, and replays an old log unchanged", () => {
+    let state = place(ygoModule.initialState({ seatCount: 2 }), 0, 1, "s0-emz1");
+    state = ygoModule.reduce(state, remoteActionSchema.parse({ type: "twin.move", actorSeat: 0, seat: 0, cardRef: "s0-emz1", zone: "graveyard", at: state.updatedAt + 1, idempotencyKey: "k-away" }));
+    const removal = state.undoHistory!.at(-1)!.actionId;
+    state = place(state, 1, 2, "s1-emz2");
+    const undo = remoteActionSchema.parse({ type: "undo", actorSeat: 0, targetActionId: removal, at: state.updatedAt + 1, idempotencyKey: "k-undo" });
+    expect(() => ygoModule.reduce(state, undo)).toThrow(/slot is occupied/i);
+    const replayed = ygoModule.reduce(state, undo, { replay: true, undoVersion: 1 });
+    expect(replayed.seats[0].twin.find(c => c.ref === "s0-emz1")?.zone).toBe("extra-monster");
+  });
+
   it("honors vacatedRef and Xyz materialRefs on EMZ placement", () => {
     let state = ygoModule.initialState({ seatCount: 2 });
     state = place(state, 0, 1, "old-emz");
