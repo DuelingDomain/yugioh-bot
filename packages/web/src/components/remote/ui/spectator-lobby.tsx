@@ -13,7 +13,9 @@ import room_ from "@/components/duel/room-lobby.module.css";
 import { inActivity, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { SpectatorVideo, type SpectatorVideoSnapshot } from "@/lib/remote/spectator-video";
-import { remoteApi, tabId } from "./api";
+import { stopWatching } from "@/lib/remote/spectator-slot";
+import { useNoPicture } from "./no-picture";
+import { remoteApi } from "./api";
 import { CameraSafetyControls, CameraSafetyProvider, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref } from "./create";
 import { COLORS } from "./model";
@@ -28,8 +30,7 @@ const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
 const EMPTY_VIDEO: SpectatorVideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], error: "" };
 const noopSub = () => () => undefined;
 
-/** The leave links free the slot at once. A closed tab or a reload keeps it until the poll time ends, so a reload cannot lose it to the next person. */
-export const stopWatching = (slug: string) => fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+export { stopWatching };
 
 /** One seat's live camera preview tile in the spectator lobby. */
 function SpectatorLobbyCamTile({
@@ -40,6 +41,8 @@ function SpectatorLobbyCamTile({
   cameraReady,
   manual,
   connecting,
+  video,
+  snapshot,
 }: {
   index: number;
   seat: RemoteSeat | undefined;
@@ -48,6 +51,8 @@ function SpectatorLobbyCamTile({
   cameraReady: boolean;
   manual: boolean;
   connecting: boolean;
+  video: SpectatorVideo | null;
+  snapshot: SpectatorVideoSnapshot;
 }) {
   const safety = useCameraSafety();
   const reportable = !!seat && !seat.bot && seat.userId != null;
@@ -63,6 +68,7 @@ function SpectatorLobbyCamTile({
 
   const live = !!track && !veiled;
   const name = seat?.displayName ?? "Open seat";
+  const waiting = useNoPicture(video, snapshot, index, name, !track && !veiled && reportable && cameraReady && !snapshot.needsClick);
   const ReadyIcon = seat?.ready ? CheckCircle2 : CircleDashed;
 
   return (
@@ -83,10 +89,11 @@ function SpectatorLobbyCamTile({
         ) : (
           <div className={v.camEmpty}>
             <span className={v.camEmptyIcon} aria-hidden>
-              {!seat ? <UserPlus size={22} strokeWidth={1.5} /> : seat.bot ? <Bot size={22} strokeWidth={1.5} /> : manual ? <CameraOff size={22} strokeWidth={1.5} /> : cameraReady && connecting ? <LoaderCircle size={22} strokeWidth={1.6} className={v.spin} /> : <Camera size={22} strokeWidth={1.5} />}
+              {!seat ? <UserPlus size={22} strokeWidth={1.5} /> : seat.bot ? <Bot size={22} strokeWidth={1.5} /> : manual ? <CameraOff size={22} strokeWidth={1.5} /> : cameraReady && connecting && !waiting.problem ? <LoaderCircle size={22} strokeWidth={1.6} className={v.spin} /> : <Camera size={22} strokeWidth={1.5} />}
             </span>
-            <p className={v.camEmptyTitle}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
-            <p className={v.camEmptySub}>{!seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : cameraReady ? "Camera is live — waiting for video." : `${name} hasn't turned on their camera yet.`}</p>
+            <p className={v.camEmptyTitle}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : waiting.problem ? "No video yet" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
+            <p className={v.camEmptySub}>{!seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : waiting.problem || (cameraReady ? "Camera is live — waiting for video." : `${name} hasn't turned on their camera yet.`)}</p>
+            {waiting.problem ? <SheetButton size="sm" kind="secondary" data-testid={`spectator-picture-retry-${index}`} onClick={waiting.retry}>Try again</SheetButton> : null}
           </div>
         )}
       </div>
@@ -210,6 +217,8 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                         cameraReady={cameraReady}
                         manual={manual}
                         connecting={connecting}
+                        video={video}
+                        snapshot={snapshot}
                       />
                     );
                   })}
