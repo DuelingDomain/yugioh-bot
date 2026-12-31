@@ -657,9 +657,11 @@
   .tileNext, .tileTag .lpTurn { display: none; }
 }
 @container (max-width: 165px) {
-  .seatTile .tileTag { flex-direction: column; align-items: flex-start; }
+  /* The color dot stays before the name, and LP goes under them. The wider limit and smaller side padding give the name the same room as without the dot. */
+  .seatTile .tileTag { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-items: start; gap: 0 3px; padding-inline: 3px; max-width: calc(100% - 43px); }
   .tileName { max-width: 100%; }
-  .tileDot { display: none; }
+  .tileDot { width: 6px; height: 6px; }
+  .tileLp { grid-column: 1 / -1; }
 }
 /* 3 and 4 players: the dock takes its own room under the grid, and the hints and status sit in a strip above it, clear of the cameras. */
 .cdRoot .stage[data-cd-layout="3-way"], .cdRoot .stage[data-cd-layout="4-way"] { padding-top: var(--cd-top-safe); padding-bottom: calc(var(--cd-dock-inset, 66px) + max(40px, var(--cd-hints-h, 0px) + 16px)); }
