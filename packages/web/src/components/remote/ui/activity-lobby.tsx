@@ -17,7 +17,7 @@ import { LobbyDeckList } from "./lobby-deck-list";
 import type { LobbySetup } from "./lobby-checklist";
 import { SetupHelpProvider } from "./setup-help/setup-help";
 import { SetupCoach } from "./setup-help/setup-coach";
-import { SeatSetupHelp } from "./setup-help/seat-help";
+import { SeatSetupStatus } from "./setup-help/seat-status";
 import { LobbyRulesForm, type LobbyRules } from "./lobby-rules";
 import { CameraStep, LobbyActions } from "./lobby-parts";
 import r from "./lobby-room.module.css";
@@ -94,7 +94,7 @@ function SeatCard({ room, seat, mine, host, editable, decks, busy, step, operati
         ) : null}
       </span>
     </div>
-    {!seat.ready && !mine && !seat.bot ? <SeatSetupHelp seat={seat.seat} name={seat.displayName} fallbackStep={step} /> : null}
+    {!seat.ready && !mine && !seat.bot ? <SeatSetupStatus seat={seat.seat} fallbackStep={step} /> : null}
     {editable ? <>
       <button type="button" className={g.deckToggle} aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)}
         data-testid={mine ? "activity-deck-toggle" : `activity-deck-toggle-${seat.seat}`} data-issues={issues ? "true" : undefined}>
@@ -184,7 +184,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
   const bestOf = room.bestOf ?? room.state.match?.bestOf ?? 1;
   const summary = [room.solo ? null : room.visibility === "private" ? "Private" : "Public", `Bo${bestOf}`,
     savedMatchTime > 0 ? remoteMatchTimeLabel(savedMatchTime) : "No timer", `${current.settings.startingLP} LP`].filter(Boolean).join(" · ");
-  return <SetupHelpProvider room={room} setup={setup}><div className={cx(sheetPage, g.page)} data-testid="remote-lobby-room" data-greenroom="">
+  return <SetupHelpProvider room={room} setup={setup} coached><div className={cx(sheetPage, g.page)} data-testid="remote-lobby-room" data-greenroom="">
     <header className={g.head}>
       <h1 className={g.title}>{room.solo ? "Solo demo" : "Remote table"}</h1>
       <p className={g.chips}>

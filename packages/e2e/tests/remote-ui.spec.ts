@@ -1058,7 +1058,7 @@ test.describe("remote lobby camera step", () => {
       for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("lobby-checklist")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 90_000 });
       // Bob has not turned his camera on: step 1 is where he is, and the host sees it.
       await expect(b.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "current");
-      await expect(a.getByTestId("lobby-setup-1")).toHaveText("Setup 1/3", { timeout: 30_000 });
+      await expect(a.getByTestId("setup-status-1")).toContainText("Step 1 of 4: Start the camera", { timeout: 30_000 });
       await sizes(b, "lobby-checklist-1-camera");
       // Alice's camera shows video: step 1 is done and she is on step 2. Tap mode starts without a zone grid.
       await expect.poll(() => a.getByTestId("lobby-cam-video").evaluate((el: HTMLVideoElement) => el.videoWidth > 0)).toBe(true);

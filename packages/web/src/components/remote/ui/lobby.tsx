@@ -13,7 +13,9 @@ import type { RoomController } from "./use-remote-room";
 import { deckFailedKey, remoteFormatName, remoteMatchTimeLabel, useSavedDecks } from "./create";
 import { LobbyDeckList } from "./lobby-deck-list";
 import { remoteRetentionNotice } from "./retention-notice";
-import { EMPTY_SETUP, LobbyChecklist, SetupBadge, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
+import { EMPTY_SETUP, LobbyChecklist, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
+import { SetupHelpProvider } from "./setup-help/setup-help";
+import { SeatSetupStatus } from "./setup-help/seat-status";
 import r from "./lobby-room.module.css";
 import { publicOrigin, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
@@ -96,7 +98,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
     stepOf={stepOf} setup={reported} onSetup={setReported} />;
   const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked || cameraMissing} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
     onReady={next => void operation("ready", { ready: next })} /> : null;
-  return <div className={sheetPage} data-testid="remote-lobby-room">
+  return <SetupHelpProvider room={room} setup={reported}><div className={sheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
         <div className={room_.titleBlock}>
@@ -152,7 +154,6 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
               </span>
               <span className={room_.seatActions}>
                 <span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>
-                {!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={stepOf(seat.seat)} /> : null}
                 {host && !mine && !seat.bot ? (
                   <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
                     onClick={() => void operation("transfer-host", { seat: seat.seat })}>
@@ -160,6 +161,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
                   </SheetButton>
                 ) : null}
               </span>
+              {!seat.ready && !mine && !seat.bot ? <SeatSetupStatus seat={seat.seat} fallbackStep={stepOf(seat.seat)} /> : null}
               <div className={r.deck}>
                 <SheetSelect label="Deck" ariaLabel={`Deck for ${seat.displayName}`} value={seat.deck?.savedDeckId ?? ""} disabled={busy || !editable} testId={`deck-${seat.seat}`}
                   choices={[{ value: "", label: !editable && seat.deckRegistered ? "Deck registered (private)" : "No deck" },
@@ -190,5 +192,5 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
         </div>
       </div>
     </div>
-  </div>;
+  </div></SetupHelpProvider>;
 }

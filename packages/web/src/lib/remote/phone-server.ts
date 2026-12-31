@@ -158,7 +158,7 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
 }
 
 /**
- * Who a webcam companion speaks for, for its setup-help report: the device token of its camera, or the unused link it
+ * Who a webcam companion speaks for, for its setup-status report: the device token of its camera, or the unused link it
  * still holds before Start camera. It redeems nothing. One small query, so a report every few seconds stays cheap.
  */
 export function companionSeat(slug: string, token: unknown) {

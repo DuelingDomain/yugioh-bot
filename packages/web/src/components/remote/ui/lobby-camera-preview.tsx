@@ -38,14 +38,14 @@ import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } f
 import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
 import { PHONE_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
 import { useSetupHelp } from "./setup-help/setup-help";
-import { stageText } from "@/lib/remote/setup-help";
+import { stageText, type LocalCamera } from "@/lib/remote/setup-help";
 import g from "./activity-greenroom.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
 type CheckState = "starting" | "none" | "found" | "unavailable";
 /** What the webcam panel tells its parent: the camera shows video, the zones sit on the mat, a card was read once. */
-type WebcamCheck = { camera: boolean; zones: boolean; cardCheck: boolean; cardSkipped: boolean };
+type WebcamCheck = { camera: boolean; zones: boolean; cardCheck: boolean; cardSkipped: boolean; /** Why there is no picture, for the table's setup status. */ local?: LocalCamera | null };
 type Problem = { kind: "denied" | "none" | "busy" | "insecure" | "other"; message: string };
 
 const MODES: readonly { value: CameraMode; label: string; icon: React.ReactNode }[] = [
@@ -211,7 +211,11 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
   const debugAllowed=useFieldDeveloper(),debugEnabled=useFieldDebugEnabled();
   const calibrated=live&&autoDetect&&placed;
   const cardSkipped=check==="unavailable";
-  useEffect(()=>{onCheck?.({camera:live,zones:calibrated,cardCheck:seenOnce,cardSkipped});},[onCheck,live,calibrated,seenOnce,cardSkipped]);
+  // The browser shows its permission question while the camera starts.
+  const [prompting, setPrompting] = useState(false);
+  const local: LocalCamera | null = problem ? problem.kind === "denied" ? "blocked" : problem.kind === "none" ? "no-camera" : problem.kind === "busy" ? "in-use" : "stopped"
+    : starting ? prompting ? "permission" : "starting" : null;
+  useEffect(()=>{onCheck?.({camera:live,zones:calibrated,cardCheck:seenOnce,cardSkipped,local});},[onCheck,live,calibrated,seenOnce,cardSkipped,local]);
   const cameraLock = useCameraLock(live ? stream.current?.getVideoTracks()[0] : undefined,
     `${room.guildId}:${room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? 'local'}`,
     { video: () => video.current, corners: () => calibrated ? calibration?.corners : undefined });
@@ -231,7 +235,8 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone }
   }, []);
   const start = useCallback(async (wanted: string) => {
     const id = ++run.current;
-    setAsked(true); setLive(false); setStarting(true); setProblem(null); setOutlines([]);
+    setAsked(true); setLive(false); setStarting(true); setProblem(null); setOutlines([]); setPrompting(false);
+    void permissionGranted("camera").then(granted => { if (id === run.current) setPrompting(!granted); });
     await release();
     if (id !== run.current) return;
     try {
@@ -889,12 +894,12 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     void cardReaderInstalled().then(installed => { if (!off) setPhoneSkipped(!installed); });
     return () => { off = true; };
   }, [effectiveMode, phoneOn]);
-  const { camera: webcamOn, cardCheck: webcamRead, cardSkipped: webcamSkipped } = webcamCheck;
+  const { camera: webcamOn, cardCheck: webcamRead, cardSkipped: webcamSkipped, local: webcamLocal } = webcamCheck;
   useEffect(() => {
-    onSetup?.(effectiveMode === "webcam" ? { kind: "webcam", camera: webcamOn, cardCheck: webcamRead || webcamSkipped, cardSkipped: webcamSkipped && !webcamRead }
+    onSetup?.(effectiveMode === "webcam" ? { kind: "webcam", camera: webcamOn, cardCheck: webcamRead || webcamSkipped, cardSkipped: webcamSkipped && !webcamRead, local: webcamOn ? null : webcamLocal }
       : effectiveMode === "phone" && PHONE_CAMERA_ENABLED ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && (phoneRead || phoneSkipped), cardSkipped: phoneOn && phoneSkipped && !phoneRead }
       : { kind: "manual", camera: true, cardCheck: true });
-  }, [onSetup, effectiveMode, webcamOn, webcamRead, webcamSkipped, phoneOn, phoneRead, phoneSkipped]);
+  }, [onSetup, effectiveMode, webcamOn, webcamLocal, webcamRead, webcamSkipped, phoneOn, phoneRead, phoneSkipped]);
 
   const onUsePhone = PHONE_CAMERA_ENABLED ? () => void choose("phone") : undefined;
   const modes = MODES.length > 1 ? <SheetSegmented label="Camera source" hideLabel value={effectiveMode} disabled={busy || ended}

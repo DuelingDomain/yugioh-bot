@@ -24,8 +24,7 @@ export async function GET(_request: Request, context: RemoteRouteContext) {
     return remoteJson({
       on: setupSteps(room).filter(item => item.step >= 2).map(item => item.seat),
       manual: cameraModes(room).filter(item => item.mode === "manual").map(item => item.seat),
-      // The setup step and problem of each seat. No help requests or tips: those stay between the players.
-      setup: setupViews(slug, rows[0]?.status ?? "ended", seats, pairs, actor.userId).map(({ seat, step, problem, since }) => ({ seat, step, problem, since })),
+      setup: setupViews(slug, rows[0]?.status ?? "ended", seats, pairs).map(({ seat, step, problem, long, minutes }) => ({ seat, step, problem, long, minutes })),
     });
   } catch (error) { return remoteError(error); }
 }

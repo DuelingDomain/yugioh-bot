@@ -13,9 +13,9 @@ async function handle(method:string, context:RemoteRouteContext, kind:PairKind =
     if(method === "POST") return remoteJson(await issuePhone(room,actor.userId,{kind,allowDesktop:actor.source === "discord_activity"}),201);
     if(method === "DELETE") { await removePhones(slug,actor.userId); return remoteJson({ok:true}); }
     const phones = phoneRoster(room);
-    // The setup help of each seat is for seated players only; spectators read a shorter form from /cameras.
+    // The setup status of each seat, for seated players; spectators read a shorter form from /cameras.
     const help = room.mySeat >= 0 ? setupViews(slug, room.status, room.seats.flatMap(s => s.userId === null ? [] : [{seat:s.seat,userId:s.userId,ready:s.ready,bot:s.bot}]),
-      new Map(phones.filter(p => p.kind === "desktop").map(p => [p.seat, p.id])), actor.userId) : [];
+      new Map(phones.filter(p => p.kind === "desktop").map(p => [p.seat, p.id]))) : [];
     return remoteJson({phones,modes:cameraModes(room),setup:setupSteps(room),help});
   } catch(e) { return remoteError(e); }
 }

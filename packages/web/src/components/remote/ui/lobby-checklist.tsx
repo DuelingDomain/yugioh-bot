@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import useSWR from "swr";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
+import type { LocalCamera } from "@/lib/remote/setup-help";
 import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import c from "./lobby-checklist.module.css";
 
 /** What the camera step knows about this player's camera. The lobby keeps it and the checklist reads it. */
-export type LobbySetup = { kind: "webcam" | "phone" | "manual"; camera: boolean; cardCheck: boolean; /** The card check cannot run on this device, so it counts as passed. */ cardSkipped?: boolean };
+export type LobbySetup = { kind: "webcam" | "phone" | "manual"; camera: boolean; cardCheck: boolean; /** The card check cannot run on this device, so it counts as passed. */ cardSkipped?: boolean; /** What the webcam preview in this lobby is doing or why it failed; the setup status tells the table. */ local?: LocalCamera | null };
 export const EMPTY_SETUP: LobbySetup = { kind: "webcam", camera: false, cardCheck: false };
 
 /** The step a player is on: 1 camera, 2 camera check, 3 deck and Ready. 4 means every step is done. */

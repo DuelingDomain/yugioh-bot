@@ -13,8 +13,7 @@ vi.mock("swr", () => ({ default: () => ({ data: { help: state.help, modes: [] },
 
 const { SetupHelpProvider } = await import("@/components/remote/ui/setup-help/setup-help");
 const { SetupCoach } = await import("@/components/remote/ui/setup-help/setup-coach");
-const { SeatSetupHelp } = await import("@/components/remote/ui/setup-help/seat-help");
-const { stageText } = await import("@/lib/remote/setup-help");
+const { SeatSetupStatus } = await import("@/components/remote/ui/setup-help/seat-status");
 
 const sent: unknown[] = [];
 beforeEach(() => {
@@ -27,13 +26,14 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const room = (ready = false) => ({ slug: "ABC123", solo: false, status: "lobby", mySeat: 0, seats: [
   { seat: 0, userId: 101, displayName: "Yugi", ready, deck: null }, { seat: 1, userId: 102, displayName: "Kaiba", ready: false, deck: null },
 ] }) as unknown as RemoteRoom;
-const view = (camera: boolean, cardCheck: boolean, ready = false) => <SetupHelpProvider room={room(ready)} setup={{ kind: "webcam", camera, cardCheck }}>
+const view = (camera: boolean, cardCheck: boolean, ready = false) => <SetupHelpProvider room={room(ready)} setup={{ kind: "webcam", camera, cardCheck }} coached>
   <SetupCoach />
-  <SeatSetupHelp seat={1} name="Kaiba" />
+  <SeatSetupStatus seat={1} />
 </SetupHelpProvider>;
 const step = () => screen.getByTestId("setup-coach").getAttribute("data-step");
+const other = (patch: Partial<SetupView>): SetupView => ({ seat: 1, step: "allow", problem: null, long: false, minutes: 0, cam: null, browser: null, ...patch });
 
-it("walks a new player from the webcam page to Ready, and lets them help the other seat in one click", async () => {
+it("walks a new player from the webcam page to Ready, and shows the other seat's step and fault without a button", async () => {
   const ui = render(view(false, false));
   expect(step()).toBe("open");
   expect(screen.getByTestId("setup-instruction").textContent).toContain("Press Use webcam");
@@ -46,55 +46,36 @@ it("walks a new player from the webcam page to Ready, and lets them help the oth
   expect(step()).toBe("picture");
   ui.rerender(view(true, false));
   expect(step()).toBe("aim");
-  // The camera stops after the picture: my own step goes back, the stage gets the same words, and 1 answers that tip.
-  state.help = [{ seat: 0, step: "allow", problem: "blocked", since: Date.now(), cam: "blocked", browser: "chrome", asked: null, muted: false, hasMutes: false,
-    tip: { ref: 7, id: "allow-camera", fromSeat: 1, fromUserId: 102, at: Date.now(), reply: null } }];
+  // The camera stops after the picture: my own step goes back.
+  state.help = [{ seat: 0, step: "allow", problem: "blocked", long: false, minutes: 0, cam: "blocked", browser: "chrome" }];
   ui.rerender(view(true, false));
   expect(step()).toBe("allow");
   expect(screen.getByTestId("setup-instruction").textContent).toContain("press Try again on the webcam page");
-  expect(stageText({ step: "allow", problem: "blocked" }, "chrome")?.body).toContain("Try again on the webcam page");
-  expect(screen.getByTestId("setup-tip").textContent).toContain("Tip from Kaiba");
-  await act(async () => { fireEvent.keyDown(document.body, { key: "1" }); });
-  expect(sent).toContainEqual({ reply: "fixed", of: 7 });
-  // A newer tip replaces it while Fixed has the focus: the focus stays on the tip, and the old button answers nothing.
-  const old = screen.getByTestId("setup-tip-fixed");
-  old.focus();
-  state.help = [{ ...state.help[0]!, tip: { ...state.help[0]!.tip!, ref: 8 } }];
-  ui.rerender(view(true, false));
-  expect(document.activeElement).toBe(screen.getByTestId("setup-tip"));
-  await act(async () => { fireEvent.click(old); });
-  expect(sent).not.toContainEqual({ reply: "fixed", of: 8 });
-  await act(async () => { fireEvent.click(screen.getByTestId("setup-tip-fixed")); });
-  expect(sent).toContainEqual({ reply: "fixed", of: 8 });
-  // The tip goes away while it has the focus: the focus moves to the help button.
-  screen.getByTestId("setup-tip-fixed").focus();
   state.help = [];
   ui.rerender(view(true, false));
-  expect(document.activeElement).toBe(screen.getByTestId("setup-help"));
   await act(async () => { fireEvent.click(screen.getByTestId("setup-next")); });
   expect(step()).toBe("deck");
   await act(async () => { fireEvent.keyDown(document.body, { key: "n" }); });
   expect(step()).toBe("ready");
   expect(sent).toContainEqual({ at: "ready", problem: null });
-  await act(async () => { fireEvent.click(screen.getByTestId("setup-help")); });
-  expect(sent).toContainEqual({ ask: true });
   ui.rerender(view(true, false, true));
   expect(step()).toBe("done");
   expect(localStorage.getItem("dd-setup-help:v1:101")).toBe("1");
 
-  // The other seat: what is wrong, the steps, and a ready-made tip.
-  state.help = [{ seat: 1, step: "allow", problem: "blocked", since: Date.now(), cam: "blocked", browser: "firefox", asked: Date.now(), tip: null, muted: false, hasMutes: false }];
+  // The other seat: the step, then a fault with what they must do, then a long wait.
+  const card = () => screen.getByTestId("setup-status-1");
+  state.help = [other({})];
   ui.rerender(view(true, false, true));
-  expect(screen.getByTestId("setup-status-1").textContent).toBe("Camera blocked in the browser");
-  expect(screen.getByTestId("setup-request-1").textContent).toContain("Kaiba asks for setup help");
-  fireEvent.click(screen.getByTestId("setup-open-1"));
-  await act(async () => { fireEvent.click(screen.getByTestId("setup-send-allow-camera")); });
-  expect(sent).toContainEqual({ tip: "allow-camera", to: 1 });
-  // Escape and Close help give the focus back to the Help button.
-  fireEvent.keyDown(screen.getByTestId("setup-panel-1"), { key: "Escape" });
-  expect(screen.queryByTestId("setup-panel-1")).toBeNull();
-  expect(document.activeElement).toBe(screen.getByTestId("setup-open-1"));
-  fireEvent.click(screen.getByTestId("setup-open-1"));
-  fireEvent.click(screen.getByTestId("setup-panel-close"));
-  expect(document.activeElement).toBe(screen.getByTestId("setup-open-1"));
+  expect(card().textContent).toContain("Step 2 of 4: Allow the camera");
+  expect(card().getAttribute("data-tone")).toBe("ok");
+  state.help = [other({ problem: "blocked" })];
+  ui.rerender(view(true, false, true));
+  expect(card().textContent).toContain("Browser blocks the camera");
+  expect(card().textContent).toContain("They must allow it in the address bar.");
+  expect(card().getAttribute("data-tone")).toBe("bad");
+  state.help = [other({ step: "aim", long: true, minutes: 2 })];
+  ui.rerender(view(true, false, true));
+  expect(card().textContent).toContain("No change for 2 min");
+  expect(card().textContent).toContain("They must show a face-up card to the camera.");
+  expect(card().getAttribute("data-tone")).toBe("wait");
 });
