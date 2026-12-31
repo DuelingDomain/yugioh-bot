@@ -56,6 +56,13 @@ and allowed; other unmatched names appear under missing/unexpected cards.
 
 The checker uses the newest bundled fixture by default.
 
+Konami also shows the full current table at
+<https://www.yugioh-card.com/en/genesys/>. Compare it too, because it can differ
+from a blog post: on 2026-12-31 it gave Lightning Crash 30, but the Magnificent
+Maestros post gives 20. `genesys-official-page-2026-12-31.json` is a copy of that
+table. It is not verified until a person adds its hash to `VERIFIED_LISTS`. Give
+such an entry a date before the next announced list, so that list can replace it.
+
 Preferred fix (each new set): add the new official cards to a new fixture
 `genesys-official-<legal date>.json` (copy the previous one, keep YGOPRODeck's
 ` - ` spelling; Konami's blog shows it as an en dash), run the checker with
