@@ -298,7 +298,8 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
   // A press here drops it first, so this page's camera reaches the table.
   const browser = useCompanionCamera(room);
   const paired = !!browser.pair?.paired;
-  const startHere = async () => { if (paired) await browser.stop(); await startSaved(); };
+  // A pair that stays blocks this page's video, so no capture without a successful stop.
+  const startHere = async () => { if (paired && !(await browser.stop())) return; await startSaved(); };
   const [autoStart] = useState(mayAutoStart);
   useEffect(() => {
     // A browser permission is not consent to broadcast to a new table.
@@ -389,6 +390,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
       actions={<>
         <SheetButton kind="primary" onClick={() => void startHere()} data-testid="lobby-cam-retry"><RefreshCw size={15} aria-hidden /> Try again</SheetButton>
         {PHONE_CAMERA_ENABLED && inActivity() && onUsePhone ? <SheetButton kind="secondary" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={15} aria-hidden /> Use phone or browser camera</SheetButton> : null}
+        {browser.error ? <p className={s.err} role="alert">{browser.error}</p> : null}
       </>}>
       <p>{inActivity() && problem.kind !== "busy"
         ? PHONE_CAMERA_ENABLED
@@ -417,7 +419,8 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
         {!asked && !live ? <div className={s.veil}>
           <div className={s.veilBody}>
             <SheetButton kind="primary" disabled={browser.busy} onClick={() => void startHere()} data-testid="lobby-cam-start"><Camera size={16} aria-hidden /> {room.solo ? "Turn on camera preview" : "Share camera"}</SheetButton>
-            <p className={ui.hint}>{paired ? "A camera window is paired for this seat. This replaces it." : room.solo ? "Your browser asks for permission first." : "Players and spectators at this table will see your video."}</p>
+            {browser.error ? <p className={s.err} role="alert">{browser.error}</p>
+              : <p className={ui.hint}>{paired ? "A camera window is paired for this seat. This replaces it." : room.solo ? "Your browser asks for permission first." : "Players and spectators at this table will see your video."}</p>}
           </div>
         </div> : null}
         {live && !room.solo ? <button type="button" className={s.stopShare} data-testid="lobby-cam-stop" onClick={event => {

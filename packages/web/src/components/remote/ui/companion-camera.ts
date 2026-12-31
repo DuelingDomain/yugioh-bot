@@ -15,7 +15,7 @@ export const companionCameraMode = () => typeof document !== "undefined" && inAc
 /**
  * The webcam companion of my seat, for the lobby and the table settings: `open` makes a one-use 2-minute desktop link and
  * opens it outside Discord (a fragment, never sent to a server); `stop` drops the pair and stores "off", so a remembered
- * PC does not start the camera again until the player asks.
+ * PC does not start the camera again until the player asks. `stop` answers false when the pair stayed.
  */
 export function useCompanionCamera(room: RemoteRoom) {
   const hub = useVideoHub();
@@ -42,7 +42,8 @@ export function useCompanionCamera(room: RemoteRoom) {
       const response = await fetch(api, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "off" }) });
       if (!response.ok) throw new Error((await response.json()).error);
       setOpened(null); await hub.refreshPhones();
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not stop the camera"); }
+      return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not stop the camera"); return false; }
     finally { setBusy(false); }
   }, [api, hub]);
   return { pair, source, live: !!source && pair?.mode !== "scan", busy, error, opened, setOpened, open, stop };
