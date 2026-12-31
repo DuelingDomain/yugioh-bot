@@ -207,7 +207,7 @@
   .tips { grid-template-columns: minmax(0, 1fr); }
   .pop { position: fixed; left: 12px; right: 12px; bottom: 12px; width: auto; }
   /* An empty stage (start, waiting, phone code, no camera) grows with its text; a live feed keeps 16:9. */
-  .stage:not(:has(.feed)), .ownStage:not(:has(.feed)) { aspect-ratio: auto; min-height: 240px; container-type: normal; }
+  .stage:not(:has(.feed)), .ownStage:not(:has(.feed)) { display: grid; aspect-ratio: auto; min-height: 240px; container-type: normal; }
   .stage:not(:has(.feed)) .fill, .stage:not(:has(.feed)) .hero { position: relative; inset: auto; }
   .stage:not(:has(.feed)) .hero { padding: 28px 16px; }
 }
