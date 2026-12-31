@@ -238,6 +238,23 @@ All responses use `Cache-Control: private, no-store`. All routes return 404 when
 
 Errors: `{error,code?}` with 400 malformed/action failure, 401 missing session, 403 actor/turn/owner refusal, 404 missing guild-scoped table or nonmember read, 409 lifecycle/seat/sequence conflict, 503 unavailable provider. `STALE_SEQUENCE` means fetch current state and reconsider the action; do not blindly replay a phase/turn intent. For transport failure, retry the same body/key. The server never accepts stale `baseSeq` for a new action.
 
+## Lobby setup help (DuelCam first-time setup)
+
+The DuelCam Activity lobby guides each seated player through `open → allow → picture → aim → deck → ready` and shows the same state to the table. It is display only: in memory of the one web process, never saved, not game state, no game event and no WebSocket message. Code: `web/src/lib/remote/setup-help.ts` (closed lists and rules, client-safe), `setup-help-server.ts` (memory), `components/remote/ui/setup-help/`.
+
+**What is shared:** a step, a problem, a browser family (`chrome|edge|firefox|safari|other`), a webcam-page state, a help request, a tip id with the sender's seat, its `fixed|stuck` answer, and timestamps. No free text, device name, deck name, error text or IP address. The writer's seat always comes from the session or the camera token, never from the body. All values are checked against the lists in `setup-help.ts`.
+
+| Route | Body / answer | Who |
+|---|---|---|
+| `POST /api/remote/[slug]/setup` | Exactly one of `{at,problem}`, `{ask}`, `{tip,to}`, `{reply}`, `{mute:seat\|null}`; `{step:1..3}` stays for every lobby. | Seated player, lobby, not solo. `403 SETUP_NOT_SEATED`, `409 SETUP_OVER`. |
+| `POST /api/remote/[slug]/phone/connect` | `{report,cam,browser,ask?,reply?}` → `{asked,tip:{id,from,at}\|null,others}`. `report` is the seat's device token or its unused desktop pair token. The webcam page sends it on a change, and every 3 s while it sends no picture. | The webcam page of that seat. |
+| `GET /api/remote/[slug]/phone` | Adds `help: SetupView[]` (`[]` for a non-seated reader). The lobby's existing 1.5 s poll carries it. | Seated players. |
+| `GET /api/remote/[slug]/cameras` | Adds `setup: {seat,step,problem,since}[]`. No help requests or tips. | Seated players and live spectator slots. |
+
+**Limits:** 40 writes per player per 10 s (`429 SETUP_RATE_LIMIT`). A tip is possible only when the player asked, has a problem that waiting cannot fix, or stayed on one step past the stuck time (`SETUP_TIP_NOT_NEEDED`); one tip per 8 s and 12 per helper (`SETUP_TIP_RATE_LIMIT`). The player can turn one helper's tips off (`SETUP_TIP_MUTED`).
+
+**Lifetime:** a seat's state goes away when the player is Ready, leaves the seat, or the table is no longer in the lobby, and 3 minutes after the player's last write. A web restart drops all of it; the clients send it again.
+
 ## Spectators
 
 The room creator picks Private (default, `REMOTE_DEFAULT_VISIBILITY`) or Public at creation. Solo tables are always private, and tables from before this setting stay private. The setting does not change after creation. Public tables appear in `GET /api/remote?scope=open`, also when active or full. Private tables open only with the invite link, for a seat.
@@ -404,7 +421,7 @@ The harness owns only its isolated web/WS processes and fixture SQLite/catalog; 
 
 A seated desktop may pair a phone in the lobby or table with **Use phone as camera**. `POST /api/remote/[slug]/phone` requires the normal desktop session and returns a local QR URL `/duels/remote/[slug]/cam?pair=<token>`, an eight-character short code and `expiresAt`. Pair tokens use the existing derived-key HMAC token format with purpose `remote-phone-pair`, 128-bit random ID, immutable `{slug,guildId,userId,seat}` and a **five-minute** expiry. Short codes use 40 random bits, are stored as SHA-256 hashes and share the same expiry/one-use row. Redemption is a single conditional SQLite update, so simultaneous QR/code requests have one winner. GET/link previews do not consume it. Re-pair atomically revokes the previous invitation/device for that owner.
 
-The camera shell is outside the authenticated app layout. Only that GET path and `POST .../phone/connect` bypass session middleware. The latter accepts exactly one of `{pair}`, `{code}`, `{device}`, with an 8-KiB body cap. Pair/code attempts are throttled to 30 per table/client bucket per five minutes; a trusted reverse proxy must sanitize forwarding headers. Invalid, expired, replayed, wrong-table and revoked credentials return the same 401. No game, catalog, socket-room or controller endpoint accepts these capabilities.
+The camera shell is outside the authenticated app layout. Only that GET path and `POST .../phone/connect` bypass session middleware. The latter accepts exactly one of `{pair}`, `{code}`, `{device}` (or a setup `{report,…}`, see Lobby setup help), with an 8-KiB body cap. Pair/code attempts are throttled to 30 per table/client bucket per five minutes; a trusted reverse proxy must sanitize forwarding headers. Invalid, expired, replayed, wrong-table and revoked credentials return the same 401. No game, catalog, socket-room or controller endpoint accepts these capabilities.
 
 Successful redemption returns a separate `remote-phone-device` capability, bound to the same pair/table/user/seat, held in phone **sessionStorage** for at most 12 hours. The query token is removed from browser history. The device capability can renew only camera credentials, checking persisted revocation, membership, seat, table status and idle age every time. The phone checks every 20 seconds and renews before terminal reconnect. Reloading resumes the device and camera/scan mode within the same browser session; scan controls wait for a desktop ready acknowledgment. The page sends no camera frames to HTTP or storage.
 
