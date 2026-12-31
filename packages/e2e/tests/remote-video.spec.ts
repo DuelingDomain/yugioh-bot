@@ -261,7 +261,8 @@ test("a website webcam and clients without WebRTC see and read each other, in th
     // The HMR route first: the relay rewrite then wraps the socket class that Playwright installs.
     for (const context of contexts) { await noHmr(context); await relayRoute(context); }
     // Alice is a website player with WebRTC. Bob and the watcher stand in for Discord Activity clients without it.
-    for (const context of [bob, watcher]) await context.addInitScript(() => { Object.assign(window, { RTCPeerConnection: null }); });
+    // Null both names: the WebRTC adapter inside livekit-client restores `RTCPeerConnection` from the webkit one.
+    for (const context of [bob, watcher]) await context.addInitScript(() => { for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Object.defineProperty(window, key, { value: null, configurable: true, writable: true }); });
     await fakeCamera(alice, "aliceWeb"); await fakeCamera(bobPhone, "bobPhone"); await fakeCamera(alicePhone, "alicePhone");
     // Alice's card reader is a stand-in (this stack has no vision models): it answers Dark Magician for any point on her feed.
     await alice.addInitScript(() => { Object.assign(window, { __e2eRecognize: async () => ({ candidates: [{ cardId: 46986414, name: "Dark Magician", score: 0.95 }], tier: "sure", faceDown: false, covered: false }) }); });
@@ -279,6 +280,8 @@ test("a website webcam and clients without WebRTC see and read each other, in th
     expect((await watcher.request.post(`/api/remote/${slug}/spectate`, { data: {} })).ok()).toBe(true);
     const a = await alice.newPage(), b = await bob.newPage(), w = await watcher.newPage();
     await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`), w.goto(`/duels/remote/${slug}`)]);
+
+    for (const page of [b, w]) expect(await page.evaluate(() => typeof window.RTCPeerConnection)).not.toBe("function");
 
     // Lobby: the website webcam reaches both clients without WebRTC, and the camera gate counts it.
     const cameraLive = async () => ((await (await bob.request.get(`/api/remote/${slug}/cameras`)).json()).live as number[]).includes(0);
