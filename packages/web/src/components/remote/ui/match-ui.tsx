@@ -22,7 +22,7 @@ import {
   attachedDeck, clock, HEADLINE, matchScore, matchTimeReason, outcomeFor, reasonLine, seatDeadline, SIDE_MS, sidingHasSeatDeadlines, sidingTotalMs, winsBySeat, type Match,
 } from "./match-model";
 import { remotePath } from "@/lib/activity/runtime";
-import { remoteApi } from "./api";
+import { spectate } from "@/lib/remote/spectator-slot";
 import { MatchTimer } from "./chrome";
 import s from "./match-ui.module.css";
 
@@ -535,7 +535,7 @@ function useSpectatorFollow(room: RemoteRoom, name: (seat: number) => string): s
     let stopped = false, tries = 0, timer = 0;
     const follow = async () => {
       try {
-        await remoteApi(`/${next}/spectate`, {});
+        await spectate(next);
         if (!stopped) router.push(remotePath(`/duels/remote/${encodeURIComponent(next)}`));
       } catch {
         if (stopped) return;
