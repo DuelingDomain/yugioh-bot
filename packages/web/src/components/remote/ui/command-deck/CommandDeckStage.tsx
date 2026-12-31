@@ -30,6 +30,8 @@ export type CommandDeckStageProps = {
   /** Which camera fills a 1v1 stage, when the page keeps the choice itself. */
   swapped?: boolean;
   onSwap?: () => void;
+  /** Name, LP and marks on one tile of a 3 or 4 player table. */
+  tileTag?: (seat: number) => ReactNode;
   /** Notices that stay while their cause lasts, such as the recording notice. */
   notices?: ReactNode;
   /** Extra lines for the hint place of the stage. */
@@ -58,6 +60,7 @@ export function CommandDeckStage({
   onSwap,
   notices,
   hints,
+  tileTag,
 }: CommandDeckStageProps) {
   const internalStageRef = useRef<HTMLElement>(null);
   const stageRef = externalStageRef ?? internalStageRef;
@@ -138,7 +141,9 @@ export function CommandDeckStage({
         >
           {focused ? "Grid" : "⤢"}
         </button>
+        {seat === mySeat && !viewer ? <button type="button" className={cd.tileRotate} aria-pressed={rotated180} aria-label="Rotate my camera picture 180°" title="Rotate my camera picture 180°" data-testid="cd-tile-rotate" onClick={onRotate180}>180°</button> : null}
         {renderSeat(seat)}
+        {tileTag?.(seat)}
       </div>
     );
   };
@@ -165,7 +170,7 @@ export function CommandDeckStage({
         ) : null}
 
         {stageOverlays}
-        {(is1v1 && !fieldOpen) || layoutMode === "practice" || hints ? <div className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints">{notices}<div className={cd.watcherSlot} data-cd-watcher-status="" />{/* Hints and prompts can step aside; the notices and the status above them never do. */}<div ref={setHintSlot} className={cd.hintSlot} data-testid="cd-hint-slot">{hints}</div></div> : null}
+        {!fieldOpen || hints ? <div className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints">{notices}<div className={cd.watcherSlot} data-cd-watcher-status="" />{/* Hints and prompts can step aside; the notices and the status above them never do. */}<div ref={setHintSlot} className={cd.hintSlot} data-testid="cd-hint-slot">{hints}</div></div> : null}
 
         {layoutMode === "practice" ? (
           <div className={cd.heroSlot} data-cd-hero={seatIds[0]}>

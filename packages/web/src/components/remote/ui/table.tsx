@@ -37,6 +37,7 @@ import type { FieldDrag } from "./holo-field";
 import { useCommandDeckMode } from "@/lib/remote/command-deck-mode";
 import { useFeedRotation } from "@/lib/remote/feed-rotation";
 import { CommandDeckShell } from "./command-deck/CommandDeckShell";
+import { TileTag } from "./command-deck/TileTag";
 import { useFieldTransition } from "./command-deck/use-field-transition";
 import { GuidedSetupCoach, readGuidedQuery } from "./GuidedSetupCoach";
 import { judgeMove, landingForCell, landingLabel, type Landing } from "./placement";
@@ -222,7 +223,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const inActivity = !!useActivityTableSlot();
   // DuelCam duel screen (Green Room Match): a trimmed top bar, one shared phase track in the dock, no Tap mode notes.
   const activityUi = inActivity || inDiscordActivity();
-  const commandDeckMode = useCommandDeckMode(activityUi) && room.seats.length <= 2;
+  const commandDeckMode = useCommandDeckMode(activityUi);
   // The Settings switch: the camera's pile regions follow it at once.
   const autoPiles = useAutoPiles();
   // Field is an explicit, session-only 1v1 choice; legacy opt-in preferences never open it on boot.
@@ -2760,6 +2761,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         rotated180: selfRotation.rotated,
         onRotate180: selfRotation.toggle,
         renderSeat: renderSeatPanel,
+        tileTag: seat => <TileTag seat={seat} name={name(seat)} color={COLORS[seat]} lp={lpOf(seat)} turn={seat === turnShown} next={seat === nextSeat} out={!!state.seats[seat]?.eliminated} speaking={seat === mySeat && voice.speaking} />,
         stageOverlays,
         notices: <RecordingNotice recorded={!!room.recordingEnabled && !inActivity && room.status !== "ended"} />,
         guidedOverlay: guidedCoachNode,
