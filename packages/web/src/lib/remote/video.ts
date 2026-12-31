@@ -810,6 +810,8 @@ export class RemoteVideo {
       }
     } finally {
       camera?.stop();
+      // Still at the table, without a camera: the table offers Turn camera on again (for example after a camera page left).
+      if (camera && !this.closed) this.patch({ watching: true });
       this.sync();
     }
   }
