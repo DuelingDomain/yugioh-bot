@@ -323,9 +323,8 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     const boardOff = tapSeats.split(",").includes(String(seat)), reportable = room.seats.find(item => item.seat === seat)?.userId != null;
     return {
       seat, name: name(seat), color: COLORS[seat], lp: lp(seat), turn: seat === turnSeat, out: !!state.seats[seat]?.eliminated,
-      reportable, feed: feedOf(seat, boardOff, false),
+      reportable, feed: feedOf(seat, boardOff, false), thinkingSince: thinking.has(seat) ? thinking.get(seat) ?? 0 : undefined,
       details: <div className={v.details} data-testid={`known-${seat}`}>
-        {thinking.has(seat) ? <ThinkingChip since={thinking.get(seat) ?? 0} seat={seat} who={name(seat)} /> : null}
         {video && live(seat) ? <SpectatorVisionChip video={video} seat={seat} name={name(seat)} /> : null}
         <HandStrip seat={seat} name={name(seat)} hand={{ cards: knownHandOf(state, seat), count: handCountOf(state, seat), tray: true, onInspect: card => showKnown(seat, card) }} />
         <SeatPiles seat={seat} name={name(seat)} twin={twinOf(seat)} info={info} own={false} onPile={(zone, opener) => { setPile({ seat, zone }); layers.open("pile", opener); }} />

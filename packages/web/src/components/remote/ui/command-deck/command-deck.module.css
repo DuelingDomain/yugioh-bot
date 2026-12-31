@@ -1009,3 +1009,5 @@ span.lpPill[data-turn="true"]:hover { border-color: var(--cd-gold-hairline); }
 .viewerNote button { flex: none; }
 @media (max-width: 639px) { .hudCount { display: none; } }
 @media (max-width: 639px) { .viewerNote { margin-top: 44px; } }
+/* A narrow phone: the left cluster takes a second row (the duel clock beside a match timer that is off) and does not run off the screen. */
+@media (max-width: 639px) { .cdRoot .topHud > :first-child { flex-wrap: wrap; justify-content: center; row-gap: 4px; max-width: 100%; } }

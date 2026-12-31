@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useActivityTableSlot, type ActivityLeave } from "@/lib/activity/table-slot";
 import { DuelTimer } from "../chrome";
 import { Icon } from "../icons";
 import { LpPopover, type LpUndo, type OnLp } from "../lp-popover";
+import { ThinkingChip } from "../think";
 import type { PipLayout } from "./pip-state";
 import cd from "./command-deck.module.css";
 
@@ -23,6 +24,8 @@ export type HudLpSeat = {
   onPlate?: () => void;
   onLp: OnLp;
   lpUndo?: LpUndo;
+  /** Server time this player started Thinking (the T key). The counter stays beside the total until OK. */
+  thinkingSince?: number;
 };
 
 export type CommandDeckTopHudProps = {
@@ -189,7 +192,10 @@ export function CommandDeckTopHud({
             <span className={cd.hudDivider} aria-hidden="true" />
             <div className={cd.lpCluster} role="group" aria-label="Life points" data-testid="cd-lp-cluster">
               {lpSeats.map(seat => (
-                <HudLpPill key={seat.seat} seat={seat} />
+                <Fragment key={seat.seat}>
+                  <HudLpPill seat={seat} />
+                  {seat.thinkingSince === undefined ? null : <ThinkingChip since={seat.thinkingSince} seat={seat.seat} who={seat.name} />}
+                </Fragment>
               ))}
             </div>
           </>

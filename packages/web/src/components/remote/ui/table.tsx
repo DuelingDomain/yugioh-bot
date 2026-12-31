@@ -2739,6 +2739,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
             onPlate: () => { if (plate) void declare(seat); },
             onLp: (delta, from) => changeLp(seat, delta, undefined, from),
             lpUndo: { ...lpUndoState(newestUndo, seat, name), onUndo: () => doUndo(newestUndo) },
+            thinkingSince: thinking.get(seat),
           };
         }),
         leave: leaveActions,

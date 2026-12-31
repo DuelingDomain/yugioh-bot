@@ -283,7 +283,10 @@ function renderActivityTable(room: RemoteRoom) {
 
 describe("Command Deck integration in RemoteTableScreen", () => {
   it("renders 1v1 Focus view by default in Activity, swaps hero/PiP, persists 180° rotation, and switches to Split", () => {
-    renderActivityTable(makeRoom(2));
+    const room = makeRoom(2);
+    renderActivityTable({ ...room, events: [...room.events, { id: "think", seq: (room.events.at(-1)?.seq ?? 0) + 1, at: Date.now(), actorSeat: 1, action: { type: "chain.thinking", on: true } } as unknown as RemoteRoom["events"][number]] });
+    // The Thinking counter stays in the top bar after the call-out is gone.
+    expect(screen.getByTestId("thinking-chip-1")).toBeInTheDocument();
     expect(screen.getByTestId("command-deck-shell")).toBeInTheDocument();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-pip");
     expect(screen.getByTestId("cd-layout-toggle")).toBeInTheDocument();

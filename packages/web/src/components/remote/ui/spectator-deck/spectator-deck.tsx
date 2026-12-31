@@ -19,6 +19,7 @@ const noLp = async () => null;
 export type DeckSeat = {
   seat: number; name: string; color: string; lp: number; turn: boolean; out: boolean;
   /** A person sits here: Hide and Report are offered. */ reportable: boolean; feed: ReactNode;
+  /** Server time this player started Thinking. */ thinkingSince: number | undefined;
   /** The hand, piles and known cards of this player. It shows under "Players". */ details: ReactNode;
 };
 
@@ -57,7 +58,7 @@ export function SpectatorDeck(props: SpectatorDeckProps) {
 
   const current = seats.find(item => item.seat === turnSeat);
   const players: Player[] = seats.map(item => ({ seat: item.seat, name: item.name, color: item.color, eliminated: item.out }));
-  const lpSeats: HudLpSeat[] = seats.map(item => ({ seat: item.seat, name: item.name, color: item.color, you: false, turn: item.turn, lp: item.lp, canLp: false, readOnly: { startingLp: props.startingLp }, onLp: noLp }));
+  const lpSeats: HudLpSeat[] = seats.map(item => ({ seat: item.seat, name: item.name, color: item.color, you: false, turn: item.turn, lp: item.lp, canLp: false, readOnly: { startingLp: props.startingLp }, onLp: noLp, thinkingSince: item.thinkingSince }));
 
   const dock = <div className={s.bar} data-testid="rail" role="group" aria-label="Turn and phase">
     <span className={s.sr} role="status" aria-live="polite" data-testid="rail-live">{current?.name ?? "Table"}&apos;s turn, turn {props.turn}, {PHASE_LONG[phase] ?? phase}.</span>
