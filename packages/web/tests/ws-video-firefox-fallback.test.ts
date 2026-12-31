@@ -200,6 +200,80 @@ describe("WsVideoPublisher Firefox / WebCodecs resilience", () => {
   });
 });
 
+describe("WsVideoPublisher quality under CPU or uplink pressure", () => {
+  it("keeps 720p20 when healthy, steps down under sustained pressure and comes back after a clean run", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
+    const configured: string[] = [];
+    let queue = 0, keyAfterConfigure = 0;
+
+    class FakeVideoFrame {
+      readonly timestamp: number;
+      constructor(_source: unknown, init: { timestamp: number }) { this.timestamp = init.timestamp; }
+      close() {}
+    }
+    class FakeVideoEncoder {
+      static async isConfigSupported() { return { supported: true }; }
+      state: "unconfigured" | "configured" | "closed" = "unconfigured";
+      private fresh = true;
+      get encodeQueueSize() { return queue; }
+      constructor(private init: { output: (chunk: unknown) => void }) {}
+      configure(c: { width: number; height: number; framerate: number; bitrate: number }) {
+        this.state = "configured";
+        configured.push(`${c.width}x${c.height}@${c.framerate}:${c.bitrate}`);
+      }
+      encode(frame: FakeVideoFrame, opts?: { keyFrame?: boolean }) {
+        if (this.fresh && opts?.keyFrame) keyAfterConfigure++;
+        this.fresh = false;
+        this.init.output({ type: opts?.keyFrame ? "key" : "delta", timestamp: frame.timestamp, byteLength: 1, copyTo() {} });
+      }
+      close() { this.state = "closed"; }
+    }
+    vi.stubGlobal("MediaStreamTrackProcessor", undefined);
+    vi.stubGlobal("Worker", undefined);
+    vi.stubGlobal("VideoFrame", FakeVideoFrame);
+    vi.stubGlobal("VideoEncoder", FakeVideoEncoder);
+
+    const publisher = new WsVideoPublisher({ url: "wss://test.invalid/remote-video", WebSocketImpl: FakeSocket as unknown as { new (url: string): WebSocket } });
+    publisher.start("device-token", "video");
+    await vi.advanceTimersByTimeAsync(10);
+    publisher.setStream(makeFakeVideo(), "video");
+    const run = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const sock = FakeSocket.instances[0]!;
+    const full = "1280x720@20:850000", middle = "960x540@15:500000", low = "640x360@12:300000";
+
+    await run(10_000);
+    // A short hiccup is not sustained pressure.
+    sock.bufferedAmount = 200_000; await run(1000); sock.bufferedAmount = 0;
+    await run(5000);
+    expect(configured).toEqual([full]);
+
+    // A slow uplink: deltas are dropped. One step per ~3 s, and nothing below the lowest tier.
+    sock.bufferedAmount = 200_000;
+    await run(2500);
+    expect(configured).toEqual([full]);
+    await run(1500);
+    expect(configured).toEqual([full, middle]);
+    await run(10_000);
+    expect(configured).toEqual([full, middle, low]);
+
+    // A clean run: one step up after ~20 s, another after ~20 s more.
+    sock.bufferedAmount = 0;
+    await run(19_000);
+    expect(configured).toEqual([full, middle, low]);
+    await run(2000);
+    expect(configured).toEqual([full, middle, low, middle]);
+    await run(21_000);
+    expect(configured).toEqual([full, middle, low, middle, full]);
+
+    // A slow CPU: the encoder queue is full for every other frame, while chunks still come out.
+    for (let i = 0; i < 100; i++) { queue = i % 2 ? 3 : 0; await run(50); }
+    expect(configured.slice(5)).toEqual([middle]);
+    expect(keyAfterConfigure).toBe(configured.length); // Each new encoder starts with a keyframe.
+    publisher.dispose();
+  });
+});
+
 describe("WsVideoViewer hardware-to-software decode fallback", () => {
   it("switches to prefer-software after prefer-hardware fails and paints the first frame", async () => {
     const configs: Array<{ hardwareAcceleration?: string }> = [];
