@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import { isTypingTarget } from "@/lib/typing-target";
 import { Icon, type IconName } from "./icons";
 import s from "./card-pop.module.css";
@@ -33,8 +33,9 @@ export function TileBlock({ label, testid, children }: { label?: string; testid?
 
 /** Counters on the card: the same controls and test ids as the counters row, in a wide tile. */
 export function CounterTile({ count, onChange }: { count: number; onChange(delta: 1 | -1): void }) {
-  return <div className={`${s.tile} ${s.wide} ${s.cnt}`} role="group" aria-label="Counters" data-testid="counters-row">
-    <span className={s.lab}>Counters</span>
+  const labelId = useId();
+  return <div className={`${s.tile} ${s.wide} ${s.cnt}`} role="group" aria-labelledby={labelId} data-testid="counters-row">
+    <span id={labelId} className={s.lab}>Counters</span>
     <span className={s.stepper}>
       <button type="button" disabled={count <= 0} onClick={() => onChange(-1)} aria-label="Remove one counter" data-testid="counters-minus">{"−"}</button>
       <output aria-live="polite" data-testid="counters-count">{count}</output>

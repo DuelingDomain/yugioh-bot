@@ -10,6 +10,7 @@ import type { useTokens } from "./token-ui";
 import type { useControlChange } from "./control-ui";
 import type { useLayers } from "./use-layers";
 import t from "./stats-tokens.module.css";
+import { isFieldSpell } from "@/lib/remote/field-legality";
 import { Icon } from "./icons";
 
 /** How long the suggestion stays, how old an event may be to count as news (a reconnect or page load replays old ones), and the pause before the same card may show it again (a play and its effect are one suggestion). */
@@ -97,9 +98,9 @@ export function useNextStep({ room, live, tokens, control, layers }: {
       tokens.start({ name: token.name, atk: token.atk, def: token.def, artId: token.artId, position: token.position, left: token.count, ...(token.opponent ? { opponent: true } : {}), ...(token.ask ? { ask: true } : {}), confirm: token.ask || token.opponent });
       return;
     }
-    const held: TwinCard | undefined = current.ref ? roomRef.current.state.seats[current.seat]?.twin.find(c => c.ref === current.ref && ["monster", "extra-monster", "spell-trap"].includes(c.zone)) : undefined;
+    const held: TwinCard | undefined = current.ref ? roomRef.current.state.seats[current.seat]?.twin.find(c => c.ref === current.ref && ["monster", "extra-monster", "spell-trap", "field"].includes(c.zone)) : undefined;
     const info = cardInfo(current.cardId);
-    control.giveCard(current.cardId, current.name, held && cardCode(held) ? held : undefined, info && /spell|trap/i.test(info.type) ? "spell-trap" : "monster");
+    control.giveCard(current.cardId, current.name, held && cardCode(held) ? held : undefined, isFieldSpell(info) ? "field" : info && /spell|trap/i.test(info.type) ? "spell-trap" : "monster");
   };
 
   const node = chip && live && !busy ? <div key={chip.id} className={`${t.nextStep} ${chip.at ? "" : t.nextStepLow}`} role="status" data-testid="next-step"

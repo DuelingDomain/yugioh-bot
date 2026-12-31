@@ -14,7 +14,9 @@
 .reader .art>*{--aw:232px;width:232px;aspect-ratio:421/614;border-radius:9px;box-shadow:0 12px 28px rgb(0 0 0/.6)}
 .back{display:block;width:232px;aspect-ratio:421/614;border-radius:9px;border:1px dashed rgb(148 163 214/.3);background:#181f38}
 
-/* Counters under the picture (or inline in text-only mode): [ − 0 + ]. */
+/* Counters under the picture (or inline in text-only mode): Counters [ − 0 + ]. */
+.counterRow{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:4px 8px;max-width:100%}
+.counterLabel{color:#cbd1e4;font-size:12px;font-weight:700;line-height:1.2}
 .counters{display:flex;align-items:center;justify-content:space-between;width:112px;height:28px;padding:0 2px;border:1px solid rgb(148 163 214/.22);border-radius:999px;background:#181f38}
 .counters button{position:relative;display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:999px;background:transparent;color:#e8ecf8;font:700 15px/1 system-ui,sans-serif;cursor:pointer}
 .counters button:hover:not(:disabled){background:rgb(124 92 255/.22)}
@@ -26,6 +28,8 @@
 .title{flex:1;min-width:0}
 .name{margin:0;color:#fff;font-size:16px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
 .meta{margin:2px 0 0;color:#a9b0c8;font-size:12px;line-height:1.35}
+/* "ATK 3000 / DEF 0" stays in one piece. */
+.combat{white-space:nowrap;font-variant-numeric:tabular-nums}
 .zone{display:inline-block;margin-left:6px;padding:0 6px;border:1px solid rgb(148 163 214/.28);border-radius:4px;color:#cbd1e4;font-size:11px;font-weight:700;line-height:16px;vertical-align:1px}
 .retry{padding:0 6px;border:1px solid rgb(148 163 214/.28);border-radius:4px;background:#181f38;color:#e8ecf8;font:inherit;cursor:pointer}
 
@@ -59,6 +63,6 @@
 /* Medium and narrow frames: scale the big card art smoothly so both mats stay usable. */
 @media(max-width:1100px){.reader{width:min(540px,calc(100vw - 32px))}.left,.art,.reader .art>*,.back{width:176px}.reader .art>*{--aw:176px}}
 @media(max-width:900px){.reader{bottom:calc(112px + env(safe-area-inset-bottom));max-height:calc(100dvh - 160px)}}
-@media(max-width:559px){.reader{left:50%;right:auto;transform:translateX(-50%);width:calc(100vw - 16px);gap:10px;padding:10px}.left,.art,.reader .art>*,.back{width:108px}.reader .art>*{--aw:108px}.counters{width:96px}}
+@media(max-width:559px){.reader{left:8px;right:auto;width:calc(100vw - 16px);gap:10px;padding:10px}.left,.art,.reader .art>*,.back{width:108px}.reader .art>*{--aw:108px}.counters{width:96px}}
 @media (prefers-reduced-motion:no-preference){.reader{animation:readerPop .18s cubic-bezier(.16,1,.3,1) both}.tool{transition:border-color .12s,box-shadow .12s,color .12s}}
 @keyframes readerPop{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}

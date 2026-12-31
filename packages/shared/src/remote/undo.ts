@@ -5,11 +5,15 @@ import { remoteAssert, remoteOrderedPileContains, type RemoteAction } from "./ac
 import { remotePhysicalSlot, remotePublicCard } from "./deck-checks.js";
 import { isRemoteTimerEdit, remoteTimerDurationLabel, startRemoteMatchClock } from "./match-clock.js";
 import { REMOTE_EXTRA_TURNS } from "./match-contract.js";
-import { remoteFirstPending } from "./match.js";
+import { remoteFirstPending, remoteGameDecided } from "./match.js";
 import { parkRemoteFieldDeparture, remoteFieldZone } from "./twin-placement.js";
 import type { RemotePosition, RemoteState, RemoteUndoEntry } from "./types.js";
 
 export const REMOTE_UNDO_LIMIT = 20;
+/** LP changes by one player on one seat that follow each other this fast are one step for Undo (five taps on a step button are one mistake to take back). */
+export const REMOTE_LP_MERGE_MS = 1200;
+/** The most actions that one Undo step can hold besides its first. */
+const LP_MERGE_LIMIT = 30;
 export function remotePosition(state: RemoteState): RemotePosition {
   const { updatedAt: _at, undo: _undo, undoHistory: _history, ...position } = state;
   // Match the persisted JSON representation, including absent optional fields.
@@ -104,7 +108,7 @@ function prune(history: RemoteUndoEntry[], turn: number): RemoteUndoEntry[] {
   return kept;
 }
 
-export function rememberRemoteAction(before: RemoteState, next: RemoteState, action: RemoteAction, undoWith?: string, handKnownId?: string): void {
+export function rememberRemoteAction(before: RemoteState, next: RemoteState, action: RemoteAction, undoWith?: string, handKnownId?: string, mergeLp = false): void {
   const previous = remotePosition(before), after = remotePosition(next);
   const cards = touchedCards(action, previous, after);
   const history = copyRemoteHistory(before.undoHistory ?? []);
@@ -116,8 +120,30 @@ export function rememberRemoteAction(before: RemoteState, next: RemoteState, act
     if (newest && !newest.undone && newest.actorSeat === action.actorSeat && newest.action.type === "twin.place" && newest.action.source === "auto" &&
       `${newest.action.seat}:${newest.action.card.ref}` === ref && cards.every(c => newest.cards.includes(c)) && before.undo?.actionId === newest.actionId) {
       newest.after = after; newest.at = next.updatedAt;
+      // The log strikes the joined read together with its placement.
+      newest.merged = [...(newest.merged ?? []), action.idempotencyKey].slice(-LP_MERGE_LIMIT);
       next.undoHistory = prune(history, next.turn);
       next.undo = { actionId: newest.actionId, at: next.updatedAt, before: newest.before! };
+      return;
+    }
+  }
+  // Quick LP changes in a row join the first one: the same player, seat and reason, and nothing else happened at the table since it
+  // (`updatedAt` is still its time). A change that asks for a result confirmation, or that ends a game, stays its own step.
+  // So does one that cancels the step (a total of 0).
+  if (mergeLp && action.type === "lp.change") {
+    const newest = [...history].sort((a,b)=>b.order-a.order)[0];
+    const total = newest?.action.type === "lp.change" ? newest.action.delta + action.delta : 0;
+    if (newest && !newest.undone && !newest.blocked && !newest.blockedBy?.length && newest.before && newest.actorSeat === action.actorSeat &&
+      newest.action.type === "lp.change" && newest.action.seat === action.seat && newest.action.reason === action.reason &&
+      before.undo?.actionId === newest.actionId && newest.turn === before.turn &&
+      before.updatedAt === newest.at && next.updatedAt - newest.at <= REMOTE_LP_MERGE_MS && (newest.merged?.length ?? 0) < LP_MERGE_LIMIT &&
+      total !== 0 && Math.abs(total) <= 999999 &&
+      !before.match?.pendingResult && !next.match?.pendingResult && !before.ended && !next.ended && !next.seats[action.seat].eliminated) {
+      newest.after = after; newest.at = next.updatedAt;
+      newest.action = { ...newest.action, delta: total };
+      newest.merged = [...(newest.merged ?? []), action.idempotencyKey];
+      next.undoHistory = prune(history, next.turn);
+      next.undo = { actionId: newest.actionId, at: next.updatedAt, before: newest.before };
       return;
     }
   }
@@ -167,6 +193,8 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry, fieldDepar
     if (activated) delete activated.revealExpired;
     // Device reports belong to the table; even a coalesced camera action must not undo them.
     copy.detection = structuredClone(state.detection ?? {});
+    // Where a proxy is drawn on a camera picture is not a game action: no Undo moves it back, and a drag never blocks an Undo.
+    if (state.proxyLayouts) copy.proxyLayouts = structuredClone(state.proxyLayouts); else delete copy.proxyLayouts;
     for (const origin of copy.effectTracking?.origins ?? []) if (origin.pool) delete origin.candidates;
     copy.ended = state.ended; copy.winnerSeat = state.winnerSeat;
     copy.match = structuredClone(state.match);
@@ -221,7 +249,7 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry, fieldDepar
     seat.accountDeleted = true; seat.eliminated = true; seat.twin = []; seat.knownHand = [];
   }
   const living = restored.seats.filter(s=>!s.eliminated);
-  restored.ended = living.length <= 1;
+  restored.ended = remoteGameDecided(restored);
   restored.winnerSeat = restored.ended ? living[0]?.seat ?? null : null;
   // In FFA, undoing an earlier elimination can reopen a game ended by another
   // player's later action. The three-way inverse keeps that later result, so
@@ -327,13 +355,15 @@ function restoreRemoteUndo(state: RemoteState, entry: RemoteUndoEntry, fieldDepa
   return restoreRemoteUndo(next, previous, fieldDeparturesOn);
 }
 
+/** Every other action that one Undo of `targetActionId` also reverses: its linked actions, and the actions merged into any of them. */
 export function remoteUndoLinkedIds(state: RemoteState, targetActionId: string): string[] {
-  const ids: string[] = [];
+  const entry = (id: string) => state.undoHistory?.find(item => item.actionId === id);
+  const ids: string[] = [...(entry(targetActionId)?.merged ?? [])];
   let id = targetActionId;
-  while (ids.length < 2) {
-    const linked = state.undoHistory?.find(item => item.actionId === id)?.undoWith;
+  for (let links = 0; links < 2; links++) {
+    const linked = entry(id)?.undoWith;
     if (!linked) break;
-    ids.push(linked);
+    ids.push(linked, ...(entry(linked)?.merged ?? []));
     id = linked;
   }
   return ids;
@@ -367,7 +397,7 @@ export function remoteUndoLabel(action: RemoteAction, position?: RemotePosition)
     case "time.set": return `Set the timer to ${remoteTimerDurationLabel(action.minutes)}`;
     case "time.off": return "Turned off the match timer";
     case "twin.move": return `${name} → ${action.deckPlacement === "top" ? "Top of Deck" : action.deckPlacement === "shuffle" ? "Deck (shuffle)" : zone(action.zone, action.slot)}`;
-    case "twin.place": return action.summon ? `${summonName(action.summon.kind)}: ${name} (${action.summon.materialRefs.length} material${action.summon.materialRefs.length === 1 ? "" : "s"})` : `${name} placed → ${zone(action.zone, action.card.slot)}`;
+    case "twin.place": return action.practiceProxy ? `${name} (proxy) placed → ${zone(action.zone, action.card.slot)}` : action.summon ? `${summonName(action.summon.kind)}: ${name} (${action.summon.materialRefs.length} material${action.summon.materialRefs.length === 1 ? "" : "s"})` : `${name} placed → ${zone(action.zone, action.card.slot)}`;
     case "twin.attach": return `${summonName(action.kind)}: ${name} (${action.materialRefs.length} material${action.materialRefs.length === 1 ? "" : "s"})`;
     case "twin.detach": return `${name}: material detached`;
     case "twin.flip": return action.tokenStats ? `${name} ATK/DEF set` : `${name} flipped ${action.faceUp ? "up" : "down"}`;

@@ -105,12 +105,14 @@ export type RemoteReductionContext = {
   nameInPlace?: 1;
   namedPileDepartures?: 1;
   provenDepartureDefaults?: 1;
+  /** Quick LP changes in a row are one Undo step. Absent on historic events: each change keeps its own step there. */
+  lpUndoMerge?: 1;
 };
 /** Persist current reducer semantics for live actions and account-deletion concessions. */
 export const REMOTE_REDUCTION_VERSIONS = {
   undoVersion: 1, matchFlowVersion: 2, matchTimerEdits: 1, sharedSideClock: 1, matchTimerReset: 1, twinPlacementGuard: 11, fieldFaceState: 2, setReturnFaceState: 1,
   pileArrivalGuard: 2, handKnowledge: 1, handReview: 1, handCountCorrections: 1, quitGameOnly: 1, foreignTokens: 1, givenCards: 1, playerIdentityLock: 2, proxyPlacementGuard: 1,
-  fieldDepartureVersion: 1, pileFanVersion: 1, nameInPlace: 1, namedPileDepartures: 1, provenDepartureDefaults: 1,
+  fieldDepartureVersion: 1, pileFanVersion: 1, nameInPlace: 1, namedPileDepartures: 1, provenDepartureDefaults: 1, lpUndoMerge: 1,
 } as const satisfies RemoteReductionContext;
 
 export function initialDeckChecks(format = normalizeRemoteFormat()): RemoteDeckChecks {

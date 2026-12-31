@@ -5,14 +5,16 @@ import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
 import { byAreaDesc, defaultSideFor, displayCalibration, fieldGridCells, projectCell } from "@/lib/remote/zone-grid";
 import { useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
 import { PharaohOverlaySvg } from "./pharaoh-overlay";
+import { turnCalibration } from "@/lib/remote/feed-rotation";
 import s from "./lobby-camera-preview.module.css";
 
 /**
  * The zone grid over a camera picture, drawn through the saved calibration. Dashed while it is only a guess.
  * `activity` (the DuelCam green room) draws the skinned playmat overlay instead of the plain grid.
+ * `rotated`: the picture under it is turned by 180 degrees; the zones move with it and their names stay upright.
  */
-export function PreviewGrid({calibration,format,kind,guess=false,large=false,ratio=16/9,activity=false}:{calibration?:FieldCalibration;format:FieldFormat;kind:"webcam"|"phone";guess?:boolean;large?:boolean;ratio?:number;activity?:boolean}){
-  const grid=displayCalibration(calibration,defaultSideFor(kind));
+export function PreviewGrid({rotated=false,calibration,format,kind,guess=false,large=false,ratio=16/9,activity=false}:{rotated?:boolean;calibration?:FieldCalibration;format:FieldFormat;kind:"webcam"|"phone";guess?:boolean;large?:boolean;ratio?:number;activity?:boolean}){
+  const saved=displayCalibration(calibration,defaultSideFor(kind)),grid=useMemo(()=>rotated?turnCalibration(saved):saved,[saved,rotated]);
   if(activity)return <ActivityPreviewGrid grid={grid} format={format} guess={guess} large={large}/>;
   return <svg className={s.fieldGrid} viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden data-guess={guess||undefined} data-large={large||undefined} data-testid="lobby-cam-grid">
     {byAreaDesc(fieldGridCells(format,grid)).map(cell=>{const {corners,center}=projectCell(cell,grid);return <g key={cell.zone}>

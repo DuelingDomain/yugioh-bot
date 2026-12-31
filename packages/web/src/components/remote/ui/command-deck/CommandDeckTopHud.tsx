@@ -1,0 +1,305 @@
+"use client";
+
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useActivityTableSlot, type ActivityLeave } from "@/lib/activity/table-slot";
+import { DuelTimer } from "../chrome";
+import { Icon } from "../icons";
+import { LpPopover, type LpUndo, type OnLp } from "../lp-popover";
+import type { PipLayout } from "./pip-state";
+import cd from "./command-deck.module.css";
+
+export type HudLpSeat = {
+  seat: number;
+  name: string;
+  color: string;
+  you: boolean;
+  turn: boolean;
+  lp: number;
+  canLp: boolean;
+  direct?: { atk?: number };
+  pickPlate?: boolean;
+  onPlate?: () => void;
+  onLp: OnLp;
+  lpUndo?: LpUndo;
+};
+
+export type CommandDeckTopHudProps = {
+  chip: string;
+  startedAt: number | null;
+  endedAt?: number | null;
+  matchTimer?: ReactNode;
+  adminWatchers?: string[];
+  health: { q: "good" | "warn" | "bad" | "off"; text: string };
+  healthOpen: boolean;
+  onHealth: (el: HTMLElement) => void;
+  logOpen: boolean;
+  logDot: boolean;
+  onLog: (el: HTMLElement) => void;
+  settingsOpen: boolean;
+  onSettings: (el: HTMLElement) => void;
+  zones?: { on: boolean; onToggle: () => void; testId?: string };
+  give?: { active: boolean; onGive: () => void };
+  /** 1v1 Virtual Field toggle (W); absent in practice and multi-seat tables. */
+  field?: { open: boolean; onToggle: () => void };
+  /** 1v1 only: Focus vs 50/50 Split toggle. */
+  layout1v1?: { value: PipLayout; onChange: (next: PipLayout) => void };
+  /** 1v1 only: compact LP pill cluster in top-left HUD. */
+  lpSeats?: readonly HudLpSeat[];
+  leave?: ActivityLeave;
+};
+
+function HudLpPill({ seat }: { seat: HudLpSeat }) {
+  const [prefill, setPrefill] = useState<string | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const directive = !!seat.direct || !!seat.pickPlate;
+
+  const onClick = () => {
+    if (seat.pickPlate && seat.onPlate) {
+      seat.onPlate();
+      return;
+    }
+    if (!seat.canLp) return;
+    if (prefill !== null) setPrefill(null);
+    else setPrefill(seat.direct?.atk ? `-${seat.direct.atk}` : "");
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        className={cd.lpPill}
+        data-testid={`lp-pill-${seat.seat}`}
+        data-turn={seat.turn ? "true" : undefined}
+        aria-current={seat.turn ? "true" : undefined}
+        data-direct={directive ? "true" : undefined}
+        disabled={!seat.canLp && !seat.pickPlate}
+        aria-haspopup={seat.pickPlate ? undefined : "dialog"}
+        aria-expanded={seat.pickPlate ? undefined : prefill !== null}
+        aria-label={`${seat.name}, ${seat.lp} life points${directive ? ". Attack directly" : ". Change LP"}`}
+        title={directive ? "Attack directly" : `Change ${seat.you ? "your" : `${seat.name}'s`} LP`}
+        onClick={onClick}
+      >
+        <span className={cd.lpPipDot} style={{ "--c": seat.color } as CSSProperties} />
+        <span className={cd.lpText}>
+          <span className={cd.lpName}>{seat.name}</span>
+          <span className={cd.lpValue} data-low={seat.lp < 2500 ? "true" : undefined}>
+            {seat.lp.toLocaleString()}
+          </span>
+        </span>
+        {seat.turn ? <span className={cd.lpTurn} data-testid={`lp-turn-${seat.seat}`}>Turn</span> : null}
+      </button>
+      {prefill !== null && seat.canLp ? (
+        <LpPopover
+          anchor={btnRef}
+          placement="below"
+          seat={seat.seat}
+          name={seat.name}
+          you={seat.you}
+          lp={seat.lp}
+          prefill={prefill}
+          onLp={seat.onLp}
+          undo={seat.lpUndo}
+          onClose={() => setPrefill(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function CommandDeckTopHud({
+  chip,
+  startedAt,
+  endedAt = null,
+  matchTimer,
+  adminWatchers = [],
+  health,
+  healthOpen,
+  onHealth,
+  logOpen,
+  logDot,
+  onLog,
+  settingsOpen,
+  onSettings,
+  zones,
+  give,
+  field,
+  layout1v1,
+  lpSeats,
+  leave,
+}: CommandDeckTopHudProps) {
+  const activity = useActivityTableSlot();
+
+  return (
+    <header className={cd.topHud} data-testid="cd-top-hud">
+      {/* Top-Left Glass Cluster: Status + Timer + 1v1 LP Pills */}
+      <div className={cd.hudCluster} data-testid="cd-hud-left">
+        <button
+          type="button"
+          className={cd.hudBtn}
+          aria-haspopup="dialog"
+          aria-expanded={healthOpen}
+          aria-label={`Feeds: ${health.text}`}
+          title={health.text}
+          data-layer-opener
+          data-testid="health-chip"
+          onClick={event => onHealth(event.currentTarget)}
+        >
+          <span className={cd.hudDot} data-q={health.q} />
+          <span className={cd.hudMeta}>{chip}</span>
+        </button>
+
+        {matchTimer !== undefined ? matchTimer : <DuelTimer startedAt={startedAt} endedAt={endedAt} />}
+
+        {adminWatchers.length ? (
+          <span
+            className={cd.hudAdmin}
+            role="status"
+            data-testid="admin-watching-badge"
+            title="An admin can see this table as a spectator. Hidden cards stay hidden."
+          >
+            Admin · {adminWatchers.join(", ")}
+          </span>
+        ) : null}
+
+        {lpSeats && lpSeats.length > 0 ? (
+          <>
+            <span className={cd.hudDivider} aria-hidden="true" />
+            <div className={cd.lpCluster} role="group" aria-label="Life points" data-testid="cd-lp-cluster">
+              {lpSeats.map(seat => (
+                <HudLpPill key={seat.seat} seat={seat} />
+              ))}
+            </div>
+          </>
+        ) : null}
+      </div>
+
+      {/* Top-Right Glass Cluster: [Focus | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
+      <div className={cd.hudCluster} data-testid="cd-hud-right">
+        <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles">Players ···</summary><div className={cd.seatActionsPanel} data-cd-seat-actions="" /></details>
+        {layout1v1 ? (
+          <div className={cd.layoutSeg} role="group" aria-label="Camera layout" data-testid="cd-layout-toggle">
+            <button
+              type="button"
+              className={cd.layoutSegBtn}
+              aria-pressed={layout1v1.value === "pip"}
+              data-testid="cd-layout-pip"
+              title="Focus view"
+              onClick={() => layout1v1.onChange("pip")}
+            >
+              Focus
+            </button>
+            <button
+              type="button"
+              className={cd.layoutSegBtn}
+              aria-pressed={layout1v1.value === "split"}
+              data-testid="cd-layout-split"
+              onClick={() => layout1v1.onChange("split")}
+            >
+              Split
+            </button>
+          </div>
+        ) : null}
+
+        <button
+          type="button"
+          className={cd.hudBtn}
+          aria-haspopup="dialog"
+          aria-expanded={logOpen}
+          aria-label="History"
+          title="History: match log and recent actions"
+          data-layer-opener
+          data-testid="log-button"
+          onClick={event => onLog(event.currentTarget)}
+        >
+          <Icon name="log" />
+          <span className={cd.actionLabel}>History</span>
+          {logDot ? <span className={cd.hudUnread} aria-hidden="true" /> : null}
+        </button>
+
+        {give ? (
+          <button
+            type="button"
+            className={`${cd.hudBtn} ${cd.cdHideCompact}`}
+            aria-pressed={give.active}
+            data-testid="cd-give-card"
+            title="Give a card to an opponent's field"
+            onClick={give.onGive}
+          >
+            <Icon name="swap" />
+            <span>Give Card</span>
+          </button>
+        ) : null}
+
+        {zones ? (
+          <button
+            type="button"
+            className={`${cd.hudBtn} ${cd.cdHideCompact}`}
+            aria-pressed={zones.on}
+            aria-label="Zones"
+            aria-keyshortcuts="G"
+            data-testid={zones.testId ?? "top-zones-toggle"}
+            title={zones.on ? "Hide the zone overlay on your camera (G)" : "Show the zone overlay on your camera (G)"}
+            onClick={zones.onToggle}
+          >
+            <Icon name="grid" />
+            <span>Zones</span>
+            <kbd>G</kbd>
+            <span className={cd.hudZoneDot} aria-hidden="true" />
+          </button>
+        ) : null}
+
+        {field ? (
+          <button
+            type="button"
+            className={cd.hudBtn}
+            aria-pressed={field.open}
+            aria-label="Field"
+            aria-keyshortcuts="W"
+            data-testid="cd-field-toggle"
+            title={field.open ? "Hide the virtual field (W)" : "Show the virtual field (W)"}
+            onClick={field.onToggle}
+          >
+            <Icon name="layers" />
+            <span>Field</span>
+            <kbd>W</kbd>
+          </button>
+        ) : null}
+
+        {give || zones ? (
+          <details className={cd.moreActions} onKeyDown={event => {
+            if (event.key === "Escape") {
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector("summary")?.focus();
+              event.stopPropagation();
+            }
+          }}>
+            <summary className={cd.hudBtn} aria-label="More table actions" title="More table actions">•••</summary>
+            <div className={cd.morePanel}>
+              {give ? <button type="button" className={cd.hudBtn} aria-pressed={give.active} onClick={give.onGive}>Give Card</button> : null}
+              {zones ? <button type="button" className={cd.hudBtn} aria-pressed={zones.on} onClick={zones.onToggle}>Zones</button> : null}
+            </div>
+          </details>
+        ) : null}
+
+        {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} /> : null}
+
+        <button
+          type="button"
+          className={cd.hudBtn}
+          aria-haspopup="dialog"
+          aria-expanded={settingsOpen}
+          aria-label="Settings"
+          aria-keyshortcuts=","
+          title="Settings (press ,)"
+          data-layer-opener
+          data-testid="settings-button"
+          onClick={event => onSettings(event.currentTarget)}
+        >
+          <Icon name="gear" />
+          <span className={cd.actionLabel}>Settings</span>
+        </button>
+      </div>
+    </header>
+  );
+}

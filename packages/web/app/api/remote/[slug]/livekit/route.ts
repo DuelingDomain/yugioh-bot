@@ -1,5 +1,6 @@
 import { REMOTE_TABLE_TALK, remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { remoteAssert } from "@yugidraft/shared/remote";
+import { remoteHasNoIdleLimit } from "@yugidraft/shared/services";
 import { AccessToken, TrackSource } from "livekit-server-sdk";
 import { admitSpectator, makeRoomForPlayer, remoteVoiceRoom } from "@/lib/remote/spectator-server";
 export const runtime = "nodejs";
@@ -9,7 +10,7 @@ export async function POST(_request: Request, context: RemoteRouteContext) {
   try {
     const { slug } = await context.params;
     const room = actor.remote.connectionAccess(slug, actor.guildId, actor.userId);
-    remoteAssert(room.status !== "ended" && Date.now() - room.lastEventAt < 10 * 60_000, "Table has ended", 409);
+    remoteAssert(room.status !== "ended" && (remoteHasNoIdleLimit(room) || Date.now() - room.lastEventAt < 10 * 60_000), "Table has ended", 409);
     if (room.solo && new URL(_request.url).searchParams.get("receive") !== "1") return remoteJson({ mode: "solo", required: false, code: "SOLO_LOCAL_PREVIEW", message: "Solo tables use a local camera preview; no LiveKit token is needed." });
     if (!process.env.LIVEKIT_URL || !process.env.LIVEKIT_API_KEY || !process.env.LIVEKIT_API_SECRET) {
       return remoteJson({ error: "Video is not configured", code: "LIVEKIT_UNAVAILABLE" }, 503);

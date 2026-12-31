@@ -114,13 +114,13 @@ function SeatCard({ room, seat, mine, host, editable, decks, busy, step, operati
   </li>;
 }
 
-/** A player alone at the table opens a solo demo in one click (the same action as More → Solo demo). */
+/** A player alone at the table opens solo practice in one click (the same action as More → Solo practice). */
 function SoloDemoButton({ start }: { start: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const open = () => { setBusy(true); setProblem(""); void start().catch((e: unknown) => setProblem(e instanceof Error ? e.message : "Could not start the solo demo.")).finally(() => setBusy(false)); };
+  const open = () => { setBusy(true); setProblem(""); void start().catch((e: unknown) => setProblem(e instanceof Error ? e.message : "Could not start solo practice.")).finally(() => setBusy(false)); };
   return <div className={g.soloDemo}>
-    <SheetButton kind="quiet" size="sm" block disabled={busy} onClick={open} data-testid="lobby-solo-demo" title="You play every seat"><FlaskConical size={14} strokeWidth={1.6} aria-hidden />Try solo demo</SheetButton>
+    <SheetButton kind="quiet" size="sm" block disabled={busy} onClick={open} data-testid="lobby-solo-demo" title="Only you and your camera, no opponent"><FlaskConical size={14} strokeWidth={1.6} aria-hidden />Solo practice</SheetButton>
     {problem ? <p className={ui.alert} role="alert">{problem}</p> : null}
   </div>;
 }

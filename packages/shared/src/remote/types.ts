@@ -1,11 +1,12 @@
-import type { RemoteAction, RemoteActionProposal, TwinCard } from "./actions.js";
+import type { RemoteAction, RemoteActionProposal, RemoteProxyLayout, TwinCard } from "./actions.js";
 import type { AttackHints, AttackResolution } from "./attack-resolver.js";
 import type { RemoteDeckChecks, RemoteDeckRegistration, RemoteFormat, RemoteReductionContext } from "./deck-checks.js";
 
 import type { RemoteEffectTracking } from "./effect-tracking.js";
 import type { RemoteBestOf, RemoteFirstPlayerMode, RemoteMatch, RemoteMatchMinutes, RemoteOpening, RemoteTimeEvent } from "./match-contract.js";
 
-export type SeatCount = 2 | 3 | 4;
+/** 1 is the solo practice table: one player, no opponent. Every other table has 2 to 4 seats. */
+export type SeatCount = 1 | 2 | 3 | 4;
 export type RemoteRevealedHand = 'until-played' | 'one-turn';
 export type RemoteVisibility = 'public' | 'private';
 export const REMOTE_DETECTION_DEFAULT = "tap";
@@ -58,6 +59,11 @@ export type RemotePosition = {
   revealedHand?: RemoteRevealedHand;
   /** Table option "Who goes first". Absent on older tables: digital dice. */
   firstPlayer?: RemoteFirstPlayerMode;
+  /**
+   * Where each proxy is drawn on its controller's camera feed, by `remoteProxyLayoutKey(seat, ref)`. Presentation only.
+   * It lives beside the cards, not on them, so a move of a proxy never conflicts with the Undo of a game action.
+   */
+  proxyLayouts?: Record<string, RemoteProxyLayout>;
   /** Pending physical origin choice. No pile is changed until the owner answers. */
   twinConfirmation?: RemoteTwinConfirmation;
   twinConfirmationQueue?: RemoteTwinConfirmation[];
@@ -66,6 +72,8 @@ export type RemoteUndoEntry = {
   actionId: string; actorSeat: number; at: number; turn: number; order: number; action: RemoteAction; cards: string[];
   /** Both actions are reversed atomically when the linked placement is undone. */
   handPlacementId?: string; undoWith?: string; handKnownId?: string;
+  /** Later actions that joined this entry (quick LP changes in a row, a camera read that corrects its own placement): one Undo reverses them all. */
+  merged?: string[];
   /** Server-only snapshots and dependency tracking; omitted from client history. */
   before?: RemotePosition; after?: RemotePosition; blockedBy?: string[]; blocked?: boolean;
   undone?: boolean; reason?: string;

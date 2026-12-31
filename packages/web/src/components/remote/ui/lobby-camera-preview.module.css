@@ -18,7 +18,10 @@
 .feedButton{position:absolute;inset:0;display:block;width:100%;height:100%;padding:0;border:0;background:none;cursor:crosshair}
 .feedButton:disabled{cursor:progress}
 .feedButton:focus-visible{outline:2px solid var(--duel-chain);outline-offset:-2px}
-.readNote{min-height:18px}
+.readNote{overflow-wrap:anywhere}
+.readNote:empty{display:none}
+/* Wraps to the space it gets; never cut. */
+.readHint{min-width:0;color:var(--duel-ink-2);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .phoneStatus{color:var(--duel-ok);font-size:13.5px;font-weight:500}
 .others{display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--duel-rule-lo)}
 .others p{margin:0}
@@ -94,7 +97,9 @@
 @media (max-width:600px){.fieldGrid[data-large] text{font-size:34px}}
 /* A click on the picture opens the large check. */
 .view[data-expandable]{cursor:zoom-in}
-.expand{position:absolute;right:8px;top:8px;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;border:1px solid var(--duel-rule);background:rgb(7 11 21/.78);color:var(--duel-ink);font-size:12px;letter-spacing:.04em;cursor:pointer}
+.viewTools{position:absolute;right:8px;top:8px;z-index:3;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.rotateCorner{position:absolute;right:8px;top:8px;z-index:3}
+.expand{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:99px;border:1px solid var(--duel-rule);background:rgb(7 11 21/.78);color:var(--duel-ink);font-size:12px;letter-spacing:.04em;cursor:pointer}
 .expand:hover{border-color:var(--duel-chain)}
 .expand:focus-visible{outline:2px solid var(--duel-chain);outline-offset:2px}
 
@@ -110,6 +115,11 @@
 .advanced{border:1px solid var(--duel-rule-lo);border-radius:8px;padding:0 10px}
 .advanced>summary{cursor:pointer;padding:8px 0;color:var(--duel-ink-2);font-size:13.5px}
 .advanced[open]>summary{margin-bottom:6px}
+.advanced>summary:hover,.detection>summary:hover{color:var(--duel-ink)}
+/* "Advanced": readable text, a full-height target and a focus ring. */
+.detection>summary{width:fit-content;min-height:40px;padding:8px 0;color:var(--duel-ink-2);font-size:14px;line-height:24px;cursor:pointer}
+.detection>summary:focus-visible{outline:2px solid var(--duel-pen-ink);outline-offset:2px;border-radius:4px}
+.zoneButton.zoneButton{min-height:40px;color:var(--duel-ink)}
 .advanced>summary:focus-visible{outline:2px solid var(--duel-pen-ink);outline-offset:2px}
 
 /* DuelCam Activity: the webcam runs in the browser companion. */

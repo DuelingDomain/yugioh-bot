@@ -95,6 +95,8 @@ const deferred = <T,>() => {
 beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
+  // Most cases here are about automatic piles; the default (off) has its own cases.
+  setAutoPiles(true);
   state.fieldWatch=null;state.roomHook=null;
   state.initialSource = "photo";
   snapshots.length = 0; clones.length = 0;
@@ -123,7 +125,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback => callback(new Blob(["fixture"], { type: "image/jpeg" })));
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setAutoPiles(undefined); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function renderLab() {
   render(<VisionLab />);
@@ -420,6 +422,7 @@ it('shows the default-off consent prompt once under React StrictMode',async()=>{
 
 // Field watcher lifecycle shares this existing browser test file.
 import { useFieldWatcher } from "../src/lib/remote/use-field-watcher";
+import { setAutoPiles } from "../src/lib/remote/auto-piles";
 import { FieldCalibrationControl } from "../src/components/remote/field-calibration";
 
 describe('field calibration modal',()=>{
@@ -1185,6 +1188,43 @@ it.each(['moved','removed'] as const)('leaves a proxy marker out of Card notices
  }finally{fixture.dispose();}
 });
 
+describe('a field update that did not save',()=>{
+ it.each(['the card leaves','the write saves later'])('is silent during its retries, and its Retry banner goes away when %s',async ending=>{
+  let fail=true;
+  const fixture=await typedWatcherFixture(cards[0],'M2',[],'placed',undefined,async()=>{if(fail)return false;});
+  try{
+   vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval']});
+   const advance=async(ms:number)=>{await act(async()=>{await vi.advanceTimersByTimeAsync(ms);});};
+   await fixture.emit();await advance(500);
+   expect(fixture.post).toHaveBeenCalled();
+   expect(document.body.textContent).not.toMatch(/Could not save/);
+   await advance(3000);
+   expect(screen.getByRole('button',{name:'Retry field update'})).toBeInTheDocument();
+   if(ending==='the card leaves')fixture.track.removed=true;
+   else{fail=false;await fixture.emit();}
+   await advance(2500);
+   expect(screen.queryByRole('button',{name:'Retry field update'})).toBeNull();
+   expect(document.body.textContent).not.toMatch(/Could not save/);
+  }finally{vi.useRealTimers();fixture.dispose();}
+ });
+ it('tries again by itself with the same key when the connection is back',async()=>{
+  const {noteOutage,noteReachable,OutageGaveUpError}=await import('../src/lib/remote/outage');
+  let down=true;
+  const fixture=await typedWatcherFixture(cards[0],'M2',[],'placed',undefined,async()=>{if(down)throw new OutageGaveUpError();});
+  try{
+   vi.useFakeTimers({toFake:['setTimeout','clearTimeout','setInterval','clearInterval','Date']});
+   const advance=async(ms:number)=>{await act(async()=>{await vi.advanceTimersByTimeAsync(ms);});};
+   noteOutage(new TypeError('Failed to fetch'));
+   // The write waits about three minutes for the connection, then gives up.
+   await fixture.emit();await advance(200_000);
+   expect(screen.queryByRole('button',{name:'Retry field update'})).toBeNull();
+   down=false;await act(async()=>{noteReachable();});await advance(100);
+   const placed=fixture.post.mock.calls.filter(([proposal])=>proposal.type==='twin.place');
+   expect(new Set(placed.map(call=>call[1])).size).toBe(1);
+   expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({cardId:cards[0].passcode,zone:'monster',slot:2})]);
+  }finally{vi.useRealTimers();noteReachable();fixture.dispose();}
+ });
+});
 it.each(['Undo','Retry field update'])('shows the %s notice ahead of a proxy clash',async notice=>{
  const proxy={ref:'given',cardId:cards[0].passcode,name:cards[0].name,ownerSeat:1,zone:'monster',slot:4,faceUp:true,position:'attack'} as const;
  const fixture=await typedWatcherFixture(cards[0],'M2',[proxy],'placed',undefined,async()=>{if(notice==='Retry field update')return false;});
@@ -1195,7 +1235,8 @@ it.each(['Undo','Retry field update'])('shows the %s notice ahead of a proxy cla
    fixture.room().state.undo.at=Date.now();
    fixture.refresh();
   }
-  expect(await screen.findByRole('button',{name:notice})).toBeInTheDocument();
+  // The Retry banner comes after the silent retries.
+  expect(await screen.findByRole('button',{name:notice},{timeout:4000})).toBeInTheDocument();
   const clashing=fixture.addTrack({id:'clashing',zone:'M4'});
   await fixture.emit({track:{...clashing}});
   expect(screen.getByRole('button',{name:notice})).toBeInTheDocument();
@@ -2630,6 +2671,57 @@ describe('DuelCam Activity field clearing',()=>{
   }finally{fixture.dispose();vi.mocked(performance.now).mockRestore();vi.useRealTimers();setActivityRuntime(null);}
  }
  const zoneOf=(fixture:Awaited<ReturnType<typeof typedWatcherFixture>>,ref:string)=>fixture.room().state.seats[0].twin.find((c:any)=>c.ref===ref)?.zone;
+ it.each([true,false])('with automatic piles off, clears a lifted card quietly with no pile entry, and Undo puts it back (DuelCam: %s)',async activity=>{
+  const {RecentDepartures}=await import('../src/components/remote/ui/recent-departures'),{setActivityRuntime}=await import('../src/lib/activity/runtime');
+  setAutoPiles(false);
+  await activityFixture(async(fixture,advance,clock)=>{
+   if(!activity){setActivityRuntime(null);fixture.refresh();}
+   const watch=state.fieldWatch.watch;
+   watch.getSnapshot=()=>watch.snapshot;watch.isRemoved=(id:string)=>id===man.ref&&fixture.track.removed;
+   Object.assign(fixture.track,{removed:true,visible:false,lastSeen:clock()});
+   // The camera reports an empty cell, or follows the card itself into the Graveyard.
+   if(activity)await fixture.emit({type:'removed',reason:'empty',removedAt:clock(),track:{...fixture.track}});
+   else{Object.assign(fixture.track,{removed:false,visible:true,zone:'GY'});await fixture.emit({type:'moved',track:{...fixture.track}});}
+   // The card then shows on the Graveyard, and an unknown one on the Banished pile.
+   const top=fixture.addTrack({id:'gy-man',zone:'GY',cardId:cards[0].cardId,faceDown:false,state:'identified',removed:false,visible:true,firstSeen:clock(),lastSeen:clock(),restSince:clock()});
+   await fixture.emit({type:'placed',track:{...top}});
+   await fixture.emit({type:'prompt',reason:'uncertain',result:undefined,track:{...top,id:'banished-unknown',zone:'BANISHED',cardId:undefined,state:'prompt'}});
+   await advance(2000);
+   expect(zoneOf(fixture,man.ref)).toBe('departing');
+   await act(async()=>fixture.refresh());
+   render(<RecentDepartures room={fixture.room()} seat={0} onAction={vi.fn()}/>);
+   for(const id of ['recent-departures','field-departures','field-departure-toast','field-watcher-prompt'])expect(screen.queryByTestId(id)).toBeNull();
+   await advance(11_000);
+   expect(zoneOf(fixture,man.ref)).toBeUndefined();
+   expect(zoneOf(fixture,back.ref)).toBe('spell-trap');
+   const sent=fixture.post.mock.calls.map(([p]:any[])=>p);
+   expect(sent.map((p:any)=>[p.type,p.zone])).toEqual([['twin.move','departing'],['twin.remove',undefined]]);
+   const retired=fixture.room().events.at(-1);
+   await act(async()=>{await fixture.action({type:'undo',actorSeat:0,targetActionId:retired.id});fixture.refresh();});
+   await advance(500);
+   expect(zoneOf(fixture,man.ref)).toBe('monster');
+  });
+ });
+ it('with automatic piles off, an Xyz Monster that left takes its materials with it, and Undo brings all of them back',async()=>{
+  setAutoPiles(false);
+  await activityFixture(async(fixture,advance,clock)=>{
+   const watch=state.fieldWatch.watch;
+   const under='under-xyz';
+   await act(async()=>{await fixture.action({type:'twin.place',actorSeat:0,seat:0,zone:'monster',card:{ref:under,slot:4,cardId:cards[1].passcode,name:cards[1].name,faceUp:true,position:'attack'}});fixture.refresh();});
+   await act(async()=>{await fixture.action({type:'twin.attach',actorSeat:0,seat:0,cardRef:man.ref,kind:'xyz',materialRefs:[under]});fixture.refresh();});
+   expect(zoneOf(fixture,under)).toBe('material');
+   watch.getSnapshot=()=>watch.snapshot;watch.isRemoved=(id:string)=>id===man.ref&&fixture.track.removed;
+   Object.assign(fixture.track,{removed:true,visible:false,lastSeen:clock()});
+   await fixture.emit({type:'removed',reason:'empty',removedAt:clock(),track:{...fixture.track}});
+   await advance(2000);await act(async()=>fixture.refresh());await advance(11_000);
+   expect(fixture.room().state.seats[0].twin.map((c:any)=>c.ref)).toEqual([back.ref]);
+   const retired=fixture.room().events.at(-1);
+   await act(async()=>{await fixture.action({type:'undo',actorSeat:0,targetActionId:retired.id});fixture.refresh();});
+   await advance(500);
+   expect(zoneOf(fixture,man.ref)).toBe('monster');
+   expect(fixture.room().state.seats[0].twin.find((c:any)=>c.ref===under)).toMatchObject({zone:'material',materialOf:man.ref});
+  });
+ });
  it('takes lifted cards off the field with no GY when the camera sees no GY card, with one "Left the field" chip',async()=>{
   const {RecentDepartures}=await import('../src/components/remote/ui/recent-departures');
   await activityFixture(async(fixture,advance,clock)=>{

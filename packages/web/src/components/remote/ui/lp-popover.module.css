@@ -1,0 +1,22 @@
+/* Quick LP: the same panel look as the coin and die menu and the match timer. */
+.pop{position:fixed;z-index:80;box-sizing:border-box;width:min(288px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line2,#3a3052);border-radius:12px;background:var(--p0,#0d0819);color:var(--ink,#f1ead9);box-shadow:0 12px 36px #0008}
+.pop[data-floating]{z-index:140}
+.head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.head h3{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 16px/1.25 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
+.head b{flex:none;font:700 20px/1.25 var(--font-duel-display),Oxanium,sans-serif;font-variant-numeric:tabular-nums}
+/* 16 px: a smaller text makes a phone zoom in on the box. */
+.pop .field{box-sizing:border-box;width:100%;height:40px;padding:0 12px;border:1px solid var(--line2,#3a3052);border-radius:8px;background:rgb(0 0 0/.3);color:inherit;font:600 16px/1 var(--font-duel-display),Oxanium,sans-serif}
+.field::placeholder{color:var(--ink3,#aaa1ba);opacity:1}
+.field[aria-invalid="true"]{border-color:var(--loss,#ff8f84)}
+/* The line keeps its height, so the buttons do not move while you type. */
+.preview{margin:0;min-height:18px;font:600 13px/18px var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums;color:var(--ink2,#d4cbbd)}
+.preview[data-bad]{color:var(--loss,#ff8f84)}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pop .step{box-sizing:border-box;height:40px;padding:0 8px;border:1px solid var(--line2,#3a3052);border-radius:8px;background:var(--p2,#1c1334);color:var(--ink,#f1ead9);font:600 14px/1 var(--font-duel-display),Oxanium,sans-serif}
+.step:not(:disabled,[aria-disabled="true"]):hover{border-color:var(--pen,#a78bff)}
+.minus:not(:disabled):hover{color:var(--loss,#ff8f84)}.plus:not(:disabled):hover{color:var(--ok,#79d9a8)}
+.pop .step:is(:disabled,[aria-disabled="true"]){color:var(--ink3,#aaa1ba);background:none;border-color:var(--line,#2a2340);cursor:default}
+.pop .undo{font-family:var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-weight:700}
+@media (pointer:coarse){.pop .step,.pop .field{height:44px}}
+
+.entry{display:flex;gap:6px;min-width:0}.entry .field{min-width:0;flex:1}.pop .apply{border:1px solid #9b7eff;border-radius:8px;background:#7c5cff;color:white;padding:0 12px;font-size:13px}.pop .apply:disabled{opacity:.45}

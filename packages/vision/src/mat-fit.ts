@@ -8,6 +8,8 @@ export interface MatFitOptions {
   mirrored?:boolean;
   /** Minimum time budget from the start of the fit. Defaults to 1100 ms. */
   budgetMs?:number;
+  /** Look only at this share (0..1) of the picture, around its centre. A mat far from the camera has zones too small for the full view. */
+  zoom?:number;
 }
 export interface MatFitResult {
   /** Image-clockwise TL, TR, BR, BL, normalized like FieldCalibration. May extrapolate off camera. */
@@ -29,6 +31,10 @@ const MIN_SPARSE_BOXES=4;
 const MIN_LATTICE_INLIERS=6;
 const FIT_BUDGET_MS=1100;
 const PREVIEW_WIDTH=832;
+/** Below this brightness (0..1) even the brightest parts of the picture show nothing to fit. */
+const DARK_LEVEL=.055;
+/** A dim or washed-out picture is stretched to the full tone range, at most this much (more would only lift sensor noise). */
+const MAX_TONE_GAIN=10;
 const fitTimedOut=Symbol('mat fit timed out');
 type CheckBudget=()=>void;
 const median=(v:number[])=>{v.sort((a,b)=>a-b);return (v[(v.length-1)>>1]+v[v.length>>1])/2;};
@@ -77,6 +83,14 @@ function blur(a:Float32Array,w:number,h:number,sigma:number,checkBudget:CheckBud
   };
   return pass(pass(a,w,h),h,w);
 }
+/** A dark mat or weak light squeezes the printed lines into a few levels. Normal pictures stay exactly as they are. */
+function stretchTone(gray:Float32Array,checkBudget:CheckBudget) {
+  const low=percentile(gray,.01,checkBudget),high=percentile(gray,.99,checkBudget),range=high-low;
+  if(range<.01||(range>=.5&&high>=.6))return;
+  const gain=Math.min(MAX_TONE_GAIN,.9/range);
+  if(gain<=1)return;
+  for(let i=0;i<gray.length;i++)gray[i]=Math.max(0,Math.min(1,.05+(gray[i]-low)*gain));
+}
 function ridges(image:RGBAImage,workingWidth:number,checkBudget:CheckBudget) {
   // Exact area averages keep thin strokes stable across camera resolutions.
   // Every ridge kernel and rectangle step runs on a bounded working raster.
@@ -115,6 +129,7 @@ function ridges(image:RGBAImage,workingWidth:number,checkBudget:CheckBudget) {
     }
     for(let x=0;x<w;x++)gray[y*w+x]=row[x]/(xSpans[x].width*(y1-y0)*255);
   }
+  stretchTone(gray,checkBudget);
   const tone=gray.slice(),mean=blur(gray,w,h,10,checkBudget);
   for(let i=0;i<gray.length;i++)gray[i]/=mean[i]+.08;
   const gs=blur(gray,w,h,1.1,checkBudget),strength=new Float32Array(w*h),angle=new Float32Array(w*h);
@@ -851,13 +866,81 @@ function fitMatWithinBudget(image:RGBAImage,options:MatFitOptions,start:number):
   return preview??first;
 }
 
+/** The brightest hundredth of the picture (sampled) is still nearly black: the lens is covered or the light is off. */
+function tooDark(image:RGBAImage):boolean {
+  const step=Math.max(1,Math.floor(Math.sqrt(image.width*image.height/20_000))),{data}=image;
+  let bright=0,count=0;
+  for(let y=0;y<image.height;y+=step)for(let x=0;x<image.width;x+=step){
+    const i=(y*image.width+x)*4;
+    count++;if(.299*data[i]+.587*data[i+1]+.114*data[i+2]>DARK_LEVEL*255)bright++;
+  }
+  return bright<.01*count;
+}
+type Corners=NonNullable<MatFitResult['corners']>;
+interface Box {left:number;top:number;width:number;height:number}
+/** Fit one part of the picture at full detail, with the corners in whole-picture coordinates. */
+function fitPart(image:RGBAImage,options:MatFitOptions,{left,top,width,height}:Box,start:number):MatFitResult {
+  if(width<128||height<128)return emptyResult(options,'invalid-frame');
+  const data=new Uint8ClampedArray(width*height*4);
+  for(let y=0;y<height;y++){const from=((top+y)*image.width+left)*4;data.set(image.data.subarray(from,from+width*4),y*width*4);}
+  const result=fitMatWithinBudget({data,width,height},options,start);
+  const back=(corners:Corners)=>corners.map(p=>({x:(left+p.x*width)/image.width,y:(top+p.y*height)/image.height})) as Corners;
+  if(result.corners)result.corners=back(result.corners);
+  if(result.flipped)result.flipped={...result.flipped,corners:back(result.flipped.corners)};
+  return result;
+}
+/** The part of the picture around a grid, with some room on every side. */
+function around(corners:Corners,image:RGBAImage,room:number):Box {
+  const xs=corners.map(p=>p.x*image.width),ys=corners.map(p=>p.y*image.height);
+  const dx=room*(Math.max(...xs)-Math.min(...xs)),dy=room*(Math.max(...ys)-Math.min(...ys));
+  const left=Math.max(0,Math.round(Math.min(...xs)-dx)),top=Math.max(0,Math.round(Math.min(...ys)-dy));
+  return {left,top,width:Math.min(image.width,Math.round(Math.max(...xs)+dx))-left,height:Math.min(image.height,Math.round(Math.max(...ys)+dy))-top};
+}
+/** Room left around the grid in each second look, best first (measured on scaled-down fixtures), and the time after which no new look starts. */
+const SECOND_LOOKS=[.08,.03,.25],SECOND_LOOK_LIMIT_MS=3_500;
+/**
+ * The centre of the picture, for a mat too small in the full view. A crop can cut the mat's outer columns off, and the cards that are
+ * left can then pass for a whole mat. So the fit counts only when a second look around it finds the same grid, and it stays a best guess.
+ */
+function fitZoomed(image:RGBAImage,options:MatFitOptions,zoom:number,start:number):MatFitResult {
+  const width=Math.round(image.width*zoom),height=Math.round(image.height*zoom);
+  const result=fitPart(image,options,{left:(image.width-width)>>1,top:(image.height-height)>>1,width,height},start);
+  if(!result.corners)return result;
+  const [a,b,c,d]=result.corners,length=(p:Point,q:Point)=>Math.hypot((p.x-q.x)*image.width,(p.y-q.y)*image.height);
+  // The seven columns run across the picture, or down it on a sideways mat.
+  const sideways=options.playerSide==='left'||options.playerSide==='right';
+  const pitch=(sideways?length(a,d)+length(b,c):length(a,b)+length(c,d))/2*FIELD_ZONE_PITCH;
+  const same=SECOND_LOOKS.some(room=>{
+    if(performance.now()-start>SECOND_LOOK_LIMIT_MS)return false;
+    const check=fitPart(image,options,around(result.corners!,image,room),performance.now());
+    return [check.corners,check.flipped?.corners].some(grid=>grid?.every((p,i)=>length(p,result.corners![i])<.35*pitch));
+  });
+  if(!same)return emptyResult(options,'inconsistent-zones');
+  return {...result,confidence:'low'};
+}
 /** Fit raw camera pixels before drawing any grid or labels. The unarmed first
  * scale, including camera rotation, sets the deadline for subsequent passes. */
 export function fitMat(image:RGBAImage,options:MatFitOptions={}):MatFitResult {
   const start=performance.now();
   if(!Number.isInteger(image.width)||!Number.isInteger(image.height)||image.width<128||image.height<128||image.width*image.height>16_000_000||image.data.length!==image.width*image.height*4)return emptyResult(options,'invalid-frame');
   if(Math.max(image.width/image.height,image.height/image.width)>6)return emptyResult(options,'invalid-frame');
-  return fitMatWithinBudget(image,options,start);
+  if(tooDark(image))return emptyResult(options,'too-dark');
+  const {zoom=1}=options;
+  return zoom>0&&zoom<1?fitZoomed(image,options,zoom,start):fitMatWithinBudget(image,options,start);
+}
+/** Real mats: seven zone columns by three rows of card-sized slots, as wide as this many times their height. */
+const MAT_SHAPE=2.1;
+/**
+ * A start grid for a mat with no printed zones we can see: centred, shaped like a mat, inside the picture.
+ * It is only a proposal. The caller must ask the player to line it up and must not save it as confirmed.
+ */
+export function proposeMatGrid(aspect:number,orientation:FieldOrientation):FieldCalibration {
+  const picture=Number.isFinite(aspect)&&aspect>0?aspect:16/9;
+  // A sideways camera sees the mat's columns from top to bottom.
+  const shape=orientation.playerSide==='left'||orientation.playerSide==='right'?1/MAT_SHAPE:MAT_SHAPE;
+  const width=Math.min(.84,.84*shape/picture),height=width*picture/shape;
+  const left=(1-width)/2,top=(1-height)/2,right=left+width,bottom=top+height;
+  return createFieldCalibration([{x:left,y:top},{x:right,y:top},{x:right,y:bottom},{x:left,y:bottom}],orientation);
 }
 /** A preview requires a resolved column window, even for a sparse fit. */
 export function matFitCalibration(result:MatFitResult):FieldCalibration|undefined {

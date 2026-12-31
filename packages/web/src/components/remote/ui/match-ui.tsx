@@ -86,7 +86,7 @@ const lpOf = (room: RemoteRoom) => ({ of: (seat: number) => room.state.seats[sea
  * the Life Points tray and the match score. A game that did not decide the match offers Continue to side decking;
  * the final screen names the match winner.
  */
-export function MatchResultScreen({ room, match, mySeat, name, final, busy, error, undo, tournamentResult, rematch, matchTimeControl, onContinue, onLeave, onClose }: {
+export function MatchResultScreen({ room, match, mySeat, name, final, busy, error, undo, tournamentResult, rematch, matchTimeControl, onContinue, onLeave, onClose, onQuit }: {
   room: RemoteRoom; match: Match; mySeat: number; name: (seat: number) => string; final: boolean; busy: boolean;
   /** The last action was refused: shown here, above the result. */ error?: string | null;
   /** A wrong result is fixed with Undo; null when there is nothing to undo. */ undo: { label: string; onUndo: () => void } | null;
@@ -95,6 +95,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
   rematch?: { busy: boolean; onAnswer: (answer: "request" | "accept" | "decline") => void } | null;
   matchTimeControl?: ReactNode;
   onContinue: () => void; onLeave: () => void; onClose: () => void;
+  /** Quit match between the games of a match (opens the table's confirm). Absent when the player may not quit. */ onQuit?: (el: HTMLElement) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
@@ -156,12 +157,14 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
       {!final && match.clock ? <div><MatchTimer match={match} turn={room.state.turn} tournament={room.state.tournament} /> {matchTimeControl}</div> : null}
       {error ? <p className={s.resultError} role="alert" data-testid="match-error">{error}</p> : null}
       {final && rematch && mySeat >= 0 ? <RematchPanel room={room} mySeat={mySeat} name={name} busy={rematch.busy} onAnswer={rematch.onAnswer} /> : null}
-      <div className={resultStyles.actions} data-count={final || undo ? 2 : 1}>
+      <div className={resultStyles.actions} data-count={onQuit && undo && !final ? 3 : final || undo || onQuit ? 2 : 1}>
         {final
           ? <button type="button" className={resultStyles.btn} data-kind={rematch && mySeat >= 0 ? "secondary" : "primary"} data-autofocus={rematch && mySeat >= 0 ? undefined : true} onClick={leave} data-testid="match-leave">Leave</button>
           : <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={onContinue} data-testid="match-continue">Continue to side decking</button>}
         {undo ? <button type="button" className={resultStyles.btn} data-kind="secondary" disabled={busy} onClick={undo.onUndo} title={undo.label} data-testid="match-undo">Undo last action</button> : null}
         {final ? <button type="button" className={resultStyles.btn} data-kind="secondary" onClick={onClose} data-testid="match-view-board">View board</button> : null}
+        {onQuit ? <button type="button" className={cx(resultStyles.btn, s.resultQuit)} data-kind="secondary" aria-haspopup="dialog" data-layer-opener data-testid="dock-quit"
+          onClick={event => onQuit(event.currentTarget)}>Quit match</button> : null}
       </div>
     </div></div>
   </div>;

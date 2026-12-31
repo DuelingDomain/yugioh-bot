@@ -51,7 +51,7 @@ export function PhaseTrack({ seat, name, turn, phase, canAct, onPick, shared = f
   return <ol className={`${s.ptrack} ${turn ? s.pton : ""}${shared ? ` ${s.ptshared}` : ""}`} aria-label={shared ? (turn ? `Phases, ${name}'s turn` : "Phases") : `${name}: phases`} data-testid={shared ? "phase-track" : `phase-track-${seat}`} data-turn={turn || undefined} onKeyDown={onKeys}>
     {PHASES.map((p, i) => <li key={p.id}>
       <button type="button" className={`${s.pbox} ${i < at ? s.done : ""} ${i === at ? s.on : ""}`} aria-current={i === at ? "step" : undefined} data-phase={p.id} data-testid={turn ? `phase-${p.id}` : `phase-${seat}-${p.id}`}
-        tabIndex={turn ? 0 : -1} aria-disabled={!live || undefined}
+        tabIndex={turn ? 0 : -1} aria-disabled={!live || undefined} title={shared ? PHASE_LONG[p.id] : undefined}
         aria-label={`${PHASE_LONG[p.id] ?? p.id}${i === at ? ", current" : i < at ? ", go back to this phase" : ""}${!turn ? `, not ${name}'s turn` : canAct ? "" : ", not your turn"}`}
         onClick={event => { if (event.detail > 0) event.currentTarget.blur(); if (live) onPick(p.id); }}><span className={s.pfull}>{PHASE_SHORT[p.id] ?? p.id}</span><span className={s.pabbr} aria-hidden="true">{PHASE_ABBR[p.id] ?? p.id}</span></button>
     </li>)}

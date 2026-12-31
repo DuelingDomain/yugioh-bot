@@ -1,4 +1,4 @@
-import { remoteProxyClashMessage, remoteProxyInSlot } from "@yugidraft/shared/remote";
+import { remoteCardIsProxy, remoteProxyClashMessage, remoteProxyInSlot } from "@yugidraft/shared/remote";
 import { cardInfo, isMonsterInfo, type CardInfo } from "./catalog";
 import { cardCode, cellsFor, foundationZone, frameOf, mirrorEmz, PENDULUM_CELLS, type TwinCard, type ZoneKey } from "./model";
 
@@ -66,9 +66,9 @@ export function proxyAtLanding(twin: readonly TwinCard[], land: Landing, extraZo
   const proxy = remoteProxyInSlot(twin, land, exceptRef);
   if (proxy) return proxy;
   const cell = cellForLanding(land);
-  if (!cell || !twin.some(card => card.ownerSeat !== undefined)) return;
+  if (!cell || !twin.some(remoteCardIsProxy)) return;
   const drawn = cellsFor(twin, extraZones)[cell].card;
-  return drawn && drawn.ownerSeat !== undefined && drawn.ref !== exceptRef ? drawn : undefined;
+  return drawn && remoteCardIsProxy(drawn) && drawn.ref !== exceptRef ? drawn : undefined;
 }
 
 /**
@@ -86,7 +86,7 @@ export function judgeMove(args: {
   const cell = cellForLanding(land);
   if (cell) {
     const holder = cellsFor(twin, extraZones)[cell].card;
-    const proxy = remoteProxyInSlot(twin, land, card.ref) ?? (holder && holder.ref !== card.ref && holder.ownerSeat !== undefined ? holder : undefined);
+    const proxy = remoteProxyInSlot(twin, land, card.ref) ?? (holder && holder.ref !== card.ref && remoteCardIsProxy(holder) ? holder : undefined);
     if (proxy) return { kind: "refuse", message: proxyDropLabel(proxy) };
     if (holder && holder.ref === card.ref) return { kind: "same" };
     if (holder) return { kind: "refuse", message: `${labelOfCell(land)} is taken. Move that card first.` };

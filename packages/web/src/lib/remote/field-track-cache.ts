@@ -90,6 +90,15 @@ export function fieldTrackMessage(snapshot:FieldSnapshot,entries:ReadonlyMap<str
     cards.push({ref:track.id,cardId,name:entry.name,quad:track.card.quad.map(p=>({x:Math.round(p.x*10000)/10000,y:Math.round(p.y*10000)/10000}))});
   }
   const message=remoteFieldTracksSchema.safeParse({type:'field.tracks',cards:cards.slice(0,20),...(backs.length?{backs:backs.slice(0,22)}:{}),...(calibration?.orientation?{calibration}:{})});
+  // One outline the schema refuses must not take the zone grid from the other players.
+  return message.success?message.data:idleFieldTrackMessage(calibration);
+}
+/**
+ * The message of a reader that sends no cards: Tap to identify, a paused reader or a camera that is still starting.
+ * The other players still get the confirmed zone grid, so their proxies, zone clicks and pile clicks stay on the mat.
+ */
+export function idleFieldTrackMessage(calibration?:FieldCalibration):RemoteFieldTracks {
+  const message=remoteFieldTracksSchema.safeParse({type:'field.tracks',cards:[],...(calibration?.orientation?{calibration}:{})});
   return message.success?message.data:{type:'field.tracks',cards:[]};
 }
 

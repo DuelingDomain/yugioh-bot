@@ -108,6 +108,7 @@
 .app[data-mode="3"] .stage{grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"s0 s1 s2"}
 .app[data-mode="4"] .stage{grid-template-rows:repeat(2,minmax(0,1fr));grid-template-areas:"s0 s1" "s2 s3"}
 .s0{grid-area:s0}.s1{grid-area:s1}.s2{grid-area:s2}.s3{grid-area:s3}
+.app[data-mode="1"] .stage{grid-template-columns:minmax(0,1fr);grid-template-areas:"s0"}
 .app[data-mode="1v1"] :is(.s2,.s3){display:none!important}
 .app[data-mode="3"] .s3{display:none!important}
 .lpstrip{display:none}
@@ -355,21 +356,19 @@
 .lp{display:grid;gap:6px;padding:2px 2px 0}
 .lpmain{display:flex;align-items:center;gap:8px;position:relative;min-width:0}
 .lpl{font:700 calc(11*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.18em;color:var(--ink3);align-self:flex-end;padding-bottom:6px}
-.lpn{position:relative;display:inline-flex;align-items:center;padding:0 4px;margin:0 -4px;border:0;border-radius:8px;background:none;color:inherit;cursor:text;--lp-size:clamp(46px,9cqw,96px);transition:background .2s}
-.lpn:not(:disabled):hover{background:rgb(255 255 255/.07)}.lpn:disabled{cursor:default}
+.lpn{position:relative;display:inline-flex;align-items:center;padding:0 4px;margin:0 -4px;border:0;border-radius:8px;background:none;color:inherit;cursor:pointer;--lp-size:clamp(46px,9cqw,96px);transition:background .2s}
+/* The LP total opens the LP popover: a thin inner line (no layout space) shows that it is a button. */
+.seat:not([data-tile]) .lpn:not(:disabled){box-shadow:inset 0 0 0 1px var(--line2)}
+.lpn:not(:disabled):is(:hover,[aria-expanded=true]){background:rgb(255 255 255/.07)}.lpn:disabled{cursor:default}
+@media (pointer:coarse){.seat:not([data-tile]) .lpn{min-height:40px}}
 .lpn:focus-visible{outline:2px solid var(--gold-ink);outline-offset:2px}
 .lpt{position:absolute;inset:0;opacity:0;pointer-events:none;overflow:hidden;font:inherit}
 .lpn.loss{color:var(--loss)}.lpn.gain{color:var(--gold-ink)}.lpn.low{color:var(--loss)}
 .lpd{font:600 calc(20*var(--u))/1 var(--font-duel-display),Oxanium,sans-serif;opacity:0;color:var(--loss);transition:opacity .4s}.lpd.show{opacity:1}.lpd.gain{color:var(--gold-ink)}
-.lpin{margin-left:auto;width:100px;height:30px;border:1px solid var(--line2);border-radius:6px;background:rgb(0 0 0/.3);padding:0 8px;font:600 13px var(--font-duel-display),Oxanium,sans-serif;min-width:0}
-.lpin::placeholder{color:var(--ink3);opacity:1}
-.lpin[aria-invalid="true"]{border-color:var(--bad,#ff6b6b)}
-.lpbad{font:600 11px var(--font-duel-display),Oxanium,sans-serif;color:var(--bad,#ff8a8a);white-space:nowrap}
 .lpbar{height:5px;border-radius:3px;background:var(--p3);overflow:hidden}.lpbar i{display:block;height:100%;background:linear-gradient(90deg,var(--pen-deep),var(--pen));transition:width .6s var(--ease)}
 .lpbar.low i{background:linear-gradient(90deg,var(--lossd),var(--loss))}
-.lpbtn{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
-.lpbtn button{height:calc(34*var(--u));border:1px solid var(--line2);border-radius:6px;background:var(--p0);font:600 calc(14*var(--u))/1 var(--font-duel-display),Oxanium,sans-serif;color:var(--ink2);padding:0}
-.lpbtn button.m:hover{border-color:var(--lossd);color:var(--loss)}.lpbtn button.p:hover{border-color:var(--gold);color:var(--gold-ink)}
+/* Holds Give card at the end of the LP row. */
+.lpbtn button{border:1px solid var(--line2);border-radius:6px;background:var(--p0)}
 
 /* Seat layout: the camera comes first and takes all the spare height and the full width its shape allows.
    The virtual field is a compact strip under it. Its frame hugs the zones (7 columns, 3 rows),
@@ -410,14 +409,10 @@
 .lpl{order:0;padding-bottom:0;align-self:center}
 .lpn{order:1;--lp-size:clamp(32px,min(4.5cqw,7cqh),48px)}
 .lpd{order:2;font-size:calc(14*var(--u))}
-.lpbtn{order:3;flex:0 0 auto;margin-left:auto;min-width:0;display:flex;gap:6px}
-.lpbtn button{flex:none;width:72px;min-width:0;height:calc(32*var(--u));font-size:calc(14*var(--u));max-height:none}
-.lpin{order:1;margin:0;flex:0 0 auto;width:120px;height:34px;font-size:calc(16*var(--u));border-color:var(--gold)}
+.lpbtn{order:3;flex:0 0 auto;margin-left:auto;min-width:0;display:flex}
+.lpbtn button{height:calc(32*var(--u))}
 .lpbar{position:absolute;left:2px;right:2px;bottom:0;height:3px}
 .thinkrow{order:-1;flex:none;display:flex;align-items:center}
-@container seat (max-width:420px){
-  .lp{flex-wrap:wrap}.lpbtn{flex-basis:100%;order:5}.lpbtn button{flex:1 1 0;width:auto}.lpin{margin-left:auto}
-}
 @container seat (min-aspect-ratio:1.55){
   .sbody{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:8px}
   .feedcol{--cellw:calc((100cqw - 26px) * .63);flex:none;min-height:0}
@@ -425,13 +420,11 @@
   .fside{flex:none;min-height:0;justify-content:center}
   .fwrap{--fw:calc((100cqw - 26px) * .37);--fh:calc(100cqh - 160px - var(--scanh,0px))}
   .fwrap[data-rail]{--scanw:0px;--scanh:52px}.fboard{flex-direction:column}
-  .lp{flex-wrap:wrap}.lpbtn{flex-basis:100%;order:5}.lpbtn button{flex:1 1 0;width:auto}.lpin{margin-left:auto}
 }
 @container seat (min-aspect-ratio:1.55) and (max-height:330px){
   .sh{min-height:30px;padding:4px 10px}.sh .nm{font-size:calc(16*var(--u))}
   .lpn{--lp-size:30px}
-  .lpin{height:26px;width:84px}
-  .lpbtn button{height:calc(26*var(--u));font-size:calc(12*var(--u))}
+  .lpbtn button{height:calc(26*var(--u))}
   .fwrap{--fh:calc(100cqh - 144px - var(--scanh,0px))}
   /* Too short for a button row: an icon-only button sits in the empty top-left corner of the board (the top right holds the Banished zone). */
   .fwrap[data-rail]{--scanh:0px}.fboard{position:relative}
@@ -505,15 +498,16 @@
 .samples.suggest button:hover{background:var(--gold);color:#1b1204;border-color:var(--gold-ink)}
 .trybtn{display:none}
 .undo{gap:10px;padding:8px}
-.ubtn{flex:1;min-width:0;height:100%;display:flex;align-items:center;gap:12px;padding:0 14px;border-radius:8px;border:2px solid var(--gold);background:linear-gradient(180deg,rgb(232 185 79/.20),rgb(232 185 79/.08));color:var(--gold-ink);text-align:left;transition:.2s}
+/* The label never changes, so the button has a fixed width in every state. */
+.ubtn{position:relative;flex:1;min-width:0;height:100%;display:flex;align-items:center;justify-content:center;gap:12px;padding:0 14px;border-radius:8px;border:2px solid var(--gold);background:linear-gradient(180deg,rgb(232 185 79/.20),rgb(232 185 79/.08));color:var(--ink);transition:.2s}
 .ubtn:hover:not(:disabled){background:var(--gold);color:#1b1204}
-.ubtn:hover:not(:disabled) .usub{color:#3b2a08}.ubtn:hover:not(:disabled) kbd{color:#1b1204;border-color:rgb(0 0 0/.4)}
+.ubtn:hover:not(:disabled) kbd{color:#1b1204;border-color:rgb(0 0 0/.4)}
+.ubtn:focus-visible,.hbtn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .ubtn .ic{width:26px;height:26px;flex:none}
-.ubtn .ut{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
-.ubtn .ul{font:700 calc(20*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ubtn .usub{font-size:calc(12*var(--u));color:var(--ink3);white-space:nowrap}
+.ubtn .ul{font:700 calc(20*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;white-space:nowrap}
+.ubtn kbd{white-space:nowrap}
 .ubtn:disabled{border-color:var(--line2);background:none;color:var(--ink3);cursor:default}
-.ubtn.flash{animation:uflash .7s var(--ease)}
+.ubtn .uring{position:absolute;inset:0;border-radius:inherit;pointer-events:none;animation:uflash .7s var(--ease)}
 @keyframes uflash{0%{box-shadow:0 0 0 0 rgb(232 185 79/.8)}100%{box-shadow:0 0 0 16px rgb(232 185 79/0)}}
 .hbtn{flex:none;height:100%;width:44px;display:grid;place-items:center;border-radius:8px;border:1px solid var(--line2);background:var(--p0);color:var(--ink2)}
 .hbtn:hover,.hbtn[aria-expanded=true]{border-color:var(--gold);color:var(--gold-ink)}
@@ -535,7 +529,7 @@
 }
 @media (max-height:850px){
   .micb{width:40px;height:40px}.mlab{font-size:calc(14*var(--u))}.msub{font-size:calc(12*var(--u))}.mctl .btn{height:24px}.dk{padding:6px 10px}
-  .ubtn .ul{font-size:calc(18*var(--u))}.ubtn .usub{display:none}
+  .ubtn .ul{font-size:calc(18*var(--u))}
   /* Keep the heard text visible while the command list scrolls sideways. */
   .samples{display:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;min-height:0}
   .samples.open{display:flex}
@@ -564,10 +558,9 @@
 .bturn .tn{display:flex;flex-direction:column;gap:4px;min-width:0}
 .bturn .tn b{max-width:180px;font-size:calc(19*var(--u))}
 .bar .dk.undo{flex:none;gap:6px;padding:0;border:0;background:none;overflow:visible;height:38px}
-.bar .ubtn{height:38px;padding:0 12px;gap:8px;border-width:1.5px;flex:none}
+.bar .ubtn{width:calc(140*var(--u));height:38px;padding:0 8px;gap:8px;border-width:1.5px;flex:none}
 .bar .ubtn .ic{width:18px;height:18px}
-.bar .ubtn .ul{font-size:calc(15*var(--u));max-width:min(24vw,300px)}
-.bar .ubtn .usub{display:none}
+.bar .ubtn .ul{font-size:calc(15*var(--u))}
 .bar .hbtn{height:38px;width:38px}
 .bsig{flex:1 1 0;min-width:0;display:flex;align-items:center;justify-content:center;gap:8px}
 .bsig:empty{display:none}
@@ -634,7 +627,7 @@
 @media (min-width:901px) and (max-width:1100px){
   .bar{gap:8px;padding:0 8px}
   .bturn{padding-right:8px;gap:8px}.bturn .tn b{max-width:96px;font-size:calc(16*var(--u))}
-  .bar .dk.undo{flex:0 1 auto;min-width:0}.bar .ubtn{flex:0 0 auto;min-width:44px;padding:0 12px}.bar .ubtn .ut{display:none}
+  .bar .ubtn{width:56px;padding:0}.bar .ubtn :is(.ic,kbd){display:none}
   .bsig{flex:1 1 auto;min-width:min-content}.signals kbd{display:none}
   .bar .pass{padding:0 12px;font-size:calc(14*var(--u))}.bar .pass>span:last-child{display:none}
   .bar .pback{padding:0 10px}
@@ -649,7 +642,6 @@
 }
 /* 1101-1500 px with the voice controls: the Undo label gives way first, so Think and OK are never squeezed. */
 @media (min-width:1101px) and (max-width:1500px){
-  .bar .dk.undo{flex:0 1 auto;min-width:150px}.bar .ubtn{flex:0 1 auto;min-width:0}.bar .ubtn .ul{max-width:clamp(90px,13vw,200px)}
   .bsig{flex:1 1 auto;min-width:min-content}
 }
 
@@ -663,8 +655,8 @@
   .bmoreBtn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
   .bover{display:none;position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);z-index:40;flex-direction:column;align-items:stretch;gap:10px;max-height:calc(100dvh - 120px);overflow:auto;padding:12px;border:1px solid var(--line2);border-radius:14px;background:linear-gradient(180deg,#1a1130,#0f0a1f);box-shadow:0 12px 36px rgb(0 0 0/.6)}
   .bover[data-open]{display:flex}
-  .bover>.undo{min-width:0}
-  .bar .ubtn{flex:1;min-width:0}.bar .ubtn .ul{max-width:none;font-size:calc(14*var(--u))}.bar .ubtn .ut{display:flex}
+  /* The "..." panel: Undo takes the row beside the history button. */
+  .bar .dk.undo{height:44px}.bar .ubtn{flex:1;width:auto;height:44px}.bar .hbtn{width:44px;height:44px}
   .bover>.bsig{justify-content:center;flex:none;min-width:0;flex-wrap:wrap}
   .bover>.bsig .signals{flex:1 1 100%}.bover>.bsig .signals>button{max-width:none}
   .bover>.bmenu{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}.bmenu .bsep{display:none}.bmbtn{height:44px;font-size:calc(14*var(--u))}.bmore{display:inline}
@@ -713,7 +705,7 @@
 .dart>.cd,.th34>.cd{position:absolute;inset:0}
 .dname{font:700 calc(22*var(--u))/1.1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
 .dmeta{color:var(--ink3);margin:4px 0 10px;font-size:calc(13.5*var(--u))}
-.dstat{display:flex;gap:18px;font-size:calc(22*var(--u));margin-bottom:10px}
+.dstat{display:flex;gap:18px;font-size:calc(22*var(--u));margin-bottom:10px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .dstat span{display:flex;flex-direction:column}.dstat small{font:600 calc(10*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.14em;color:var(--ink3);margin-bottom:3px}
 .dtxt{color:var(--ink2);font-size:calc(14*var(--u));line-height:1.45;border-left:2px solid var(--line2);padding-left:10px}
 .dtxt em{display:block;font-style:normal;color:var(--ink3);font-size:calc(11.5*var(--u));margin-top:6px}
@@ -744,11 +736,15 @@
 .hist h2{margin:2px 2px 8px}
 .hist ol{list-style:none;margin:0;padding:0;display:grid;gap:5px}
 .hist li{border:1px solid var(--line);border-radius:8px;background:rgb(0 0 0/.22)}
-.hist .hrow{all:unset;box-sizing:border-box;width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 8px 6px 10px;border-radius:8px;cursor:pointer;color:var(--ink)}
-.hist .hrow em{font-style:normal;font-size:calc(12*var(--u));font-weight:700;color:var(--gold-ink);border:1px solid rgb(232 185 79/.5);border-radius:6px;padding:3px 9px}
+.hist .hrow{all:unset;box-sizing:border-box;width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 8px 6px 10px;border-radius:8px;cursor:pointer;color:var(--ink);min-height:44px}
+.hist .hrow em{min-width:64px;text-align:center;font-style:normal;font-size:calc(12*var(--u));font-weight:700;color:var(--ink);border:1px solid rgb(232 185 79/.5);border-radius:6px;padding:3px 9px}
 .hist .hrow:hover,.hist .hrow:focus-visible{background:rgb(232 185 79/.12)}
 .hist .hrow:focus-visible{outline:2px solid var(--gold)}
-.hist .hrow.cblocked{cursor:help}.hist .hrow.cblocked em{opacity:.4}
+.hist .hrow[aria-disabled=true]{cursor:default}.hist .hrow[aria-disabled=true]:hover{background:none}
+.hist .hrow.cblocked b{color:var(--ink2);font-weight:600}.hist .hrow.cblocked em{border-color:var(--line2);color:var(--ink3)}
+.hist .hrow[aria-busy=true] em{color:var(--ink2);border-style:dashed}
+.hist .hrefused{margin:0;padding:0 10px 8px;font-size:calc(12.5*var(--u));line-height:1.35;color:var(--loss)}
+.hist:focus{outline:none}
 .hist li:first-child{border-color:rgb(232 185 79/.5)}
 .hist li span{min-width:0;font-size:calc(13.5*var(--u))}.hist li span small{display:block;color:var(--ink3);font-size:calc(11.5*var(--u))}
 .hist li span b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -823,34 +819,31 @@
 .pop.big.show.bigTray.docked{flex:0 1 auto;min-height:0;grid-template-rows:minmax(0,1fr) auto}
 .bigTray.docked .bmain{align-self:stretch;min-height:0;overflow:hidden}
 @container seat (max-height:300px){.bigTray.docked .bmain:has(.bstrip) :is(.btext,.bfacts){display:none}.bigTray.docked .bstrip li{flex:0 0 30px;width:30px}}
-/* A short seat (a laptop screen): there is no room for a separate card picture and a row of picks. The five picks sit in the name row and the selected one is the picture, so the card text gets the height. Pointing at a pick shows a big picture of it to the left of the tray. */
-@media(min-width:901px){@container seat (max-height:720px){
-  .seat .seatDock:has(.bigTray.docked){width:min(620px,76%,calc(100% - 16px))}
-  .pop.big.show.bigTray.docked.artIn{padding:8px 10px;gap:6px}
-  .bigTray.docked .bhead .bigart{display:none}
-  .bigTray.docked .bmain{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(48px,1fr) auto auto;column-gap:10px;row-gap:6px;align-content:start}
-  .bigTray.docked .bmain>*{grid-column:1/-1}
-  .bigTray.docked .bmain>.bstrip{grid-column:1;grid-row:1;align-self:start;max-width:min(260px,50cqw)}
-  .bigTray.docked .bmain>:is(.bhead,.bsk){grid-column:2;grid-row:1;min-width:0}
-  .bigTray.docked .bmain>.btext{grid-row:2}
-  .bigTray.docked .bmain>.srow{grid-row:3}
-  .bigTray.docked .bmain>.bnote{grid-row:4}
-  .bigTray.docked .bmain>.stripCap{display:none}
-  .bigTray.docked .bstrip li{flex:0 0 46px;width:46px}
-  .bigTray.docked .bbar{padding-top:6px}
-  .seatDock .ndSlot:has(.peek[data-on]){overflow:visible}
-  .bigTray.docked .peek[data-on]{display:block}
-}}
+/* The tray is small, so the camera stays free: a small picture, the name and one line of the card text. The full text opens while the pointer (or the focus) is on the name or the text, and closes when it leaves.
+   The tray scrolls as a whole; the search row and the main button stay in view at its bottom. */
+.pop.big.show.bigTray.docked{overflow:auto;overscroll-behavior:contain;grid-template-rows:auto auto;scrollbar-width:thin;scrollbar-color:var(--pen) transparent}
+.pop.big.show.bigTray.docked.artIn{--aw:64px;gap:8px}
+.bigTray.docked .bmain{overflow:visible}
+.bigTray.docked .bfacts{flex-flow:row wrap;gap:0 8px}
+.bigTray.docked .btext,.bigTray.docked .btext[data-long]{box-sizing:border-box;flex:none;min-height:0;max-height:calc(1.45em + 9px);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
+.bigTray.docked .bmain:has(:is(.bhead,.btext):hover,.btext:focus-visible) .btext{max-height:160px;display:block;overflow:auto;transition:max-height 0s .2s}
+.bigTray.docked .srow{position:sticky;bottom:-10px;z-index:3;flex-wrap:wrap;padding:8px 0;background:#110a20}
 .peek{display:none;position:absolute;right:calc(100% + 8px);bottom:0;width:min(200px,calc(24cqw - 24px));aspect-ratio:59/86;border-radius:8px;overflow:hidden;background:#05030b;border:1px solid var(--gold);box-shadow:0 14px 34px rgb(0 0 0/.65),0 0 22px rgb(167 139 255/.25);pointer-events:none;z-index:3}
 .peek img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 
 /* ============ overlay: banner + arrow ============ */
-.banner{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:8;overflow:hidden}
-.banner .bn{opacity:0;display:flex;flex-direction:column;align-items:center;gap:5px;padding:14px 56px;background:linear-gradient(90deg,transparent,rgb(11 7 22/.94) 18%,rgb(11 7 22/.94) 82%,transparent);border-block:1px solid var(--gold);width:100%}
-.banner .bn small{font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.3em;color:var(--ink2);text-transform:uppercase}
-.banner .bn b{font:700 clamp(28px,3.4vw,54px)/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:.12em;color:var(--gold-ink);text-transform:uppercase;text-shadow:0 0 24px rgb(232 185 79/.6)}
+/* The turn and phase notice: a small solid toast at the top of the stage. It takes no click, and stays under the hover card, the popups and the drawers. */
+.banner{position:absolute;left:0;right:0;top:var(--gap);display:flex;justify-content:center;pointer-events:none;z-index:6}
+.banner .bn{opacity:0;display:flex;align-items:baseline;gap:12px;max-width:calc(100% - 24px);padding:8px 16px;border:1px solid var(--line2);border-radius:10px;background:#140d27;box-shadow:0 8px 24px rgb(0 0 0/.55);white-space:nowrap}
+.banner .bn small{font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.16em;color:var(--ink2);text-transform:uppercase}
+.banner .bn b{min-width:0;overflow:hidden;text-overflow:ellipsis;font:700 calc(18*var(--u))/1.1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:.08em;color:var(--gold-ink);text-transform:uppercase}
+.app[data-activity] .banner .bn{border-color:var(--vio-line);background:#121831}
+.app[data-activity] .banner .bn b{color:var(--pen-ink)}
 .banner.go .bn{animation:bn 1.4s var(--ease)}
-@keyframes bn{0%{opacity:0;transform:translateX(-12%) scaleY(.2)}18%{opacity:1;transform:none}75%{opacity:1}100%{opacity:0;transform:translateX(8%)}}
+@keyframes bn{0%{opacity:0;transform:translateY(-6px)}14%,82%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes bnFade{0%,100%{opacity:0}14%,82%{opacity:1}}
+/* Reduced motion: it only fades. The !important beats the table-wide rule that cuts every animation to an instant, which would hide it. */
+@media (prefers-reduced-motion:reduce){.app .banner.go .bn{animation:bnFade 1.4s linear!important}}
 .arrow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:7;overflow:visible}
 .arrow path.flow{stroke-dasharray:10 8;animation:dash .7s linear infinite}
 @keyframes dash{to{stroke-dashoffset:-18}}
@@ -889,11 +882,6 @@
 .seat:is([data-split],[data-view="field"]):not([data-wc]) .fwrap{--fw:calc(100cqw - var(--scanw,0px));--fh:calc(100cqh - var(--scanh,0px))}
 }}
 .seat[data-split]:not([data-swapping]) .feedcol,.seat[data-split]:not([data-swapping]) .fwrap{transition:none}
-/* A narrow seat keeps the same LP buttons as the board-off seat: -1000 goes first, then the two small steps. */
-@media (min-width:901px){
-  @container seat (max-aspect-ratio:1.549) and (max-width:655px){.seat:not([data-wc]):not([data-nocam]) .lpbtn button:first-child{display:none}.seat:not([data-wc]):not([data-nocam]) .lpbtn button{width:62px}}
-  @container seat (max-aspect-ratio:1.549) and (max-width:535px){.seat:not([data-wc]):not([data-nocam]) .lpbtn button:is(:nth-child(3),:nth-child(4)){display:none}}
-}
 @container seat (min-aspect-ratio:1.55){.splitter{display:none}}
 @media (max-width:900px){.splitter{display:none}}
 .swapcam{position:absolute;inset:0;z-index:2;padding:0;border:0;background:transparent;cursor:zoom-in}
@@ -945,7 +933,10 @@
 .wctargets button:hover{border-color:var(--gold);color:var(--gold-ink)}
 .wclab{padding:0 4px;color:var(--gold-ink);font:700 calc(12*var(--u))/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
 .wcoffmat{position:absolute;z-index:6;right:8px;top:36px;padding:3px 7px;border-radius:5px;border:1px solid rgb(232 185 79/.55);background:rgb(7 4 14/.88);color:var(--gold-ink);font:600 calc(11.5*var(--u))/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;pointer-events:none}
-.wcproxies{position:absolute;z-index:6;left:8px;bottom:8px;max-width:calc(100% - 16px);display:flex;flex-wrap:wrap;gap:5px;pointer-events:none}
+/* The bottom row of the camera. It lets clicks through; only the chips and the hint take the pointer. */
+.feedGutter{position:absolute;z-index:6;left:8px;right:8px;bottom:8px;display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;pointer-events:none}
+.wcproxies{flex:0 1 auto;min-width:0;max-width:100%;display:flex;flex-wrap:wrap;gap:8px;pointer-events:none}
+.wcproxies+.directHint{margin-left:auto}
 .wcproxy{pointer-events:auto;display:inline-flex;align-items:center;gap:5px;max-width:240px;padding:3px 7px 3px 4px;border-radius:6px;border:1px solid rgb(232 185 79/.65);background:rgb(7 4 14/.9);color:var(--ink);font:600 calc(12*var(--u))/1.15 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.45)}
 .wcproxy:hover,.wcproxy:focus-visible{border-color:var(--gold);background:rgb(18 12 30/.96);outline:none}
 .wcproxyArt{width:18px;height:26px;object-fit:cover;border-radius:2px;flex:none}
@@ -983,16 +974,11 @@
   .seat:is([data-wc],[data-nocam]) .lpl{align-self:flex-end;padding-bottom:10px}
   .seat:is([data-wc],[data-nocam]) .lpn{--lp-size:clamp(32px,min(4.5cqw,7cqh),48px)}
   .seat:is([data-wc],[data-nocam]) .lpd{font-size:calc(18*var(--u))}
-  .seat:is([data-wc],[data-nocam]) .lpbtn{flex:0 0 auto;margin-left:auto;gap:6px}
-  .seat:is([data-wc],[data-nocam]) .lpbtn button{flex:none;width:72px;height:calc(32*var(--u));font-size:calc(14*var(--u))}
   .seat:is([data-wc],[data-nocam]) .lpbar{left:0;right:0;bottom:-9px;height:4px;border-radius:0}
-  .seat:is([data-wc],[data-nocam]) .lpin{width:150px;height:32px;margin-left:auto}
-  /* Narrow ledge: short phase names; -1000 only on a ledge 640 px or wider; the middle steps go below 520 px. */
+  /* Narrow ledge: short phase names. */
   @container ledge (max-width:560px){.seat:is([data-wc],[data-nocam]) .pfull{display:none}.seat:is([data-wc],[data-nocam]) .pabbr{display:inline}}
-  @container ledge (max-width:639px){.seat:is([data-wc],[data-nocam]) .lpbtn button:first-child{display:none}.seat:is([data-wc],[data-nocam]) .lpbtn button{width:62px}}
-  @container ledge (max-width:519px){.seat:is([data-wc],[data-nocam]) .lpbtn button:is(:nth-child(3),:nth-child(4)){display:none}}
 }
-/* A short seat (4-way, or a small seat of a 3-way table): one row. LP, the short phase names, the quick steps. */
+/* A short seat (4-way, or a small seat of a 3-way table): one row. LP and the short phase names. */
 @container seat (max-height:560px){
   @media (min-width:901px){
     .seat[data-wc] .sbody{--ledge-h:96px}
@@ -1001,17 +987,15 @@
     .seat[data-wc] .lpl{order:0;padding:0;align-self:center}
     .seat[data-wc] .lpn{order:1;--lp-size:clamp(30px,5cqw,44px)}
     .seat[data-wc] .lpd{order:2;font-size:calc(14*var(--u))}
-    .seat[data-wc] .lpin{order:1;width:120px;height:calc(34*var(--u))}
     .seat[data-wc] .fside>.ptrack{order:3;flex:1 1 0;min-width:0;gap:4px}
     .seat[data-wc] .lpbtn{order:4;margin-left:0}
-    .seat[data-wc] .lpbtn button{height:calc(32*var(--u));font-size:calc(14*var(--u))}
     .seat[data-wc] .pbox{height:32px;font-size:calc(12.5*var(--u));border-radius:6px}
     .seat[data-wc] .pfull{display:none}.seat[data-wc] .pabbr{display:inline}
     .seat[data-wc] .fside>.htray{order:5;flex:1 1 100%;padding-top:0}
     .seat[data-wc] .lpbar{bottom:0}
     .seat[data-nocam] .pbox{height:32px;font-size:calc(12.5*var(--u))}
     /* Too narrow for the phases and LP on one line: the phases get their own row above LP. */
-    @container seat (max-width:660px){.seat[data-wc] .fside>.ptrack{order:-1;flex:1 1 100%}.seat[data-wc] .lpbtn button:first-child{display:none}}
+    @container seat (max-width:660px){.seat[data-wc] .fside>.ptrack{order:-1;flex:1 1 100%}}
     .seat[data-nocam] .lpn{--lp-size:34px}
   }
 }
@@ -1030,8 +1014,8 @@
 .seat[data-wc] .seatDock{--dock-anchor:bottom;top:auto;bottom:8px;width:min(280px,calc(100% - 20px));max-height:min(34%,240px,var(--dock-cap,9999px));justify-content:flex-end}
 /* One notice, or a card choice, shows in full. It may cover the camera and grows away from its anchor; only a longer list scrolls. */
 .seat .seatDock:is([data-count="1"],:has(.bigTray)){max-height:min(var(--dock-room,calc(100% - 44px)),var(--dock-cap,9999px))}
-/* A card choice is wide enough to read, and never more than about two thirds of the seat, so the camera and the phase boxes stay in view. */
-.seat .seatDock:has(.bigTray){width:min(560px,68%,calc(100% - 16px))}
+/* A card choice stays in the right half of the seat and in about 40% of its height, so it never covers the centre of the camera. */
+.seat .seatDock:has(.bigTray){width:min(320px,max(204px,calc(50% - 16px)));max-height:min(max(40%,220px),var(--dock-room,calc(100% - 44px)),var(--dock-cap,9999px))}
 @media (max-width:900px){
   .vlong,.rslabel{display:none}.vhide kbd{display:none}.viewseg .vbeta,.vhide .vbeta{display:none}
   .viewseg button{padding:6px 9px}
@@ -1050,7 +1034,7 @@
   .app:has(.seat.mine .seatDock:not([data-count="0"])) .seat:not(.mine) .seatDock{display:none}
   .seat .seatDock[data-count="1"]{max-height:45dvh}
   /* A card choice is shorter: its list scrolls, and the field above it stays in view. */
-  .seat .seatDock:has(.bigTray){max-height:60dvh}
+  .seat .seatDock:has(.bigTray){max-height:40dvh}
   .seat .seatDock:has(.bigTray),.seatDock:has(.bigTray){width:auto}
   .seatDock .ndSlot,.seatDock[data-tight] .ndSlot{flex:1 1 auto;overflow:auto;overscroll-behavior:contain}
   .seatDock .ndGrip,.seatDock .ndBtn[aria-label="Reset notification position"]{display:none}
@@ -1059,13 +1043,13 @@
   .seatDock .ndLp i{font-style:normal;font-size:11px;letter-spacing:0;max-width:8ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .seatDock .ndLp b{font:600 16px/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:0;color:var(--ink)}
   .pop.big.show.docked{grid-template-columns:72px minmax(0,1fr);--aw:72px}
-  /* On a phone the panel scrolls as a whole, so the text is never clamped or shrunk. */
+  /* On a phone the panel scrolls as a whole. A tap on the card text opens it in full. */
   .pop.big.show.bigTray.docked{flex:none;grid-template-rows:none;overflow:visible}
   .pop.big.show.bigTray.docked.artIn{--aw:84px}
   .bigTray.docked .bmain{overflow:visible}
   /* The search row and the main action stay at the bottom of the panel while the card text scrolls. */
   .bigTray.docked .srow{position:sticky;bottom:-10px;z-index:3;margin:0 -4px;padding:8px 4px 12px;background:#110a20;border-top:1px solid var(--line2)}
-  .bigTray.docked .btext,.bigTray.docked .btext[data-long]{flex:none;max-height:none;overflow:visible;mask-image:none;animation:none}
+  .bigTray.docked .bmain:has(:is(.bhead,.btext):hover,.btext:focus) .btext{max-height:none;display:block;overflow:visible;mask-image:none;animation:none}
   .app{overflow-x:hidden;overflow-y:auto}
   .app,.app:has(.bar){--hdr:50px;--dock:0px;--gap:10px;--bar:64px}
   .shell{display:block;height:auto;padding-bottom:calc(var(--dockh,128px) + max(var(--noticeh-0,0px),var(--noticeh-1,0px),var(--noticeh-2,0px),var(--noticeh-3,0px)))}
@@ -1114,11 +1098,9 @@
   .lp{display:grid;padding:0 2px}
   .lpmain{display:flex;gap:10px}.lpn{--lp-size:46px}
   .lpl{display:none}
-  .lpin{width:110px;height:34px}
   .lpbar{display:none}
-  .lpbtn{position:absolute;right:10px;top:4px;display:flex;gap:4px}
-  .lpbtn button{flex:none;width:46px;height:44px;font-size:calc(13*var(--u))}
-  .lpbtn button.x{display:none}
+  .lpbtn{position:absolute;right:10px;top:0}
+  .lpbtn button{height:44px}
   .lp{position:relative;min-height:52px}
   .lpmain{min-height:50px}
   .sh{padding:6px 10px}.tag.you{display:none}
@@ -1135,7 +1117,7 @@
   .ph{width:100%;height:34px;padding:0 2px;justify-content:center;font-size:calc(12*var(--u));border-radius:8px}
   .ph .dot{display:none}.ph.on{font-size:calc(12.5*var(--u))}
   .lpstrip{display:grid;grid-template-columns:repeat(var(--n,4),minmax(0,1fr));gap:6px;position:sticky;top:var(--hdr);z-index:20;background:var(--ground);padding:6px 0}
-  .app[data-mode="1v1"] .lpstrip{display:none}
+  .app:is([data-mode="1v1"],[data-mode="1"]) .lpstrip{display:none}
   .lpstrip button{display:flex;flex-direction:column;gap:3px;align-items:flex-start;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--p1);text-align:left;min-width:0}
   .lpstrip button.on{border-color:var(--gold);background:var(--gold-soft);box-shadow:0 0 18px rgb(232 185 79/.25)}
   .lpstrip small{font-weight:700;font-size:calc(11*var(--u));color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;display:flex;align-items:center;gap:5px}
@@ -1147,7 +1129,7 @@
   .micb{width:44px;height:44px}
   /* The mic column is 132 px wide at 360: the label gives way (ellipsis) before the cell overflows. */
   .mic .mrow{gap:6px}.mic .mlab{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:calc(13*var(--u));letter-spacing:.06em}.mic .meter{flex:none}
-  .ubtn .usub,.ubtn kbd{display:none}.ubtn .ul{font-size:calc(14*var(--u));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ubtn{padding:0 9px;gap:7px}.ubtn .ic{width:20px;height:20px}.undo{gap:6px}.hbtn{width:34px;flex:none}
+  .ubtn kbd{display:none}.ubtn .ul{font-size:calc(14*var(--u))}.ubtn{padding:0 9px;gap:7px}.ubtn .ic{width:20px;height:20px}.undo{gap:6px}.hbtn{width:34px;flex:none}
   .logd,.insp{width:min(94vw,392px)}
   .peek{top:calc(var(--hdr) + 6px);left:10px;right:10px;max-width:none}
   .hpop{left:8px;right:8px;width:auto}
@@ -1156,7 +1138,7 @@
   /* The Respond chip and the hand effect row sit at the same height: the toast goes above them. */
   .app[data-handui] .toasts{bottom:calc(var(--dockh,128px) + 64px)}
   .app[data-handui] .shell{padding-bottom:calc(var(--dockh,128px) + 64px)}
-  .banner{position:fixed;inset:var(--hdr) 0 auto 0;height:34vh}
+  .banner{position:fixed;top:calc(var(--hdr) + 8px)}
   .arrow{display:none}
 }
 @media (prefers-reduced-motion:reduce){.app *,.app *::before,.app *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
@@ -1285,7 +1267,7 @@
 .bchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .bfacts{display:flex;flex-direction:column;gap:3px}
 .bdetails{margin:0;color:var(--ink3);font-size:calc(13.5*var(--u));line-height:1.35}
-.bcombat{margin:0;padding-top:2px;color:var(--ink);font:600 calc(19*var(--u))/1.1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums lining-nums}
+.bcombat{white-space:nowrap;margin:0;padding-top:2px;color:var(--ink);font:600 calc(19*var(--u))/1.1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums lining-nums}
 .btext{margin:0;padding-top:8px;border-top:1px solid var(--line);color:var(--ink2);font-size:calc(13*var(--u));line-height:1.5;overflow:auto;flex:1 1 auto;min-height:0;white-space:pre-line}
 .bnote{margin:0;font-size:calc(12*var(--u));color:var(--ink3)}
 .tier{display:inline-flex;align-items:center;font:700 calc(10.5*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.09em;text-transform:uppercase;padding:4px 8px;border-radius:999px;border:1px solid var(--line2);color:var(--ink2)}
@@ -1358,7 +1340,7 @@
 /* A phone seat header: the name stays readable. The seat border and the rail show the turn, the dock has Undo. */
 /* My Battle Phase: the opponent webcam gets a thin red outline and one hint. A click on the hint or on their LP attacks directly. */
 .seat[data-direct] .cams{border-color:var(--loss);box-shadow:0 0 0 1px var(--loss)}
-.directHint{position:absolute;left:8px;bottom:8px;z-index:5;display:inline-flex;align-items:center;gap:6px;max-width:calc(100% - 16px);min-height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--loss);background:rgb(7 4 14/.86);color:var(--ink);font-weight:600;font-size:calc(12.5*var(--u));cursor:pointer}
+.directHint{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;max-width:100%;min-height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--loss);background:rgb(7 4 14/.86);color:var(--ink);font-weight:600;font-size:calc(12.5*var(--u));cursor:pointer}
 .directHint .ic{width:14px;height:14px;color:var(--loss);flex:none}
 .directHint:hover{background:rgb(40 8 14/.92)}.directHint:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
 @media(max-width:720px){.directHint{min-height:36px}}
@@ -1438,8 +1420,8 @@
 /* A narrow feed with the Rescan and Camera buttons: the FIELD CAM word goes first, and the status badges stay on one line (cut with "…", never
    under the buttons). */
 @container feed (max-width:560px){.cams:has(.rescanBtn) .ctagText{display:none}}
-.feedTagRow .statusRow{flex-wrap:nowrap;overflow:hidden}
-.feedTagRow .statusRow>*{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.feedTagRow .statusRow{flex-wrap:nowrap}
+.feedTagRow .statusRow>*{flex:0 1 auto;min-width:0;white-space:nowrap}
 /* On a narrow own camera the Rescan and Camera buttons take the room, so the name goes and the Tap to identify chip stays whole. */
 @container feed (max-width:470px){.cams:has(.rescanBtn) .ctagText{display:none}}
 .cams:has(.camq) .feedTagRow{right:110px}
@@ -1576,7 +1558,7 @@
 @media (max-width:480px){.zgcontrols{top:62px!important}}
 
 /* Card recognition: where it runs (GPU or CPU) and the last read time */
-@container feed (max-height:200px){.cams .backendBadge{display:none}}
+@container feed (max-height:200px){.cams .peerBadge{display:none}}
 .backendBadge{display:block;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--line2);border-radius:4px;padding:3px 6px;background:rgb(7 4 14/.85);color:var(--ink2);font:600 calc(10*var(--u))/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
 .recBadge{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:4px;padding:3px 6px;background:rgb(7 4 14/.85);color:var(--ink2);font:700 calc(10*var(--u))/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.12em;cursor:default;pointer-events:auto}
 .recBadge::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--lossd,#e5484d);animation:recdot 1.6s ease-in-out infinite}
@@ -1685,7 +1667,7 @@
   .htop .hmore{display:none}
   .htray{min-height:66px;gap:2px}.htop{gap:0}
   .seat[data-wc] .fside{gap:6px 4px}.seat[data-wc] .lp{gap:4px}
-  .seat[data-wc] .lpbtn button,.seat[data-wc] .lpin{height:22px}.seat[data-wc] .lpn{--lp-size:28px}
+  .seat[data-wc] .lpbtn button{height:22px}.seat[data-wc] .lpn{--lp-size:28px}
   .htop .hcount button{width:20px;height:20px}
 }
 /* Phone: the seat's life points lead, so the tray leads right above them. */
@@ -2000,7 +1982,7 @@
 @media (min-width:1100px) and (max-width:1560px){
   .app[data-drawer]:where(:not([data-activity])) .bar{gap:8px;padding:0 8px}
   .app[data-drawer]:where(:not([data-activity])) .bturn{padding-right:8px;gap:8px}.app[data-drawer]:where(:not([data-activity])) .bturn .tn b{max-width:170px;font-size:calc(16*var(--u))}
-  .app[data-drawer]:where(:not([data-activity])) .bar .dk.undo{flex:0 1 auto;min-width:0}.app[data-drawer]:where(:not([data-activity])) .bar .ubtn{flex:0 1 auto;min-width:0;padding:0 10px}.app[data-drawer]:where(:not([data-activity])) .bar .ubtn .ut{display:none}
+  .app[data-drawer]:where(:not([data-activity])) .bar .ubtn{width:56px;padding:0}.app[data-drawer]:where(:not([data-activity])) .bar .ubtn :is(.ic,kbd){display:none}
   .app[data-drawer]:where(:not([data-activity])) .bsig{flex:1 1 auto;min-width:min-content}.app[data-drawer]:where(:not([data-activity])) .signals kbd,.app[data-drawer]:where(:not([data-activity])) .hef{display:none}
   .app[data-drawer]:where(:not([data-activity])) .bar .pass{padding:0 12px;font-size:calc(14*var(--u))}.app[data-drawer]:where(:not([data-activity])) .bar .pass>span:last-child{display:none}
   .app[data-drawer]:where(:not([data-activity])) .bar .pback{padding:0 10px}
@@ -2060,18 +2042,13 @@
 .firstHint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:12px;max-width:calc(100% - 24px);padding:6px 6px 6px 14px;border-radius:999px;border:1px solid var(--line2);background:rgb(11 7 22);color:var(--ink);font:600 calc(14*var(--u))/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;box-shadow:0 8px 24px rgb(0 0 0/.5)}
 .firstHint button{height:28px;padding:0 12px;border-radius:999px;border:1px solid var(--line2);background:var(--p1);color:var(--ink);font:inherit;cursor:pointer}
 
-/* Phone: my seat comes first, and all five LP buttons show in their own row. */
+/* Phone: my seat comes first. */
 @media (max-width:900px){
   .app .stage .seat[data-mine]{order:1}
   .lp{min-height:0}
-  .lpbtn{position:static;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:6px;width:100%}
-  .lpbtn button,.lpbtn button.x{display:inline-flex;align-items:center;justify-content:center;width:auto;height:44px;font-size:calc(14*var(--u))}
   .lpmain{min-height:0}
 }
 
-/* Round 4b: the card status line ("Reading on") hides in the split and field views and on short cameras. */
-.seat:is([data-view="field"],[data-split]) .statusExtra{display:none}
-@container feed (max-height:360px){.statusExtra{display:none}}
 
 /* One switch look everywhere: grey off, green on. The word stays for screen readers. */
 .srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -2199,11 +2176,9 @@
 .app[data-activity] .seat.turn .holo{border-color:rgb(143 122 255/.55)}
 .app[data-activity] .seat .nm{font-size:calc(15*var(--u))}
 
-/* Scoreboard footer: a big LP readout, quick steps, compact Hand / GY / BAN pills. */
+/* Scoreboard footer: a big LP readout, compact Hand / GY / BAN pills. */
 @container seat (min-height:400px){.app[data-activity] .lpn{--lp-size:clamp(34px,min(5cqw,8cqh),54px)}}
-.app[data-activity] .lpbtn button{border-color:var(--line);border-radius:7px;background:rgb(4 7 14/.35);color:var(--ink3);font-size:calc(13*var(--u))}
-.app[data-activity] .lpbtn button.m:hover{border-color:rgb(255 120 110/.38);color:#ff8a80;background:rgb(255 110 100/.10)}
-.app[data-activity] .lpbtn button.p:hover{border-color:rgb(79 209 155/.4);color:var(--em);background:rgb(79 209 155/.12)}
+.app[data-activity] .lpbtn button{border-color:var(--line);border-radius:7px;background:rgb(4 7 14/.35)}
 .app[data-activity] .wcpiles button{border-radius:999px;border-color:var(--line);background:rgb(4 7 14/.35);color:var(--ink3);height:24px;padding:0 9px;font-size:calc(11.5*var(--u))}
 .app[data-activity] .wcpiles button:hover,.app[data-activity] .wcpiles button:focus-visible{border-color:var(--line3);color:var(--ink)}
 .app[data-activity] .htop .wcpiles{margin-left:0}
@@ -2223,21 +2198,70 @@
 .app[data-activity] .btn.go:hover:not(:disabled),.app[data-activity] .camOnActivity:hover:not(:disabled){background:#7b62ff;filter:none}
 .app[data-activity] .btn.go:disabled,.app[data-activity] .camOnActivity:disabled{background:var(--p3);color:var(--ink3)}
 
-/* The floating dock. Left: Undo, History, Coin/Die, Think / OK / Hand. Centre: ONE phase track and whose turn. Right: Back, mic, Pass turn. */
+/* The floating dock. Left: Undo, History, Back and whose turn. Centre: ONE phase track. Right: Coin/Die, Think / OK / Hand, More, mic, Pass turn. */
 .app[data-activity]:has(.bar){--dock:72px}
 .app[data-activity] .bar{gap:10px;padding:0 8px;border:1px solid rgb(148 163 214/.2);border-radius:14px;background:rgb(10 17 32/.92);box-shadow:0 18px 50px -10px rgb(0 0 0/.8)}
 .app[data-activity] .bar.mine{border-color:var(--vio-line);background:linear-gradient(90deg,rgb(109 82 245/.10),transparent 40%,transparent 60%,rgb(109 82 245/.10)),rgb(10 17 32/.94);box-shadow:0 0 0 1px rgb(143 122 255/.25),0 0 34px -8px rgb(109 82 245/.55),0 18px 50px -10px rgb(0 0 0/.8)}
-.bar[data-activity] .bover>.undo{order:1}
-.bar[data-activity] .bover>.bsig{order:2;flex:0 1 auto;justify-content:flex-start}
-.bar[data-activity] .bover>.bmenu{order:3}
-.bar[data-activity]>.bphase{order:4}
-.bar[data-activity] .bover>.pback{order:5}
-.bar[data-activity]>.bvoice,.bar[data-activity]>.bvoff{order:6}
-.bar[data-activity]>.pass{order:7}
-.bphase{flex:1 1 auto;min-width:0;display:flex;align-items:center;justify-content:center;gap:12px}
-.bphase>.bturn{flex:0 1 auto;padding-right:0;border-right:0;gap:8px;min-width:0}
-.bphase>.bturn .tn b{max-width:150px;font-size:calc(15*var(--u));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bphase .tcap .you{color:var(--pen-ink)}
+.dleft,.dright,.dmore{display:flex;align-items:center;gap:8px;min-width:0}
+.dright{justify-content:flex-end}
+.bphase{display:flex;justify-content:center}
+.dleft>.bturn{flex:0 1 auto;margin-left:auto;padding-right:0;border-right:0;gap:8px;min-width:0;overflow:hidden}
+.dleft>.bturn .tn b{max-width:150px;font-size:calc(15*var(--u));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dleft .tcap .you{color:var(--pen-ink)}
+.dright>.bvoice,.dright>.pass{flex:none}
+/* The signals are the only part of the right region that may clip, so More, the mic and Pass turn always stay whole. */
+.dright .bsig{flex:0 1 auto;min-width:0;justify-content:flex-end;overflow:clip;overflow-clip-margin:4px}
+/* No box of its own: the signals sit in the row, and More opens Surrender and Quit match above its button. */
+.dpanel{display:contents}
+.dmore{position:relative}
+/* While More is open its popup stays over the cards and the drawer. */
+.bar[data-activity][data-more]{z-index:36}
+.dmore>.bmoreBtn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:calc(36*var(--u));border:1px solid var(--line2);border-radius:8px;background:rgb(255 255 255/.02);color:var(--ink2)}
+.dmore>.bmoreBtn .ic{width:20px;height:20px}
+.dmore>.bmoreBtn:hover,.dmore>.bmoreBtn.on{border-color:var(--line3);background:rgb(255 255 255/.06);color:var(--ink)}
+.dmore>.bmoreBtn:focus-visible{outline:2px solid var(--vio2);outline-offset:2px}
+.dmore[data-empty]>.bmoreBtn{display:none}
+.dleave{position:absolute;right:0;bottom:calc(100% + 16px);z-index:40;display:flex;flex-direction:column;gap:8px;min-width:200px;padding:8px;border:1px solid var(--line3);border-radius:12px;background:#121831;box-shadow:0 12px 36px rgb(0 0 0/.65)}
+.dleave .bmbtn{height:40px;justify-content:flex-start}
+.dleave .bmore{display:inline}
+/* Three regions. Both sides get the same width whatever they hold, so the phase track is centred and never moves. */
+@media (min-width:901px){
+  .bar[data-activity]{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+  .bar[data-activity]>.dleft,.bar[data-activity]>.dright{container:dockside/inline-size}
+  .bar[data-activity]>.dleft{overflow:clip;overflow-clip-margin:4px}
+  /* Six equal columns of a set width: no label, state or font weight can move a box. */
+  .bar[data-activity] .ptshared{container-type:normal;display:grid;grid-template-columns:repeat(6,var(--pcol));width:max-content;min-width:0;flex:none;--pcol:calc(60*var(--u));font-variant-numeric:tabular-nums}
+  .bar[data-activity] .ptshared .pbox{white-space:nowrap;overflow:hidden}
+}
+@media (min-width:901px) and (max-width:1439px){
+  .bar[data-activity] .ptshared{--pcol:calc(46*var(--u))}
+  .ptshared .pfull{display:none}.ptshared .pabbr{display:inline}
+}
+/* What gives way as a side region gets narrow. First the Coin / Die words and the voice label, */
+@container dockside (max-width:780px){
+  .dright .bsig [aria-haspopup=menu]{width:40px;padding:0;gap:0;font-size:0;justify-content:center}
+  .dright .bvbtn .bvl{display:none}
+}
+/* then the key hints and the next player's name, */
+@container dockside (max-width:700px){
+  .dright .bsig kbd,.dright .bsig .hef{display:none}
+  .dright .bsig .signals>button{padding:0 10px}
+  .dright>.pass{padding:0 12px}
+  .dright>.pass>span:last-child{display:none}
+}
+/* then the signals move into More (their hotkeys still work). */
+@container dockside (max-width:450px){
+  .dleft .bturn .tcap{display:none}
+  .dright .dpanel:not([data-open]){display:none}
+  .dright .dpanel[data-open]{display:flex;flex-direction:column;align-items:stretch;gap:8px;position:absolute;right:0;bottom:calc(100% + 16px);z-index:40;width:max-content;max-width:360px;padding:8px;border:1px solid var(--line3);border-radius:12px;background:#121831;box-shadow:0 12px 36px rgb(0 0 0/.65)}
+  .dright .dpanel[data-open] .bsig{flex:none;flex-wrap:wrap;justify-content:flex-start;overflow:visible}
+  .dright .dpanel[data-open] .dleave{position:static;min-width:0;padding:0;border:0;background:none;box-shadow:none}
+  .dright .dmore[data-empty]>.bmoreBtn{display:inline-flex}
+}
+@container dockside (max-width:320px){
+  .dleft .bturn{display:none}
+  .dright>.pass>.ic,.dright>.pass>.pip{display:none}
+}
 .ptrack.ptshared{order:0;flex:0 1 520px;min-width:180px;gap:2px;padding:3px;border:1px solid var(--line);border-radius:10px;background:rgb(4 7 14/.45)}
 .ptshared .pbox{height:32px;border:0;border-radius:7px;background:none;color:var(--ink3);font-weight:500;font-size:calc(13*var(--u));letter-spacing:.02em;opacity:1}
 .ptshared .pbox.done{color:var(--ink2)}
@@ -2247,6 +2271,9 @@
 .app[data-activity] .bar .ubtn{border:1px solid var(--line2);background:rgb(255 255 255/.02);color:var(--ink2)}
 .app[data-activity] .bar .ubtn:hover:not(:disabled){border-color:var(--line3);background:rgb(255 255 255/.06);color:var(--ink)}
 .app[data-activity] .bar .ubtn:disabled{border-color:var(--line);color:var(--ink3)}
+/* Undo with a known block reason, on the website and in DuelCam: it can be pressed (the press says why) but does not look ready. */
+.app .bar .ubtn[data-blocked]:not(:disabled),.app[data-activity] .bar .ubtn[data-blocked]:not(:disabled){border-style:dashed;border-color:var(--line2);background:none;color:var(--ink2);cursor:help}
+.bar .ubtn[data-blocked] .ic{color:var(--warn)}.bar .ubtn[data-blocked]:hover:not(:disabled) kbd{color:var(--ink2);border-color:var(--line2)}
 .app[data-activity] .bar .hbtn{border-color:var(--line2);background:rgb(255 255 255/.02);color:var(--ink2)}
 .app[data-activity] .pback{color:var(--ink2);border-radius:10px;background:rgb(255 255 255/.02)}
 .app[data-activity] .pback:hover:not(:disabled){border-color:var(--line3);background:rgb(255 255 255/.05);color:var(--ink)}
@@ -2257,17 +2284,29 @@
 .app[data-activity] .bmic.listen{border-color:var(--vio2);color:#fff;background:radial-gradient(circle at 35% 30%,#a596ff,var(--vio));box-shadow:0 0 0 4px rgb(143 122 255/.18),0 0 20px rgb(109 82 245/.45)}
 .app[data-activity] .bvbtn:hover,.app[data-activity] .bvbtn[aria-expanded=true]{border-color:var(--vio-line);color:var(--pen-ink)}
 @container ptrack (max-width:420px){.ptshared .pfull{display:none}.ptshared .pabbr{display:inline}}
-@media (min-width:901px) and (max-width:1280px){
-  .bphase>.bturn .tcap{display:none}
-  .bar[data-activity] .bover>.bsig .signals kbd{display:none}
-}
-@media (min-width:901px) and (max-width:1100px){.bphase>.bturn{display:none}}
-/* Phone: the shared track takes its own row over the bar's one row (turn, mic, "...", Pass). */
+/* Phone: the shared track takes its own row over the bar's one row (turn, mic, "...", Pass). More adds a row with Undo and
+   Back, and opens the signals, Surrender and Quit match above the bar. */
 @media (max-width:900px){
   .bar[data-activity]{grid-template-areas:"track track track track" "turn voice more pass"}
-  .bar[data-activity]>.bphase{display:contents}
+  .bar[data-activity][data-more]{grid-template-areas:"undo undo back back" "track track track track" "turn voice more pass"}
+  .bar[data-activity]>.bphase,.bar[data-activity]>.dleft,.bar[data-activity]>.dright,.bar[data-activity] .dmore{display:contents}
   .bar[data-activity] .ptshared{grid-area:track;flex:none;width:100%}
-  .bar[data-activity] .bphase>.bturn{grid-area:turn}
+  .bar[data-activity] .dleft>.bturn{grid-area:turn;margin-left:0}
+  .bar[data-activity] .dleft>.bturn .tn b{max-width:none}
+  .bar[data-activity] .dleft>.undo{grid-area:undo;min-width:0}
+  .bar[data-activity] .dleft>.pback{grid-area:back;justify-content:center;height:44px}
+  .bar[data-activity]:not([data-more]) .dleft>:not(.bturn){display:none}
+  .bar[data-activity] .dright>.bvoice{grid-area:voice;justify-self:end}
+  .bar[data-activity] .dmore>.bmoreBtn{display:inline-flex;grid-area:more;width:44px;height:44px}
+  .bar[data-activity] .dright>.pass{grid-area:pass;height:44px;padding:0 14px;font-size:calc(14*var(--u))}
+  .bar[data-activity] .dright>.pass>span:nth-last-child(-n+2){display:none}
+  .bar[data-activity] .dpanel{display:none}
+  .bar[data-activity] .dpanel[data-open]{display:flex;flex-direction:column;align-items:stretch;gap:8px;position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);z-index:40;max-height:calc(100dvh - 160px);overflow:auto;padding:12px;border:1px solid var(--line3);border-radius:14px;background:#121831;box-shadow:0 12px 36px rgb(0 0 0/.65)}
+  .bar[data-activity] .dpanel .bsig{flex:none;flex-wrap:wrap;justify-content:center;overflow:visible}
+  .bar[data-activity] .dpanel .signals{flex:1 1 100%}
+  .bar[data-activity] .dpanel .signals>button{max-width:none}
+  .bar[data-activity] .dleave{position:static;min-width:0;padding:0;border:0;background:none;box-shadow:none}
+  .bar[data-activity] .dleave .bmbtn{height:44px;justify-content:center}
 }
 
 /* DuelCam Activity card popup: compact and navy, so the webcam mat stays visible around it. */
@@ -2386,6 +2425,59 @@
 .app[data-activity] .seat[data-wc] .htlist{height:auto;min-height:36px;align-items:center}
 .app[data-activity] .seat[data-wc] .hcard{height:auto;min-height:34px;padding:3px 8px 3px 3px}
 /* DuelCam with nothing revealed: Give card sits at the end of the LP buttons, so both seats keep the same height and their LP bars line up. */
-.lpbtn:has(>.lpgive){grid-template-columns:repeat(5,minmax(0,1fr)) auto}
 .app[data-activity] .seat .lpbtn button.lpgive{flex:none;width:auto;padding:0 10px;font:700 calc(12*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;color:var(--ink2);white-space:nowrap}
 .app[data-activity] .seat .lpbtn button.lpgive:hover,.app[data-activity] .seat .lpbtn button.lpgive[aria-pressed=true]{border-color:var(--gold);color:var(--gold-ink)}
+
+/* Command Deck is a camera surface. Classic seat chrome is rendered only in Classic. */
+.app[data-command-deck] { --u:1px; --ground:#070b15; --p0:#0a1120; --p1:#101a2e; --p2:#17223c; --pen:#9b7eff; --vio:#7c5cff; }
+.app[data-command-deck] .seat { display:flex; flex-direction:column; height:100%; min-height:0; border:0; border-radius:0; box-shadow:none; background:#070b15; }
+.app[data-command-deck] .seat .sbody { display:flex; flex:1; width:100%; height:100%; min-height:0; padding:0; gap:0; }
+.app[data-command-deck] .seat .feedcol { display:flex; flex:1; width:100%; min-width:0; min-height:0; padding:0; }
+.app[data-command-deck] .seat .feedcol > .cams { flex:1; width:100%; height:100%; max-width:none; max-height:none; min-height:0; aspect-ratio:auto; border:0; border-radius:0; background:#070b15; }
+.app[data-command-deck] .seat .feedcol > :not(.cams) { display:none; }
+.app[data-command-deck] .seat :is(.camq,.camsel,.dwarn) { display:none; }
+.app[data-command-deck] [data-cd-pip] .nofeed { padding:36px 8px 10px; font-size:12px; gap:8px; }
+.app[data-command-deck] [data-cd-pip] .nofeed > .ic { width:22px; height:22px; }
+.app[data-command-deck] .seatActions { padding:10px; border-bottom:1px solid var(--line); min-width:0; }
+.app[data-command-deck] .seatActions h3 { margin:0 0 8px; font-size:14px; }
+.app[data-command-deck] .seatActions .toolsBar { position:static; display:flex; margin-bottom:8px; }
+.app[data-command-deck] .seatActions .fside { display:flex; flex-direction:column; width:100%; min-width:0; padding:8px 0 0; border:0; background:none; gap:8px; }
+.app[data-command-deck] .seatActions :is(.lp,.fboard) { display:none; }
+.app[data-command-deck] .seatActions .htlist { overflow:auto; }
+.app[data-command-deck] .drawer { z-index:60; }
+.app[data-command-deck] [data-cd-notices] .seatDock { --dock-anchor:deck; position:relative; inset:auto; width:280px; max-width:100%; max-height:min(100%,420px,var(--dock-cap,9999px)); flex:0 1 auto; min-height:0; justify-content:flex-end; }
+.app[data-command-deck] .bar { position:relative; inset:auto; margin:0; height:52px; display:flex; gap:10px; padding:8px 10px; background:rgba(10,17,32,.88); border-color:rgba(155,126,255,.28); }
+.app[data-command-deck] .bar :is(.dleft,.dright) { container:none; flex:none; overflow:visible; gap:8px; }
+.app[data-command-deck] .bar .dleft > .bturn { display:none; }
+/* Six equal pills with the same inset on both sides. */
+.app[data-command-deck] .bar .bphase { flex:none; justify-content:center; }
+.app[data-command-deck] .bar .ptshared { --pcol:32px; container-type:normal; display:grid; grid-template-columns:repeat(6,32px); gap:2px; flex:none; width:max-content; min-width:0; padding:3px; }
+.app[data-command-deck] .bar .pfull { display:none; }
+.app[data-command-deck] .bar .pabbr { display:inline; }
+.app[data-command-deck] .bar .pbox { height:30px; }
+.app[data-command-deck] .bar .ubtn { width:auto; min-width:90px; height:32px; }
+.app[data-command-deck] .bar .ubtn .ic { display:none; }
+.app[data-command-deck] .bar :is(.pback,.btn.sm,.pass) { height:32px; font-size:13px; padding:0 9px; }
+.app[data-command-deck] .bar .pass { background:#7c5cff; border-color:#9b7eff; color:white; }
+.app[data-command-deck] .bar .pass:disabled { background:rgba(124,92,255,.15); color:var(--ink3); }
+.app[data-command-deck] .bar .pass > :not(:first-child) { display:none; }
+.app[data-command-deck] .bar .dpanel:not([data-open]) { display:flex; }
+.app[data-command-deck] .bar .bsig { overflow:visible; }
+.app[data-command-deck] .bar .bsig [aria-haspopup=menu] { width:auto; padding:0 9px; gap:5px; font-size:12px; }
+.app[data-command-deck] .bar .bsig kbd { display:inline; }
+.app[data-command-deck] .bar [data-testid="hand-effect-button"] { display:none; }
+.app[data-command-deck] .bar .dmore > .bmoreBtn { height:30px; width:28px; }
+.app[data-command-deck] .bar .pconfirm { bottom:calc(100% + 8px); }
+/* Animate the presentation around the same SeatPanel/Feed/video DOM nodes. */
+.app [data-classic-field] .seat { animation:classic-reveal 280ms ease-out; }
+@keyframes classic-reveal { from { opacity:.35; transform:translateY(8px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion:reduce) { .app [data-classic-field] .seat { animation:none; } }
+/* The Command Deck drawer floats between the HUD and dock, keeping their controls reachable. */
+.app[data-command-deck] .drawer { top:64px; right:12px; bottom:82px; height:auto; width:min(340px,calc(100vw - 24px)); border:1px solid var(--line2); border-radius:14px; background:rgba(10,17,32,.96); box-shadow:0 20px 60px #0009; }
+.app[data-command-deck][data-drawer="log"] .drawer { bottom:auto; height:min(460px,calc(100dvh - 146px)); }
+/* Outweigh the Classic full-height drawer rules: drawers start under the HUD, so their own HUD button stays usable. */
+.app.app[data-command-deck] .drawer.drawer { top:64px; bottom:82px; background:#0a1120; }
+/* An open drawer overlays the table, so the dock keeps its size. */
+.app.app[data-command-deck] .bar .ubtn { padding:0 8px; }
+.app.app[data-command-deck] .bar .ubtn kbd { display:inline-block; }
+.app.app[data-command-deck][data-drawer="log"] .drawer.drawer { bottom:auto; }

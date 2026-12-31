@@ -161,7 +161,7 @@ export function reduceRemoteHandAction(state: RemoteState, action: Extract<Remot
   }
   const zone = {deck: 'deck', gy: 'graveyard', banish: 'banished', extra: 'extra'}[action.source as 'deck' | 'gy' | 'banish' | 'extra'];
   const card = zone ? [...s.twin].reverse().find(c => (c.zone === zone || c.zone==='hand'&&c.inspectionFrom===zone) && codeOf(c) === action.cardId) :
-    action.source === 'field' ? s.twin.find(c => remoteFieldZone(c.zone) && codeOf(c) === action.cardId) : undefined;
+    action.source === 'field' ? s.twin.find(c => !c.proxy && remoteFieldZone(c.zone) && codeOf(c) === action.cardId) : undefined;
   remoteAssert(action.source === 'deck' || !zone && action.source !== 'field' || card, 'Card is no longer in the source pile or field', 409);
   remoteAssert(card || s.twin.length < 100, 'Field is full', 409);
   const privateField=action.source==='field'&&card&&!card.faceUp;

@@ -12,6 +12,7 @@ import type { Verdict } from "./placement";
 import type { useLayers } from "./use-layers";
 import s from "./remote-ui.module.css";
 import t from "./stats-tokens.module.css";
+import z from "./zone-buttons.module.css";
 import { playerStamp } from "@/lib/remote/field-timing";
 
 type Act = (action: RemoteActionProposal) => Promise<RemoteRoom | null>;
@@ -58,8 +59,9 @@ const NIBIRU_IDS = [27204311, 27204313];
  * Tokens on a Remote Duels table: a token is table state with no physical card. The owner creates it from the "Token" button
  * or from an empty Main Monster Zone's menu, and moves, turns or removes it from its popup. The camera never reads it.
  */
-export function useTokens({ act, room, live, extraZones, layers, info, toast }: {
-  act: Act; room: RemoteRoom; live: boolean; extraZones: boolean; layers: ReturnType<typeof useLayers>; info: (id: number | undefined) => CardInfo | undefined; toast?: (text: ReactNode, ms?: number) => void;
+export function useTokens({ act, room, live, extraZones, layers, info, toast, zoneButtons = false }: {
+  /** The table shows no virtual board: the placing bar also has a button for each free zone, for a camera with no zone grid and for the keyboard. */ zoneButtons?: boolean;
+  act: Act;room: RemoteRoom; live: boolean; extraZones: boolean; layers: ReturnType<typeof useLayers>; info: (id: number | undefined) => CardInfo | undefined; toast?: (text: ReactNode, ms?: number) => void;
 }) {
   const [view, setView] = useState<View | null>(null);
   const roomRef = useRef(room); roomRef.current = room;
@@ -298,7 +300,9 @@ export function useTokens({ act, room, live, extraZones, layers, info, toast }: 
     : card?.token ? <TokenPopover card={card} editable={owns(view.seat) || (live && isCreator(card))} free={freeKeys(view.seat, MAIN)} art={info(card.token.artId)}
       onTurn={() => turn(view.seat, card)} onStats={(atk, def) => setStats(view.seat, card, atk, def)} onMove={key => moveTo(view.seat, card, key)} onRemove={() => remove(view.seat, card)} onClose={close} /> : null : null;
   const node = <>
-    {placing && canPlace ? <TokenBar template={placing} suggestions={suggestions} onPick={pick} onCustom={() => customize()} onCancel={() => setPlacing(null)} /> : null}
+    {placing && canPlace ? <TokenBar template={placing} suggestions={suggestions} onPick={pick} onCustom={() => customize()} onCancel={() => setPlacing(null)}
+      zones={zoneButtons ? { mine: mySeat, onPlace: (seat, key) => { placeAt(seat, key, undefined); },
+        seats: room.seats.filter(item => !room.state.seats[item.seat]?.eliminated).map(item => ({ seat: item.seat, name: item.displayName, free: openSlots(item.seat) })).filter(item => item.free.length) } : undefined} /> : null}
     {dialog}
   </>;
   /** A suggestion chip: starts placing tokens (the next click on a free Main Monster Zone). Stats that are not known are asked in the dialog that follows the zone. */
@@ -306,9 +310,26 @@ export function useTokens({ act, room, live, extraZones, layers, info, toast }: 
   return { create, open, judge, drop, node, owns, placing: !!placing && canPlace, placeAt, openSlots, start };
 }
 
+type ZoneButtonsProps = { mine: number; seats: { seat: number; name: string; free: ZoneKey[] }[]; onPlace: (seat: number, key: ZoneKey) => void };
+/** The free zones as buttons, one field at a time (mine first). A taken zone stays as a disabled button, so the others do not move. */
+function ZoneButtons({ mine, seats, onPlace }: ZoneButtonsProps) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const field = seats.find(item => item.seat === picked) ?? seats.find(item => item.seat === mine) ?? seats[0];
+  if (!field) return <span className={z.none} role="status">No free Monster Zone.</span>;
+  return <span className={z.zones} data-testid="token-zones">
+    {seats.length > 1 ? <span className={z.fields} role="group" aria-label="Field">
+      {seats.map(item => <button key={item.seat} type="button" className={z.field} aria-pressed={item === field} onClick={() => setPicked(item.seat)} data-testid={`token-field-${item.seat}`}>{item.seat === mine ? "My field" : item.name}</button>)}
+    </span> : null}
+    <span className={z.slots} role="group" aria-label={`Monster Zones, ${field.seat === mine ? "my field" : field.name}`}>
+      {MAIN.map(key => { const open = field.free.includes(key); return <button key={key} type="button" className={z.slot} disabled={!open} title={open ? undefined : "Taken"}
+        aria-label={zoneLabel(key)} onClick={() => onPlace(field.seat, key)} data-testid={`token-slot-${field.seat}-${key}`}>{key.toUpperCase()}</button>; })}
+    </span>
+  </span>;
+}
+
 /** The strip shown while placing: what goes down, how many are left, and how to stop. The zones themselves glow on the fields. */
-function TokenBar({ template, suggestions, onPick, onCustom, onCancel }: {
-  template: TokenTemplate; suggestions: TokenTemplate[]; onPick: (template: TokenTemplate) => void; onCustom: () => void; onCancel: () => void;
+function TokenBar({ template, suggestions, onPick, onCustom, onCancel, zones }: {
+  zones?: ZoneButtonsProps; template: TokenTemplate; suggestions: TokenTemplate[]; onPick: (template: TokenTemplate) => void; onCustom: () => void; onCancel: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   // The mode starts from a click or a key on the Token button; focus moves here so the keyboard and a screen reader land on the choices.
@@ -326,7 +347,8 @@ function TokenBar({ template, suggestions, onPick, onCustom, onCancel }: {
     if (zone) { event.preventDefault(); zone.focus(); }
   };
   return <div ref={box} className={t.bar} role="toolbar" aria-label="Place a token" tabIndex={-1} data-testid="token-bar" onKeyDown={leave}>
-    <span className={t.barText} role="status" data-testid="token-bar-text">Click a free Monster Zone {template.opponent ? "of your opponent " : ""}for the <b>{template.name}</b>{stats}.{template.ask ? " You set ATK/DEF next." : ""}{template.left > 1 ? ` ${template.left} left.` : ""}</span>
+    <span className={t.barText} role="status" data-testid="token-bar-text">{zones ? "Pick" : "Click"} a free Monster Zone {template.opponent ? "of your opponent " : ""}{zones ? "on the camera or below " : ""}for the <b>{template.name}</b>{stats}.{template.ask ? " You set ATK/DEF next." : ""}{template.left > 1 ? ` ${template.left} left.` : ""}</span>
+    {zones ? <ZoneButtons {...zones} /> : null}
     <span className={t.barChips}>
       {suggestions.map(item => chip(item, item.name))}
       {suggestions.length ? chip(GENERIC, "Generic") : null}
