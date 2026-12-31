@@ -6,6 +6,8 @@ import { claimDevice, followPair, forgetDevice, previewLink, readCameraId, readD
 import { holdWebLock, workerInterval } from "@/lib/remote/keep-alive";
 import { ThemedSelect } from "@/components/ui/themed-select";
 import { duelFontClasses } from "@/components/duel/fonts";
+import { CompanionHelp } from "../ui/setup-help/companion-help";
+import type { CamState } from "@/lib/remote/setup-help";
 import s from "./desktop-camera.module.css";
 
 /** What the page shows. The first five follow the camera; the rest are page modes. */
@@ -198,6 +200,22 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   const failed = mode === "camera" && !problem && !state.expired && !!state.error && !state.busy && !live;
   const stage: DesktopStage = mode !== "camera" ? mode : problem ?? (live ? "connected" : "connecting");
 
+  // Setup help: what this page sees, as one closed-list value. A live picture over a weak link reads "slow".
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!live) { setSlow(false); return; }
+    return workerInterval(() => setSlow(!!cameraRef.current?.slow), 4000);
+  }, [live]);
+  const helpCam: CamState | null = mode === "confirm" ? "page-open" : mode === "linkerror" ? "link-error" : mode !== "camera" ? null
+    : state.problem === "denied" ? "blocked" : state.problem === "busy" ? "in-use" : state.problem === "none" ? "no-camera"
+    : live ? (slow ? "slow" : "sending") : state.asking ? "permission" : failed ? "no-connection" : "connecting";
+  const helpToken = () => {
+    // An unused camera link proves the seat before Start; after that only the device token does (the link is used up).
+    if (confirm) return confirm.token;
+    if (mode === "linkerror") return linkRef.current;
+    try { return sessionStorage.getItem(`remote-phone:${slugRef.current}`) ?? ""; } catch { return ""; }
+  };
+
   const retry = useCallback(() => {
     if (paired) void cameraRef.current?.setCamera(cameraRef.current.getSnapshot().deviceId);
     else open(slug);
@@ -310,6 +328,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
           onChange={event => { if (stage === "confirm") setWantRemember(event.target.checked); else void toggleRemember(event.target.checked); }} data-testid="desktop-camera-remember" />
         <span><b>Remember this PC</b><small>Next time, keep this window open: your camera starts by itself when you sit at a DuelCam table. You can forget this PC here or in DuelCam.</small></span>
       </label> : null}
+      <CompanionHelp slug={slug} cam={helpCam} token={helpToken} />
       {failed ? <p className={s.note} role="alert">{state.error}</p> : null}
       {note ? <p className={s.note} role="status" data-testid="desktop-camera-note">{note}</p> : null}
       {state.wake && stage === "connected" ? <p className={s.fine}>{state.wake}</p> : null}

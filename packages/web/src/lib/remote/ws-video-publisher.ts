@@ -199,6 +199,9 @@ export class WsVideoPublisher {
   /** True after the relay accepted the device token. */
   get connected() { return this.authed && this.ws?.readyState === 1; /* WebSocket.OPEN */ }
 
+  /** At the lowest quality step: the PC or the uplink cannot keep up. */
+  get strained() { return this.tier === TIERS.length - 1; }
+
   /** Opens (or keeps) the session for this device token. */
   start(deviceToken: string, mode: WsVideoMode) {
     this.mode = mode;

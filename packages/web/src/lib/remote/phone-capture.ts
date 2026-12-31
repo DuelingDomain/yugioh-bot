@@ -12,7 +12,7 @@ export type CameraCapabilities=MediaTrackCapabilities & {torch?:boolean;focusMod
 /** Why the camera did not start: `busy` = another app holds it (Windows lets one app use a webcam), `denied` = blocked, `none` = no camera. */
 export type CameraProblem=""|"busy"|"denied"|"none";
 export function cameraProblemOf(error:unknown):CameraProblem{const name=error instanceof Error?error.name:"";return name==="NotReadableError"||name==="TrackStartError"?"busy":name==="NotAllowedError"||name==="SecurityError"?"denied":name==="NotFoundError"||name==="DevicesNotFoundError"?"none":"";}
-export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string};
+export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string;/** The browser has the camera request open (it may be showing its permission question). */ asking?:boolean};
 export const initialPhoneState:PhoneCameraState={connection:"Not paired",error:"",problem:"",expired:false,ownerReady:false,mode:"video",stream:null,devices:[],deviceId:"",caps:{},note:"",busy:false,sharpness:0,light:0,resolution:"",wake:"",battery:"Keep the phone cool. Scan mode uses less battery."};
 /** Small sampled center-crop meter; a framing hint, never a claim that a card was detected. */
 export function frameQuality(source:CanvasImageSource,width:number,height:number,point?:{x:number;y:number}) {
@@ -106,6 +106,8 @@ export class PhoneCamera {
   }
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
   getSnapshot=()=>this.state;
+  /** The link to the table is weak: it reconnects, or the relay video is at its lowest quality step. */
+  get slow(){return /reconnect/i.test(this.state.connection)||!!this.wsPublisher?.strained;}
   private patch(value:Partial<PhoneCameraState>){if(this.closed)return;this.state={...this.state,...value};for(const fn of this.listeners)fn();}
   private owner(p:{identity:string;metadata?:string}){
     try{const m=JSON.parse(p.metadata??"");return this.credentials && p.identity===`remote-user-${this.credentials.userId}` && m.userId===this.credentials.userId && m.seat===this.credentials.seat && m.guildId===this.credentials.guildId && m.tableId===this.slug;}catch{return false;}
@@ -307,9 +309,10 @@ export class PhoneCamera {
       :{width:{ideal:1920,max:1920},height:{ideal:1080,max:1080},frameRate:{ideal:15,max:24}};
     const any=this.options.desktop?{}:{facingMode:{ideal:"environment"}};
     // A remembered camera can be unplugged: then the default camera. A blocked or busy camera still fails.
+    this.patch({asking:true});
     const stream=await navigator.mediaDevices.getUserMedia({video:{...(deviceId?{deviceId:{exact:deviceId}}:any),...size},audio:false}).catch(e=>{
       if(!deviceId||!["NotFoundError","OverconstrainedError"].includes((e as Error).name))throw e;
-      return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});});
+      return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});}).finally(()=>this.patch({asking:false}));
     if(this.closed || !this.credentials || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
     const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";this.camera=new LocalVideoTrack(track,undefined,false);
     this.video=document.createElement("video");this.video.muted=true;this.video.playsInline=true;this.video.setAttribute("aria-hidden","true");
