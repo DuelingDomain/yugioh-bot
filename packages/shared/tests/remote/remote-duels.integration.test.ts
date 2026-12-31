@@ -385,6 +385,22 @@ it("keeps one next table when players return to the lobby, press Rematch or pres
   service.leave(offer.slug!, "g", users[0], 2_010);
   expect(service.get(room.slug, "g", users[0]).rematch).toBeUndefined();
   expect(service.returnToLobby(room.slug, "g", users[0], 2_011).rematch?.slug).not.toBe(offer.slug);
+
+  // 3 players, the host quits: the others go on without that seat, with one of them as the host.
+  let ffa = service.create({ guildId: "g", userId: users[0], displayName: "Alice", gameId: "ygo", seatCount: 3, bestOf: 1 }, 3_000);
+  for (let seat = 1; seat < 3; seat++) service.join(ffa.slug, "g", users[seat], "Guest", seat, 3_001);
+  for (const user of users.slice(0, 3)) service.ready(ffa.slug, "g", user, true, 3_002);
+  ffa = service.start(ffa.slug, "g", users[0], 3_003);
+  const step = (seat: number, action: Record<string, unknown>, at: number) => ffa = service.act(ffa.slug, "g", users[seat], { baseSeq: ffa.lastSeq, action: remoteActionSchema.parse({ actorSeat: seat, idempotencyKey: `ffa-next-${at}`, ...action }) }, at);
+  step(0, { type: "player.leave", quitMatch: true }, 3_004);
+  step(1, { type: "player.concede" }, 3_005);
+  expect(ffa.status).toBe("ended");
+  expect(() => service.returnToLobby(ffa.slug, "g", users[0], 3_006)).toThrow(/left this match/);
+  expect(() => service.rematch(ffa.slug, "g", users[0], "request", 3_006)).toThrow(/left this match/);
+  service.rematch(ffa.slug, "g", users[1], "request", 3_007);
+  const next = service.get(service.rematch(ffa.slug, "g", users[2], "accept", 3_008).rematch!.slug!, "g", users[1]);
+  expect(next).toMatchObject({ status: "lobby", createdBy: users[1], seatCount: 3 });
+  expect(next.seats.map(seat => [seat.seat, seat.userId])).toEqual([[1, users[1]], [2, users[2]]]);
 });
 
 it('keeps one instance through camera relocation and naming', () => {
@@ -5394,12 +5410,18 @@ describe("account deletion in live remote rooms", () => {
     expect(table.state.match.siding!.startAt).toBeUndefined();
     step(1,{type:"side.ready",seat:1},3009);
     expect(table.state.match.siding).toMatchObject({startAt:8009});
-    step(1,{type:"player.leave"},3010);
+    // The confirmed quit arrives after the countdown started game 2: it still quits the match, not only that game.
+    step(0,{type:"side.timeout"},8500);
+    expect(table.state.match.phase).toBe("duel");
+    step(1,{type:"player.leave",quitMatch:true},9000);
     expect(table).toMatchObject({status:"ended",endReason:"forfeit",state:{ended:true,winnerSeat:0,match:{phase:"done",winnerSeat:0}}});
     expect(table.state.seats[1]).toMatchObject({eliminated:true,accountDeleted:true});
     expect(table.state.undo ?? null).toBeNull();
     expect(()=>step(0,{type:"undo",targetActionId:table.events.at(-1)!.id},3011)).toThrow(/not active/);
     expect(service.replay(table.slug,"g",users[0])).toEqual(table.state);
+    // 1v1: the player who quit may still take both of them back to a lobby.
+    const back=service.returnToLobby(table.slug,"g",users[2],9001).rematch!.slug!;
+    expect(service.get(back,"g",users[2]).seats.map(seat=>seat.userId)).toEqual([users[0],users[2]]);
 
     // A table that nobody swept yet closes the moment a move arrives, and the player gets the ended table instead of a refused move.
     const idle=service.create({guildId:"g",userId:users[0],displayName:"Owner",gameId:"ygo",seatCount,bestOf:3},4000);

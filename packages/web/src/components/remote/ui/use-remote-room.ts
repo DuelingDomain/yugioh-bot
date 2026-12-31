@@ -42,7 +42,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     try { return newest(await remoteApi<RemoteRoom>(`/${slug}`)); }
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
   }, [slug, newest, watchAsAdmin]);
-  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && latest.endReason === "game" && !latest.solo && !latest.tournamentMatchId ? (latest.mySeat >= 0 ? 2000 : 4000) : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
+  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && (latest.endReason === "game" || latest.endReason === "forfeit") && !latest.solo && !latest.tournamentMatchId ? (latest.mySeat >= 0 ? 2000 : 4000) : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
     still here (a DuelCam voice-channel lobby frees a seat whose player stopped checking in, see seenFromWebsite). */ refreshWhenHidden: watching || heldSeat });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

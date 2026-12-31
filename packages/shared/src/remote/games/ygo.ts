@@ -160,14 +160,16 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   // A seat that left cannot touch the match flow (Ready, Not ready, a first-choice pick, Continue) or stall a countdown. The clock check stays open to everyone.
   if (state.seats[action.actorSeat].accountDeleted && action.type !== "side.timeout" && /^(match|side)\./.test(action.type)) remoteAssert(false, "You left this match", 403, "LEFT_MATCH");
   if (action.type === "player.leave") remoteAssert(!state.seats[action.actorSeat].accountDeleted, "You already left this match", 409, "ALREADY_LEFT");
-  // Quitting during a live game only concedes that game: leaving the whole match is possible between games. Historic events keep the old meaning.
-  if (action.type === "player.leave" && !state.ended && !state.seats[action.actorSeat].eliminated && (!context?.replay || context.quitGameOnly === 1))
+  // A leave during a live game only concedes that game, unless the player confirmed that they quit the match: the siding countdown can end
+  // before the request arrives. Historic events have no `quitMatch` and keep their meaning.
+  if (action.type === "player.leave" && !action.quitMatch && !state.ended && !state.seats[action.actorSeat].eliminated && (!context?.replay || context.quitGameOnly === 1))
     return reduce(state, { ...action, type: "player.concede" }, context);
   if (action.type === "player.leave" || action.type === "player.concede" && context?.accountDeletion === 1) {
     // A departed FFA seat cannot return in a later game, including a deletion during siding.
     // Quitting is the same departure as an account deletion: a live game is conceded first, then the seat leaves the match.
     const playing = !state.ended && !state.seats[action.actorSeat].eliminated;
-    const next = playing ? reduce(state,{...action,type:"player.concede"},{...context,accountDeletion:undefined}) : {...cloneRemoteCurrent(state),updatedAt:at};
+    const { quitMatch: _, ...conceded } = action as Extract<RemoteAction, { type: "player.leave" }>;
+    const next = playing ? reduce(state,{...conceded,type:"player.concede"},{...context,accountDeletion:undefined}) : {...cloneRemoteCurrent(state),updatedAt:at};
     // A quit is final: nothing before it can be undone, and it cannot be undone itself.
     if (action.type === "player.leave") { next.undo = null; delete next.undoHistory; }
     const seat = next.seats[action.actorSeat];

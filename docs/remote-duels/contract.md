@@ -160,13 +160,13 @@ One match timer runs for the whole match (`state.match.clock`, default 50 minute
 
 ## Quit match between games
 
-A seated player (not on a solo table) can give up the whole match on the result screen and on the siding screen with **Quit match** (`player.leave`, after a confirm). The top bar has no quit button during a game. When one player is left, the match ends at once: both players see the final screen, which names who quit. In a 3- or 4-player table the normal departure rules apply: the others play on.
+A seated player (not on a solo table) can give up the whole match on the result screen and on the siding screen with **Quit match** (`player.leave` with `quitMatch: true`, after a confirm). `quitMatch` holds in any phase: if the siding countdown ends before the request arrives, the match is still quit. A `player.leave` without it (old events) during a live game only concedes that game. The top bar has no quit button during a game. When one player is left, the match ends at once: both players see the final screen, which names who quit. In a 3- or 4-player table the normal departure rules apply: the others play on.
 
 ## After a match: Rematch and Return to lobby
 
-For a finished casual match (not solo, not tournament, `endReason: 'game'`, a player in every seat). A quit between games has neither.
+For a finished casual match (not solo, not tournament, `endReason` `game` or `forfeit`). A player who quit a 3- or 4-player match gets no part in it: the other players go on, the host role passes to one of them if the host quit, and the seat stays open. In a 1v1 both players go on, also the one who quit.
 
-- **Rematch**: every player agrees; the new table starts at once when every deck passes.
+- **Rematch**: every player who goes on agrees (at least two); the new table starts at once when every seat is filled and every deck passes. With an open seat it waits in its lobby.
 - **Return to lobby**: one press opens a new table in its lobby with the same players, seats, format, settings, visibility, host and deck choices, and nobody ready. The person who pressed goes there. The other players see "<name> returned to the lobby" and Join lobby; their seat is kept. In a DuelCam voice-channel lobby, a seat of a player who stopped checking in still frees; Join lobby takes it again when it is open.
 - There is one next table. Both presses, and a later rematch answer, end at that table (`remote_rematches.new_slug`, `lobby`). A returned-to lobby that closes before it starts no longer counts.
 - A voice-channel table hands its channel to the new table.

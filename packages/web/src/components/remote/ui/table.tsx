@@ -519,7 +519,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const router = useRouter();
   // Everyone agreed to the rematch: go to the new table. A lobby that one player returned to is joined by choice.
   const rematchSlug = room.rematch?.lobby ? undefined : room.rematch?.slug;
-  useEffect(() => { if (rematchSlug && room.mySeat >= 0) router.push(remotePath(`/duels/remote/${encodeURIComponent(rematchSlug)}`)); }, [rematchSlug, room.mySeat, router]);
+  const followsRematch = room.mySeat >= 0 && !(room.seatCount > 2 && room.state.seats[room.mySeat]?.accountDeleted);
+  useEffect(() => { if (rematchSlug && followsRematch) router.push(remotePath(`/duels/remote/${encodeURIComponent(rematchSlug)}`)); }, [rematchSlug, followsRematch, router]);
   const matchSeat = mySeat >= 0 ? mySeat : 0;
   const [matchBusy, setMatchBusy] = useState(false);
   const [boardView, setBoardView] = useState(false);
@@ -579,12 +580,13 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const surrenderEndsMatch = !solo && seatCount === 2 && match.bestOf === 3 && match.games.some(game => game.winnerSeat != null && game.winnerSeat !== surrenderSeat);
   // A seat that left the match watches the rest of it: it cannot ready, continue or choose.
   const leftMatch = mySeat >= 0 && !!state.seats[mySeat]?.accountDeleted;
+  const noNextSeat = leftMatch && seatCount > 2;
   const [leaveMode, setLeaveMode] = useState<"game" | "match">("game");
   // A quit that leaves one player ends the match: the person who quit stays for the final screen. With others still playing they leave the table.
   const quitEndsMatch = state.seats.filter((seat, index) => index !== mySeat && !seat.accountDeleted).length <= 1;
   const quit = () => {
     const stays = quitEndsMatch;
-    void act({ type: "player.leave", actorSeat: mySeat }).then(done => { if (done && !stays) router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels")); });
+    void act({ type: "player.leave", actorSeat: mySeat, quitMatch: true }).then(done => { if (done && !stays) router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels")); });
   };
   const openingShown = match.phase === "duel" && !!match.opening && (match.opening.chosenSeat === undefined || !!match.opening.auto) && !state.ended && room.status === "active";
   // The opening screen can end by itself (a bot roll) while `openingShown` stays true. Its dock then must go, or two Surrender buttons overlap.
@@ -2652,7 +2654,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       ? <MatchResultScreen room={room} match={match} mySeat={leftMatch && match.phase !== "done" ? -1 : mySeat} name={name} onQuit={canQuit ? el => openLeave("match", el) : undefined} final={match.phase === "done"} busy={matchBusy} error={overlayError} matchTimeControl={matchTimeControl}
         tournamentResult={tournament ? <RemoteResultSlot tournamentSlug={tournament.tournamentSlug} tournamentMatchId={tournament.tournamentMatchId} pair={tournament.pair} viewerId={tournament.viewerPlayerId} /> : null}
         undo={canUndo && mySeat >= 0 && !newestUndo?.reason ? { label: undoText, onUndo: () => void doUndo() } : null}
-        rematch={mySeat >= 0 && !leftMatch && !solo && !tournament && room.endReason !== "forfeit" ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }), onLobby: () => void ctl.returnToLobby(), onJoin: next => void ctl.joinLobby(next, mySeat) } : null}
+        rematch={mySeat >= 0 && !noNextSeat && !solo && !tournament ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }), onLobby: () => void ctl.returnToLobby(), onJoin: next => void ctl.joinLobby(next, mySeat) } : null}
         onContinue={() => matchStep({ type: "match.continue", actorSeat: matchSeat })} onLeave={() => router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels"))} onClose={() => setBoardView(true)} />
       : match.phase === "siding" && match.siding && room.status === "active"
         ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} onQuit={canQuit ? el => openLeave("match", el) : undefined} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={sidingTimeControl} /> : null}

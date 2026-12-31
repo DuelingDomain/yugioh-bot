@@ -442,16 +442,27 @@ export function createRemoteDuelService(db: Database.Database, options: {
       append(load(slug, old.guild_id), { type: "seat.ready", seat: s.seat, ready: true }, now, s.userId, s.seat);
     }
     // Everyone ready: skip the lobby. The same start as a normal table, so the opening roll and the start event are the usual ones.
-    if (allReady) api.start(slug, old.guild_id, host.userId!, now);
+    // A seat that a player left stays open in the lobby until someone takes it.
+    if (allReady && all.length === old.seat_count) api.start(slug, old.guild_id, host.userId!, now);
     return slug;
   }
-  /** The seats of a table that can have a rematch or go back to the lobby: a finished casual match with a player in every seat. */
+  /**
+   * The players of a finished casual match who go to the next table (a rematch or the lobby). A player who quit a 3/4-player match
+   * does not: their seat is free there. In a 1v1 a quit ends the match, so both players stay. A deleted account has no user.
+   */
   function rematchSeats(row: Row): RemoteSeat[] {
-    remoteAssert(row.status === "ended" && row.end_reason === "game", "A rematch can only be asked for after a finished match", 409, "REMATCH_UNAVAILABLE");
+    remoteAssert(row.status === "ended" && (row.end_reason === "game" || row.end_reason === "forfeit"), "A rematch can only be asked for after a finished match", 409, "REMATCH_UNAVAILABLE");
     remoteAssert(!row.solo && !row.tournament_match_id, "This table has no rematch", 409, "REMATCH_UNAVAILABLE");
     const all = seats(row);
-    remoteAssert(all.length === row.seat_count && all.every(s => !s.bot && s.userId !== null), "Every seat needs a player for a rematch", 409, "REMATCH_UNAVAILABLE");
-    return all;
+    remoteAssert(all.length === row.seat_count && all.every(s => !s.bot), "Every seat needs a player for a rematch", 409, "REMATCH_UNAVAILABLE");
+    const state = readState(row);
+    return all.filter(s => s.userId !== null && (row.seat_count === 2 || !state.seats[s.seat]?.accountDeleted));
+  }
+  /** The calling player of an ended table, who must be one of those who go on. */
+  function nextTableViewer(row: Row, userId: number, stayers: RemoteSeat[]): RemoteSeat {
+    const viewer = member(row, userId);
+    remoteAssert(stayers.some(s => s.seat === viewer.seat), "You left this match", 403, "LEFT_MATCH");
+    return viewer;
   }
   /** A DuelCam voice-channel table (bound to a Discord Activity instance). */
   const voiceTable = (row: Pick<TableRow, "discord_instance_id">) => row.discord_instance_id != null;
@@ -947,8 +958,10 @@ export function createRemoteDuelService(db: Database.Database, options: {
     rematch(slug: string, guildId: string, userId: number, answer: "request" | "accept" | "decline", now = Date.now()): RemoteRoom {
       return transaction(() => {
         remoteAssert(answer === "request" || answer === "accept" || answer === "decline", "Invalid rematch answer");
-        const row = load(slug, guildId); const viewer = member(row, userId);
+        const row = load(slug, guildId);
         const all = rematchSeats(row);
+        const viewer = nextTableViewer(row, userId, all);
+        remoteAssert(all.length >= 2, "There is no other player for a rematch", 409, "REMATCH_UNAVAILABLE");
         const held = heldRematch(row.id);
         // The new table exists: every answer is settled, and a repeat only returns the room with its link.
         if (held?.new_slug) return room(row, userId);
@@ -982,8 +995,9 @@ export function createRemoteDuelService(db: Database.Database, options: {
      */
     returnToLobby(slug: string, guildId: string, userId: number, now = Date.now()): RemoteRoom {
       return transaction(() => {
-        const row = load(slug, guildId); const viewer = member(row, userId);
+        const row = load(slug, guildId);
         const all = rematchSeats(row);
+        const viewer = nextTableViewer(row, userId, all);
         if (!heldRematch(row.id)?.new_slug) {
           const next = openRematchTable(row, all, now, true);
           db.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,lobby,updated_at) values(?,?,'[]',null,?,1,?) on conflict(table_id) do update set requested_by=excluded.requested_by,accepted_json=excluded.accepted_json,declined_by=null,new_slug=excluded.new_slug,lobby=1,updated_at=excluded.updated_at")

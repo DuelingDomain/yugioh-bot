@@ -22,7 +22,7 @@ import {
   attachedDeck, clock, HEADLINE, matchScore, matchTimeReason, outcomeFor, reasonLine, seatDeadline, SIDE_MS, sidingHasSeatDeadlines, sidingTotalMs, winsBySeat, type Match,
 } from "./match-model";
 import { remotePath } from "@/lib/activity/runtime";
-import { spectate } from "@/lib/remote/spectator-slot";
+import { spectate, watchesAsAdmin } from "@/lib/remote/spectator-slot";
 import { MatchTimer } from "./chrome";
 import s from "./match-ui.module.css";
 
@@ -95,7 +95,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
   /** The last action was refused: shown here, above the result. */ error?: string | null;
   /** A wrong result is fixed with Undo; null when there is nothing to undo. */ undo: { label: string; onUndo: () => void } | null;
   /** The tournament's Confirm or Dispute panel, under the scoreboard, for a tournament match. */ tournamentResult?: ReactNode;
-  /** What follows a finished match, for a seated player: null when there is nothing (spectator, solo, tournament, a quit). */
+  /** What follows a finished match, for a seated player: null when there is nothing (spectator, solo, tournament, a seat that quit a 3/4-player match). */
   rematch?: RematchControl | null;
   matchTimeControl?: ReactNode;
   /** Quit the whole match between games (asks first). Absent when this viewer cannot quit. */ onQuit?: (opener: HTMLElement) => void;
@@ -197,11 +197,14 @@ function RematchPanel({ room, mySeat, name, busy, onAnswer, onLobby, onJoin }: R
   const open = !!offer && !next && !declined;
   const mine = open && offer.accepted.includes(mySeat);
   const answering = open && !mine;
+  // The players who go to a rematch: not those who quit a 3/4-player match, and not a deleted account. One player alone cannot rematch.
+  const stayers = room.seats.filter(seat => seat.userId !== null && (room.seatCount === 2 || !room.state.seats[seat.seat]?.accountDeleted)).length;
+  const canRematch = stayers >= 2;
   let line: string | null = null;
   if (lobby) line = offer.requestedBy === mySeat ? "You returned to the lobby." : `${name(offer.requestedBy)} returned to the lobby.`;
   else if (next) line = "Starting the rematch…";
   else if (declined) line = `${offer!.declinedBy === mySeat ? "You" : name(offer!.declinedBy!)} declined the rematch.`;
-  else if (mine) line = `Rematch asked. ${offer.accepted.length} of ${room.seats.length} agreed.`;
+  else if (mine) line = `Rematch asked. ${offer.accepted.length} of ${stayers} agreed.`;
   else if (open) line = `${name(offer.requestedBy)} wants a rematch.`;
   const state = lobby ? "lobby" : next ? "starting" : declined ? "declined" : open ? (mine ? "waiting" : "asked") : "idle";
   return <div className={s.rematch} data-testid="rematch-panel" data-state={state}>
@@ -211,8 +214,8 @@ function RematchPanel({ room, mySeat, name, busy, onAnswer, onLobby, onJoin }: R
         ? <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={() => onJoin(next!)} data-testid="rematch-join-lobby">Join lobby</button>
         : <>
           {answering ? <button type="button" className={resultStyles.btn} data-kind="primary" disabled={busy} onClick={() => onAnswer("accept")} data-testid="rematch-accept">Accept rematch</button>
-            : !open && !declined ? <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={() => onAnswer("request")} data-testid="rematch-button">Rematch</button> : null}
-          <button type="button" className={resultStyles.btn} data-kind="secondary" disabled={busy} onClick={onLobby} data-testid="rematch-lobby">Return to lobby</button>
+            : !open && !declined && canRematch ? <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={() => onAnswer("request")} data-testid="rematch-button">Rematch</button> : null}
+          <button type="button" className={resultStyles.btn} data-kind={canRematch ? "secondary" : "primary"} data-autofocus={canRematch ? undefined : true} disabled={busy} onClick={onLobby} data-testid="rematch-lobby">Return to lobby</button>
           {answering ? <button type="button" className={resultStyles.btn} data-kind="quiet" disabled={busy} onClick={() => onAnswer("decline")} data-testid="rematch-decline">Decline</button> : null}
         </>}
     </div>}
@@ -528,15 +531,18 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
 function useSpectatorFollow(room: RemoteRoom, name: (seat: number) => string): string | null {
   const router = useRouter();
   const next = room.rematch?.slug;
+  const watched = room.slug;
   const [refused, setRefused] = useState(false);
   useEffect(() => {
     if (!next) return undefined;
     setRefused(false);
     let stopped = false, tries = 0, timer = 0;
+    // An admin who watches this table goes on with the admin view: a private table refuses anyone else.
+    const admin = watchesAsAdmin(watched);
     const follow = async () => {
       try {
-        await spectate(next);
-        if (!stopped) router.push(remotePath(`/duels/remote/${encodeURIComponent(next)}`));
+        await spectate(next, admin);
+        if (!stopped) router.push(remotePath(`/duels/remote/${encodeURIComponent(next)}${admin ? "?watch=1" : ""}`));
       } catch {
         if (stopped) return;
         // A voice-channel table opens to the channel a moment after its people check in: try a few times.
@@ -545,7 +551,7 @@ function useSpectatorFollow(room: RemoteRoom, name: (seat: number) => string): s
     };
     timer = window.setTimeout(() => void follow(), 1500);
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [next, router]);
+  }, [next, watched, router]);
   if (!next || !room.rematch) return null;
   const what = room.rematch.lobby ? `${name(room.rematch.requestedBy)} returned to the lobby.` : "The players started a rematch.";
   return `${what} ${refused ? "You cannot watch the new table." : "Taking you there…"}`;
