@@ -246,12 +246,16 @@ The DuelCam Activity lobby guides each seated player through `open → allow →
 
 | Route | Body / answer | Who |
 |---|---|---|
-| `POST /api/remote/[slug]/setup` | Exactly one of `{at,problem}`, `{ask}`, `{tip,to}`, `{reply}`, `{mute:seat\|null}`; `{step:1..3}` stays for every lobby. | Seated player, lobby, not solo. `403 SETUP_NOT_SEATED`, `409 SETUP_OVER`. |
-| `POST /api/remote/[slug]/phone/connect` | `{report,cam,browser,ask?,reply?}` → `{asked,tip:{id,from,at}\|null,others}`. `report` is the seat's device token or its unused desktop pair token. The webcam page sends it on a change, and every 3 s while it sends no picture. | The webcam page of that seat. |
+| `POST /api/remote/[slug]/setup` | Exactly one of `{at,problem}`, `{ask}`, `{tip,to}`, `{reply,of}`, `{mute:seat\|null}`; `{step:1..3}` stays for every lobby. | Seated player, lobby, not solo. `403 SETUP_NOT_SEATED`, `409 SETUP_OVER`, `409 SETUP_TIP_GONE` (`of` is not the open tip). |
+| `POST /api/remote/[slug]/phone/connect` | `{report,cam,browser,ask?,reply?,of?}` → `{asked,tip:{ref,id,from,at}\|null,others}`. A reply to a tip that is gone changes nothing. `report` is the seat's device token or its unused desktop pair token. The webcam page sends it on a change, and every 3 s while it sends no picture. | The webcam page of that seat. |
 | `GET /api/remote/[slug]/phone` | Adds `help: SetupView[]` (`[]` for a non-seated reader). The lobby's existing 1.5 s poll carries it. | Seated players. |
 | `GET /api/remote/[slug]/cameras` | Adds `setup: {seat,step,problem,since}[]`. No help requests or tips. | Seated players and live spectator slots. |
 
-**Limits:** 40 writes per player per 10 s (`429 SETUP_RATE_LIMIT`). A tip is possible only when the player asked, has a problem that waiting cannot fix, or stayed on one step past the stuck time (`SETUP_TIP_NOT_NEEDED`); one tip per 8 s and 12 per helper (`SETUP_TIP_RATE_LIMIT`). The player can turn one helper's tips off (`SETUP_TIP_MUTED`).
+**Limits:** 40 writes per player per 10 s (`429 SETUP_RATE_LIMIT`). A tip is possible only when the player asked, has a problem that waiting cannot fix, or stayed on one step past the stuck time (`SETUP_TIP_NOT_NEEDED`); one tip per 8 s to a player over all helpers, and 12 tips per helper (`SETUP_TIP_RATE_LIMIT`). The player can turn one helper's tips off (`SETUP_TIP_MUTED`).
+
+**Tips:** each tip has its own `ref`; a reply must name it. A tip is tied to the sender's user and seat: it is removed when that user leaves the seat, so the next person there never gets their name on it.
+
+**Which report wins:** the lobby report and the webcam-page report grow old on their own (lobby 150 s, webcam page 30 s; its one-time `closed` report 3 min). A camera failure from the webcam page (`link-error`, `blocked`, `in-use`, `no-camera`, `no-connection`, `closed`) wins over a lobby that still reads Aim or Ready. A lobby that reaches a live picture after `closed` wins over it. While the webcam page reports a permission or camera problem, the lobby's empty camera stage shows that problem.
 
 **Lifetime:** a seat's state goes away when the player is Ready, leaves the seat, or the table is no longer in the lobby, and 3 minutes after the player's last write. A web restart drops all of it; the clients send it again.
 
