@@ -83,7 +83,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
     </div>
     {after}
     {blocked ? <p className={r.startHint}>Fix the deck problems, or choose No deck, to get ready.</p>
-      : cameraMissing ? <p className={r.startHint}>{PHONE_CAMERA_ENABLED ? "Connect a webcam or phone camera to get ready." : "Connect a webcam to get ready."}</p>
+      : cameraMissing ? <p className={r.startHint}>{me?.ready ? "Your camera stopped. Reconnect it to stay ready." : PHONE_CAMERA_ENABLED ? "Connect a webcam or phone camera to get ready." : "Connect a webcam to get ready."}</p>
       : !host ? <p className={r.startHint}>Waiting for the host to start the table.</p>
       : !canStart ? <p className={r.startHint} data-testid="start-hint">{cameraWait ? cameraWait : greenroom
         ? room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."
