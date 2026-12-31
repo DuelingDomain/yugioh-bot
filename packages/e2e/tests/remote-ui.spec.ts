@@ -2057,6 +2057,8 @@ test.describe("remote duels, spectators", () => {
       await expect(c.getByTestId("card-popover")).toContainText("Origin fixture 1");
       await expect(c.getByTestId("card-popover").locator("button", { hasText: /Wrong card|Pin|Read again|Attack|Flip|Move/ })).toHaveCount(0);
       await c.keyboard.press("Escape");
+      // No card reader until a click on a camera: that click may load one, when the feed owner names nothing.
+      expect(readerFiles).toEqual([]); expect(workers.filter(worker => /recogni|vision|watcher|field/.test(worker))).toEqual([]);
       await c.getByTestId("feed-1").click();
       await expect(c.getByTestId("card-popover")).toHaveCount(0);
       await c.getByTestId("log-button").click();
@@ -2064,7 +2066,6 @@ test.describe("remote duels, spectators", () => {
       hiddenFree((await c.locator("body").innerText()));
       await c.keyboard.press("Escape");
       expect(await c.evaluate(() => (window as unknown as { __cameraAsked: number }).__cameraAsked)).toBe(0);
-      expect(readerFiles).toEqual([]); expect(workers.filter(worker => /recogni|vision|watcher|field/.test(worker))).toEqual([]);
       await expect(c.locator('[data-testid="field-watcher"],[data-testid="camera-on-feed"],[data-testid="seat-undo"]')).toHaveCount(0);
 
       // Screen sizes: no page scroll sideways, cameras and LP on the screen.
