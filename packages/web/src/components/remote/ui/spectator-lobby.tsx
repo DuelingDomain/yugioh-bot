@@ -13,7 +13,9 @@ import room_ from "@/components/duel/room-lobby.module.css";
 import { inActivity, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { SpectatorVideo, type SpectatorVideoSnapshot } from "@/lib/remote/spectator-video";
-import { remoteApi, tabId } from "./api";
+import { stopWatching } from "@/lib/remote/spectator-slot";
+import { useNoPicture } from "./no-picture";
+import { remoteApi } from "./api";
 import { CameraSafetyProvider, HiddenFeed, useCameraSafety } from "./camera-safety";
 import type { LobbyCameras } from "./camera-heartbeat";
 import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref } from "./create";
@@ -27,12 +29,12 @@ import v from "./spectator-lobby.module.css";
 const EMPTY_VIDEO: SpectatorVideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], error: "" };
 const noopSub = () => () => undefined;
 
-/** The leave links free the slot at once. A closed tab or a reload keeps it until the poll time ends, so a reload cannot lose it to the next person. */
-export const stopWatching = (slug: string) => fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+export { stopWatching };
 
 /** One seat's live camera preview tile in the spectator lobby. */
-function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, connecting, off }: {
+function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, connecting, off, video, snapshot }: {
   index: number; seat: RemoteSeat | undefined; host: boolean; track: RemoteVideoTrack | undefined; cameraReady: boolean; manual: boolean; connecting: boolean; off: boolean;
+  video: SpectatorVideo | null; snapshot: SpectatorVideoSnapshot;
 }) {
   const safety = useCameraSafety();
   const veiled = !!seat && !seat.bot && seat.userId != null && !!safety?.hidden(index);
@@ -46,12 +48,16 @@ function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, 
   }, [track, veiled]);
 
   const live = !!track && !veiled;
+  const name = seat?.displayName ?? "Open seat";
+  const reportable = !!seat && !seat.bot && seat.userId != null;
+  const waiting = useNoPicture(video, snapshot, index, name, !track && !veiled && reportable && cameraReady && !snapshot.needsClick);
   return <SeatTile index={index} seat={seat} host={host} live={live} cameraOff={off} testId={`spectator-cam-${index}`}>
     {live ? <>
-      <video ref={videoRef} className={v.camVideo} autoPlay playsInline muted aria-label={`${seat?.displayName ?? "Open seat"}'s camera`} />
+      <video ref={videoRef} className={v.camVideo} autoPlay playsInline muted aria-label={`${name}'s camera`} />
       <span className={g.liveBadge}><i aria-hidden />Live</span>
-    </> : veiled ? <HiddenFeed seat={index} name={seat!.displayName} />
-      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} />}
+    </> : veiled ? <HiddenFeed seat={index} name={name} />
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off}
+          problem={waiting.problem} onRetry={waiting.retry} retryTestId={`spectator-picture-retry-${index}`} />}
   </SeatTile>;
 }
 
@@ -156,6 +162,8 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                         manual={manual}
                         connecting={connecting}
                         off={off}
+                        video={video}
+                        snapshot={snapshot}
                       />
                     );
                   })}

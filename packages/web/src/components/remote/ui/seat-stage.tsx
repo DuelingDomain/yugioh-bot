@@ -6,7 +6,7 @@
  */
 import type { RemoteSeat } from "@yugidraft/shared/remote";
 import { Bot, Camera, CameraOff, CheckCircle2, CircleDashed, Crown, LoaderCircle, UserPlus } from "lucide-react";
-import { cx } from "@/components/duel/sheet-ui";
+import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import room_ from "@/components/duel/room-lobby.module.css";
 import { CameraSafetyControls, SAFETY_SEAT_ATTR } from "./camera-safety";
 import { COLORS } from "./model";
@@ -53,12 +53,17 @@ export function SeatTile({ index, seat, host, mine = false, live, cameraOff = fa
 }
 
 /** What a seat without a picture shows. */
-export function SeatWaiting({ index, seat, manual, cameraReady, connecting, off = false }: { index: number; seat: RemoteSeat | undefined; manual: boolean; cameraReady: boolean; connecting: boolean; off?: boolean }) {
+export function SeatWaiting({ index, seat, manual, cameraReady, connecting, off = false, problem = "", onRetry, retryTestId }: {
+  index: number; seat: RemoteSeat | undefined; manual: boolean; cameraReady: boolean; connecting: boolean; off?: boolean;
+  /** Why the picture will not come by itself (spectators), with a Try again button. */
+  problem?: string; onRetry?: () => void; retryTestId?: string;
+}) {
   const icon = !seat ? <UserPlus size={22} strokeWidth={1.5} /> : seat.bot ? <Bot size={22} strokeWidth={1.5} /> : manual || off ? <CameraOff size={22} strokeWidth={1.5} />
-    : cameraReady && connecting ? <LoaderCircle size={22} strokeWidth={1.6} className={v.spin} /> : <Camera size={22} strokeWidth={1.5} />;
+    : cameraReady && connecting && !problem ? <LoaderCircle size={22} strokeWidth={1.6} className={v.spin} /> : <Camera size={22} strokeWidth={1.5} />;
   return <div className={v.waiting}>
     <span className={v.icon} aria-hidden>{icon}</span>
-    <p className={v.title}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : off ? "Camera off" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
-    <p className={v.sub}>{!seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : off ? `${seat.displayName}'s camera is off.` : cameraReady ? "Camera is live — waiting for video." : `${seat.displayName} hasn't turned on their camera yet.`}</p>
+    <p className={v.title}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : problem ? "No video yet" : off ? "Camera off" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
+    <p className={v.sub}>{!seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : problem ? problem : off ? `${seat.displayName}'s camera is off.` : cameraReady ? "Camera is live — waiting for video." : `${seat.displayName} hasn't turned on their camera yet.`}</p>
+    {problem ? <SheetButton size="sm" kind="secondary" data-testid={retryTestId} onClick={onRetry}>Try again</SheetButton> : null}
   </div>;
 }
