@@ -2486,6 +2486,8 @@
 }
 .app[data-command-deck] .bar [data-testid="hand-effect-button"] { display:none; }
 .app[data-command-deck] .bar .dmore > .bmoreBtn { height:30px; width:28px; }
+.app[data-command-deck] .bar .dmore > .bmoreBtn.bmoreNamed { width:auto; padding:0 10px; gap:6px; font-size:12.5px; font-weight:700; }
+.app[data-command-deck] .bar .dmore > .bmoreBtn.bmoreNamed .ic { width:14px; height:14px; }
 .app[data-command-deck] .bar .pconfirm { bottom:calc(100% + 8px); }
 /* Animate the presentation around the same SeatPanel/Feed/video DOM nodes. */
 .app [data-classic-field] .seat { animation:classic-reveal 280ms ease-out; }

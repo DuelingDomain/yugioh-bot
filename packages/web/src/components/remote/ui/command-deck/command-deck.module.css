@@ -852,9 +852,6 @@
   .hudMeta {
     display: none;
   }
-  .cdHideCompact {
-    display: none;
-  }
   .stage[data-cd-layout="3-way"] > [data-cd-slot="bottom"] {
     grid-column: 1 / -1;
   }
@@ -939,8 +936,6 @@
 }
 
 @container command-deck (max-width: 1150px) {
-  .cdHideCompact { display: none; }
-  .moreActions { display: block; }
   .hudBtn > .actionLabel { display: none; }
   .hudMeta { display: none; }
   .hudBtn kbd { display: none; }
@@ -981,7 +976,17 @@
 .stage[data-cd-layout] { position:absolute; inset:0; padding:0; }
 .stage[data-cd-layout="practice"] .heroSlot { height:100%; }
 .dockWrap { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100% - 28px); padding:0; background:none; }
-.topHud { flex-wrap:nowrap; gap:8px; align-items:stretch; }
+/* One row when it fits, else two: the stage follows the measured height. */
+.topHud { flex-wrap:wrap; gap:8px; align-items:stretch; justify-content:space-between; }
+.topHud > :last-child { margin-left:auto; }
+.hudActions { position:relative; display:flex; align-items:center; gap:inherit; }
+/* 3 and 4 players: the top bar stays on one row on a 1280 to 1440 px frame. Each camera tile shows its player's name. */
+@container command-deck (min-width:1151px) and (max-width:1440px) {
+  .cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud :is(.lpName, .hudBtn kbd) { display:none; }
+}
+.wingHelp { font-size:11.5px; font-weight:600; line-height:1.4; color:var(--cd-ink-muted); }
+.chevDown { transform:rotate(90deg); }
+.seatActionsPanel :is([data-testid="seat-controls"], [data-testid="seat-controls"] > span) { display:flex; flex-wrap:wrap; }
 .hudCluster { flex:none; gap:3px; padding:4px; }
 .hudBtn { padding:0 7px; }
 .hudMeta { max-width:130px; }
@@ -1004,7 +1009,9 @@
 .seatActions summary::-webkit-details-marker { display:none; }
 .seatActionsPanel { position:absolute; top:calc(100% + 10px); right:0; width:340px; max-width:calc(100vw - 28px); max-height:calc(100dvh - 150px); overflow:auto; scrollbar-width:thin; border:1px solid var(--cd-border-strong); border-radius:12px; background:var(--p1); box-shadow:var(--cd-shadow-pop); }
 @container command-deck (max-width:1150px) { .hudMeta { display:none; } .hudBtn kbd { display:none; } .hudBtn > .actionLabel { display:none; } .lpName { max-width:7ch; } }
-@container command-deck (max-width:1050px) { .cdHideCompact { display:none; } .moreActions { display:block; } .lpPill { padding:0 6px; gap:4px; } .hudCluster { gap:2px; } }
+/* Give Card and Zones step into one button only on a phone; wider frames have room for their icons. */
+@container command-deck (max-width:639px) { .cdHideCompact { display:none; } .moreActions { display:block; } }
+@container command-deck (max-width:1050px) { .lpPill { padding:0 6px; gap:4px; } .hudCluster { gap:2px; } }
 
 .cdRoot .stage { animation:camera-reveal 280ms ease-out; }
 @keyframes camera-reveal { from { opacity:.4; transform:translateY(-6px); } to { opacity:1; transform:none; } }
