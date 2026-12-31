@@ -219,13 +219,16 @@ it("lets the voice-table host close the table from the header, after a confirmat
   expect(ctl.operation).toHaveBeenCalledWith("close");
 });
 
-it("shows a spectator every seat, the table facts and both ways in", async () => {
+it("shows a spectator every seat, live camera slots, the table facts and both ways in", async () => {
   const watched = { ...room, mySeat: -1, visibility: "public", format: undefined, spectatorCount: 2 } as unknown as RemoteRoom;
   render(<SpectatorLobby ctl={ctl} room={watched} />);
   await act(async () => undefined);
   expect(screen.getByTestId("spectator-facts")).toHaveTextContent("1v1");
   expect(screen.getByTestId("spectator-facts")).toHaveTextContent("2 watching");
   expect(screen.getByTestId("spectator-code")).toHaveTextContent("green-room");
+  expect(screen.getByTestId("spectator-cam-grid")).toBeInTheDocument();
+  expect(screen.getByTestId("spectator-cam-0")).toHaveTextContent("Setting up camera…");
+  expect(screen.getByTestId("spectator-cam-1")).toHaveTextContent("Open seat");
   const host = screen.getByTestId("spectator-seat-0");
   expect(within(host).getByTestId("spectator-host-crown")).toBeInTheDocument();
   expect(host).toHaveTextContent("Not ready");
