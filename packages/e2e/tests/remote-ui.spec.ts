@@ -930,7 +930,7 @@ const onlineRadio = (page: Page) => page.locator("label", { has: page.getByRole(
 test.describe("remote lobby camera step", () => {
   test.beforeEach(async ({ context }) => { await authenticatePlayer(context.request, { userId: 101 }, process.env.E2E_AUTH_SECRET!, (process.env.E2E_REMOTE_UI_URL ?? "http://localhost:3310")); });
 
-  test("webcam preview plays, the card check runs, leaving the step releases the camera", async ({ page, context }) => {
+  test("webcam preview plays, the card check runs, and the camera lock holds and restores", async ({ page, context }) => {
     await fakeCamera(page, "16:9");
     await optIntoAutoDetect(page);
     test.setTimeout(240_000);
@@ -1015,11 +1015,9 @@ test.describe("remote lobby camera step", () => {
     await expect(page.getByTestId("lobby-cam-check")).not.toHaveAttribute("data-state", "starting", { timeout: 60_000 });
     await shot(page, "lobby-camera-webcam");
     if (SHOTS) for (const [w, h] of [[1366, 768], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await shot(page, `lobby-camera-${w}`); }
-    await page.getByRole("radio", { name: "No camera" }).click({ force: true });
-    await expect(page.getByTestId("lobby-manual-note")).toBeVisible();
-    await expect(video).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => ((window as any).__camlock.opened as MediaStream[]).every(s => s.getTracks().every(track => track.readyState === "ended")))).toBe(true);
-    expect(await page.evaluate(() => (window as any).__camlock.stopped.every((mode: string) => mode === 'continuous'))).toBe(true);
+    // Every seated player needs a camera, so there is no "No camera" choice to leave the webcam with.
+    await expect(page.getByRole("radio", { name: "No camera" })).toHaveCount(0);
+    await expect(page.getByTestId("lobby-manual-note")).toHaveCount(0);
     await page.evaluate(() => { sessionStorage.setItem('camlock-unsupported','1'); sessionStorage.setItem('camlock-size-hang','1'); });
     for (const seats of [2, 4] as const) {
       const slug = await soloTable(context.request, seats);
@@ -1058,7 +1056,11 @@ test.describe("remote lobby camera step", () => {
       await b.addInitScript(() => { navigator.permissions.query = async () => ({ state: "prompt", onchange: null }) as unknown as PermissionStatus; });
       // Hold the card reader's index request, so the card check is still running (step 2 is current). This stack has no reader, so releasing it answers "not installed".
       const held: (() => void)[] = [];
-      await a.route("**/dev/vision-assets/yugioh-index.meta.json", route => { held.push(() => void route.fulfill({ status: 404, body: "" })); });
+      let release404 = false;
+      await a.route("**/dev/vision-assets/yugioh-index.meta.json", route => {
+        const answer = () => void route.fulfill({ status: 404, body: "" });
+        if (release404) answer(); else held.push(answer);
+      });
       for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("lobby-checklist")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 90_000 });
       // Bob has not turned his camera on: step 1 is where he is, and the host sees it.
       await expect(b.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "current");
@@ -1079,6 +1081,7 @@ test.describe("remote lobby camera step", () => {
       await sizes(a, "lobby-checklist-2-camera-check");
       // Without a card reader the check is skipped, and step 2 counts as done.
       await expect.poll(() => held.length).toBeGreaterThan(0);
+      release404 = true;
       for (const release of held) release();
       await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
       await a.getByTestId("lobby-checklist-advanced").click();
@@ -1091,8 +1094,7 @@ test.describe("remote lobby camera step", () => {
       await expect(a.getByTestId("lobby-cam-zones")).not.toContainText("Recommended");
       await expect(a.getByTestId("lobby-cam-zones")).toContainText("optional", { ignoreCase: true });
       await sizes(a, "lobby-checklist-zones-optional");
-      // With no camera there is nothing to check, so step 3 is next. Ready ticks it, and every old control still works.
-      await a.getByTestId("lobby-camera-preview").locator("label", { hasText: "No camera" }).click();
+      // The camera step is done, so step 3 is next. Ready ticks it, and every old control still works.
       await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
       await expect(a.getByTestId("lobby-step-3")).toHaveAttribute("data-state", "current");
       await sizes(a, "lobby-checklist-3-deck-ready");
@@ -1481,7 +1483,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
     await shot(page, "layout-1920");
   });
 
-  test("camera row: three-way choice; Turn camera on leaves manual mode; no deck flag without a registered deck", async ({ page, context }) => {
+  test("camera row: the webcam is the only choice; Turn camera on starts it; no deck flag without a registered deck", async ({ page, context }) => {
     await fakeCamera(page, "16:9");
     const slug = await soloTable(context.request, 2); await seed(context, slug);
     // A banned card on a table with no registered deck must not raise "Deck no longer valid".
@@ -1493,20 +1495,10 @@ test.describe("remote duels screen, moving cards by hand", () => {
     // The camera choice sits in the drawer Settings tab (the Settings button in the bottom bar). A click outside closes it, so each step opens it again when needed.
     const openRow = async () => { if (await choice.isVisible()) return; await page.getByTestId("settings-button").click(); await expect(choice).toBeVisible(); };
     await openRow();
-    await expect(choice.getByRole("radio")).toHaveCount(3);
-    await expect(choice.getByRole("radio", { name: "Use webcam" })).toBeVisible();
-    await expect(choice.getByRole("radio", { name: "Use phone as camera" })).toBeVisible();
-    const manual = choice.getByRole("radio", { name: "No camera (manual)" });
-    await expect(async () => { await manual.click(); await expect(manual).toHaveAttribute("aria-checked", "true", { timeout: 1500 }); }).toPass({ timeout: 30_000 });
-    await expect(page.getByText(`No camera (manual). Use ${(process.env.REMOTE_VOICE_USERS ?? "").split(",").some(id => id.trim() === "101") ? "voice, " : ""}typing`)).toBeVisible();
-    await page.getByTestId("camera-on-feed").click();
-    await expect(page.getByTestId("feed-0").locator("video")).toBeVisible();
-    await openRow();
+    // Phone and "No camera" are hidden (hidden-controls.ts): every seated player uses a webcam.
+    await expect(choice.getByRole("radio")).toHaveCount(1);
     await expect(choice.getByRole("radio", { name: "Use webcam" })).toHaveAttribute("aria-checked", "true");
-    await expect(manual).toHaveAttribute("aria-checked", "false");
-    // The row's own webcam choice also leaves manual mode.
-    await manual.click(); await expect(manual).toHaveAttribute("aria-checked", "true");
-    await choice.getByRole("radio", { name: "Use webcam" }).click();
+    await page.getByTestId("camera-on-feed").click();
     await expect(page.getByTestId("feed-0").locator("video")).toBeVisible();
     await expect(page.getByText("Deck no longer valid")).toHaveCount(0);
     await shot(page, "camera-row");

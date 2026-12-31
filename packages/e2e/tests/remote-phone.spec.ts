@@ -244,10 +244,10 @@ test("no-camera desktop pairs an unsigned-in mobile, scans a real still and conf
     expect(await page.evaluate(()=>(window as unknown as {desktopCameraCalls:number}).desktopCameraCalls)).toBe(0);
     await page.getByTestId("revoke-phone").click();
     await expect(mobile.getByTestId("phone-connection")).toContainText(/^Disconnected\b/,{timeout:30_000});
-    await page.getByTestId("manual-camera").click();await expect(page.getByTestId("seat-0")).toContainText("No camera (manual)");
+    await expect(page.getByTestId("manual-camera")).toHaveCount(0);
     await page.getByTestId("phase-main1").click();await expect(page.getByTestId("phase-main1")).toHaveAttribute("aria-current","step");
     await page.getByRole("button",{name:"E2E Alice minus 500"}).click();await expect(page.getByTestId("lp-value-0")).toHaveText("7500");
-    await page.screenshot({path:`${shots}/desktop-manual.png`});
+    await page.screenshot({path:`${shots}/desktop-after-revoke.png`});
   }finally{await phone.close();}
 });
 
