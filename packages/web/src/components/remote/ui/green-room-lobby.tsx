@@ -184,7 +184,7 @@ export function GreenRoomLobby({ ctl, room, activity, website, tournament, voice
         {room.spectatorCount ? <span className={ui.chip} data-testid="room-watching">{room.spectatorCount} watching</span> : null}
         <span className={room_.presence} data-present={ctl.realtime === "Connected"} role="status"><i aria-hidden />{ctl.realtime}</span>
       </p>
-      {activity ? <span className={g.note} data-testid="activity-video-note"><ShieldCheck size={14} strokeWidth={2} aria-hidden />Video is not recorded or saved.</span> : null}
+      {activity ? <span className={g.note} data-testid="activity-video-note"><ShieldCheck size={14} strokeWidth={2} aria-hidden />{room.recordingEnabled ? "Your Discord camera is not recorded." : "Video is not recorded or saved."}</span> : null}
       <div className={g.headActions}>
         {activity ? <activity.Actions variant="sheet" /> : website?.links}
         {canClose && !confirmClose ? <button type="button" className={cx(sheetButtonClass("quiet", "sm"), r.closeText)} disabled={busy} data-testid="close-table" onClick={() => setConfirmClose(true)}>Close table</button> : null}

@@ -335,7 +335,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       <p className={s.fine} data-testid="desktop-camera-mat-only">Point your camera at your play mat, not your face.</p>
       <div className={s.privacy} data-testid="desktop-camera-privacy">
         <ShieldCheck size={17} strokeWidth={2} aria-hidden />
-        <span><b>Video is not recorded or saved.</b> Live feed goes only to the players at your table.</span>
+        <span><b>Your camera goes only to your table.</b> The players and spectators there can see it. The table says if the duel is recorded.</span>
       </div>
     </section>
   </main>;

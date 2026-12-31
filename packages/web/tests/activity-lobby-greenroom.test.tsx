@@ -8,13 +8,15 @@ import type { RoomController } from "../src/components/remote/ui/use-remote-room
 // The lobby renders without a camera, a server or a video hub: one saved deck, no phone, the webcam companion not started.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("swr", () => ({ default: () => ({ data: { decks: [{ id: 7, name: "Blue-Eyes" }] }, mutate: vi.fn() }) }));
-vi.mock("../src/components/remote/ui/video-hub", () => ({
-  useVideoHub: () => ({ rosterReady: true, manual: () => false, phones: [], sourceFor: () => null, health: () => ({ label: "" }), refreshPhones: vi.fn(), clearPhoneScan: vi.fn(), receivePhone: vi.fn() }),
-}));
+// `companion`: the Activity (Discord blocks the camera). `pair` / `source`: a webcam companion that films my seat.
 const companionOpen = vi.hoisted(() => vi.fn());
+const camera = vi.hoisted(() => ({ companion: true, pair: undefined as Record<string, unknown> | undefined, source: null as Record<string, unknown> | null }));
+vi.mock("../src/components/remote/ui/video-hub", () => ({
+  useVideoHub: () => ({ rosterReady: true, manual: () => false, phones: camera.pair ? [camera.pair] : [], sourceFor: () => camera.source, health: () => ({ label: "" }), refreshPhones: vi.fn(), clearPhoneScan: vi.fn(), receivePhone: vi.fn() }),
+}));
 vi.mock("../src/components/remote/ui/companion-camera", () => ({
-  companionCameraMode: () => true,
-  useCompanionCamera: () => ({ pair: undefined, source: null, live: false, busy: false, error: "", opened: null, setOpened: vi.fn(), open: companionOpen, stop: vi.fn() }),
+  companionCameraMode: () => camera.companion,
+  useCompanionCamera: () => ({ pair: camera.pair, source: camera.source, live: !!camera.source, busy: false, error: "", opened: null, setOpened: vi.fn(), open: companionOpen, stop: vi.fn() }),
 }));
 vi.mock("../src/components/remote/ui/recognizer", () => ({ cardReaderInstalled: async () => false, detectCards: vi.fn(), prewarmRecognizer: vi.fn() }));
 
@@ -248,6 +250,24 @@ it("gives the website the same screen, with its own links and notice", async () 
   expect(screen.queryByTestId("activity-seat-invite-1")).toBeNull();
   expect(screen.queryByTestId("lobby-solo-demo")).toBeNull();
   expect(screen.queryByTestId("activity-lobby-footer")).toBeNull();
+});
+
+it("shows a live webcam companion on the website, and offers Share camera when it stops", async () => {
+  const getUserMedia = vi.fn();
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { mediaDevices: { getUserMedia } }));
+  Object.assign(camera, { companion: false, pair: { id: "p", seat: 0, kind: "desktop", paired: true, mode: "video" }, source: { local: false, attach: () => () => undefined } });
+  try {
+    const view = render(<RemoteLobbyRoom room={room} ctl={ctl} />);
+    await act(async () => undefined);
+    expect(screen.getByTestId("activity-webcam-panel")).toHaveAttribute("data-state", "live");
+    expect(screen.getByTestId("activity-stop-webcam")).toHaveTextContent("Stop camera window");
+    expect(screen.queryByTestId("lobby-cam-start")).toBeNull();
+    Object.assign(camera, { pair: undefined, source: null });
+    view.rerender(<RemoteLobbyRoom room={{ ...room }} ctl={ctl} />);
+    await act(async () => undefined);
+    expect(screen.getByTestId("lobby-cam-start")).toHaveTextContent("Share camera");
+    expect(getUserMedia).not.toHaveBeenCalled();
+  } finally { Object.assign(camera, { companion: true, pair: undefined, source: null }); }
 });
 
 it("lets the voice-table host close the table from the header, after a confirmation", async () => {
