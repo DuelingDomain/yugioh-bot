@@ -252,7 +252,9 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   // In the Activity (companion camera) every table joins at once, so the browser camera shows as soon as it publishes.
   // Before the start every table joins: the players see each other's cameras in the lobby.
   const inLobby = room.status === "lobby";
-  const otherReceive = phoneWanted || manual(mySeat) || phones.some(p=>p.paired) || companion;
+  // My seat's camera is not this page's: another seat's phone or camera page says nothing about it (`cameraOn`).
+  const ownOtherCamera = phoneWanted || manual(mySeat) || companion;
+  const otherReceive = ownOtherCamera || phones.some(p=>p.paired);
   const shouldReceive = !!controller && (otherReceive || (inLobby && !solo));
   // A failed join (network, proxy, ICE) or a later drop tries again: at once, then after 1.5 s, 3 s, 6 s and 8 s.
   const receiveAttempt = useRef(0);
@@ -521,7 +523,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     },
     answerPhoneScan: note => {if(phoneScan)controller?.phone.answer(phoneScan.id,note);},
     clearPhoneScan: note => {if(phoneScan)controller?.phone.answer(phoneScan.id,note ?? "Scan cancelled. Try again when ready.");setPhoneScan(null);},
-    connection: localOnly ? (local ? "local" : "off") : snap.connection, cameraOn: localOnly ? !!local : connected && !captureLost && !(snap.watching && !otherReceive), captureLost, shareLobbyCamera,
+    connection: localOnly ? (local ? "local" : "off") : snap.connection, cameraOn: localOnly ? !!local : connected && !captureLost && !(snap.watching && !ownOtherCamera), captureLost, shareLobbyCamera,
     unrelayed: (seat: number) => !isWebRtcAvailable() && connected && !snap.feeds.some(feed => feed.seat === seat), cpuConstrained: !localOnly && !!snap.cpuConstrained, videoRate: snap.videoRate ?? readVideoRate(), videoRateAvailable: !localOnly && connected && !captureLost && !phones.some(p => p.seat === roomRef.current.mySeat), setVideoRate, sendFailed: !localOnly && !!snap.sendFailed, retryVideo, cpuStillLimited, starting: starting || snap.connection === ConnectionState.Connecting || snap.connection === ConnectionState.Reconnecting,
     error: localError || snap.error, devices: localOnly ? localDevices : snap.devices, cameraId: localOnly ? localCamera : snap.cameraId, micPublished: micOn && connected,
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
