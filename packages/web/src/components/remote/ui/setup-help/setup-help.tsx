@@ -14,7 +14,7 @@ import c from "./setup-help.module.css";
  * the table, and reads everybody's steps from the lobby's phone-roster poll, so it adds no poll of its own.
  * Mount points: `<SetupHelpProvider>` around the lobby, `<SetupCoach />` above the camera, `<SeatSetupHelp />` on each seat.
  */
-export type SetupAction = { ask: boolean } | { tip: TipId; to: number } | { reply: TipReply } | { mute: number | null };
+export type SetupAction = { ask: boolean } | { tip: TipId; to: number } | { reply: TipReply; of: number } | { mute: number | null };
 export type SetupHelp = {
   room: RemoteRoom;
   /** Null until the camera step has reported, or when this person is not a seated player. */
@@ -85,7 +85,7 @@ export function SetupHelpProvider({ room, setup, children }: { room: RemoteRoom;
   };
   const facts = lobbySetup(input);
   const view = views.find(item => item.seat === mySeat);
-  const now = resolveSetup(facts, view?.cam);
+  const now = manual ? facts : resolveSetup(facts, view?.cam);
   // Not before the camera step and the saved camera choice have loaded, so no wrong first step is shown or sent.
   const known = enabled && setup !== null && hub.rosterReady;
 
@@ -140,7 +140,7 @@ export function SetupHelpProvider({ room, setup, children }: { room: RemoteRoom;
       const key = event.key.toLowerCase();
       if (key === "h" && at.others) { event.preventDefault(); void at.send({ ask: !at.view?.asked }); }
       else if (key === "n" && (at.now.step === "aim" || at.now.step === "deck")) { event.preventDefault(); at.skip(at.now.step); }
-      else if ((key === "1" || key === "2") && at.view?.tip && !at.view.tip.reply) { event.preventDefault(); void at.send({ reply: key === "1" ? "fixed" : "stuck" }); }
+      else if ((key === "1" || key === "2") && at.view?.tip && !at.view.tip.reply) { event.preventDefault(); void at.send({ reply: key === "1" ? "fixed" : "stuck", of: at.view.tip.ref }); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

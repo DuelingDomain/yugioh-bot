@@ -6,7 +6,7 @@ import { workerInterval } from "@/lib/remote/keep-alive";
 import s from "../../desktop-camera/desktop-camera.module.css";
 import c from "./setup-help.module.css";
 
-type Help = { asked: boolean; others: boolean; tip: { id: TipId; from: string; at: number } | null };
+type Help = { asked: boolean; others: boolean; tip: { ref: number; id: TipId; from: string; at: number } | null };
 const NONE: Help = { asked: false, others: false, tip: null };
 
 /**
@@ -18,7 +18,7 @@ export function CompanionHelp({ slug, cam, token }: { slug: string; /** Null: no
   const [help, setHelp] = useState<Help>(NONE);
   const [browser] = useState(() => typeof navigator === "undefined" ? "other" as const : browserFamily(navigator.userAgent));
   const latest = useRef({ slug, cam, token }); latest.current = { slug, cam, token };
-  const report = useCallback(async (extra: { ask?: boolean; reply?: TipReply; cam?: CamState } = {}) => {
+  const report = useCallback(async (extra: { ask?: boolean; reply?: TipReply; of?: number; cam?: CamState } = {}) => {
     const { slug, cam, token } = latest.current;
     const proof = token(), state = extra.cam ?? cam;
     if (!proof || !state) return;
@@ -35,7 +35,8 @@ export function CompanionHelp({ slug, cam, token }: { slug: string; /** Null: no
     return cam === "sending" ? undefined : workerInterval(() => void report(), 3000);
   }, [cam, slug, report]);
   useEffect(() => {
-    const closed = () => void report({ cam: "closed" });
+    // A page that had nothing to report (waiting, stopped, another window) does not report that it closes.
+    const closed = () => { if (latest.current.cam) void report({ cam: "closed" }); };
     window.addEventListener("pagehide", closed);
     return () => window.removeEventListener("pagehide", closed);
   }, [report]);
@@ -60,7 +61,7 @@ export function CompanionHelp({ slug, cam, token }: { slug: string; /** Null: no
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || (target instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || !!target.closest("[role=listbox]")))) return;
       const at = keys.current, key = event.key.toLowerCase();
       if (key === "h" && at.offer) { event.preventDefault(); void report({ ask: !at.asked }); }
-      else if ((key === "1" || key === "2") && at.tip) { event.preventDefault(); void report({ reply: key === "1" ? "fixed" : "stuck" }); }
+      else if ((key === "1" || key === "2") && at.tip) { event.preventDefault(); void report({ reply: key === "1" ? "fixed" : "stuck", of: at.tip.ref }); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -71,8 +72,8 @@ export function CompanionHelp({ slug, cam, token }: { slug: string; /** Null: no
     {tip ? <>
       <p className={c.companionTip} role="status" data-testid="companion-tip"><b>Tip from {tip.from}</b>{tipText(tip.id, browser)}</p>
       <div className={c.companionRow}>
-        <button type="button" className={s.secondary} onClick={() => void report({ reply: "fixed" })} data-testid="companion-tip-fixed">Fixed <kbd>1</kbd></button>
-        <button type="button" className={s.secondary} onClick={() => void report({ reply: "stuck" })} data-testid="companion-tip-stuck">Still stuck <kbd>2</kbd></button>
+        <button type="button" className={s.secondary} onClick={() => void report({ reply: "fixed", of: tip.ref })} data-testid="companion-tip-fixed">Fixed <kbd>1</kbd></button>
+        <button type="button" className={s.secondary} onClick={() => void report({ reply: "stuck", of: tip.ref })} data-testid="companion-tip-stuck">Still stuck <kbd>2</kbd></button>
       </div>
     </> : null}
     {offer ? <>

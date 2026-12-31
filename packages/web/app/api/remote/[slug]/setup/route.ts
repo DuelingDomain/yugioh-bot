@@ -8,13 +8,14 @@ const ACTIONS = ["at", "ask", "tip", "reply", "mute"] as const;
 // Display only: a player's lobby setup, so the other seats can see it and help. No game event, no broadcast.
 // The other seats read it from the phone roster poll (GET /api/remote/[slug]/phone).
 // `{step}` is the short 1 to 3 step of every lobby. The DuelCam setup help sends exactly one of:
-// `{at, problem}` (my step), `{ask}`, `{tip, to}` (a ready-made tip to another seat), `{reply}`, `{mute}` (a seat, or null for all on again).
+// `{at, problem}` (my step), `{ask}`, `{tip, to}` (a ready-made tip to another seat), `{reply, of}` (`of`: the tip's ref),
+// `{mute}` (a seat, or null for all on again).
 // The writer's seat comes from the session, never from the body.
 export async function POST(request: Request, context: RemoteRouteContext) {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params;
-    const body = await remoteBody(request, ["step", "at", "problem", "ask", "tip", "to", "reply", "mute"]);
+    const body = await remoteBody(request, ["step", "at", "problem", "ask", "tip", "to", "reply", "of", "mute"]);
     if (body.step !== undefined) {
       remoteAssert(Object.keys(body).length === 1, "Invalid setup step");
       const seat = seatOfUser(slug, actor.guildId, actor.userId);
@@ -22,7 +23,8 @@ export async function POST(request: Request, context: RemoteRouteContext) {
       return remoteJson({ ok: true });
     }
     const action = ACTIONS.filter(name => body[name] !== undefined);
-    remoteAssert(action.length === 1 && (body.problem === undefined || action[0] === "at") && (body.to === undefined || action[0] === "tip"), "Invalid setup update");
+    remoteAssert(action.length === 1 && (body.problem === undefined || action[0] === "at") && (body.to === undefined || action[0] === "tip")
+      && (body.of === undefined || action[0] === "reply"), "Invalid setup update");
     const table = setupTable(slug, actor.guildId);
     const me = table?.seats.find(seat => seat.userId === actor.userId);
     remoteAssert(table && me, "Take a seat at this table first.", 403, "SETUP_NOT_SEATED");
@@ -46,8 +48,8 @@ export async function POST(request: Request, context: RemoteRouteContext) {
         break;
       }
       case "reply":
-        remoteAssert(isOneOf(TIP_REPLIES, body.reply), "Invalid answer");
-        replyTip(slug, me, body.reply);
+        remoteAssert(isOneOf(TIP_REPLIES, body.reply) && Number.isSafeInteger(body.of), "Invalid answer");
+        remoteAssert(replyTip(slug, me, body.of as number, body.reply), "That tip changed. Read the new one.", 409, "SETUP_TIP_GONE");
         break;
       case "mute": {
         const helper = body.mute === null ? null : table.seats.find(seat => seat.seat === body.mute && seat.userId !== me.userId)?.userId;

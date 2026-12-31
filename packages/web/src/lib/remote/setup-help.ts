@@ -30,7 +30,8 @@ export type SetupView = SetupNow & {
   browser: Browser | null;
   /** When the player asked for help; null when they did not. */
   asked: number | null;
-  tip: { id: TipId; fromSeat: number; at: number; reply: TipReply | null } | null;
+  /** `ref` names this one tip: an answer must carry it. The sender is the seat and the user together. */
+  tip: { ref: number; id: TipId; fromSeat: number; fromUserId: number; at: number; reply: TipReply | null } | null;
   /** The viewer's tips to this seat are off. */
   muted: boolean;
   /** On the viewer's own seat: tips from someone are off. */
@@ -54,9 +55,13 @@ const CAM_NOW: Record<CamState, SetupNow> = {
   closed: { step: "open", problem: "page-closed" },
 };
 
-/** The player's present step: what the lobby sees, made more exact by the webcam page while no picture is here. */
+/** The webcam page knows the camera stopped. This beats a lobby that still reads Aim or Ready from before. */
+const CAM_FAILED: ReadonlySet<CamState> = new Set(["link-error", "blocked", "in-use", "no-camera", "no-connection", "closed"]);
+
+/** The player's present step: what the lobby sees, made more exact by the webcam page. The caller drops an old report. */
 export function resolveSetup(lobby: SetupNow, cam: CamState | null | undefined): SetupNow {
   if (!cam) return lobby;
+  if (CAM_FAILED.has(cam)) return CAM_NOW[cam];
   // The picture is here: the webcam page can only add that the link is slow.
   if (stepIndex(lobby.step) >= stepIndex("aim")) return cam === "slow" && !lobby.problem ? { step: lobby.step, problem: "slow" } : lobby;
   if (lobby.problem === "frozen") return lobby;
@@ -136,7 +141,7 @@ export function statusText({ step, problem }: SetupNow): string {
   }
 }
 
-export const TRY_AGAIN = "Then press Try again.";
+export const TRY_AGAIN = "Then press Try again on the webcam page.";
 export function tipText(id: TipId, browser: Browser | null): string {
   switch (id) {
     case "use-webcam": return "Press Use webcam on the camera picture.";
@@ -219,6 +224,12 @@ export function ownText({ step, problem }: SetupNow, browser: Browser | null): s
     case "deck": return "A deck helps the camera read your cards. It is optional.";
     case "ready": return "Your setup is complete. Press Ready.";
   }
+}
+
+const STAGE_PROBLEMS: ReadonlySet<SetupProblem> = new Set(["permission", "blocked", "in-use", "no-camera", "no-connection"]);
+/** The lobby's empty camera stage, when the webcam page said why there is no picture. Null: the stage keeps its own text. */
+export function stageText(now: SetupNow | undefined, browser: Browser | null | undefined) {
+  return now?.problem && STAGE_PROBLEMS.has(now.problem) ? { title: statusText(now), body: ownText(now, browser ?? null) } : null;
 }
 
 export function browserFamily(userAgent: string): Browser {
