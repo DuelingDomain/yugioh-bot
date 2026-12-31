@@ -341,8 +341,14 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("cd-field-toggle")).toBeNull();
     fireEvent.keyDown(document.body, { key: "w" });
     expect(document.querySelector(`.${s.holo}`)).toBeNull();
+    const feed = screen.getByTestId("feed-2");
     fireEvent.click(screen.getByTestId("cd-spotlight-1"));
-    expect(screen.getByTestId("cd-spotlight-strip")).toBeInTheDocument();
+    // Spotlight only moves the tiles: a feed that was mounted stays the same element.
+    expect(screen.getByTestId("feed-2")).toBe(feed);
+    // "You are out" lies over the cameras; it never takes a row of the camera grid.
+    cleanup();
+    renderActivityTable({ ...room, state: { ...room.state, seats: room.state.seats.map((seat, index) => index === room.mySeat ? { ...seat, eliminated: true } : seat) } });
+    expect(screen.getByTestId("out-watching").parentElement).toBe(screen.getByTestId("cd-stage-hints"));
   });
 
   it("renders 1-seat Solo Practice full-bleed hero without [Focus|Split]", () => {
@@ -358,7 +364,7 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
     // The website deck has a way back: in the More menu during a duel, in the top bar after it.
     expect(screen.queryByTestId("table-duels-link")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^More:/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Duel actions:/ }));
     expect(screen.getByTestId("more-duels-link")).toHaveAttribute("href", "/duels");
     cleanup();
     renderActivityTable({ ...makeRoom(2), status: "ended" }, false);
@@ -465,6 +471,17 @@ describe("Command Deck integration in RemoteTableScreen", () => {
       expect(document.querySelector(`.${s.holo}`)).toBeNull();
       expect(document.querySelector('[data-field-open="true"]')).toBeNull();
     }
+  });
+
+  it("keeps guided camera setup off while connected without a local seat feed", () => {
+    window.history.replaceState({}, "", "/?guided=1");
+    const useHub = videoHub.useVideoHub;
+    vi.spyOn(videoHub, "useVideoHub").mockImplementation(() => ({
+      ...useHub(), cameraOn: true, sourceFor: () => null,
+    }));
+    renderActivityTable(makeRoom(1));
+    expect(screen.getByTestId("guided-setup-coach")).toHaveTextContent("Camera off");
+    expect(screen.getByTestId("guided-camera-on")).toBeEnabled();
   });
 
   it("does not treat a registered deck card as the guided camera test", () => {

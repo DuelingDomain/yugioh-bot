@@ -116,6 +116,26 @@ async function soloTable(api: APIRequestContext, seatCount: 2 | 3 | 4, registere
 test.describe("remote duels screen, solo", () => {
   test.beforeEach(async ({ context }) => { await authenticatePlayer(context.request, { userId: 101 }, process.env.E2E_AUTH_SECRET!, (process.env.E2E_REMOTE_UI_URL ?? "http://localhost:3310")); });
 
+  test("guided practice keeps the field status clear of the setup controls", async ({ page, context }) => {
+    const created = await context.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 1, solo: true, format: "normal" } });
+    expect(created.status()).toBe(201);
+    await page.goto(`/duels/remote/${(await created.json()).slug}?guided=1`);
+    const coach = page.getByTestId("guided-setup-coach");
+    const status = page.getByTestId("field-watcher-status");
+    await expect(coach).toBeVisible();
+    await expect(status).toBeVisible();
+    for (const [width, height] of [[1640, 900], [1024, 640], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(async () => {
+        const setup = await page.getByTestId("cd-guided-overlay").boundingBox();
+        const badge = await status.boundingBox();
+        const dock = await page.getByTestId("rail").boundingBox();
+        return !!(setup && badge && dock && setup.y + setup.height <= badge.y && badge.y + badge.height <= dock.y);
+      }).toBe(true);
+      await shot(page, `guided-practice-${width}`);
+    }
+  });
+
   test("a manual hand activation joins the chain, goes to the Graveyard, and has one Undo", async ({ page, context }) => {
     const slug = await soloTable(context.request, 2, true);
     const path = `/api/remote/${slug}`;

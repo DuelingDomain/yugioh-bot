@@ -81,6 +81,17 @@ export function CommandDeckStage({
   const swapped = controlledSwap ?? ownSwap;
   const [hintSlot, setHintSlot] = useState<HTMLDivElement | null>(null);
   const [spotlightSeat, setSpotlightSeat] = useState<number | null>(null);
+  // 3 and 4 players: the cameras end above the hints, however tall those are.
+  const [hints3, setHintsBox] = useState<HTMLDivElement | null>(null);
+  const [hintsHeight, setHintsHeight] = useState(0);
+  useEffect(() => {
+    if (!hints3 || typeof ResizeObserver === "undefined") return;
+    const measure = () => setHintsHeight(Math.ceil(hints3.getBoundingClientRect().height));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(hints3);
+    return () => observer.disconnect();
+  }, [hints3]);
 
   const seatCount = seatIds.length;
   const is1v1 = seatCount === 2 && !practice;
@@ -126,10 +137,13 @@ export function CommandDeckStage({
   const bottomSeat3 = seatIds.includes(mySeat) ? mySeat : seatIds[2] ?? seatIds[0];
   const topSeats3 = seatIds.filter(s => s !== bottomSeat3);
 
+  // Every tile is a direct child of the stage, in seat order: Spotlight and the grid only move it with CSS, so a feed (its
+  // frozen picture, its reader and its video) never remounts.
   const renderTileWithSpotlight = (seat: number) => {
     const focused = activeSpotlight === seat;
+    const slot = !is3Way || activeSpotlight !== null ? undefined : seat === bottomSeat3 ? "bottom" : seat === topSeats3[0] ? "top-a" : "top-b";
     return (
-      <div key={seat} className={cd.seatTile} data-cd-tile={seat}>
+      <div key={seat} className={cd.seatTile} data-cd-tile={seat} data-cd-slot={slot} data-cd-focus={focused ? "true" : undefined}>
         <button
           type="button"
           className={cd.spotlightBtn}
@@ -142,7 +156,8 @@ export function CommandDeckStage({
           {focused ? "Grid" : "⤢"}
         </button>
         {seat === mySeat && !viewer ? <button type="button" className={cd.tileRotate} aria-pressed={rotated180} aria-label="Rotate my camera picture 180°" title="Rotate my camera picture 180°" data-testid="cd-tile-rotate" onClick={onRotate180}>180°</button> : null}
-        {renderSeat(seat)}
+        {/* My own hints go to the strip under the cameras, so they never cover my camera. The provider always stays: no remount. */}
+        <StageHintSlot.Provider value={seat === mySeat && !viewer ? hintSlot : null}>{renderSeat(seat)}</StageHintSlot.Provider>
         {tileTag?.(seat)}
       </div>
     );
@@ -162,6 +177,7 @@ export function CommandDeckStage({
         data-field-open={is1v1 && fieldOpen ? "true" : "false"}
         data-field-mounted={is1v1 && fieldMounted ? "true" : undefined}
         data-cd-spotlight={activeSpotlight !== null ? "true" : undefined}
+        style={is3Way || is4Way ? { "--cd-others": seatCount - 1, "--cd-hints-h": `${hintsHeight}px` } as CSSProperties : undefined}
       >
         {guidedOverlay ? (
           <div className={cd.guidedSlot} data-testid="cd-guided-overlay">
@@ -170,7 +186,7 @@ export function CommandDeckStage({
         ) : null}
 
         {stageOverlays}
-        {!fieldOpen || hints ? <div className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints">{notices}<div className={cd.watcherSlot} data-cd-watcher-status="" />{/* Hints and prompts can step aside; the notices and the status above them never do. */}<div ref={setHintSlot} className={cd.hintSlot} data-testid="cd-hint-slot">{hints}</div></div> : null}
+        {!fieldOpen || hints ? <div ref={setHintsBox} className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints">{notices}<div className={cd.watcherSlot} data-cd-watcher-status="" />{/* Hints and prompts can step aside; the notices and the status above them never do. */}<div ref={setHintSlot} className={cd.hintSlot} data-testid="cd-hint-slot">{hints}</div></div> : null}
 
         {layoutMode === "practice" ? (
           <div className={cd.heroSlot} data-cd-hero={seatIds[0]}>
@@ -199,20 +215,11 @@ export function CommandDeckStage({
               {renderSeat(seat)}
             </SelfCamPip></StageHintSlot.Provider>
           ); })
-        ) : activeSpotlight !== null ? (
+        ) : (
           <>
-            {renderTileWithSpotlight(activeSpotlight)}
-            <div className={cd.spotlightFilmstrip} data-testid="cd-spotlight-strip">
-              {seatIds.filter(s => s !== activeSpotlight).map(seat => renderTileWithSpotlight(seat))}
-            </div>
-          </>
-        ) : layoutMode === "3-way" ? (
-          <>
-            <div className={cd.threeTopRow} data-testid="cd-3way-top">
-              {topSeats3.map(seat => renderTileWithSpotlight(seat))}
-            </div>
-            <div className={cd.threeBottomRow} data-testid="cd-3way-bottom">
-              <aside className={cd.threeWing} aria-label="Turn order" data-testid="cd-3way-wing-left">
+            {seatIds.map(seat => renderTileWithSpotlight(seat))}
+            {is3Way && activeSpotlight === null ? <>
+              <aside key="wing-left" className={cd.threeWing} data-cd-slot="wing-left" aria-label="Turn order" data-testid="cd-3way-wing-left">
                 <span className={cd.wingTitle}>Turn Order</span>
                 <div className={cd.wingTurnList}>
                   {players.map(player => (
@@ -227,15 +234,12 @@ export function CommandDeckStage({
                   ))}
                 </div>
               </aside>
-              {renderTileWithSpotlight(bottomSeat3)}
-              <aside className={cd.threeWing} aria-label="Table wing" data-testid="cd-3way-wing-right">
+              <aside key="wing-right" className={cd.threeWing} data-cd-slot="wing-right" aria-label="Table wing" data-testid="cd-3way-wing-right">
                 <span className={cd.wingTitle}>3-Way View</span>
-                <span className={cd.hudMeta}>Click Spotlight on any seat to enlarge.</span>
+                <span className={cd.wingHelp}>Use ⤢ on a camera to enlarge it.</span>
               </aside>
-            </div>
+            </> : null}
           </>
-        ) : (
-          seatIds.map(seat => renderTileWithSpotlight(seat))
         )}
       </main>
 

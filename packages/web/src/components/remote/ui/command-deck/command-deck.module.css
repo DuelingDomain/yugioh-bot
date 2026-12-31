@@ -416,7 +416,7 @@
 }
 
 .stage[data-cd-layout="3-way"] {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   padding: var(--cd-top-safe) 10px 10px;
@@ -431,26 +431,20 @@
 
 .stage[data-cd-spotlight="true"] {
   grid-template-columns: minmax(0, 2.1fr) minmax(220px, 0.9fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: repeat(var(--cd-others, 1), minmax(0, 1fr));
   gap: 8px;
   padding: var(--cd-top-safe) 10px 10px;
 }
 
-.threeTopRow {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  min-height: 0;
-  min-width: 0;
-}
+/* Three players: two cameras above, mine below between the two wings. */
+.stage[data-cd-layout="3-way"] > [data-cd-slot="top-a"] { grid-area: 1 / 1 / 2 / 3; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="top-b"] { grid-area: 1 / 3 / 2 / 5; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="bottom"] { grid-area: 2 / 2 / 3 / 4; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="wing-left"] { grid-area: 2 / 1 / 3 / 2; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="wing-right"] { grid-area: 2 / 4 / 3 / 5; }
 
-.threeBottomRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) calc(50% - 4px) minmax(0, 1fr);
-  gap: 8px;
-  min-height: 0;
-  min-width: 0;
-}
+.stage[data-cd-spotlight="true"] > [data-cd-tile] { grid-column: 2; }
+.stage[data-cd-spotlight="true"] > [data-cd-tile][data-cd-focus] { grid-column: 1; grid-row: 1 / -1; }
 
 .threeWing {
   display: flex;
@@ -491,14 +485,6 @@
 .wingTurnRow[data-turn="true"] {
   color: var(--cd-turn-gold);
   font-weight: 700;
-}
-
-.spotlightFilmstrip {
-  display: grid;
-  grid-auto-rows: minmax(0, 1fr);
-  gap: 6px;
-  min-height: 0;
-  min-width: 0;
 }
 
 .seatTile {
@@ -651,7 +637,7 @@
 
 /* The tag of one tile: the spotlight button keeps the other corner. */
 .tileTag { margin: 0; max-width: calc(100% - 72px); }
-.tileDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.tileDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--c, 155 126 255)); }
 .tileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tileLp { flex: none; font-family: var(--font-duel-display), Oxanium, sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 800; }
 .tileLp[data-low="true"] { color: var(--loss); }
@@ -671,13 +657,16 @@
   .tileNext, .tileTag .lpTurn { display: none; }
 }
 @container (max-width: 165px) {
-  .seatTile .tileTag { flex-direction: column; align-items: flex-start; }
+  /* The color dot stays before the name, and LP goes under them. The wider limit and smaller side padding give the name the same room as without the dot. */
+  .seatTile .tileTag { display: grid; grid-template-columns: auto minmax(0, 1fr); justify-items: start; gap: 0 3px; padding-inline: 3px; max-width: calc(100% - 43px); }
   .tileName { max-width: 100%; }
-  .tileDot { display: none; }
+  .tileDot { width: 6px; height: 6px; }
+  .tileLp { grid-column: 1 / -1; }
 }
-/* 3 and 4 players: the dock takes its own room under the grid, and the status pill sits just above it, clear of the tile tags. */
-.cdRoot .stage[data-cd-layout="3-way"], .cdRoot .stage[data-cd-layout="4-way"] { padding-top: var(--cd-top-safe); padding-bottom: calc(var(--cd-dock-inset, 66px) + 40px); }
-.cdRoot .stage[data-cd-layout="3-way"] .stageHints, .cdRoot .stage[data-cd-layout="4-way"] .stageHints { top: auto; bottom: calc(var(--cd-dock-inset, 66px) + 14px); }
+/* 3 and 4 players: the dock takes its own room under the grid, and the hints and status sit in a strip above it, clear of the cameras. */
+.cdRoot .stage[data-cd-layout="3-way"], .cdRoot .stage[data-cd-layout="4-way"] { padding-top: var(--cd-top-safe); padding-bottom: calc(var(--cd-dock-inset, 66px) + max(40px, var(--cd-hints-h, 0px) + 16px)); }
+.cdRoot .stage[data-cd-layout="3-way"] .stageHints, .cdRoot .stage[data-cd-layout="4-way"] .stageHints { top: auto; bottom: calc(var(--cd-dock-inset, 66px) + 8px); flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.cdRoot .stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"]) .hintSlot { flex-direction: row; flex-wrap: wrap; justify-content: center; }
 
 .pipBody {
   width: 100%;
@@ -855,8 +844,8 @@
   .lpName {
     max-width: 8ch;
   }
-  .threeBottomRow {
-    grid-template-columns: minmax(110px, 0.85fr) minmax(0, 2.3fr) minmax(110px, 0.85fr);
+  .stage[data-cd-layout="3-way"]:not([data-cd-spotlight="true"]) {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 0.85fr);
   }
 }
 
@@ -865,11 +854,8 @@
   .hudMeta {
     display: none;
   }
-  .cdHideCompact {
-    display: none;
-  }
-  .threeBottomRow {
-    grid-template-columns: minmax(0, 1fr);
+  .stage[data-cd-layout="3-way"] > [data-cd-slot="bottom"] {
+    grid-column: 1 / -1;
   }
   .threeWing {
     display: none;
@@ -899,13 +885,11 @@
     display: none;
   }
   .stage[data-cd-spotlight="true"] {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(var(--cd-others, 1), minmax(0, 1fr));
     grid-template-rows: minmax(0, 2fr) minmax(0, 1fr);
   }
-  .spotlightFilmstrip {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-  }
+  .stage[data-cd-spotlight="true"] > [data-cd-tile] { grid-column: auto; grid-row: 2; }
+  .stage[data-cd-spotlight="true"] > [data-cd-tile][data-cd-focus] { grid-column: 1 / -1; grid-row: 1; }
   .stage[data-cd-layout="1v1-split"] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -954,8 +938,6 @@
 }
 
 @container command-deck (max-width: 1150px) {
-  .cdHideCompact { display: none; }
-  .moreActions { display: block; }
   .hudBtn > .actionLabel { display: none; }
   .hudMeta { display: none; }
   .hudBtn kbd { display: none; }
@@ -996,7 +978,17 @@
 .stage[data-cd-layout] { position:absolute; inset:0; padding:0; }
 .stage[data-cd-layout="practice"] .heroSlot { height:100%; }
 .dockWrap { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100% - 28px); padding:0; background:none; }
-.topHud { flex-wrap:nowrap; gap:8px; align-items:stretch; }
+/* One row when it fits, else two: the stage follows the measured height. */
+.topHud { flex-wrap:wrap; gap:8px; align-items:stretch; justify-content:space-between; }
+.topHud > :last-child { margin-left:auto; }
+.hudActions { position:relative; display:flex; align-items:center; gap:inherit; }
+/* 3 and 4 players: the top bar stays on one row on a 1280 to 1440 px frame. Each camera tile shows its player's name. */
+@container command-deck (min-width:1151px) and (max-width:1440px) {
+  .cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud :is(.lpName, .hudBtn kbd) { display:none; }
+}
+.wingHelp { font-size:11.5px; font-weight:600; line-height:1.4; color:var(--cd-ink-muted); }
+.chevDown { transform:rotate(90deg); }
+.seatActionsPanel :is([data-testid="seat-controls"], [data-testid="seat-controls"] > span) { display:flex; flex-wrap:wrap; }
 .hudCluster { flex:none; gap:3px; padding:4px; }
 .hudBtn { padding:0 7px; }
 .hudMeta { max-width:130px; }
@@ -1019,13 +1011,20 @@
 .seatActions summary::-webkit-details-marker { display:none; }
 .seatActionsPanel { position:absolute; top:calc(100% + 10px); right:0; width:340px; max-width:calc(100vw - 28px); max-height:calc(100dvh - 150px); overflow:auto; scrollbar-width:thin; border:1px solid var(--cd-border-strong); border-radius:12px; background:var(--p1); box-shadow:var(--cd-shadow-pop); }
 @container command-deck (max-width:1150px) { .hudMeta { display:none; } .hudBtn kbd { display:none; } .hudBtn > .actionLabel { display:none; } .lpName { max-width:7ch; } }
-@container command-deck (max-width:1050px) { .cdHideCompact { display:none; } .moreActions { display:block; } .lpPill { padding:0 6px; gap:4px; } .hudCluster { gap:2px; } }
+/* Give Card and Zones step into one button only on a phone; wider frames have room for their icons. */
+@container command-deck (max-width:639px) { .cdHideCompact { display:none; } .moreActions { display:block; } }
+@container command-deck (max-width:1050px) { .lpPill { padding:0 6px; gap:4px; } .hudCluster { gap:2px; } }
 
 .cdRoot .stage { animation:camera-reveal 280ms ease-out; }
 @keyframes camera-reveal { from { opacity:.4; transform:translateY(-6px); } to { opacity:1; transform:none; } }
 @media (prefers-reduced-motion:reduce) { .cdRoot .stage { animation:none; } }
 
 .stage[data-cd-layout]:has(.guidedSlot) { padding-top:var(--cd-top-safe); }
+/* Guided practice owns the top of the stage. Keep the watcher and notices above the dock. */
+.cdRoot .stage:has(.guidedSlot) .stageHints {
+  top: auto;
+  bottom: calc(var(--cd-dock-inset, 66px) + 10px);
+}
 
 /* Multiplayer LP totals can fill a row even on tablets. */
 .cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud { flex-wrap: wrap; justify-content: space-between; }

@@ -32,7 +32,7 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
   const { setup, complete } = useDuelcamSetup(user);
   /** Finished before this screen opened: no camera step is shown, so the camera opens once, at the table. */
   const [returning] = useState(() => readDuelcamSetup(user).duelcamSetupCompleted);
-  /** First-boot guided setup (`?guided=1`) skips the lobby and opens the live 1-seat table with GuidedSetupCoach. */
+  /** Explicit guided setup (`?guided=1`) skips the lobby and opens the live 1-seat table with GuidedSetupCoach. */
   const [guided] = useState(() => typeof window !== "undefined" && readGuidedQuery(window.location.search).guided);
   const autoStart = returning || guided;
   const [failed, setFailed] = useState(false);

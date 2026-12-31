@@ -8,7 +8,6 @@ import type { ActivityElsewhere } from "@/lib/activity/instance-types";
 import { cx, SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { createOwnTable, createPracticeTable } from "@/components/remote/ui/create";
-import { readDuelcamSetup } from "@/lib/remote/duelcam-setup";
 import { ActivityFooter, useActivitySession } from "./activity-shell";
 import { askInstance, wantsToWatch } from "./instance-client";
 import a from "./activity.module.css";
@@ -46,14 +45,8 @@ export function ActivityLaunchPad() {
       // joined just now (Open this channel's table, a normal open) gets the voice-channel controls at once, not after the next check-in.
       if (slug) {
         await mutate("activity:presence", answer, { revalidate: false });
-        const channelTable = tablePath(slug);
-        const bypass = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("skipSetup") === "1";
-        if (!bypass && !readDuelcamSetup(session.user.id).duelcamSetupCompleted) {
-          const practice = await createPracticeTable();
-          router.replace(`${tablePath(practice.slug)}?guided=1&returnTo=${encodeURIComponent(channelTable)}`);
-          return;
-        }
-        router.replace(channelTable);
+        // Setup belongs to this channel's lobby. Solo practice requires an explicit choice.
+        router.replace(tablePath(slug));
         return;
       }
       setElsewhere(null);

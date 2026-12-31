@@ -20,7 +20,7 @@
 .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .room { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(var(--p3-rgb)/0.4), rgb(var(--p1-rgb)/0.85)); }
-/* minmax(0, ...): a long one-line row (the rules summary) truncates and never widens the column past the panel. */
+/* minmax(0, 1fr): a long one-line rules summary must not make the column wider than the panel. */
 .panelBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-height: 0; padding: 14px; }
 
 /* ---------- camera stage ---------- */
@@ -143,8 +143,8 @@
 .seat[data-ready="true"] { border-color: rgb(var(--ok-rgb)/0.32); }
 .seat[data-mine="true"] { border-color: rgb(var(--accent-rgb)/0.42); background: rgb(var(--accent-rgb)/0.05); }
 .seatOpen { border-style: dashed; background: none; }
-.seatRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
-/* room-lobby's avatar and status name grid areas that this row does not have; without this the avatar takes a second line. */
+.seatRow { display: grid; grid-template-columns: auto minmax(110px, 1fr) minmax(0, auto); align-items: center; gap: 10px; }
+/* grid-area: auto: the website avatar class names a grid area, which put the Activity avatar below and after the name. */
 .avatar.avatar { grid-area: auto; width: 34px; height: 34px; font-size: 15px; }
 .seatText { display: grid; gap: 1px; min-width: 0; }
 .seatName { overflow: hidden; color: var(--duel-ink); font-size: 14.5px; font-weight: 450; white-space: nowrap; text-overflow: ellipsis; }
@@ -206,6 +206,8 @@
   .seat { gap: 4px; padding: 8px; }
   .seat:has([data-tone]) .seatState > .status.status { display: none; }
   .cta.cta { padding: 8px; }
+  .cta.cta > div:first-child { grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); }
+  .cta.cta > div:last-child { margin-top: 0; padding-top: 0; border-top: 0; }
 }
 
 /* ---------- small frames: one column, Ready and Start in a bar at the bottom ---------- */
