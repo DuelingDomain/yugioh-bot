@@ -14,6 +14,7 @@ vi.mock("swr", () => ({ default: () => ({ data: { help: state.help, modes: [] },
 const { SetupHelpProvider } = await import("@/components/remote/ui/setup-help/setup-help");
 const { SetupCoach } = await import("@/components/remote/ui/setup-help/setup-coach");
 const { SeatSetupStatus } = await import("@/components/remote/ui/setup-help/seat-status");
+const { LobbyChecklist, EMPTY_SETUP } = await import("@/components/remote/ui/lobby-checklist");
 
 const sent: unknown[] = [];
 beforeEach(() => {
@@ -66,7 +67,7 @@ it("walks a new player from the webcam page to Ready, and shows the other seat's
   const card = () => screen.getByTestId("setup-status-1");
   state.help = [other({})];
   ui.rerender(view(true, false, true));
-  expect(card().textContent).toContain("Step 2 of 4: Allow the camera");
+  expect(card().textContent).toContain("Step 1 of 3: Camera");
   expect(card().getAttribute("data-tone")).toBe("ok");
   state.help = [other({ problem: "blocked" })];
   ui.rerender(view(true, false, true));
@@ -78,4 +79,9 @@ it("walks a new player from the webcam page to Ready, and shows the other seat's
   expect(card().textContent).toContain("No change for 2 min");
   expect(card().textContent).toContain("They must show a face-up card to the camera.");
   expect(card().getAttribute("data-tone")).toBe("wait");
+  expect(card().textContent).toContain("Step 2 of 3: Camera check");
+  // The website checklist, which the player reads about themselves, names the same three steps.
+  cleanup();
+  render(<LobbyChecklist setup={EMPTY_SETUP} ready={false} blocked={false} busy={false} userId={101} mySeat={0} deckName={null} onReady={() => undefined} />);
+  expect([1, 2, 3].map(n => screen.getByTestId(`lobby-step-${n}`).querySelector("b")!.textContent)).toEqual(["Camera", "Camera check", "Deck and Ready"]);
 });

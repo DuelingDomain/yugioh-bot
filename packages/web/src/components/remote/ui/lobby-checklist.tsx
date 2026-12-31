@@ -5,6 +5,7 @@ import useSWR from "swr";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { LocalCamera } from "@/lib/remote/setup-help";
+import { LOBBY_STEPS } from "@/lib/remote/setup-steps";
 import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import c from "./lobby-checklist.module.css";
 
@@ -27,7 +28,7 @@ const doneOf = (setup: LobbySetup, ready: boolean) => [setup.camera, setup.camer
 export function useSetupSteps(room: RemoteRoom, step: number, send = true) {
   const slug = room.slug, enabled = !room.solo && room.mySeat >= 0;
   useEffect(() => {
-    if (!enabled || !send || step > 3) return;
+    if (!enabled || !send || step > LOBBY_STEPS.length) return;
     const post = () => { void fetch(`/api/remote/${slug}/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ step }) }).catch(() => undefined); };
     post();
     const timer = window.setInterval(post, 45_000);
@@ -39,8 +40,8 @@ export function useSetupSteps(room: RemoteRoom, step: number, send = true) {
 
 /** "2/3" beside a seat that is not ready: the step that player is on. */
 export function SetupBadge({ seat, step }: { seat: number; step?: number }) {
-  if (!step || step > 3) return null;
-  return <span className={c.badge} data-testid={`lobby-setup-${seat}`} title={`This player is on step ${step} of 3`}>Setup {step}/3</span>;
+  if (!step || step > LOBBY_STEPS.length) return null;
+  return <span className={c.badge} data-testid={`lobby-setup-${seat}`} title={`This player is on step ${step} of ${LOBBY_STEPS.length}`}>Setup {step}/{LOBBY_STEPS.length}</span>;
 }
 
 const storageKey = (userId: number | null) => `dd-lobby-checklist:v1:${userId ?? "guest"}`;
@@ -83,19 +84,20 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
     done[1] ? (manual ? "Not needed" : setup.cardSkipped ? "Skipped on this device" : "Camera sees your cards") : "Hold a card up to the camera",
     ready ? "You are ready" : deckName ? `Deck: ${deckName}` : "Pick a deck, then press Ready",
   ];
-  const titles = ["Camera", "Camera check", "Deck and Ready"];
 
-  return <section className={c.card} aria-label="Setup steps" data-testid="lobby-checklist" data-hidden={hidden || undefined} data-complete={count === 3 || undefined}>
+  const total = LOBBY_STEPS.length;
+
+  return <section className={c.card} aria-label="Setup steps" data-testid="lobby-checklist" data-hidden={hidden || undefined} data-complete={count === total || undefined}>
     <header className={c.head}>
       <h2 className={c.title}>Get ready</h2>
-      <span className={c.count} data-testid="lobby-checklist-count" role="status">{count === 3 ? "All 3 steps done" : `${count} of 3 steps done`}</span>
+      <span className={c.count} data-testid="lobby-checklist-count" role="status">{count === total ? `All ${total} steps done` : `${count} of ${total} steps done`}</span>
       <span className={c.pips} aria-hidden>{done.map((ok, i) => <i key={i} data-ok={ok || undefined} />)}</span>
       <SheetButton size="sm" kind="quiet" className={c.toggle} aria-expanded={!hidden} data-testid="lobby-checklist-toggle" onClick={() => setHidden(!hidden)}>
         {hidden ? <>Show steps<ChevronDown size={14} strokeWidth={1.8} aria-hidden /></> : <>Hide steps<ChevronUp size={14} strokeWidth={1.8} aria-hidden /></>}
       </SheetButton>
     </header>
     {hidden ? null : <>
-      <ol className={c.steps}>{titles.map((title, i) => {
+      <ol className={c.steps}>{LOBBY_STEPS.map((title, i) => {
         const n = (i + 1) as 1 | 2 | 3;
         return <li key={n}>
           <button type="button" className={c.step} data-state={done[i] ? "done" : n === current ? "current" : "todo"} data-selected={shown === n || undefined}

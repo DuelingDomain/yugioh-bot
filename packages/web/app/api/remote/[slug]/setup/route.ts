@@ -2,7 +2,7 @@ import { remoteAssert } from "@yugidraft/shared/remote";
 import { remoteBody, remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { isOneOf, SETUP_PROBLEMS, SETUP_STEPS } from "@/lib/remote/setup-help";
 import { reportLobby, setupTable } from "@/lib/remote/setup-help-server";
-import { seatOfUser, setSetupStep } from "@/lib/remote/setup-steps";
+import { seatOfUser, setSetupStep } from "@/lib/remote/setup-steps-server";
 export const runtime = "nodejs";
 // Display only: a player's lobby setup, so the other seats and spectators can see it. No game event, no broadcast.
 // The seated players read it from the phone roster poll (GET /api/remote/[slug]/phone).

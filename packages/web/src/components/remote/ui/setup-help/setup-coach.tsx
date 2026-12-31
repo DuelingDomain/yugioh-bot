@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { cx, SheetButton } from "@/components/duel/sheet-ui";
-import { isHardProblem, OPTIONAL_STEPS, ownText, PHASE_SHORT, phaseOf, phaseText, phaseTitle } from "@/lib/remote/setup-help";
+import { isHardProblem, OPTIONAL_STEPS, ownText, phaseOf, phaseText, phaseTitle } from "@/lib/remote/setup-help";
+import { LOBBY_STEPS } from "@/lib/remote/setup-steps";
 import { useSetupHelp } from "./setup-help";
 import c from "./setup-help.module.css";
 
@@ -63,7 +64,7 @@ export function SetupCoach() {
       </div>
     </div>
     {now.problem && others ? <p className={c.note} data-testid="setup-shared">Your table can see this, so they can help in voice chat.</p> : null}
-    {full ? <ol className={c.track} aria-label="Setup steps">{PHASE_SHORT.map((label, i) => {
+    {full ? <ol className={c.track} aria-label="Setup steps">{LOBBY_STEPS.map((label, i) => {
       const state = i < index ? "done" : i === index ? "current" : "todo";
       return <li key={label} data-state={state} aria-current={state === "current" ? "step" : undefined}>
         <span className={c.bar} aria-hidden />

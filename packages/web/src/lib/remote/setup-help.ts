@@ -3,6 +3,8 @@
  * Only these values, a browser family, seat numbers and a coarse wait time are shared. No free text, no device or deck
  * names, no error text. Safe for the client and the server.
  */
+import { LOBBY_STEPS } from "./setup-steps";
+
 export const SETUP_STEPS = ["open", "allow", "picture", "aim", "deck", "ready"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 export const SETUP_PROBLEMS = ["waiting-page", "link-expired", "link-error", "page-open", "page-closed", "permission", "blocked",
@@ -74,7 +76,8 @@ export type LobbyInput = {
 export function lobbySetup(input: LobbyInput): SetupNow {
   const after = (): SetupStep => !input.aimed ? "aim" : !input.deckDone ? "deck" : "ready";
   if (input.manual) return { step: input.deckDone ? "ready" : "deck", problem: null };
-  if (input.health === "frozen") return { step: "picture", problem: "frozen" };
+  // A stopped picture does not move the player back a step: their checklist still shows that step.
+  if (input.health === "frozen") return { step: input.live ? after() : "picture", problem: "frozen" };
   if (input.live) return { step: after(), problem: input.health === "slow" ? "slow" : null };
   if (!input.companion) return !input.local ? { step: "open", problem: null } : { step: "allow", problem: input.local === "starting" ? null : input.local };
   if (input.pair === "paired") return { step: "picture", problem: "no-picture" };
@@ -95,14 +98,12 @@ export function setupTone({ problem, long }: SetupNow & { long?: boolean }): "ba
   return isHardProblem(problem) ? "bad" : long || problem === "permission" || problem === "slow" ? "wait" : "ok";
 }
 
-/** The four steps a person reads. Inside them the lobby also knows when the picture is on its way, and deck before Ready. */
-export const PHASE_TITLES = ["Start the camera", "Allow the camera", "Aim at the mat", "Deck and Ready"] as const;
-export const PHASE_SHORT = ["Camera", "Allow", "Aim", "Ready"] as const;
-const PHASE: Record<SetupStep, number> = { open: 0, allow: 1, picture: 1, aim: 2, deck: 3, ready: 3 };
+/** A person reads the steps of `LOBBY_STEPS`. Inside them the lobby also knows where the camera is, and deck before Ready. */
+const PHASE: Record<SetupStep, number> = { open: 0, allow: 0, picture: 0, aim: 1, deck: 2, ready: 2 };
 export const phaseOf = (step: SetupStep) => PHASE[step];
-export const phaseTitle = (step: SetupStep) => PHASE_TITLES[PHASE[step]];
-export const phaseText = (step: SetupStep) => `Step ${PHASE[step] + 1} of ${PHASE_TITLES.length}`;
-export const OPTIONAL_STEPS: ReadonlySet<SetupStep> = new Set(["aim", "deck"]);
+export const phaseTitle = (step: SetupStep) => LOBBY_STEPS[PHASE[step]]!;
+export const phaseText = (step: SetupStep) => `Step ${PHASE[step] + 1} of ${LOBBY_STEPS.length}`;
+export const OPTIONAL_STEPS: ReadonlySet<SetupStep> = new Set(["aim"]);
 
 /** What the others read about this player: the exact problem, or what the player does now. */
 export function statusText({ step, problem }: SetupNow): string {

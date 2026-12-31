@@ -1,6 +1,7 @@
 "use client";
 
 import { Clock, TriangleAlert } from "lucide-react";
+import { LOBBY_STEPS } from "@/lib/remote/setup-steps";
 import { fixText, phaseText, phaseTitle, setupTone, statusText, type SetupStatus } from "@/lib/remote/setup-help";
 import { SetupBadge } from "../lobby-checklist";
 import { useVideoHub } from "../video-hub";
@@ -33,7 +34,7 @@ export function SeatSetupStatus({ seat, fallbackStep }: { seat: number; fallback
   const help = useSetupHelp();
   const hub = useVideoHub();
   const view = help?.views.find(item => item.seat === seat);
-  if (!view) return fallbackStep && fallbackStep <= 3 ? <div className={c.fallback}><SetupBadge seat={seat} step={fallbackStep} /></div> : null;
+  if (!view) return fallbackStep && fallbackStep <= LOBBY_STEPS.length ? <div className={c.fallback}><SetupBadge seat={seat} step={fallbackStep} /></div> : null;
   // Their picture is on my screen: it arrived, even if their own lobby (perhaps behind the browser) has not said so yet.
   const item: SetupStatus = view.problem === "no-picture" && hub.sourceFor(seat) ? { ...view, step: "aim", problem: null, long: false } : view;
   return <SetupStatusCard item={item} />;

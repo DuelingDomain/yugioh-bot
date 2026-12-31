@@ -18,6 +18,8 @@ type Entry = {
   lobby?: SetupNow & { at: number; changedAt: number };
   cam?: { state: CamState; pairId: string; at: number };
   browser?: Browser;
+  /** The webcam page load whose report counted last. It outlives `cam`, for a late "closed". */
+  tab?: number;
   shown?: { key: string; since: number };
   writes: { from: number; count: number };
 };
@@ -86,9 +88,20 @@ export function reportLobby(slug: string, me: SetupSeat, step: SetupNow, now = D
   entry.lobby = { ...step, at: now, changedAt: changed ? now : entry.lobby!.changedAt };
   settle(entry, now);
 }
-/** What the webcam page sees. `pairId`: the camera link it speaks for, so a replaced link stops counting. */
-export function reportCam(slug: string, me: SetupSeat, report: { state: CamState; browser: Browser; pairId: string }, now = Date.now()) {
+const sendsVideo = (state: CamState) => state === "sending" || state === "slow";
+/**
+ * What the webcam page sees. `pairId`: the camera link it speaks for, so a replaced link stops counting. `tab`: the page
+ * load that speaks. After a reload, or with a second tab, the old page can report late: its "closed" counts only when no
+ * newer page has reported, and while a page sends video no other page's fault counts.
+ */
+export function reportCam(slug: string, me: SetupSeat, report: { state: CamState; browser: Browser; pairId: string; tab: number }, now = Date.now()) {
   const entry = own(slug, me, now);
+  if (entry.tab !== undefined && entry.tab !== report.tab) {
+    const cam = entry.cam;
+    const videoOn = !!cam && sendsVideo(cam.state) && cam.pairId === report.pairId && now - cam.at <= CAM_TTL_MS;
+    if (report.state === "closed" || (videoOn && !sendsVideo(report.state))) return;
+  }
+  entry.tab = report.tab;
   entry.cam = { state: report.state, pairId: report.pairId, at: now };
   entry.browser = report.browser;
   settle(entry, now);

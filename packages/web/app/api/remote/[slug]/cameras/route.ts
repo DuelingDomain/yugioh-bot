@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { cameraModes, phoneRoster } from "@/lib/remote/phone-server";
 import { setupViews } from "@/lib/remote/setup-help-server";
-import { setupSteps } from "@/lib/remote/setup-steps";
+import { setupSteps } from "@/lib/remote/setup-steps-server";
 export const runtime = "nodejs";
 /**
  * Lobby camera state of each seat, for the people who watch: `on` (past the camera step of the lobby checklist),

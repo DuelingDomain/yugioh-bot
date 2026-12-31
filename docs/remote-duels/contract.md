@@ -242,14 +242,14 @@ Errors: `{error,code?}` with 400 malformed/action failure, 401 missing session, 
 
 Everybody at a lobby table sees which setup step each seated player is on, and what is wrong. It is automatic: there is no help button and no message between players (they talk in voice or chat). It is display only: in memory of the one web process, never saved, not game state, no game event and no WebSocket message. Code: `web/src/lib/remote/setup-help.ts` (closed lists and rules, client-safe), `setup-help-server.ts` (memory), `components/remote/ui/setup-help/`.
 
-**Steps:** people read four: `Start the camera`, `Allow the camera`, `Aim at the mat`, `Deck and Ready`. The wire values are `open | allow | picture | aim | deck | ready` (`picture` shows as step 2, `deck` and `ready` as step 4). The DuelCam Activity lobby also guides the player's own steps; the website keeps its checklist.
+**Steps:** everybody reads the three steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera`, `Camera check`, `Deck and Ready`. The website checklist, the Activity coach and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `deck | ready` are step 3. The DuelCam Activity lobby also guides the player's own steps; the website keeps its checklist.
 
 **What is shared:** a step, a problem, a browser family (`chrome|edge|firefox|safari|other`), a webcam-page state, a long-wait flag and whole minutes on the step. No free text, device name, deck name, error text or IP address. The writer's seat always comes from the session or the camera token, never from the body. All values are checked against the lists in `setup-help.ts`.
 
 | Route | Body / answer | Who |
 |---|---|---|
 | `POST /api/remote/[slug]/setup` | `{at,problem}`; `{step:1..3}` stays for the website checklist. | Seated player, lobby, not solo. `403 SETUP_NOT_SEATED`, `409 SETUP_OVER`. |
-| `POST /api/remote/[slug]/phone/connect` | `{report,cam,browser}` → `{ok}`. `report` is the seat's device token or its unused desktop pair token. The webcam page sends it on a change, and every 10 s while it sends no picture. | The webcam page of that seat. |
+| `POST /api/remote/[slug]/phone/connect` | `{report,cam,browser,tab}` → `{ok}`. `report` is the seat's device token or its unused desktop pair token; `tab` is a random number for one page load, never shown to anybody. The webcam page sends it on a change, and every 10 s (every 20 s while it sends video). | The webcam page of that seat. |
 | `GET /api/remote/[slug]/phone` | Adds `help: {seat,step,problem,long,minutes,cam,browser}[]` (`[]` for a non-seated reader). The lobby's existing 1.5 s poll carries it. | Seated players. |
 | `GET /api/remote/[slug]/cameras` | Adds `setup: {seat,step,problem,long,minutes}[]`. The spectator lobby polls it every 2 s. | Seated players and live spectator slots. |
 
@@ -257,7 +257,7 @@ Everybody at a lobby table sees which setup step each seated player is on, and w
 
 **Limit:** 40 writes per player per 10 s (`429 SETUP_RATE_LIMIT`).
 
-**Which report wins:** the lobby report and the webcam-page report grow old on their own (lobby 150 s, webcam page 30 s; its one-time `closed` report 3 min). A camera failure from the webcam page (`link-error`, `blocked`, `in-use`, `no-camera`, `no-connection`, `closed`) wins over a lobby that still reads Aim or Ready. A lobby that reaches a live picture after `closed` wins over it. While the webcam page reports a permission or camera problem, the lobby's empty camera stage shows that problem. On the website the lobby's own camera preview reports the problem.
+**Which report wins:** a reloaded or second webcam page can report late, so a `closed` report counts only when no newer page has reported, and while one page sends video no other page's fault counts. Live video therefore takes over from an old fault within 20 s. the lobby report and the webcam-page report grow old on their own (lobby 150 s, webcam page 30 s; its one-time `closed` report 3 min). A camera failure from the webcam page (`link-error`, `blocked`, `in-use`, `no-camera`, `no-connection`, `closed`) wins over a lobby that still reads Aim or Ready. A lobby that reaches a live picture after `closed` wins over it. While the webcam page reports a permission or camera problem, the lobby's empty camera stage shows that problem. On the website the lobby's own camera preview reports the problem.
 
 **Lifetime:** a seat's state goes away when the player is Ready, leaves the seat, or the table is no longer in the lobby, and 3 minutes after the player's last write. A web restart drops all of it; the clients send it again.
 

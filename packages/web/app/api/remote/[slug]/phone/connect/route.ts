@@ -6,21 +6,22 @@ import { reportCam, setupTable } from "@/lib/remote/setup-help-server";
 export const runtime = "nodejs";
 /** The webcam page tells the table where its player is (closed lists only). Its token names the player and the seat; the body cannot. */
 function setupReport(slug: string, body: Record<string, unknown>) {
-  const { report, cam, browser } = body;
-  remoteAssert(Object.keys(body).every(name => ["report", "cam", "browser"].includes(name)) && isOneOf(CAM_STATES, cam) && isOneOf(BROWSERS, browser), "Invalid setup report");
+  const { report, cam, browser, tab } = body;
+  remoteAssert(Object.keys(body).every(name => ["report", "cam", "browser", "tab"].includes(name)) && isOneOf(CAM_STATES, cam) && isOneOf(BROWSERS, browser)
+    && Number.isSafeInteger(tab) && (tab as number) > 0, "Invalid setup report");
   const me = companionSeat(slug, report);
   const table = setupTable(slug, me.guildId);
   const seat = table?.seats.find(item => item.userId === me.userId && item.seat === me.seat);
-  if (table && seat && !seat.ready && !table.solo && table.status === "lobby") reportCam(slug, me, { state: cam, browser, pairId: me.pairId });
+  if (table && seat && !seat.ready && !table.solo && table.status === "lobby") reportCam(slug, me, { state: cam, browser, pairId: me.pairId, tab: tab as number });
   return { ok: true };
 }
 export async function POST(request:Request,context:RemoteRouteContext) {
   if (!remoteDuelsEnabled()) return remoteJson({error:"Not found"},404);
   try {
     const {slug} = await context.params;
-    const body = await remoteBody(request,["pair","code","device","preview","credential","report","cam","browser"]);
+    const body = await remoteBody(request,["pair","code","device","preview","credential","report","cam","browser","tab"]);
     if (body.report !== undefined) return remoteJson(setupReport(slug, body));
-    remoteAssert(body.cam === undefined && body.browser === undefined, "Invalid JSON object or unexpected fields");
+    remoteAssert(body.cam === undefined && body.browser === undefined && body.tab === undefined, "Invalid JSON object or unexpected fields");
     // Before a camera link is used: whose seat and which table (the page asks for one Start click). Not a redemption.
     if (body.preview !== undefined) { limitPhoneAttempts(request,slug); return remoteJson(previewPair(slug,body.preview,body.credential)); }
     remoteAssert(body.credential === undefined, "Unexpected credential",400);

@@ -66,24 +66,37 @@ it("the setup of a seat is written only by that player, read only at the table, 
   const link = await (await issue(json(`/api/remote/${slug}/phone`, "POST", { kind: "desktop" }), context)).json();
   const page = async (body: Record<string, unknown>) => { const r = await connect(json(`/api/remote/${slug}/phone/connect`, "POST", body), context); return { status: r.status, ...await r.json() }; };
   const { device } = await page({ pair: link.token });
-  expect((await page({ report: "forged", cam: "blocked", browser: "firefox" })).status).toBe(401);
-  expect((await page({ report: device, cam: "blocked", browser: "firefox", note: "x" })).status).toBe(400);
-  expect((await page({ report: device, cam: "blocked", browser: "Mozilla/5.0" })).status).toBe(400);
-  expect(await page({ report: device, cam: "blocked", browser: "firefox" })).toEqual({ status: 200, ok: true });
+  expect((await page({ report: "forged", tab: 1, cam: "blocked", browser: "firefox" })).status).toBe(401);
+  expect((await page({ report: device, tab: 1, cam: "blocked", browser: "firefox", note: "x" })).status).toBe(400);
+  expect((await page({ report: device, tab: 1, cam: "blocked", browser: "Mozilla/5.0" })).status).toBe(400);
+  expect(await page({ report: device, tab: 1, cam: "blocked", browser: "firefox" })).toEqual({ status: 200, ok: true });
   expect(await help(102)).toMatchObject([{ seat: 0, step: "allow", problem: "blocked", browser: "firefox" }]);
   // A camera failure beats a lobby that still reads Ready, and each report grows old on its own.
   await post(101, { at: "ready" });
   expect(await help(102)).toMatchObject([{ step: "allow", problem: "blocked" }]);
-  for (let beat = 0; beat < 15; beat++) { later(20_000); await page({ report: device, cam: "blocked", browser: "firefox" }); }
-  await page({ report: device, cam: "connecting", browser: "firefox" });
+  for (let beat = 0; beat < 15; beat++) { later(20_000); await page({ report: device, tab: 1, cam: "blocked", browser: "firefox" }); }
+  await page({ report: device, tab: 1, cam: "connecting", browser: "firefox" });
   expect(await help(102)).toMatchObject([{ step: "allow", problem: null }]);
   // "closed" is said once: a lobby that reaches a picture after it wins.
-  await page({ report: device, cam: "closed", browser: "firefox" });
+  await page({ report: device, tab: 1, cam: "closed", browser: "firefox" });
   later(1000);
   await post(101, { at: "aim" });
   expect(await help(102)).toMatchObject([{ step: "aim", problem: null }]);
   await post(101, { at: "picture", problem: "no-picture" });
-  await page({ report: device, cam: "blocked", browser: "firefox" });
+  // A reload: the new page sends video, then the old page's "closed" arrives late. It must not count.
+  await page({ report: device, tab: 2, cam: "sending", browser: "firefox" });
+  await page({ report: device, tab: 1, cam: "closed", browser: "firefox" });
+  expect(await help(102)).toMatchObject([{ step: "picture", problem: "no-picture" }]);
+  // Nor does an old page's fault while the new one sends video. The new page's own "closed" counts.
+  await page({ report: device, tab: 1, cam: "blocked", browser: "firefox" });
+  expect(await help(102)).toMatchObject([{ problem: "no-picture" }]);
+  await page({ report: device, tab: 2, cam: "closed", browser: "firefox" });
+  expect(await help(102)).toMatchObject([{ step: "open", problem: "page-closed" }]);
+  // Video again takes over from that fault, and the old page stays without effect.
+  await page({ report: device, tab: 3, cam: "sending", browser: "firefox" });
+  expect(await help(102)).toMatchObject([{ problem: "no-picture" }]);
+  later(40_000);
+  await page({ report: device, tab: 3, cam: "blocked", browser: "firefox" });
 
   // A watcher reads the step and problem only; a person who is not at the table reads nothing.
   as(103);

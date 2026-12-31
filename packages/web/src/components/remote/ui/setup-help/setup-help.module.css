@@ -23,7 +23,7 @@
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .coach .note { margin: 0; color: var(--duel-pen-ink); font-size: 13px; line-height: 1.45; }
 .coach[data-tone="bad"] { border-color: var(--duel-loss); }
-.coach .track { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.coach .track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .track li { display: grid; gap: 4px; min-width: 0; color: var(--duel-ink-3); font-size: 12px; }
 .bar { height: 4px; border-radius: 4px; background: rgb(239 231 213 / 0.12); }
 .track li[data-state="done"] .bar { background: var(--duel-ok); }

@@ -1,6 +1,6 @@
 import { remoteBody, remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { remoteAssert } from "@yugidraft/shared/remote";
-import { setupSteps } from "@/lib/remote/setup-steps";
+import { setupSteps } from "@/lib/remote/setup-steps-server";
 import { setupViews } from "@/lib/remote/setup-help-server";
 import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, cleanupPhones, cameraDevicesEnabled, type PairKind } from "@/lib/remote/phone-server";
 export const runtime = "nodejs";
