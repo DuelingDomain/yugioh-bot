@@ -1001,14 +1001,12 @@
 @container command-deck (max-width: 699px) {
   .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
   .cdRoot .topHud > :last-child { margin-left: auto; }
-  .cdRoot .stage { --cd-top-safe: 112px; }
   /* The way back is its arrow only: a label would push the LP to a third row. The text stays for a screen reader. */
   .hudTournament > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @container command-deck (max-width: 979px) {
   .cdRoot .topHud[data-viewer] { flex-wrap: wrap; justify-content: space-between; }
   .cdRoot .topHud[data-viewer] > :last-child { margin-left: auto; }
-  .cdRoot .topHud[data-viewer] ~ .stage { --cd-top-safe: 112px; }
 }
 
 /* Phone: the HUD takes two rows and the dock spans the screen (its own two rows are in remote-ui.module.css). */
@@ -1016,8 +1014,8 @@
   .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
   .cdRoot .topHud > :last-child { margin-left: auto; }
   .cdRoot .dockWrap { left: 8px; right: 8px; bottom: 8px; transform: none; width: auto; max-width: none; padding: 0; }
-  .cdRoot .seatActionsPanel { position: fixed; top: 112px; left: 8px; right: 8px; width: auto; max-width: none; }
-  .cdRoot .stageHints { top: 112px; }
+  .cdRoot .seatActionsPanel { position: fixed; top: var(--cd-top-safe); left: 8px; right: 8px; width: auto; max-width: none; }
+  .cdRoot .stageHints { top: var(--cd-top-safe); }
   .cdRoot .stageHints[data-corner="tl"],
   .cdRoot .stageHints[data-corner="tr"] { top: auto; bottom: 132px; }
   /* A phone has no room for both: a pending card notice takes the hints' place. With the self-view at the bottom the notices sit under the HUD. */
