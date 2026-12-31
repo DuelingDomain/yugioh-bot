@@ -614,6 +614,35 @@
   pointer-events: none;
 }
 
+/* A spectator's big cameras say whose they are. */
+.nameTag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: var(--cd-z-seat-hud);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass);
+  color: var(--cd-ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.nameTag[data-turn="true"] {
+  border-color: var(--cd-turn-gold);
+}
+/* The full stage runs under the top bar. In Split the right camera's tag takes the outer corner, clear of a centred note. */
+.pipFrame[data-cd-frame="hero"] .nameTag { top: calc(var(--cd-top-safe) + 8px); }
+.pipFrame[data-cd-frame="split"] + .pipFrame[data-cd-frame="split"]:not([data-cd-stacked]) .nameTag { left: auto; right: 8px; }
+
 .pipBody {
   width: 100%;
   height: 100%;
@@ -970,3 +999,13 @@
 @media (min-width: 640px) {
   .cdRoot[data-pip-corner="bl"] .notices { align-items: flex-end; }
 }
+
+/* The HUD of a spectator: who watches and how many, in place of the player actions. */
+.hudCount { padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--cd-ink-muted); white-space: nowrap; }
+span.hudBtn:hover { background: transparent; border-color: transparent; color: var(--cd-ink-muted); }
+span.lpPill:hover { border-color: var(--cd-border); background: rgb(var(--p0-rgb)/0.82); }
+span.lpPill[data-turn="true"]:hover { border-color: var(--cd-gold-hairline); }
+.viewerNote { display: flex; align-items: center; gap: 10px; margin: 0; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--cd-border-strong); background: var(--cd-glass-strong); box-shadow: var(--cd-shadow-pill); color: var(--cd-ink); font-size: 13px; font-weight: 600; text-align: center; }
+.viewerNote button { flex: none; }
+@media (max-width: 639px) { .hudCount { display: none; } }
+@media (max-width: 639px) { .viewerNote { margin-top: 44px; } }

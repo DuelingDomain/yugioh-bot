@@ -1794,7 +1794,7 @@ for (const showCardsSetFromDeck of [true]) test(`two browsers honor Deck publici
 
 test.describe("remote duels, spectators", () => {
   // Needs no LiveKit: the page takes the WebSocket video relay (as in the Discord Activity), and the test stands in for the relay.
-  test("a spectator gets two equal cameras, focus, the known cards, and notices that cover nothing", async ({ browser }) => {
+  test("a spectator gets the players' deck: one big camera with Swap and Split, known cards under Players, and video retry", async ({ browser }) => {
     test.setTimeout(240_000);
     const url = process.env.E2E_REMOTE_UI_URL ?? "http://localhost:3310";
     const [alice, bob, carol] = await Promise.all([1, 2, 3].map(() => browser.newContext({ baseURL: url })));
@@ -1833,55 +1833,46 @@ test.describe("remote duels, spectators", () => {
       for (const seat of [0, 1]) await expect.poll(() => c.locator(`[data-testid="feed-${seat}"] video`).evaluate((v: HTMLVideoElement) => v.videoWidth).catch(() => 0), { timeout: 60_000 }).toBeGreaterThan(0);
       const box = async (testid: string) => (await c.getByTestId(testid).boundingBox())!;
       const overflow = () => c.evaluate(() => { const app = document.querySelector('[data-testid="spectator-table"]')!; return [document.documentElement.scrollWidth - innerWidth, app.scrollHeight - app.clientHeight]; });
-      const [left, right] = [await box("seat-0"), await box("seat-1")];
-      expect([left.width, left.y]).toEqual([right.width, right.y]);
-      expect((await box("feed-0")).width).toBeGreaterThan(550);
+      // Focus by default: one camera fills the stage, the other is the small one. The viewer swaps them, and the choice is remembered.
+      await expect(c.getByTestId("cd-layout-pip")).toHaveAttribute("aria-pressed", "true");
+      await expect(c.getByTestId("cd-self-pip")).toHaveAttribute("data-cd-pip", "0");
+      expect((await box("cd-seat-frame-1")).width).toBeGreaterThan(1300);
+      expect((await box("cd-self-pip")).width).toBeLessThan(500);
+      await expect(c.getByTestId("cd-pip-rotate")).toHaveCount(0);
+      await c.getByTestId("cd-self-pip").hover();
+      await c.getByTestId("cd-pip-swap").click();
+      await expect(c.getByTestId("cd-self-pip")).toHaveAttribute("data-cd-pip", "1");
+      await c.reload();
+      await expect(c.getByTestId("cd-self-pip")).toHaveAttribute("data-cd-pip", "1", { timeout: 60_000 });
+      await c.getByTestId("cd-layout-split").click();
+      await expect.poll(async () => (await box("cd-seat-frame-0")).width - (await box("cd-seat-frame-1")).width).toBe(0);
       expect(await overflow()).toEqual([0, 0]);
+      // A spectator has no player actions.
+      await expect(c.locator('[data-testid="pass-turn"],[data-testid="undo"],[data-testid="settings-button"]')).toHaveCount(0);
 
-      // Public knowledge only: the face-up card by name, the Set card as a count.
+      // Public knowledge only, under Players: the face-up card by name, the Set card as a count, Hide and Report.
+      await c.getByLabel("Player camera, hand and piles").click();
       await expect(c.getByTestId("set-count-0")).toHaveText("1 Set");
       expect(await c.locator("body").innerText()).not.toContain("Torrential");
-      await c.getByTestId("known-0").getByRole("button", { name: "Origin fixture 1" }).click();
+      await expect(c.getByRole("button", { name: /Hide .*camera/ }).first()).toBeVisible();
+      await expect(c.getByRole("button", { name: /Report .*camera/ }).first()).toBeVisible();
+      await c.getByTestId("public-cards-0").getByRole("button", { name: "Origin fixture 1" }).click();
       await expect(c.getByTestId("card-popover")).toContainText("Origin fixture 1");
       await c.keyboard.press("Escape");
 
-      // An open layer keeps the number keys.
-      await c.getByTestId("log-button").click();
-      await c.keyboard.press("2");
-      await expect(c.locator("#stage")).not.toHaveAttribute("data-focus", /./);
-      await c.keyboard.press("Escape");
-
-      // Focus one camera and go back; Hide and Report stay in the camera menu.
-      await c.keyboard.press("2");
-      await expect.poll(async () => (await box("seat-1")).width).toBeGreaterThan(2 * (await box("seat-0")).width);
-      await c.keyboard.press("Escape");
-      await expect.poll(async () => (await box("seat-1")).width).toBe(right.width);
-      await c.getByTestId("camera-menu-1").click();
-      await expect(c.getByRole("button", { name: /Hide .*camera/ })).toBeVisible();
-      await expect(c.getByRole("button", { name: /Report .*camera/ })).toBeVisible();
-      await c.keyboard.press("Escape");
-
-      // A phone stacks the cameras and never scrolls sideways.
+      // A phone stacks the two cameras and never scrolls sideways.
       await c.setViewportSize({ width: 390, height: 844 });
-      await expect.poll(async () => (await box("seat-1")).y - (await box("seat-0")).y).toBeGreaterThan((await box("seat-0")).height);
+      await expect.poll(async () => { const top = await box("cd-seat-frame-0"); return (await box("cd-seat-frame-1")).y - top.y - top.height; }).toBeGreaterThan(0);
       expect((await overflow())[0]).toBe(0);
-      // The cameras scroll between the bars, so a bottom notice covers none of them, and a phone offers no focus.
-      const [stage, footer] = [await c.locator("#stage").boundingBox(), await c.locator("footer").boundingBox()];
-      expect(stage!.y + stage!.height).toBeLessThanOrEqual(footer!.y);
-      await c.getByTestId("camera-menu-1").click();
-      await expect(c.getByRole("button", { name: "Focus this camera" })).toBeHidden();
-      await c.keyboard.press("Escape");
 
-      // No video: the empty state is clear, and the notice with Try again has its own place under the cameras.
+      // No video: the empty state is clear, and the notice has Try again.
       await c.setViewportSize({ width: 1366, height: 768 });
       videoUp = false;
       await c.reload();
       await expect(c.getByTestId("spectator-video-retry")).toBeVisible({ timeout: 60_000 });
       await expect(c.getByTestId("feed-0")).toContainText("Table video is off");
       await expect(c.getByTestId("feed-0").locator("video")).toHaveCount(0);
-      const note = await box("spectator-note");
-      for (const seat of [0, 1]) { const tile = await box(`seat-${seat}`); expect(note.y).toBeGreaterThanOrEqual(tile.y + tile.height); }
-      await expect(c.getByTestId("lp-value-0")).toHaveText("8000");
+      await expect(c.getByTestId("lp-value-0")).toHaveText("8,000");
     } finally { await Promise.all([alice, bob, carol].map(context => context!.close())); }
   });
 
@@ -2130,9 +2121,9 @@ test.describe("remote duels, spectators", () => {
       await expect(c.getByTestId("set-marker")).toHaveCount(0);
       await a.evaluate(() => clearInterval((window as unknown as { __backs: ReturnType<typeof setInterval> }).__backs));
       await expect(b.getByTestId("set-marker")).toHaveCount(0, { timeout: 15_000 });
-      await expect(c.getByTestId("lp-value-1")).toHaveText("7500");
+      await expect(c.getByTestId("lp-value-1")).toHaveText("7,500");
       await act({ type: "lp.change", seat: 0, delta: -100, reason: "Battle" });
-      await expect(c.getByTestId("lp-value-0")).toHaveText("7900");
+      await expect(c.getByTestId("lp-value-0")).toHaveText("7,900");
       // Both (the default): each player's virtual board, read only. A Set card is a back with no name; a public card opens the left inspector.
       const board = c.getByTestId("fwrap-0");
       await expect(board).toBeVisible();

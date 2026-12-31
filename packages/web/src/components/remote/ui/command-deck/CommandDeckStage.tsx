@@ -25,6 +25,13 @@ export type CommandDeckStageProps = {
   fieldOpen?: boolean;
   fieldMounted?: boolean;
   stageRef?: React.RefObject<HTMLElement | null>;
+  /** A person who watches: no own camera, so both cameras carry a name and nothing rotates. */
+  viewer?: boolean;
+  /** Which camera fills a 1v1 stage, when the page keeps the choice itself. */
+  swapped?: boolean;
+  onSwap?: () => void;
+  /** Extra lines for the hint place of the stage. */
+  hints?: ReactNode;
 };
 
 export function CommandDeckStage({
@@ -44,6 +51,10 @@ export function CommandDeckStage({
   fieldOpen = false,
   fieldMounted = false,
   stageRef: externalStageRef,
+  viewer = false,
+  swapped: controlledSwap,
+  onSwap,
+  hints,
 }: CommandDeckStageProps) {
   const internalStageRef = useRef<HTMLElement>(null);
   const stageRef = externalStageRef ?? internalStageRef;
@@ -60,7 +71,8 @@ export function CommandDeckStage({
     observer.observe(stage);
     return () => observer.disconnect();
   }, [stageRef]);
-  const [swapped, setSwapped] = useState(false);
+  const [ownSwap, setSwapped] = useState(false);
+  const swapped = controlledSwap ?? ownSwap;
   const [hintSlot, setHintSlot] = useState<HTMLDivElement | null>(null);
   const [spotlightSeat, setSpotlightSeat] = useState<number | null>(null);
 
@@ -150,7 +162,7 @@ export function CommandDeckStage({
         ) : null}
 
         {stageOverlays}
-        {(is1v1 && !fieldOpen) || layoutMode === "practice" ? <div ref={setHintSlot} className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints" /> : null}
+        {(is1v1 && !fieldOpen) || layoutMode === "practice" || hints ? <div ref={setHintSlot} className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints">{hints}</div> : null}
 
         {layoutMode === "practice" ? (
           <div className={cd.heroSlot} data-cd-hero={seatIds[0]}>
@@ -167,12 +179,14 @@ export function CommandDeckStage({
               onPrefsChange={onPipPrefsChange}
               onSplit={onSplit}
               swapped={swapped}
-              onSwap={() => setSwapped(prev => !prev)}
+              onSwap={onSwap ?? (() => setSwapped(prev => !prev))}
               rotated180={rotated180}
               onRotate180={onRotate180}
               isTurn={seat === turnSeat}
               seat={seat}
               label={nameOf(seat)}
+              viewer={viewer}
+              color={players.find(p => p.seat === seat)?.color}
             >
               {renderSeat(seat)}
             </SelfCamPip></StageHintSlot.Provider>

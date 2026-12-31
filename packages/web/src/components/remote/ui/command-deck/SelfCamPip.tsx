@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import {
   PIP_ASPECT,
   PIP_EXPANDED_MAX_WIDTH,
@@ -32,6 +32,9 @@ export type SelfCamPipProps = {
   isTurn: boolean;
   seat: number;
   label: string;
+  /** A spectator: the small camera is not "mine", nothing rotates, and a big camera carries its player's name. */
+  viewer?: boolean;
+  color?: string;
   children: ReactNode;
 };
 
@@ -80,8 +83,11 @@ export function SelfCamPip({
   isTurn,
   seat,
   label,
+  viewer = false,
+  color,
   children,
 }: SelfCamPipProps) {
+  const small = viewer ? "small camera" : "self-view";
   const pipRef = useRef<HTMLDivElement>(null);
   const [stageRect, setStageRect] = useState<PipStageRect>({ width: 1280, height: 720 });
   const [topSafe, setTopSafe] = useState(64);
@@ -99,7 +105,7 @@ export function SelfCamPip({
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
-    const table = el.closest('[data-testid="remote-table"]');
+    const table = el.closest("[data-command-deck]");
     const hud = table?.querySelector<HTMLElement>('[data-testid="cd-top-hud"]');
     const bar = table?.querySelector<HTMLElement>('[data-testid="cd-dock-wrap"]');
     const measure = () => {
@@ -364,7 +370,7 @@ export function SelfCamPip({
       ref={pipRef}
       className={mode === "classic" ? cd.classicFrame : cd.pipFrame}
       role="region"
-      aria-label={mode === "pip" ? `${label} self-view` : `${label} camera and field`}
+      aria-label={mode === "pip" ? `${label} ${small}` : viewer ? `${label}'s camera` : `${label} camera and field`}
       data-testid={mode === "pip" ? "cd-self-pip" : `cd-seat-frame-${seat}`}
       data-cd-frame={mode}
       data-cd-hero={mode === "hero" ? seat : undefined}
@@ -406,9 +412,9 @@ export function SelfCamPip({
       onPointerUp={event => finishInteraction(event, false)}
       onPointerCancel={event => finishInteraction(event, true)}
     >
-      {mode === "pip" ? <><div className={cd.pipGrip} title="Drag self-view to any corner" aria-label="Drag self-view to any corner" data-testid="cd-pip-grip"><span aria-hidden="true">⠿</span><span>{label}</span></div><div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
+      {mode === "pip" ? <><div className={cd.pipGrip} title={`Drag ${viewer ? "this camera" : "self-view"} to any corner`} aria-label={`Drag ${viewer ? "this camera" : "self-view"} to any corner`} data-testid="cd-pip-grip"><span aria-hidden="true">⠿</span><span>{label}</span></div><div className={cd.pipToolbar} data-pip-control="" data-testid="cd-pip-toolbar">
         <button type="button" className={cd.pipCtrlBtn} data-pip-control=""
-          aria-label={expanded ? "Collapse self-view" : "Expand self-view"}
+          aria-label={`${expanded ? "Collapse" : "Expand"} ${small}`}
           aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>⤢</button>
         <button
           type="button"
@@ -416,7 +422,7 @@ export function SelfCamPip({
           data-pip-control=""
           data-testid="cd-pip-swap"
           aria-pressed={swapped}
-          title={swapped ? "Return opponent to main view" : "Swap your camera to main view"}
+          title={viewer ? "Swap the two cameras" : swapped ? "Return opponent to main view" : "Swap your camera to main view"}
           onPointerDown={event => event.stopPropagation()}
           onClick={event => {
             event.stopPropagation();
@@ -440,7 +446,7 @@ export function SelfCamPip({
         >
           Split
         </button>
-        <button
+        {viewer ? null : <button
           type="button"
           className={cd.pipCtrlBtn}
           data-pip-control=""
@@ -454,7 +460,7 @@ export function SelfCamPip({
           }}
         >
           180°
-        </button>
+        </button>}
       </div>
 
       <button
@@ -463,11 +469,14 @@ export function SelfCamPip({
         data-pip-control=""
         data-testid="cd-pip-resize"
         data-resize-corner={resizeCorner}
-        aria-label="Resize self-view"
-        title="Drag to resize self-view"
+        aria-label={`Resize ${small}`}
+        title={`Drag to resize ${small}`}
         onPointerDown={onResizePointerDown}
       /></> : null}
 
+      {viewer && (mode === "hero" || mode === "split") ? <span className={cd.nameTag} data-testid={`cd-camera-name-${seat}`} data-turn={isTurn ? "true" : undefined}>
+        <span className={cd.lpPipDot} style={{ "--c": color } as CSSProperties} />{label}
+      </span> : null}
       <div className={cd.pipBody}>{children}</div>
     </div>
   );

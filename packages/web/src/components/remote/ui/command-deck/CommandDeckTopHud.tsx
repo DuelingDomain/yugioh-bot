@@ -16,6 +16,8 @@ export type HudLpSeat = {
   turn: boolean;
   lp: number;
   canLp: boolean;
+  /** A spectator reads the total: no button. */
+  readOnly?: { startingLp: number };
   direct?: { atk?: number };
   pickPlate?: boolean;
   onPlate?: () => void;
@@ -31,18 +33,20 @@ export type CommandDeckTopHudProps = {
   adminWatchers?: string[];
   health: { q: "good" | "warn" | "bad" | "off"; text: string };
   healthOpen: boolean;
-  onHealth: (el: HTMLElement) => void;
+  onHealth?: (el: HTMLElement) => void;
   logOpen: boolean;
   logDot: boolean;
   onLog: (el: HTMLElement) => void;
   settingsOpen: boolean;
-  onSettings: (el: HTMLElement) => void;
+  onSettings?: (el: HTMLElement) => void;
   zones?: { on: boolean; onToggle: () => void; testId?: string };
   give?: { active: boolean; onGive: () => void };
   /** 1v1 Virtual Field toggle (W); absent in practice and multi-seat tables. */
   field?: { open: boolean; onToggle: () => void };
   /** 1v1 only: Focus vs 50/50 Split toggle. */
   layout1v1?: { value: PipLayout; onChange: (next: PipLayout) => void };
+  /** A spectator's HUD: the chip and LP are read only, there is no Settings, and these two places take the watcher line and "Stop watching". */
+  viewer?: { chipTestId: string; meta: ReactNode; end: ReactNode };
   /** 1v1 only: compact LP pill cluster in top-left HUD. */
   lpSeats?: readonly HudLpSeat[];
   leave?: ActivityLeave;
@@ -62,6 +66,19 @@ function HudLpPill({ seat }: { seat: HudLpSeat }) {
     if (prefill !== null) setPrefill(null);
     else setPrefill(seat.direct?.atk ? `-${seat.direct.atk}` : "");
   };
+
+  if (seat.readOnly) return (
+    <span className={cd.lpPill} data-testid={`lp-pill-${seat.seat}`} data-turn={seat.turn ? "true" : undefined}>
+      <span className={cd.lpPipDot} style={{ "--c": seat.color } as CSSProperties} />
+      <span className={cd.lpText}>
+        <span className={cd.lpName}>{seat.name}</span>
+        <span className={cd.lpValue} data-testid={`lp-value-${seat.seat}`} data-low={seat.lp < 2500 ? "true" : undefined} aria-label={`${seat.name}: ${seat.lp} of ${seat.readOnly.startingLp} life points`}>
+          {seat.lp.toLocaleString()}
+        </span>
+      </span>
+      {seat.turn ? <span className={cd.lpTurn} data-testid={`lp-turn-${seat.seat}`}>Turn</span> : null}
+    </span>
+  );
 
   return (
     <>
@@ -127,6 +144,7 @@ export function CommandDeckTopHud({
   layout1v1,
   lpSeats,
   leave,
+  viewer,
 }: CommandDeckTopHudProps) {
   const activity = useActivityTableSlot();
 
@@ -134,7 +152,10 @@ export function CommandDeckTopHud({
     <header className={cd.topHud} data-testid="cd-top-hud">
       {/* Top-Left Glass Cluster: Status + Timer + 1v1 LP Pills */}
       <div className={cd.hudCluster} data-testid="cd-hud-left">
-        <button
+        {viewer ? <span className={cd.hudBtn} data-testid={viewer.chipTestId} title={health.text}>
+          <span className={cd.hudDot} data-q={health.q} />
+          <span className={cd.hudMeta}>{chip}</span>
+        </span> : <button
           type="button"
           className={cd.hudBtn}
           aria-haspopup="dialog"
@@ -143,13 +164,14 @@ export function CommandDeckTopHud({
           title={health.text}
           data-layer-opener
           data-testid="health-chip"
-          onClick={event => onHealth(event.currentTarget)}
+          onClick={event => onHealth?.(event.currentTarget)}
         >
           <span className={cd.hudDot} data-q={health.q} />
           <span className={cd.hudMeta}>{chip}</span>
-        </button>
+        </button>}
 
         {matchTimer !== undefined ? matchTimer : <DuelTimer startedAt={startedAt} endedAt={endedAt} />}
+        {viewer?.meta}
 
         {adminWatchers.length ? (
           <span
@@ -284,7 +306,7 @@ export function CommandDeckTopHud({
 
         {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} /> : null}
 
-        <button
+        {viewer ? viewer.end : <button
           type="button"
           className={cd.hudBtn}
           aria-haspopup="dialog"
@@ -294,11 +316,11 @@ export function CommandDeckTopHud({
           title="Settings (press ,)"
           data-layer-opener
           data-testid="settings-button"
-          onClick={event => onSettings(event.currentTarget)}
+          onClick={event => onSettings?.(event.currentTarget)}
         >
           <Icon name="gear" />
           <span className={cd.actionLabel}>Settings</span>
-        </button>
+        </button>}
       </div>
     </header>
   );

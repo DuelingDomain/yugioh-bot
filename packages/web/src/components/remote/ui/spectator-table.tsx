@@ -41,7 +41,8 @@ import { HandActivation } from "./hand-activation";
 import type { RoomController } from "./use-remote-room";
 import s from "./remote-ui.module.css";
 import v from "./spectator-table.module.css";
-import { SpectatorDeck, SpectatorDeckScope, deckAppClass, type DeckCard, type DeckSeat } from "./spectator-deck/spectator-deck";
+import { SpectatorDeck, type DeckSeat } from "./spectator-deck/spectator-deck";
+import { SeatPiles } from "./seat-piles";
 import { OkBanner, ThinkingCallout, ThinkingChip, useOkHold } from "./think";
 import { RollOverlay, useRollHold } from "./coin-die";
 import { TimeCallOverlay, useTimeCallHold } from "./match-timer";
@@ -60,8 +61,6 @@ const NO_WARN: ReadonlySet<string> = new Set();
 /** The spectator's own choice (this browser only): the virtual fields (Both, the default) or the cameras alone. */
 const SPECTATOR_WEBCAM_KEY = "dd-remote-spectator-webcam-only";
 
-/** A camera narrower than this is shown inside a 4:3 frame, so a portrait camera does not shrink every panel. */
-const MIN_RATIO = 4 / 3;
 /** The page of a person who watches. It mounts no camera, no field watcher and no voice; a card reader loads only for a click on a camera (`useSpectatorRead`). */
 export function SpectatorScreen({ ctl, room }: { ctl: RoomController; room: RemoteRoom }) {
   // A table closed before it started has nothing to watch: the lobby page says so and offers the next step.
@@ -74,8 +73,8 @@ function SpectatorVisionChip({ video, seat, name }: { video: SpectatorVideo; sea
   return <PeerVisionChip stats={stats} name={name} />;
 }
 
-function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, format, gridOn, tap, reportable, controls, onRatio }: {
-  /** The Hide and Report row under the camera (the field layout). The deck has them in each camera's menu. */ controls: boolean; onRatio: (seat: number, ratio: number) => void;
+function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, format, gridOn, tap, reportable, controls }: {
+  /** The field layout shows the detection chip on the camera and the Hide and Report row under it. The deck has both under "Players". */ controls: boolean;
   seat: number; name: string; /** A person sits here: the Hide and Report row under the camera. */ reportable: boolean; video: SpectatorVideo; format: FieldFormat; gridOn: boolean; /** This seat is in Tap to identify. */ tap: boolean; online: boolean; stopped: boolean; frozen: (seat: number, value: boolean) => void;
   /** A click on the camera at a point of the frame (0..1). */ onCard: (seat: number, x: number, y: number, anchor: Rect, feed: Rect) => void;
 }) {
@@ -86,7 +85,6 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   const element = useRef<HTMLVideoElement>(null);
   const waiting = useNoPicture(video, snapshot, seat, name, !track && !veiled && reportable && (online || !stopped));
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
-  useEffect(() => { onRatio(seat, ratio); }, [seat, ratio, onRatio]);
   useEffect(() => {
     const target = element.current; if (!target || !track) return;
     track.attach(target);
@@ -108,7 +106,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   };
   return <div className={s.feedcol} data-testid={`feed-col-${seat}`} style={{ "--vr": ratio } as CSSProperties}>
     <div className={s.cams} role="group" aria-label={`${name}'s field camera. Click a public card to see it.`} data-testid={`feed-${seat}`} data-layer-asked={video.layerName} {...(reportable ? { [SAFETY_SEAT_ATTR]: seat } : {})}>
-      {track ? <div className={s.feedTagRow}><SpectatorVisionChip video={video} seat={seat} name={name} /></div> : null}
+      {track && controls ? <div className={s.feedTagRow}><SpectatorVisionChip video={video} seat={seat} name={name} /></div> : null}
       <div className={s.fcam} style={{ cursor: "default" }} onClick={click} data-pip-cam={seat} data-pip-name={name}>
         {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
           <Icon name="camoff" /><span>{waiting.problem || (online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…")}
@@ -131,6 +129,11 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   useEffect(() => { try { setWebcamOnlyState(localStorage.getItem(SPECTATOR_WEBCAM_KEY) !== "0"); } catch { /* storage blocked: the default, cameras only */ } }, []);
   const setWebcamOnly = useCallback((next: boolean) => { setWebcamOnlyState(next); try { localStorage.setItem(SPECTATOR_WEBCAM_KEY, next ? "1" : "0"); } catch { /* not remembered */ } }, []);
   const toggleGrid = () => setGridOn(!gridOn);
+  // G shows or hides the zone grid, as for the players.
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => { if (event.repeat || event.key.toLowerCase() !== "g" || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target) || document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) return; setGridOn(!gridOn); };
+    window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
+  }, [gridOn, setGridOn]);
   // W switches between Both and Webcam only, as for the players.
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (!VIRTUAL_FIELD_ENABLED || multi || event.repeat || event.key.toLowerCase() !== "w" || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return; setWebcamOnly(!webcamOnly); };
@@ -278,8 +281,6 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   const [pile, setPile] = useState<{ seat: number; zone: PileZone } | null>(null);
   useEffect(() => { if (pile && layers.layer !== "pile" && layers.layer !== "card") setPile(null); }, [pile, layers.layer]);
 
-  const [ratios, setRatios] = useState<Record<number, number>>({});
-  const onRatio = useCallback((seat: number, ratio: number) => setRatios(old => old[seat] === ratio ? old : { ...old, [seat]: ratio }), []);
   const nameOfCard = (id: number | undefined) => info(id)?.name;
   const refNameOf = (seat: number, ref: string) => { const card = state.seats[seat]?.twin.find(item => item.ref === ref); return card?.faceUp ? card.name ?? info(cardCode(card))?.name : undefined; };
   const entries: LogEntry[] = [...room.events].sort((a, b) => b.seq - a.seq).flatMap(event => {
@@ -297,50 +298,55 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   const badge = activity
     ? <><span className={v.hideNarrow}>{room.seats.length >= seatCount ? "Table full · watching" : "Watching"}</span><span className={v.showNarrow}>Watching</span></>
     : "Spectator";
-  const timer = match.clock ? <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info /> : null;
+  const timer = match.clock ? <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info /> : undefined;
   const actions = activity ? <activity.Actions variant="bar" /> : null;
   const rules = [`Format: ${formatLabel}`, `Starting LP: ${startingLp}`, "You are a spectator. You see public information only."];
   const feedOf = (seat: number, boardOff: boolean, controls: boolean) => video
-    ? <SpectatorFeed seat={seat} name={name(seat)} reportable={room.seats.find(item => item.seat === seat)?.userId != null} controls={controls} onRatio={onRatio} format={format} gridOn={gridOn && !boardOff} tap={boardOff} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} />
+    ? <SpectatorFeed seat={seat} name={name(seat)} reportable={room.seats.find(item => item.seat === seat)?.userId != null} controls={controls} format={format} gridOn={gridOn && !boardOff} tap={boardOff} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} />
     : <div className={s.feedcol}><div className={s.cams} data-testid={`feed-${seat}`}><div className={s.nofeed}><Icon name="camoff" /><span>Table video is off.</span></div></div></div>;
   const twinOf = (seat: number) => state.seats[seat]?.twin ?? [];
   const fieldOf = (seat: number) => twinOf(seat).filter(card => ["monster", "extra-monster", "spell-trap", "field", "pendulum"].includes(card.zone));
-  // The deck gets only what is public: the hand cards the table knows, the server's public reads and face-up field cards.
+  // Public knowledge of one seat: the face-up field cards, the number of Set cards and the server's public reads.
+  const publicCards = (seat: number) => {
+    const field = fieldOf(seat), shown = field.filter(card => card.faceUp !== false && cardCode(card)), hidden = field.filter(card => card.faceUp === false).length;
+    return <>
+      {field.length ? <span className={v.readsLabel}>On the field</span> : null}
+      <ul className={v.cards} aria-label={`${name(seat)}'s public cards`} data-testid={`public-cards-${seat}`}>
+        {shown.map(card => <li key={card.ref}><button type="button" onClick={event => { const box = event.currentTarget.getBoundingClientRect(); show(seat, card, { left: box.left, right: box.right, top: box.top, bottom: box.bottom }, null); }}>{cardName(card, info(cardCode(card)))}</button></li>)}
+        {hidden ? <li className={v.set} data-testid={`set-count-${seat}`}>{hidden} Set</li> : null}
+      </ul>
+      {readList(seat)}
+    </>;
+  };
+  // The deck gets only what is public. Hand, piles and known cards sit under "Players", where the players' table keeps them.
   const deckSeats = (): DeckSeat[] => seatIds.map(seat => {
-    const twin = twinOf(seat), field = fieldOf(seat), boardOff = tapSeats.split(",").includes(String(seat));
-    const cards: DeckCard[] = [
-      ...knownHandOf(state, seat).map(card => ({ key: card.id, cardId: card.cardId, name: card.name, kind: "hand" as const })),
-      ...(tapReads.get(seat) ?? []).map(item => ({ key: item.key, cardId: item.cardId, name: item.name ?? readInfo(item.cardId)?.name ?? `Card ${item.cardId}`, kind: "read" as const })),
-      ...field.flatMap(card => { const id = card.faceUp !== false ? cardCode(card) : undefined; return id ? [{ key: card.ref, cardId: id, name: cardName(card, info(id)), kind: "field" as const }] : []; }),
-    ];
+    const boardOff = tapSeats.split(",").includes(String(seat)), reportable = room.seats.find(item => item.seat === seat)?.userId != null;
     return {
-      seat, name: name(seat), color: COLORS[seat], lp: lp(seat), turn: seat === turnSeat, next: seat === nextSeat, out: !!state.seats[seat]?.eliminated,
-      hand: handCountOf(state, seat), gy: twin.filter(card => card.zone === "graveyard").length, banished: twin.filter(card => card.zone === "banished").length,
-      faceDown: field.filter(card => card.faceUp === false).length, cards, thinkingSince: thinking.has(seat) ? thinking.get(seat) ?? 0 : undefined,
-      reportable: room.seats.find(item => item.seat === seat)?.userId != null, feed: feedOf(seat, boardOff, false),
+      seat, name: name(seat), color: COLORS[seat], lp: lp(seat), turn: seat === turnSeat, out: !!state.seats[seat]?.eliminated,
+      reportable, feed: feedOf(seat, boardOff, false),
+      details: <div className={v.details} data-testid={`known-${seat}`}>
+        {thinking.has(seat) ? <ThinkingChip since={thinking.get(seat) ?? 0} seat={seat} who={name(seat)} /> : null}
+        {video && live(seat) ? <SpectatorVisionChip video={video} seat={seat} name={name(seat)} /> : null}
+        <HandStrip seat={seat} name={name(seat)} hand={{ cards: knownHandOf(state, seat), count: handCountOf(state, seat), tray: true, onInspect: card => showKnown(seat, card) }} />
+        <SeatPiles seat={seat} name={name(seat)} twin={twinOf(seat)} info={info} own={false} onPile={(zone, opener) => { setPile({ seat, zone }); layers.open("pile", opener); }} />
+        {publicCards(seat)}
+        {reportable ? <CameraSafetyControls seat={seat} name={name(seat)} compact /> : null}
+      </div>,
     };
   });
-  const openCard = (seat: number, card: DeckCard, box: DOMRect) => {
-    const anchor = { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
-    if (card.kind === "field") { show(seat, twinOf(seat).find(item => item.ref === card.key), anchor, null); return; }
-    setSubject({ from: "camera", cardId: card.cardId, seat, name: card.name, notInDecklist: null, addErrors: [], via: "field" });
-    setPopAt({ anchor, feed: null }); layers.open("card");
-  };
-  const liveRatios = snapshot.feeds.flatMap(feed => ratios[feed.seat] ? [ratios[feed.seat]!] : []);
-  const frameRatio = Math.max(MIN_RATIO, Math.min(DEFAULT_RATIO, ...liveRatios));
 
-  return <SpectatorDeckScope><CameraSafetyProvider slug={room.slug} getDiagnostics={getDiagnostics}><FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks} proxyLayouts={state.proxyLayouts}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app} ${webcamOnly ? deckAppClass : ""}`} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
+  return <CameraSafetyProvider slug={room.slug} getDiagnostics={getDiagnostics}><FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks} proxyLayouts={state.proxyLayouts}><ChainBadges marks={chainMarks} /><div className={`${duelFontClasses} ${s.app} ${v.app}`} data-command-deck={webcamOnly ? "" : undefined} data-mode={seatCount === 2 ? "1v1" : String(seatCount)} data-wc={webcamOnly ? "1" : undefined} data-testid="spectator-table" data-status={room.status}>
     <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
     <OkBanner hold={okHold} name={name} />
     <RollOverlay hold={rollHold} name={name} />
     <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} />
-    {webcamOnly ? <SpectatorDeck inert={covered} layerOpen={layers.layer !== null} seats={deckSeats()} startingLp={startingLp} turn={state.turn} turnSeat={turnSeat} phase={state.phase}
-      crumb={`Remote Duel · Table ${room.slug.slice(0, 8)}`} format={`${formatLabel} · ${seatCount} players`} badge={badge} timer={timer} watching={room.spectatorCount ?? 0} actions={actions}
+    {webcamOnly ? <SpectatorDeck inert={covered} seats={deckSeats()} startingLp={startingLp} turn={state.turn} turnSeat={turnSeat} phase={state.phase}
+      nextName={seatCount > 2 && nextSeat >= 0 ? name(nextSeat) : null} chip={`${ended ? "Ended" : "Live"} · ${formatLabel}`} who={badge} watching={room.spectatorCount ?? 0}
+      startedAt={room.startedAt} endedAt={room.endedAt} timer={timer}
       video={online ? "good" : snapshot.error ? "bad" : "warn"} leaveHref={remotePath("/duels")} onLeave={() => void stopWatching(room.slug)}
-      logOpen={layers.layer === "log"} onLog={opener => layers.toggle("log", opener)} ratio={frameRatio} gridOn={gridOn} onGrid={toggleGrid}
+      logOpen={layers.layer === "log"} onLog={opener => layers.toggle("log", opener)} gridOn={gridOn} onGrid={toggleGrid}
       onShowField={VIRTUAL_FIELD_ENABLED && !multi ? () => setWebcamOnly(false) : undefined}
-      notice={note ? { text: note, retry: !ended && snapshot.error && !online ? () => video?.retry() : undefined } : null}
-      onPile={(seat, zone, opener) => { setPile({ seat, zone }); layers.open("pile", opener); }} onCard={openCard} />
+      notice={note ? { text: note, retry: !ended && snapshot.error && !online ? () => video?.retry() : undefined } : null} />
     : <div className={s.shell} inert={covered ? true : undefined}>
       <header className={s.top}>
         <a className={s.logo} href={remotePath("/duels")} aria-label="Stop watching and return to the Duels page" onClick={() => void stopWatching(room.slug)}><span className={s.gem} /><b>Dueling Domain</b></a>
@@ -424,5 +430,5 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     <HandActivation events={room.events} name={name} />
     {ended ? <SpectatorEndScreen room={room} match={match} name={name} onLeave={leave} />
       : siding ? <SidingScreen room={room} match={match} mySeat={-1} name={name} now={serverNow} act={noAct} readOnly onLeave={leave} /> : null}
-  </div></FeedCardsProvider></CameraSafetyProvider></SpectatorDeckScope>;
+  </div></FeedCardsProvider></CameraSafetyProvider>;
 }
