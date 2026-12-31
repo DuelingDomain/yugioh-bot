@@ -1,21 +1,36 @@
-// A person who watches over the WebSocket relay (Discord Activity): real database, spectate and connection routes, relay and client.
+// A person who watches, in the Discord Activity and then on the website: real database, spectate and connection routes, relay and client.
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import Database from "better-sqlite3";
 import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService, canReadRemote } from "@yugidraft/shared/services";
-import { ConnectionState } from "livekit-client";
+import { createRemotePhoneToken, encodeRemoteVideoFrame, RemoteVideoCodec, RemoteVideoFlags, RemoteVideoType } from "@yugidraft/shared/ws";
+import { ConnectionState, RoomEvent } from "livekit-client";
 import { afterEach, expect, it, vi } from "vitest";
 import { attachRemoteVideoRelay } from "../../ws/src/remote-video-relay";
 
-const { auth, getDb } = vi.hoisted(() => ({ auth: vi.fn(), getDb: vi.fn() }));
+const { auth, getDb, rooms } = vi.hoisted(() => ({ auth: vi.fn(), getDb: vi.fn(), rooms: [] as FakeRoom[] }));
+type FakeRoom = { state: string; remoteParticipants: Map<string, unknown>; emit(event: string, ...args: unknown[]): void };
+// There is no LiveKit server here: a room that connects and holds what the test puts in it. The relay path never calls it.
+vi.mock("livekit-client", async original => {
+  const real = await original<typeof import("livekit-client")>();
+  class Room {
+    state = "disconnected"; remoteParticipants = new Map<string, unknown>(); private listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+    constructor() { rooms.push(this); }
+    on(event: string, listener: (...args: unknown[]) => void) { this.listeners.set(event, [...this.listeners.get(event) ?? [], listener]); return this; }
+    emit(event: string, ...args: unknown[]) { for (const listener of this.listeners.get(event) ?? []) listener(...args); }
+    async connect() { this.state = "connected"; this.emit(real.RoomEvent.ConnectionStateChanged); }
+    async disconnect() { this.state = "disconnected"; }
+  }
+  return { ...real, Room };
+});
 vi.mock("@/lib/session-identity", async () => { const { sessionFixture } = await import("./fixtures/session"); return sessionFixture(auth); });
 vi.mock("@/lib/db", () => ({ getDb }));
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const step of cleanup.splice(0).reverse()) await step(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-it("a spectator whose slot lapsed gets the video back without a click, and one who may not watch stays out", async () => {
+it("a spectator gets the video, gets it back after a lapsed slot, and stays out when not allowed", async () => {
   vi.stubEnv("REMOTE_DUELS", "1"); vi.stubEnv("DISCORD_GUILD_ID", "g"); vi.stubEnv("WS_INTERNAL_SECRET", "watch-test");
   const db = new Database(":memory:"); migrate(db); getDb.mockReturnValue(db); cleanup.push(() => db.close());
   db.exec("insert into users(id,username,display_name) values (101,'a','Alice'),(102,'b','Bob'),(103,'c','Carol')");
@@ -24,7 +39,7 @@ it("a spectator whose slot lapsed gets the video back without a click, and one w
   const { slug } = service.create({ guildId: "g", userId: 101, displayName: "Alice", gameId: "ygo", seatCount: 2, visibility: "public" });
 
   const http = createServer();
-  const relay = attachRemoteVideoRelay(http, { secret: "watch-test", canRead: claims => canReadRemote(db, claims), checkPhoneActive: () => false, heartbeatMs: 100 });
+  const relay = attachRemoteVideoRelay(http, { secret: "watch-test", canRead: claims => canReadRemote(db, claims), checkPhoneActive: () => true, heartbeatMs: 100 });
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   cleanup.push(async () => { await relay.close(); http.close(); });
 
@@ -39,6 +54,7 @@ it("a spectator whose slot lapsed gets the video back without a click, and one w
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
     const request = new Request(`http://app${path}`, { method: init.method, headers: init.headers, body: init.body });
     const context = { params: Promise.resolve({ slug }) };
+    if (request.url.includes("/livekit")) return Response.json({ url: "ws://livekit", token: "t" });
     if (request.url.includes("/connection")) return connectionRoute.GET(request, context);
     if (request.method === "DELETE") return spectateRoute.DELETE(request, context);
     spectates++;
@@ -96,4 +112,40 @@ it("a spectator whose slot lapsed gets the video back without a click, and one w
   page.dispatchEvent(new Event("visibilitychange"));
   await new Promise(resolve => setTimeout(resolve, 500));
   expect([spectates, relay.stats().viewers, service.isSpectating(slug, "g", 103)]).toEqual([asked, 0, false]);
-}, 40_000);
+
+  // On the website (WebRTC exists) a spectator is hidden from the camera app, so the app feeds the relay only. JPEG decodes without WebCodecs.
+  video.dispose();
+  Object.assign(view, { RTCPeerConnection: class {} });
+  Object.assign(page, { createElement: () => ({ width: 0, height: 0, getContext: () => ({ drawImage() {} }) }) });
+  vi.stubGlobal("createImageBitmap", async () => ({ width: 640, height: 480, close() {} }));
+  const camera = new WebSocket(`ws://${location.host}/remote-video`);
+  cleanup.push(() => camera.close());
+  await new Promise(resolve => { camera.onopen = resolve; });
+  const token = createRemotePhoneToken("device", { id: "0123456789abcdef0123456789abcdef", slug, guildId: "g", userId: 101, seat: 0, expiresAt: Date.now() + 60_000 }, "watch-test");
+  await new Promise(resolve => { camera.onmessage = resolve; camera.send(JSON.stringify({ role: "publisher", token })); });
+  camera.send(encodeRemoteVideoFrame({ type: RemoteVideoType.VIDEO, seat: 0, codec: RemoteVideoCodec.JPEG, flags: RemoteVideoFlags.KEYFRAME, width: 640, height: 480 }, new Uint8Array([1, 2, 3])) as Uint8Array<ArrayBuffer>);
+
+  await spectate(slug);
+  const website = new SpectatorVideo({ slug, guildId: "g", members: [{ seat: 0, userId: 101 }] });
+  cleanup.push(() => website.dispose());
+  await website.connect();
+  const room = rooms.at(-1)!;
+  const seen = () => website.getSnapshot().feeds.map(feed => [feed.seat, (feed.video as { sid?: string }).sid ?? "relay"]);
+  expect(relay.stats().viewers).toBe(0); // Not at once: LiveKit gets the first chance.
+  await vi.waitFor(() => expect(seen()).toEqual([[0, "relay"]]), { timeout: 6000 });
+  expect(await website.requestRead(0, 0.5, 0.5)).toBeUndefined(); // The page reads this picture itself.
+
+  // LiveKit drops: the relay picture stays.
+  room.state = "disconnected"; room.emit(RoomEvent.Disconnected);
+  expect([website.getSnapshot().connection, website.getSnapshot().error, seen()]).toEqual([ConnectionState.Connected, "", [[0, "relay"]]]);
+
+  // The app sends to LiveKit too (someone who can watch joined): that picture goes first, and the relay closes once it is not needed.
+  const publication = { source: "camera", isDesired: false, isMuted: false, videoTrack: { sid: "livekit", attachedElements: [] }, setSubscribed() {}, setVideoQuality() {} };
+  room.state = "connected";
+  room.remoteParticipants.set("remote-phone-p", { identity: "remote-phone-p", metadata: JSON.stringify({ role: "field-phone", tableId: slug, guildId: "g", pairId: "p", seat: 0, userId: 101 }), trackPublications: new Map([["t", publication]]) });
+  room.emit(RoomEvent.TrackSubscribed, { kind: "video" });
+  expect(seen()).toEqual([[0, "livekit"]]);
+  expect(relay.stats().viewers).toBe(1);
+  await vi.waitFor(() => expect(relay.stats().viewers).toBe(0), { timeout: 13_000 });
+  expect(seen()).toEqual([[0, "livekit"]]);
+}, 70_000);

@@ -10,6 +10,7 @@ import { duelFontClasses } from "@/components/duel/fonts";
 import { SpectatorVideo } from "@/lib/remote/spectator-video";
 import { publicTrackedTwin } from "@/lib/remote/field-track-cache";
 import { useSpectatorRead } from "./spectator-read";
+import { useNoPicture } from "./no-picture";
 import { watchVideoFrames } from "@/lib/remote/video-protocol";
 import { useCardInfo, warmCardArt } from "./catalog";
 import { HandStrip } from "./hand-ui";
@@ -80,6 +81,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   const veiled = reportable && !!safety?.hidden(seat);
   const track = veiled ? undefined : snapshot.feeds.find(feed => feed.seat === seat)?.video;
   const element = useRef<HTMLVideoElement>(null);
+  const waiting = useNoPicture(video, snapshot, seat, name, !track && !veiled && reportable && (online || !stopped));
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
   useEffect(() => {
     const target = element.current; if (!target || !track) return;
@@ -105,7 +107,8 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
       {track ? <div className={s.feedTagRow}><SpectatorVisionChip video={video} seat={seat} name={name} /></div> : null}
       <div className={s.fcam} style={{ cursor: "default" }} onClick={click} data-pip-cam={seat} data-pip-name={name}>
         {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
-          <span>{online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…"}</span></div>}
+          <span>{waiting.problem || (online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…")}
+            {waiting.problem ? <button type="button" className={v.retry} data-testid={`spectator-picture-retry-${seat}`} onClick={event => { event.stopPropagation(); waiting.retry(); }}>Try again</button> : null}</span></div>}
         {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} /> : null}
         {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} tap={tap} /> : null}
       </div>
