@@ -13,7 +13,8 @@ import room_ from "@/components/duel/room-lobby.module.css";
 import { inActivity, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { SpectatorVideo, type SpectatorVideoSnapshot } from "@/lib/remote/spectator-video";
-import { remoteApi, tabId } from "./api";
+import { stopWatching } from "@/lib/remote/spectator-slot";
+import { remoteApi } from "./api";
 import { CameraSafetyControls, CameraSafetyProvider, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref } from "./create";
 import { COLORS } from "./model";
@@ -26,8 +27,7 @@ const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
 const EMPTY_VIDEO: SpectatorVideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], error: "" };
 const noopSub = () => () => undefined;
 
-/** The leave links free the slot at once. A closed tab or a reload keeps it until the poll time ends, so a reload cannot lose it to the next person. */
-export const stopWatching = (slug: string) => fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+export { stopWatching };
 
 /** One seat's live camera preview tile in the spectator lobby. */
 function SpectatorLobbyCamTile({
