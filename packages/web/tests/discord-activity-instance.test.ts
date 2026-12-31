@@ -227,6 +227,14 @@ it("frees a silent seat of a voice-channel lobby on another person's lobby poll,
   await poll(host);
   later(60_000);
   expect((await poll(friend)).seats).toHaveLength(2);
+  // An outage (or a restart) of more than 90 s: the first one back does not evict the other, with a check-in or a poll.
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("yugidraft.remote-lobby-presence")];
+  later(300_000);
+  await ask(friend, { ...channel, enter: true });
+  expect((await poll(friend)).seats).toHaveLength(2);
+  await poll(host);
+  later(60_000);
+  expect((await poll(friend)).seats).toHaveLength(2);
   // Silent for more than 90 s: the seat is free, and the friend is the host.
   later(31_000);
   const room = await poll(friend);
