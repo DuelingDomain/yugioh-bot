@@ -841,7 +841,7 @@
   .lpName {
     max-width: 8ch;
   }
-  .stage[data-cd-layout="3-way"] {
+  .stage[data-cd-layout="3-way"]:not([data-cd-spotlight="true"]) {
     grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 0.85fr);
   }
 }
