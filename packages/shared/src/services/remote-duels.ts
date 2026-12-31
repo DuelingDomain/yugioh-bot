@@ -828,6 +828,23 @@ export function createRemoteDuelService(db: Database.Database, options: {
       });
     },
     /**
+     * Frees seats of a not-started voice-channel lobby whose players stopped polling it (the web server says who, see
+     * web lib/remote/lobby-presence.ts). Like instancePresence: the host passes on, the last one ends the table. A person
+     * whose Activity checked in lately stays. Returns who lost their seat.
+     */
+    freeAbsentSeats(slug: string, guildId: string, userIds: number[], now = Date.now()): number[] {
+      return transaction(() => {
+        const freed: number[] = [];
+        for (const userId of userIds) {
+          const row = load(slug, guildId);
+          if (!voiceTable(row) || row.status !== "lobby" || idleExpired(row, now)) break;
+          const seat = seats(row).find(item => item.userId === userId);
+          if (seat && !instanceMember(row, userId, now)) { vacateLobbySeat(row, seat, now, true); freed.push(userId); }
+        }
+        return freed;
+      });
+    },
+    /**
      * A seated player's Activity session read this table (voice-channel, solo or code-joined). The member row lets their
      * remembered camera PC find it; `viewed_at` makes the table they look at win over the voice channel's heartbeat.
      * A row that is already the newest view and under 10 s old is not written again, so polls take no write lock.

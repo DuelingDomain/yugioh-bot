@@ -1,5 +1,6 @@
 import { manualSeats, notifyRemoteChange, remoteBody, remoteError, remoteJson, remoteTabId, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { cameraSeats, cameraStates, lostCameras, reportCamera } from "@/lib/remote/camera-gate";
+import { lobbyPolled } from "@/lib/remote/lobby-presence";
 import { cameraFault, setupTable, setupViews } from "@/lib/remote/setup-help-server";
 import { phoneRoster } from "@/lib/remote/phone-server";
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
@@ -28,6 +29,7 @@ export async function GET(_request: Request, context: RemoteRouteContext) {
     const { slug } = await context.params;
     // Seated players and live spectator slots only.
     actor.remote.connectionAccess(slug, actor.guildId, actor.userId);
+    await lobbyPolled(actor.remote, slug, actor.guildId, actor.userId);
     return remoteJson(await lobbyCameras(slug, actor.guildId));
   } catch (error) { return remoteError(error); }
 }
@@ -45,6 +47,7 @@ export async function POST(request: Request, context: RemoteRouteContext) {
     remoteAssert(typeof body.live === "boolean" && (body.hidden === undefined || typeof body.hidden === "boolean"), "Invalid camera state");
     remoteAssert(setupTable(slug, actor.guildId)?.seats.some(seat => seat.userId === actor.userId), "Remote table not found", 404, "REMOTE_NOT_FOUND");
     reportCamera(slug, actor.userId, body.live && !cameraFault(slug, actor.userId), { tab: remoteTabId(body.tab), hidden: body.hidden === true });
+    await lobbyPolled(actor.remote, slug, actor.guildId, actor.userId);
     const lost = lostCameras(slug, cameraSeats(slug, actor.guildId), await manualSeats(slug, actor.guildId));
     for (const seat of lost) actor.remote.ready(slug, actor.guildId, seat.userId, false);
     if (lost.length) await notifyRemoteChange(slug, actor.guildId);

@@ -311,7 +311,7 @@ Everybody at a lobby table sees which setup step each seated player is on, and w
 
 A seated player in a casual lobby can press **Spectate** (website and Activity; not the website host, not a solo or tournament table). `POST .../leave {watch:true}` leaves the seat and takes a slot in one transaction: at the cap it replies 409 `SPECTATORS_FULL` and the player keeps the seat and reads why. The only seated player cannot do it. On a private table without a voice channel the button is disabled with "Private table: no spectators."
 
-In a voice-channel lobby, a page close or a reload keeps the seat. The seat is freed by an explicit leave, or when the player is absent from the Activity presence check-ins for 90 s (`REMOTE_SPECTATOR_SLOT_MS`).
+In a voice-channel lobby, a page close or a reload keeps the seat. The seat is freed by an explicit leave, or when the player is silent for 90 s (`REMOTE_SPECTATOR_SLOT_MS`): the Activity presence check-ins free it, and so does the lobby poll of anybody else at the table (`GET /api/remote/[slug]`, `.../cameras`), which needs no Discord check (`web/src/lib/remote/lobby-presence.ts`). A hidden page passes: its slowest timer runs once a minute. The host passes on; the last player ends the table. After the start no seat is freed.
 
 The room creator picks Private (default, `REMOTE_DEFAULT_VISIBILITY`) or Public at creation. Solo tables are always private, and tables from before this setting stay private. The setting does not change after creation. Public tables appear in `GET /api/remote?scope=open`, also when active or full. Private tables open only with the invite link, for a seat.
 

@@ -13,6 +13,7 @@ import { POST as tableSettings } from "../app/api/discord/instance/table/route";
 import { POST as leave } from "../app/api/remote/[slug]/leave/route";
 import { POST as spectate } from "../app/api/remote/[slug]/spectate/route";
 import { POST as closeTable } from "../app/api/remote/[slug]/close/route";
+import { GET as readRoom } from "../app/api/remote/[slug]/route";
 import { resetActivityInstanceChecks } from "../src/lib/activity/verify-instance";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 
@@ -206,4 +207,35 @@ it("keeps other voice-channel people out of a private table, and lets only the h
   expect((await close(other)).status).toBeGreaterThanOrEqual(403);
   expect((await close(host)).status).toBe(200);
   expect(state.db!.prepare("select status from remote_tables where slug=?").get(slug)).toEqual({ status: "ended" });
+});
+
+it("frees a silent seat of a voice-channel lobby on another person's lobby poll, without a Discord check", async () => {
+  const host = await activitySession("424242424241"), friend = await activitySession("424242424242");
+  const channel = { instanceId: "i-silent" };
+  const slug = (await (await ask(host, { ...channel, enter: true })).json()).table.slug as string;
+  await ask(friend, { ...channel, enter: true });
+  const poll = async (authorization: string) => {
+    state.authorization = authorization;
+    return (await perRequest.run(authorization, () => readRoom(new Request(`http://app.test/api/remote/${slug}`), { params: Promise.resolve({ slug }) }))).json();
+  };
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  await poll(host); await poll(friend);
+  // A hidden page can poll only once a minute: the host stays.
+  later(60_000);
+  expect((await poll(friend)).seats).toHaveLength(2);
+  await poll(host);
+  later(60_000);
+  expect((await poll(friend)).seats).toHaveLength(2);
+  // Silent for more than 90 s: the seat is free, and the friend is the host.
+  later(31_000);
+  const room = await poll(friend);
+  expect(room.seats).toHaveLength(1);
+  expect(room).toMatchObject({ status: "lobby", mySeat: 1, createdBy: room.seats[0].userId });
+  // A started duel keeps every seat, however long somebody is silent.
+  await ask(host, { ...channel, enter: true });
+  state.db!.prepare("update remote_tables set status='active',started_at=? where slug=?").run(Date.now(), slug);
+  later(600_000);
+  expect((await poll(friend)).seats).toHaveLength(2);
+  vi.useRealTimers();
 });

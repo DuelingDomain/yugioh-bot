@@ -9,6 +9,7 @@ import { requireWebAccess } from "./web-access";
 import { getDb } from "./db";
 import { broadcaster } from "./notify";
 import { assertReadyCamera, assertStartCameras, forgetCamera } from "./remote/camera-gate";
+import { forgetLobbyPresence } from "./remote/lobby-presence";
 import { NO_CAMERA_ENABLED } from "@/components/remote/ui/hidden-controls";
 import { readSmallJsonObject } from "./read-small-body";
 
@@ -126,7 +127,7 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
         remoteAssert(body.seat === undefined || (typeof body.seat === "number" && Number.isInteger(body.seat) && body.seat >= 0 && body.seat <= 3), "Invalid seat");
         result = actor.remote.selectDeck(slug, actor.guildId, actor.userId, { savedDeckId: body.savedDeckId as number | null, seat: body.seat as number | undefined }); break;
       case "seat":
-        forgetCamera(slug, actor.userId);
+        forgetCamera(slug, actor.userId); forgetLobbyPresence(slug, actor.userId);
         remoteAssert(body.seat === undefined || (typeof body.seat === "number" && Number.isInteger(body.seat) && body.seat >= 0 && body.seat <= 3), "Invalid seat");
         result = actor.remote.join(slug, actor.guildId, actor.userId, actor.displayName, body.seat as number | undefined); break;
       case "transfer-host":
@@ -141,7 +142,7 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
         const handover = actor.source === "discord_activity";
         result = body.watch === true ? actor.remote.leaveToWatch(slug, actor.guildId, actor.userId, Date.now(), { handover, tab: remoteTabId(body.tab) })
           : actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { handover });
-        forgetCamera(slug, actor.userId); break;
+        forgetCamera(slug, actor.userId); forgetLobbyPresence(slug, actor.userId); break;
       }
       // The host ends the lobby table: no handover, also in a voice channel.
       case "close": result = actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { hostOnly: true }); break;
