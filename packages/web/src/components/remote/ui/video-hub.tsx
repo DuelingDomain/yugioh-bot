@@ -139,7 +139,8 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
     if (!response.ok) return {phones:[],modes:[]};
     return response.json();
-  }, {refreshInterval:1500});
+  // In the lobby the others' setup steps ride on this poll. SWR's default 2 s dedupe would drop every other 1.5 s tick.
+  }, {refreshInterval:1500,dedupingInterval:room.status==="lobby"?1000:2000});
   const rosterReady = roster.data !== undefined || !!roster.error;
   const phones = roster.data?.phones ?? [];
   const phoneWanted = phones.some(p => p.seat === room.mySeat);

@@ -93,7 +93,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   if (activity) return <ActivityLobby ctl={ctl} room={room} activity={activity} tournament={tournament} voiceRecognition={voiceRecognition} rules={rules} decks={decks}
     reseat={async (seat, id) => { await saved.mutate(); return operation("deck", { savedDeckId: id, seat }); }}
     alert={alert} host={host} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
-    stepOf={stepOf} onSetup={setReported} />;
+    stepOf={stepOf} setup={reported} onSetup={setReported} />;
   const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked || cameraMissing} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
     onReady={next => void operation("ready", { ready: next })} /> : null;
   return <div className={sheetPage} data-testid="remote-lobby-room">

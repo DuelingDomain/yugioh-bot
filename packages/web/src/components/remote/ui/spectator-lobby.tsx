@@ -18,6 +18,8 @@ import { CameraSafetyControls, CameraSafetyProvider, HiddenFeed, SAFETY_SEAT_ATT
 import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref } from "./create";
 import { COLORS } from "./model";
 import type { RoomController } from "./use-remote-room";
+import { SpectatorSetupStatus } from "./setup-help/seat-help";
+import type { SetupNow } from "@/lib/remote/setup-help";
 import r from "./lobby-room.module.css";
 import g from "./activity-greenroom.module.css";
 import v from "./spectator-lobby.module.css";
@@ -121,7 +123,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
   const closed = room.status === "ended";
   const open = closed ? 0 : room.seatCount - room.seats.length;
   const joinable = open > 0 && (room.visibility !== "private" || voice);
-  const cameras = useSWR(closed ? null : `remote-cameras:${room.slug}`, () => remoteApi<{ on: number[]; manual: number[] }>(`/${room.slug}/cameras`), { refreshInterval: 5000 }).data;
+  const cameras = useSWR(closed ? null : `remote-cameras:${room.slug}`, () => remoteApi<{ on: number[]; manual: number[]; setup?: (SetupNow & { seat: number })[] }>(`/${room.slug}/cameras`), { refreshInterval: 5000 }).data;
   const [copied, setCopied] = useState<"" | "done" | "manual">("");
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState("");
@@ -286,6 +288,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                             </span>
                           </span>
                         </div>
+                        <SpectatorSetupStatus item={cameras?.setup?.find(item => item.seat === index)} />
                       </li>
                     );
                   })}
