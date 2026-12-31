@@ -3,7 +3,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
-import { inOrder, isHardProblem, lobbySetup, resolveSetup, type LobbyInput, type SetupNow, type SetupView } from "@/lib/remote/setup-help";
+import { cameraFailed, inOrder, isHardProblem, lobbySetup, resolveSetup, type CamState, type LobbyInput, type SetupNow, type SetupView } from "@/lib/remote/setup-help";
+import { workerInterval } from "@/lib/remote/keep-alive";
+import { rosterAge } from "../roster-age";
 import type { LobbySetup } from "../lobby-checklist";
 import { companionCameraMode } from "../companion-camera";
 import { useVideoHub } from "../video-hub";
@@ -29,6 +31,8 @@ const Context = createContext<SetupHelp | null>(null);
 export const useSetupHelp = () => useContext(Context);
 
 const HEARTBEAT_MS = 45_000;
+/** What the roster said about the webcam page counts this long after it was read. */
+const CAM_REPORT_MAX_AGE_MS = 10_000;
 const doneKey = (userId: number) => `dd-setup-help:v1:${userId}`;
 const skipKey = (slug: string, step: string) => `dd-setup-skip:${slug}:${step}`;
 const stored = (storage: () => Storage, name: string) => { try { return storage().getItem(name) === "1"; } catch { return false; } };
@@ -85,7 +89,19 @@ export function SetupHelpProvider({ room, setup, coached = false, onCameraFault,
   };
   const facts = lobbySetup(input);
   const view = views.find(item => item.seat === mySeat);
-  const now = manual ? facts : resolveSetup(facts, view?.cam);
+  // The webcam page's report is a cached read. It does not count when it is old, and a fault does not count against a
+  // picture that arrived after it: otherwise a fixed camera stays "blocked" here and the camera gate is told so.
+  const failed = cameraFailed(view?.cam) ? view!.cam : null;
+  const order = useRef({ last: 0, picture: 0, fault: 0, cam: null as CamState | null });
+  const seen = order.current;
+  if (!live || input.health === "frozen") seen.picture = 0;
+  else if (!seen.picture) seen.picture = ++seen.last;
+  if (seen.cam !== failed) { seen.cam = failed; seen.fault = failed ? ++seen.last : 0; }
+  const outdated = rosterAge(slug) > CAM_REPORT_MAX_AGE_MS || (!!failed && seen.picture > seen.fault);
+  // A hidden page renders only when something changes, so a kept fault gets its own clock to grow old by.
+  const [, setAged] = useState(0);
+  useEffect(() => { if (failed) return workerInterval(() => setAged(value => value + 1), 2000); }, [failed]);
+  const now = manual ? facts : resolveSetup(facts, outdated ? null : view?.cam);
   // Not before the camera step and the saved camera choice have loaded, so no wrong first step is shown or sent.
   const known = enabled && setup !== null && hub.rosterReady;
 

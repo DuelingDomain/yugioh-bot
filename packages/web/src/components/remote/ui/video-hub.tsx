@@ -13,6 +13,7 @@ import type { CameraTraffic } from "@/lib/remote/video-stats";
 import { cardInfo, loadCards } from "./catalog";
 import { FIELD_CAMERA_CONSTRAINTS, readSavedCamera, savedCameraIfPresent } from "./camera-choice";
 import { companionCameraMode } from "./companion-camera";
+import { noteRosterRead } from "./roster-age";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
 import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
@@ -133,6 +134,8 @@ export function useFieldBacks(seat:number){
 
 const emptySnapshot: VideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], devices: [], cameraId: "", microphone: false, error: "", videoRate: 30 };
 
+const HIDDEN_ROSTER_MS = 5000;
+
 export function VideoHubProvider({ room, children }: { room: RemoteRoom; children: ReactNode }) {
   const solo = room.solo;
   const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[]}>(`remote-phones:${room.slug}`, async () => {
@@ -140,9 +143,12 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     // A server or gateway failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
     if (response.status >= 500 || response.status === 429) throw new Error(`Camera roster unavailable (${response.status})`);
     if (!response.ok) return {phones:[],modes:[]};
-    return response.json();
+    const data = await response.json();
+    noteRosterRead(room.slug);
+    return data;
+  // A hidden lobby page still reads, slowly: the player may be fixing their webcam in another window.
   // In the lobby the others' setup steps ride on this poll. SWR's default 2 s dedupe would drop every other 1.5 s tick.
-  }, {refreshInterval:1500,dedupingInterval:room.status==="lobby"?1000:2000});
+  }, {refreshInterval:()=>typeof document!=="undefined"&&document.hidden?HIDDEN_ROSTER_MS:1500,refreshWhenHidden:room.status==="lobby"&&room.mySeat>=0,dedupingInterval:room.status==="lobby"?1000:2000});
   const rosterReady = roster.data !== undefined || !!roster.error;
   const phones = roster.data?.phones ?? [];
   const phoneWanted = phones.some(p => p.seat === room.mySeat);

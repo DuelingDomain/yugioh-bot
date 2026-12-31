@@ -11,6 +11,7 @@ vi.mock("@/components/remote/ui/video-hub", () => ({ useVideoHub: () => ({
 vi.mock("@/components/remote/ui/companion-camera", () => ({ companionCameraMode: () => true }));
 vi.mock("swr", () => ({ default: () => ({ data: { help: state.help, modes: [] }, mutate: async () => undefined }) }));
 
+const { noteRosterRead } = await import("@/components/remote/ui/roster-age");
 const { SetupHelpProvider } = await import("@/components/remote/ui/setup-help/setup-help");
 const { SetupCoach } = await import("@/components/remote/ui/setup-help/setup-coach");
 const { SeatSetupStatus } = await import("@/components/remote/ui/setup-help/seat-status");
@@ -56,6 +57,23 @@ it("walks a new player from the webcam page to Ready, and shows the other seat's
   expect(screen.getByTestId("setup-instruction").textContent).toContain("press Try again on the webcam page");
   // The lobby hears it too, so the camera gate agrees with what the table reads.
   expect(faults.at(-1)).toBe(true);
+  // The camera page is fixed: the picture stops and comes back while the roster still says "blocked" (a hidden lobby
+  // reads slowly). The picture is newer, so the old fault does not count and the gate hears the camera again.
+  ui.rerender(view(false, false));
+  expect(faults.at(-1)).toBe(true);
+  ui.rerender(view(true, false));
+  expect(faults.at(-1)).toBe(false);
+  expect(step()).toBe("aim");
+  // A fault that is read after the picture counts, until the read itself is old.
+  state.help = [];
+  ui.rerender(view(true, false));
+  state.help = [{ seat: 0, step: "allow", problem: "blocked", long: false, minutes: 0, cam: "blocked", browser: "chrome" }];
+  ui.rerender(view(true, false));
+  expect(faults.at(-1)).toBe(true);
+  noteRosterRead("ABC123", Date.now() - 11_000);
+  ui.rerender(view(true, false));
+  expect(faults.at(-1)).toBe(false);
+  noteRosterRead("ABC123");
   state.help = [];
   ui.rerender(view(true, false));
   expect(faults.at(-1)).toBe(false);
