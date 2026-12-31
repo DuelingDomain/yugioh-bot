@@ -30,11 +30,12 @@ it("a spectator whose slot lapsed gets the video back without a click, and one w
 
   // The browser: no WebRTC (as in the Activity), so the video uses the relay.
   const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
-  vi.stubGlobal("window", new EventTarget()); vi.stubGlobal("document", page);
+  const view = new EventTarget();
+  vi.stubGlobal("window", view); vi.stubGlobal("document", page);
   vi.stubGlobal("location", { protocol: "http:", host: `127.0.0.1:${(http.address() as AddressInfo).port}` });
   const spectateRoute = await import("../app/api/remote/[slug]/spectate/route");
   const connectionRoute = await import("../app/api/remote/[slug]/connection/route");
-  let spectates = 0, offline = false;
+  let spectates = 0, offline = false, held: Promise<void> | undefined;
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
     const request = new Request(`http://app${path}`, { method: init.method, headers: init.headers, body: init.body });
     const context = { params: Promise.resolve({ slug }) };
@@ -42,6 +43,7 @@ it("a spectator whose slot lapsed gets the video back without a click, and one w
     if (request.method === "DELETE") return spectateRoute.DELETE(request, context);
     spectates++;
     if (offline) throw new TypeError("fetch failed");
+    await held;
     return spectateRoute.POST(request, context);
   });
   const { SpectatorVideo } = await import("@/lib/remote/spectator-video");
@@ -68,6 +70,18 @@ it("a spectator whose slot lapsed gets the video back without a click, and one w
   offline = false;
   page.dispatchEvent(new Event("visibilitychange"));
   await vi.waitFor(() => expect(watching()).toBe(true), { timeout: 1500 });
+
+  // The page is left while a renewal is on the way: the slot that the request takes is freed again. A page that comes back watches again.
+  let answer = () => {}; held = new Promise<void>(resolve => { answer = resolve; });
+  const before = spectates; lapse(); await gone();
+  await vi.waitFor(() => expect(spectates).toBeGreaterThan(before), { timeout: 8000 });
+  view.dispatchEvent(new Event("pagehide"));
+  answer(); held = undefined;
+  await new Promise(resolve => setTimeout(resolve, 500));
+  expect([relay.stats().viewers, service.isSpectating(slug, "g", 103)]).toEqual([0, false]);
+  view.dispatchEvent(new Event("pageshow"));
+  await vi.waitFor(() => expect(watching()).toBe(true), { timeout: 3000 });
+  expect(service.isSpectating(slug, "g", 103)).toBe(true);
 
   // The table is private now: the server refuses, and the client does not ask again and again.
   db.prepare("update remote_tables set visibility='private'").run(); await gone();
