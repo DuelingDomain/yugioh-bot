@@ -54,7 +54,8 @@
 .end { margin-left: auto; }
 
 /* ---------- another player's setup, on their seat ---------- */
-.seat { display: grid; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--duel-rule-lo); }
+/* minmax(0, 1fr) here and below: a long line wraps inside the seat card and never widens it. */
+.seat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--duel-rule-lo); }
 .seatRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--duel-pen); }
 .dot[data-tone="wait"] { background: var(--duel-chain); }
@@ -65,7 +66,7 @@
 .seat[data-asked] { border-top-color: var(--duel-pen); }
 .seatHelp { padding: 0 12px; gap: 4px; }
 
-.panel { display: grid; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--duel-rule); border-radius: 8px; background: var(--duel-panel-2); }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--duel-rule); border-radius: 8px; background: var(--duel-panel-2); overflow-wrap: anywhere; }
 .panel:focus { outline: none; }
 .panel:focus-visible { outline: 2px solid var(--duel-ink); outline-offset: 2px; }
 .panel .list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; margin: 0; padding: 0; list-style: none; }
@@ -74,13 +75,13 @@
 .list li[data-state="done"] .mark { border-color: var(--duel-ok); color: var(--duel-ok); }
 .list li[data-state="current"] { color: var(--duel-ink); }
 .list li[data-state="current"] .mark { border-color: var(--duel-pen); background: var(--duel-pen-fill); color: #fff; }
-.sees { display: grid; gap: 4px; }
+.sees { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .sees p { margin: 0; color: var(--duel-ink); font-size: 13px; line-height: 1.45; }
 .sees .label, .tips .label { margin: 0; color: var(--duel-ink-3); font-size: 12px; }
 .sees .label ~ .label { margin-top: 8px; }
 .panel .note { margin: 0; color: var(--duel-ink-2); font-size: 13px; line-height: 1.45; }
 .panel .note:empty { display: none; }
-.tips { display: grid; gap: 8px; }
+.tips { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 /* A tip is a sentence: it wraps, and the button keeps at least the sheet's 40 px. */
 .tips .tipButton { justify-content: flex-start; width: 100%; height: auto; min-height: 40px; padding: 8px 12px; line-height: 1.35; text-align: left; white-space: normal; font-size: 13px; }
 

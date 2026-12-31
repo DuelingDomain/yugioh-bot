@@ -37,6 +37,8 @@ import s from "./lobby-camera-preview.module.css";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
 import { PHONE_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
+import { useSetupHelp } from "./setup-help/setup-help";
+import { stageText } from "@/lib/remote/setup-help";
 import g from "./activity-greenroom.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
@@ -513,8 +515,11 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
   const videoDown = hub.connection === ConnectionState.Disconnected || hub.connection === "off";
   const liveError = error || (!source ? hub.error : "");
   const lostState = source ? "live" : connecting ? "connecting" : "lost";
-  const lostTitle = connecting ? "Connecting to your camera…" : videoDown ? "Table video disconnected" : "No video from your browser";
-  const lostBody = connecting ? "Joining table video. Your camera will appear in a moment."
+  // When the webcam page reported why there is no picture, the stage says that, not a guess.
+  const setupMine = useSetupHelp()?.mine;
+  const reported = stageText(setupMine?.now, setupMine?.view?.browser);
+  const lostTitle = reported ? reported.title : connecting ? "Connecting to your camera…" : videoDown ? "Table video disconnected" : "No video from your browser";
+  const lostBody = reported ? reported.body : connecting ? "Joining table video. Your camera will appear in a moment."
     : videoDown ? "Could not reach table video. Press Reconnect to try again."
     : "The camera page is closed or its camera stopped. Press Reconnect.";
   const lostIcon = (size: number) => connecting ? <LoaderCircle size={size} className={s.spin} aria-hidden /> : <TriangleAlert size={size} strokeWidth={1.5} aria-hidden />;

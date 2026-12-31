@@ -11,7 +11,7 @@ import { sinceText, useClock, useSetupHelp, type SetupHelp } from "./setup-help"
 import c from "./setup-help.module.css";
 
 /** One other player's step list, what they see, plain advice and the ready-made tips. */
-function HelperPanel({ help, view, now, name, id }: { help: SetupHelp; view: SetupView; now: SetupNow; name: string; id: string }) {
+function HelperPanel({ help, view, now, name, id, close }: { help: SetupHelp; view: SetupView; now: SetupNow; name: string; id: string; close(): void }) {
   const [problem, setProblem] = useState("");
   const [sending, setSending] = useState(false);
   const [sentAt, setSentAt] = useState(0);
@@ -24,11 +24,10 @@ function HelperPanel({ help, view, now, name, id }: { help: SetupHelp; view: Set
   }, []);
   const index = stepIndex(now.step);
   const tip = view.tip;
-  const from = tip ? help.room.seats.find(seat => seat.seat === tip.fromSeat)?.displayName ?? "A player" : "";
+  const from = tip ? help.room.seats.find(seat => seat.seat === tip.fromSeat && seat.userId === tip.fromUserId)?.displayName ?? "A player" : "";
   const mine = !!tip && tip.fromSeat === help.room.mySeat;
   const open = mayTip(now, view.asked !== null, clock - view.since);
   const cooling = clock - sentAt < 8000;
-  const close = () => help.setHelping(null);
   const advice = ownText(now, view.browser);
   const canTip = open && !view.muted;
   return <div className={c.panel} id={id} ref={box} tabIndex={-1} role="group" aria-label={`Help ${name}`} data-testid={`setup-panel-${view.seat}`}
@@ -47,7 +46,8 @@ function HelperPanel({ help, view, now, name, id }: { help: SetupHelp; view: Set
       : <div className={c.tips}>
         <p className={c.label}>Send a tip in one click</p>
         {tipsFor(now).map(item => <SheetButton key={item} className={c.tipButton} disabled={sending || cooling} data-testid={`setup-send-${item}`}
-          onClick={() => { setSending(true); void help.send({ tip: item, to: view.seat }).then(error => { setProblem(error); if (!error) setSentAt(Date.now()); }).finally(() => setSending(false)); }}>
+          // The button turns off while it sends: the panel keeps the focus, so Escape still works.
+          onClick={() => { box.current?.focus({ preventScroll: true }); setSending(true); void help.send({ tip: item, to: view.seat }).then(error => { setProblem(error); if (!error) setSentAt(Date.now()); }).finally(() => setSending(false)); }}>
           {tipText(item, view.browser)}
         </SheetButton>)}
       </div>}
@@ -83,6 +83,9 @@ export function SeatSetupHelp({ seat, name, fallbackStep }: { seat: number; name
   const helping = help.helping === seat;
   const asked = view.asked !== null;
   const since = sinceText(view.since, clock);
+  const openId = `${id}-open`;
+  // Escape and Close help give the focus back to the button that opened the panel.
+  const close = () => { help.setHelping(null); document.getElementById(openId)?.focus(); };
   return <div className={c.seat} data-testid={`setup-seat-${seat}`} data-step={now.step} data-problem={now.problem ?? undefined} data-asked={asked || undefined}>
     <div className={c.seatRow}>
       <span className={c.dot} data-tone={isHardProblem(now.problem) ? "bad" : now.problem === "slow" || now.problem === "permission" ? "wait" : "ok"} aria-hidden />
@@ -91,10 +94,10 @@ export function SeatSetupHelp({ seat, name, fallbackStep }: { seat: number; name
         <span role="status" data-testid={`setup-status-${seat}`}>{statusText(now)}</span>
         <small>Step {stepIndex(now.step) + 1} of {SETUP_STEPS.length}{since ? <span aria-hidden> · {since}</span> : null}</small>
       </p>
-      <SheetButton className={c.seatHelp} aria-expanded={helping} aria-controls={helping ? id : undefined} aria-label={helping ? `Close help for ${name}` : `Help ${name}`}
+      <SheetButton id={openId} className={c.seatHelp} aria-expanded={helping} aria-controls={helping ? id : undefined} aria-label={helping ? `Close help for ${name}` : `Help ${name}`}
         onClick={() => help.setHelping(helping ? null : seat)} data-testid={`setup-open-${seat}`}><LifeBuoy size={16} strokeWidth={1.7} aria-hidden />Help</SheetButton>
     </div>
-    {helping ? <HelperPanel help={help} view={view} now={now} name={name} id={id} /> : null}
+    {helping ? <HelperPanel help={help} view={view} now={now} name={name} id={id} close={close} /> : null}
   </div>;
 }
 

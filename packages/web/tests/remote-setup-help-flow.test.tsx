@@ -14,6 +14,7 @@ vi.mock("swr", () => ({ default: () => ({ data: { help: state.help, modes: [] },
 const { SetupHelpProvider } = await import("@/components/remote/ui/setup-help/setup-help");
 const { SetupCoach } = await import("@/components/remote/ui/setup-help/setup-coach");
 const { SeatSetupHelp } = await import("@/components/remote/ui/setup-help/seat-help");
+const { stageText } = await import("@/lib/remote/setup-help");
 
 const sent: unknown[] = [];
 beforeEach(() => {
@@ -45,6 +46,18 @@ it("walks a new player from the webcam page to Ready, and lets them help the oth
   expect(step()).toBe("picture");
   ui.rerender(view(true, false));
   expect(step()).toBe("aim");
+  // The camera stops after the picture: my own step goes back, the stage gets the same words, and 1 answers that tip.
+  state.help = [{ seat: 0, step: "allow", problem: "blocked", since: Date.now(), cam: "blocked", browser: "chrome", asked: null, muted: false, hasMutes: false,
+    tip: { ref: 7, id: "allow-camera", fromSeat: 1, fromUserId: 102, at: Date.now(), reply: null } }];
+  ui.rerender(view(true, false));
+  expect(step()).toBe("allow");
+  expect(screen.getByTestId("setup-instruction").textContent).toContain("press Try again on the webcam page");
+  expect(stageText({ step: "allow", problem: "blocked" }, "chrome")?.body).toContain("Try again on the webcam page");
+  expect(screen.getByTestId("setup-tip").textContent).toContain("Tip from Kaiba");
+  await act(async () => { fireEvent.keyDown(document.body, { key: "1" }); });
+  expect(sent).toContainEqual({ reply: "fixed", of: 7 });
+  state.help = [];
+  ui.rerender(view(true, false));
   await act(async () => { fireEvent.click(screen.getByTestId("setup-next")); });
   expect(step()).toBe("deck");
   await act(async () => { fireEvent.keyDown(document.body, { key: "n" }); });
@@ -64,4 +77,11 @@ it("walks a new player from the webcam page to Ready, and lets them help the oth
   fireEvent.click(screen.getByTestId("setup-open-1"));
   await act(async () => { fireEvent.click(screen.getByTestId("setup-send-allow-camera")); });
   expect(sent).toContainEqual({ tip: "allow-camera", to: 1 });
+  // Escape and Close help give the focus back to the Help button.
+  fireEvent.keyDown(screen.getByTestId("setup-panel-1"), { key: "Escape" });
+  expect(screen.queryByTestId("setup-panel-1")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByTestId("setup-open-1"));
+  fireEvent.click(screen.getByTestId("setup-open-1"));
+  fireEvent.click(screen.getByTestId("setup-panel-close"));
+  expect(document.activeElement).toBe(screen.getByTestId("setup-open-1"));
 });
