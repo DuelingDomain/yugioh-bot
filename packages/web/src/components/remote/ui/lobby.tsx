@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type RemoteRoom } from "@yugidraft/shared/remote";
 import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Crown, Link2, UserPlus } from "lucide-react";
-import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, sheetButtonClass } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import room_ from "@/components/duel/room-lobby.module.css";
@@ -23,7 +23,10 @@ import { publicOrigin, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { LobbyRulesForm, useLobbyRules } from "./lobby-rules";
 import { ActivityLobby } from "./activity-lobby";
+import { PracticeLobby } from "./practice-lobby";
+import { isPracticeRoom } from "./practice";
 import { CameraStep, LobbyActions } from "./lobby-parts";
+import { deckSheetPage } from "./deck-sheet";
 
 const formatName = remoteFormatName;
 
@@ -48,8 +51,14 @@ function CopyInvite({ slug }: { slug: string }) {
   </div>;
 }
 
-/** The setup room of a table that has not started: seats, decks, rules, camera, ready, start. */
-export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournament = null }: { ctl: RoomController; room: RemoteRoom; voiceRecognition?: boolean; /** Set for a paired player of a tournament match on this table. */ tournament?: RemoteTournamentLink | null }) {
+type LobbyRoomProps = { ctl: RoomController; room: RemoteRoom; voiceRecognition?: boolean; /** Set for a paired player of a tournament match on this table. */ tournament?: RemoteTournamentLink | null };
+/** The setup room of a table that has not started. A solo practice table has its own short start screen. */
+export function RemoteLobbyRoom(props: LobbyRoomProps) {
+  return isPracticeRoom(props.room) ? <PracticeLobby {...props} /> : <DuelLobbyRoom {...props} />;
+}
+
+/** The lobby of a duel: seats, decks, rules, camera, ready, start. */
+function DuelLobbyRoom({ ctl, room, voiceRecognition = false, tournament = null }: LobbyRoomProps) {
   const { operation, busy, error } = ctl;
   // DuelCam: the voice channel's table (Invite, More, seats and visibility here; Leave seat keeps the person watching).
   const activity = useActivityTableSlot();
@@ -108,7 +117,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
     setup={reported} onSetup={setReported} onCameraFault={setFault} />;
   const checklist = me ? <LobbyChecklist setup={{ ...setup, camera: cameraOk }} ready={!!me.ready} blocked={blocked || (cameraMissing && !me.ready)} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
     onReady={next => void gated.operation("ready", { ready: next })} /> : null;
-  return <SetupHelpProvider room={room} setup={reported} onCameraFault={setFault}><div className={sheetPage} data-testid="remote-lobby-room">
+  return <SetupHelpProvider room={room} setup={reported} onCameraFault={setFault}><div className={deckSheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
         <div className={room_.titleBlock}>
@@ -195,7 +204,6 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
             <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setReported} />
           </section>
         </div>
-
 
         <div className={r.side}>
           <LobbyActions ctl={gated} room={room} host={host} voice={voice} blocked={blocked} cameraMissing={cameraMissing} waitingFor={waitingFor} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose} />

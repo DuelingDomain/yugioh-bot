@@ -3,6 +3,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createFieldCalibration, createTwoCardCalibration, fieldMatPoint, hasExtraMonsterZones, onMat, shiftFieldCalibrationRows, swapFieldCalibrationRows, type DetectedQuad, type FieldCalibration, type FieldFormat, type FieldOrientation, type PlayerSide, type ZoneRect } from '@yugidraft/vision';
+import { oppositeSide, turnCalibration } from '@/lib/remote/feed-rotation';
+import { drawFeed } from '@/lib/remote/mat-search';
 import { byAreaDesc, banishedOf, defaultBanished, fieldGridCells, isPlacedCalibration, startGridCorners, withBanished } from '@/lib/remote/zone-grid';
 import { duelFontClasses } from '@/components/duel/fonts';
 import { FieldOrientationControls, FieldOrientationSettings } from './field-orientation';
@@ -21,17 +23,19 @@ import g from './field-calibration.module.css';
  * to where the player keeps it: beside the Graveyard, above it, or anywhere else on the mat.
  * `activity` (DuelCam): the Green Room navy and violet screen "Set up playmat zones" with three cards (Auto-fit, Playmat direction,
  * Adjust position) and the two-card setup folded away. The website keeps its numbered steps.
+ * `rotated`: the player turned this camera by 180 degrees. The dialog then works on the turned picture; the calibration that comes in and
+ * the one that is saved stay in the camera's own picture.
  */
-export function FieldCalibrationControl({video,format='normal',defaultSide='bottom',initialCalibration,placed=isPlacedCalibration(initialCalibration),detectCalibrationCards,large=false,activity=false,onSave,onCancel}:{video:HTMLVideoElement|null;large?:boolean;format?:FieldFormat;initialCalibration?:FieldCalibration;defaultSide?:PlayerSide;placed?:boolean;detectCalibrationCards?:(frame:HTMLCanvasElement)=>Promise<DetectedQuad[]>;activity?:boolean;onSave(value:FieldCalibration):void;onCancel():void}) {
+export function FieldCalibrationControl({video,format='normal',defaultSide:cameraSide='bottom',initialCalibration:savedCalibration,placed=isPlacedCalibration(savedCalibration),rotated=false,detectCalibrationCards,large=false,activity=false,onSave,onCancel}:{video:HTMLVideoElement|null;rotated?:boolean;large?:boolean;format?:FieldFormat;initialCalibration?:FieldCalibration;defaultSide?:PlayerSide;placed?:boolean;detectCalibrationCards?:(frame:HTMLCanvasElement)=>Promise<DetectedQuad[]>;activity?:boolean;onSave(value:FieldCalibration):void;onCancel():void}) {
+  const defaultSide=rotated?oppositeSide(cameraSide):cameraSide;
+  const initialCalibration=useMemo(()=>savedCalibration&&rotated?turnCalibration(savedCalibration):savedCalibration,[savedCalibration,rotated]);
   const dialog=useRef<HTMLDivElement>(null),cancel=useRef(onCancel);
   const description=useId();
   const generation=useRef(0);
   const [image,setImage]=useState(()=>{
     if(!video?.videoWidth||!video.videoHeight)return '';
-    const canvas=document.createElement('canvas'),scale=Math.min(1,960/video.videoWidth);
-    canvas.width=video.videoWidth*scale;canvas.height=video.videoHeight*scale;
-    canvas.getContext('2d')!.drawImage(video,0,0,canvas.width,canvas.height);
-    return canvas.toDataURL('image/jpeg',.75);
+    const scale=Math.min(1,960/video.videoWidth);
+    return drawFeed(video,video.videoWidth*scale,video.videoHeight*scale,rotated).toDataURL('image/jpeg',.75);
   });
   useEffect(()=>()=>{if(image.startsWith('blob:'))URL.revokeObjectURL(image);},[image]);
   /** Until a side is chosen the grid shows the guess for this camera, in the start layout: Spell & Trap row on top, Extra Monster row at the bottom. */
@@ -53,7 +57,7 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
     if(!detectCalibrationCards||!video?.videoWidth||!video.videoHeight)return;
     const request=++generation.current;setBusy(true);setError('');
     try {
-      const frame=document.createElement('canvas');frame.width=video.videoWidth;frame.height=video.videoHeight;frame.getContext('2d')!.drawImage(video,0,0,frame.width,frame.height);
+      const frame=drawFeed(video,video.videoWidth,video.videoHeight,rotated);
       const cards=await detectCalibrationCards(frame);if(request!==generation.current)return;
       if(cards.length!==2)throw new Error('Show exactly two cards: a MONSTER in M1 (Main Monster row) and a SPELL/TRAP in S5 (Spell & Trap row).');
       setImage(frame.toDataURL('image/jpeg',.75));setGridHeight(1000*frame.height/frame.width);setCalibrationCards(cards);
@@ -134,7 +138,7 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
   /** The DuelCam screen colours its main buttons violet; the website keeps the table's gold. */
   const go=`${table.btn} ${table.go} ${g.primary}`;
   const saveLabel=activity?'Save zones':'Save calibration';
-  const fit=<FitToMatControl video={video} auto={!placed} defaultSide={defaultSide} calibration={preview} disabled={locked} saveLabel={saveLabel} onBusy={setBusy} onCapture={frame=>{const request=generation.current;frame.toBlob(blob=>{if(blob&&request===generation.current)setImage(URL.createObjectURL(blob));},'image/jpeg',.75);setGridHeight(1000*frame.height/frame.width);}} onApply={grid=>{tf.rebase(grid.corners);setOrientation(grid.orientation);setCalibrationCards([]);setError('');}}/>;
+  const fit=<FitToMatControl video={video} auto={!placed} propose={!placed} rotated={rotated} defaultSide={defaultSide} calibration={preview} disabled={locked} saveLabel={saveLabel} onBusy={setBusy} onCapture={frame=>{const request=generation.current;frame.toBlob(blob=>{if(blob&&request===generation.current)setImage(URL.createObjectURL(blob));},'image/jpeg',.75);setGridHeight(1000*frame.height/frame.width);}} onApply={grid=>{tf.rebase(grid.corners);setOrientation(grid.orientation);setCalibrationCards([]);setError('');}}/>;
   const twoCardButton=<button type="button" className={`${go} ${g.wide}`} disabled={!image||busy} onClick={()=>void quickCalibration()}>{busy?'Finding both cards…':'Use cards in M1 and S5'}</button>;
   const orientationChange=(grid:FieldCalibration)=>{if(grid.corners.some((corner,i)=>corner.x!==tf.corners[i].x||corner.y!==tf.corners[i].y))tf.rebase(grid.corners);setOrientation(grid.orientation);setCalibrationCards([]);};
   const cardPrompts=<>
@@ -250,7 +254,7 @@ export function FieldCalibrationControl({video,format='normal',defaultSide='bott
       </div>
       <footer className={g.foot}>{activity?null:<span role="status" className={g.footNote}>Save once for this seat and camera on this device.</span>}
         <div className={g.footActions}>
-          <button type="button" className={go} disabled={!image||busy||!orientation||!!calibrationCards.length} onClick={()=>{try{onSave(withBanished(createFieldCalibration(tf.corners,orientation),banish));}catch(e){setError((e as Error).message);}}}>{saveLabel}</button>
+          <button type="button" className={go} disabled={!image||busy||!orientation||!!calibrationCards.length} onClick={()=>{try{const grid=withBanished(createFieldCalibration(tf.corners,orientation),banish);onSave(rotated?turnCalibration(grid):grid);}catch(e){setError((e as Error).message);}}}>{saveLabel}</button>
           <button type="button" className={`${table.btn} ${table.q}`} onClick={onCancel}>{activity?'Cancel':'Cancel calibration'}</button>
         </div>
       </footer>

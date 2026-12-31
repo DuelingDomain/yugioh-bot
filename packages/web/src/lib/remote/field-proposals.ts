@@ -1,5 +1,6 @@
 import {remoteActionError,type RoomMutation} from './room-mutations';
-import {OutageGaveUpError,retryThroughOutage,SKIPPED} from './outage';
+import {isTransientError,OutageGaveUpError,retryThroughOutage,SKIPPED} from './outage';
+import {autoPilesEnabled,cameraPileWrite} from './auto-piles';
 import {RemoteDuelError,REMOTE_TWIN_MOVE_WINDOW_MS,type RemoteActionProposal,type RemoteEvent,type RemoteSummonKind,type TwinCard} from '@yugidraft/shared/remote';
 import { FIELD_SET_RETURN_MS,fieldZoneLocation, type FieldEvent, type FieldSnapshot, type FieldTrack } from '@yugidraft/vision';
 
@@ -11,6 +12,7 @@ export function fieldReadingOnly(action:RemoteActionProposal):boolean {
 /** Tap only writes a timed pile departure backed by live clear-mat evidence. Hand moves require the player. */
 export function fieldCameraWriteAllowed(action:RemoteActionProposal,enabled:boolean,tapDepartureClear=false):boolean {
   if(action.cam?.by!=='camera'||action.type==='detection.mode')return true;
+  if(!autoPilesEnabled()&&cameraPileWrite(action))return false;
   if(action.cam.set?.basis==='uniform'&&action.cam.set.pixel==='unknown'&&
     (action.type==='twin.place'&&!action.card.faceUp||action.type==='twin.flip'&&!action.faceUp))return false;
   if(action.type==='pile.lift'||action.type==='twin.move'&&action.zone==='hand')return false;
@@ -292,9 +294,8 @@ export class StaleFieldPlacementError extends Error {
   constructor(readonly placement:Extract<RemoteActionProposal,{type:'twin.place'}>){super('The card changed during save. Remove the stale placement to continue.');}
 }
 /** A card may change during HTTP, after the preflight evidence check. */
-export async function applyVerifiedFieldMutation(event:FieldEvent,current:()=>FieldTrack|undefined,act:RoomMutation,proposal:RemoteActionProposal,humanChoice=false) {
+export async function applyVerifiedFieldMutation(event:FieldEvent,current:()=>FieldTrack|undefined,act:RoomMutation,proposal:RemoteActionProposal,humanChoice=false,actionId:string=crypto.randomUUID()) {
   if(!fieldEvidenceMatches(event,current(),humanChoice))return null;
-  const actionId=crypto.randomUUID();
   const updated=await act(proposal,actionId);
   if(!updated)return null;
   // An explicit recent choice owns the identity even if the next frame is bad.
@@ -530,42 +531,68 @@ export function staleFieldOccupant(twins:readonly TwinCard[],tracks:readonly Fie
     !tracks.some(track=>track.id===card.ref&&!track.removed&&(track.visible||track.lastSeen>=at)));
 }
 
+/** Waits between the silent tries of one field write, before jitter. */
+export const FIELD_RETRY_MS:readonly number[]=[250,600,1400];
+/** Why a field write did not save: a short failure to try again, a board that moved on, a real refusal, or the activation limit. */
+export type FieldWriteFailure='transient'|'board-changed'|'refused'|'limit';
+const BOARD_CHANGED=new Set(['TWIN_SLOT_OCCUPIED','TWIN_COPY_NOT_ALLOWED','UNDO_CONFLICT','UNDO_UNAVAILABLE','OPENING_PENDING','TABLE_ENDED','TABLE_IDLE','ALREADY_LEFT','LEFT_MATCH','REMOTE_NOT_FOUND']);
+/** `error`: a thrown error or the server's last refusal. No detail at all counts as transient. */
+export function classifyFieldWriteFailure(error:unknown):FieldWriteFailure {
+  const {code,status,message}=(error??{}) as {code?:string;status?:number;message?:string};
+  if(code==='ACTIVATION_LIMIT')return 'limit';
+  if(code==='STALE_SEQUENCE'||error instanceof OutageGaveUpError||isTransientError(error)||status!==undefined&&status>=500)return 'transient';
+  // These two refusals share the general code of the table.
+  if(code&&BOARD_CHANGED.has(code)||/unknown twin card|already left the field/i.test(message??''))return 'board-changed';
+  return code||status!==undefined?'refused':'transient';
+}
+/** The write is given up. `kind` says if a later try can still work. */
+export class FieldSaveError extends Error {
+  constructor(type:string,readonly kind:FieldWriteFailure|'connection',readonly reason:string){
+    super(`Could not save the field update (${type}${reason?`: ${reason}`:''}). Use Retry field update.`);this.name='FieldSaveError';
+  }
+}
+
 /**
  * Retry the same operation after the room controller refreshes its sequence.
  * A lost connection (a server restart) is not a refusal: the write waits and tries again with the SAME key and valid() checked before
  * each try (see retryThroughOutage), with no error text; `quiet` background work gives up at once and is tried again by its own cycle.
+ *
+ * `failed` hears every failed try, for the console and the Debug view only: the player sees a message when this throws, never before.
+ * A camera write the board has moved past resolves to null, the same as one whose card changed.
  */
 export async function retryFieldMutation(act:RoomMutation,proposal:RemoteActionProposal,id:string,valid:()=>boolean,failed:(error:unknown)=>void,options:{quiet?:boolean}={}) {
   // A stale sequence refreshes the room between attempts; a busy table can need
   // more than one refresh. The same idempotency key keeps the write single.
-  const attempts=3;let reason='';
-  for(let attempt=0;attempt<attempts;attempt++){
+  const waits=options.quiet?FIELD_RETRY_MS.slice(0,2):FIELD_RETRY_MS;let reason='';
+  for(let attempt=0;;attempt++){
     if(!valid())return null;
     const before=remoteActionError();
-    let updated:Awaited<ReturnType<RoomMutation>>=null;
+    let thrown:unknown;
     try{
       const sent=await retryThroughOutage(()=>act.whileValid?.(proposal,id,valid)??act(proposal,id),{valid,patient:!options.quiet});
       if(sent===SKIPPED)return null;
-      updated=sent;
+      if(sent)return sent;
     }catch(error){
       if(error instanceof RemoteDuelError&&error.code==='ACTIVATION_LIMIT')throw error;
       if(error instanceof OutageGaveUpError){
         if(options.quiet)throw error;
-        throw new Error(`Could not save the field update (${proposal.type}: no connection). Use Retry field update.`);
+        throw new FieldSaveError(proposal.type,'connection','no connection');
       }
-      failed(error);reason=error instanceof Error?error.message:String(error);if(attempt===attempts-1)throw error;
+      thrown=error;
     }
-    if(updated)return updated;
     if(!valid())return null;
-    const server=remoteActionError();
-    if(server&&server!==before){
-      if(server.code==='ACTIVATION_LIMIT')throw new RemoteDuelError(server.message,409,server.code);
-      reason=server.message;
-    }
-    failed(new Error(`Could not save ${proposal.type}${reason?`: ${reason}`:''}. Retrying the field update.`));
-    if(attempt<attempts-1)await new Promise(resolve=>setTimeout(resolve,100*(attempt+1)));
+    const server=remoteActionError(),cause=thrown??(server!==before?server:undefined),kind=classifyFieldWriteFailure(cause);
+    const text=(cause as {message?:string}|undefined)?.message??(cause===undefined?'':String(cause));
+    if(kind==='limit')throw new RemoteDuelError(text,409,'ACTIVATION_LIMIT');
+    if(text)reason=text;
+    failed(new Error(`Could not save ${proposal.type}${reason?`: ${reason}`:''}.`));
+    // One more try settles a race with another write; after that the board really is different.
+    if(kind==='board-changed'&&attempt>0&&proposal.cam?.by!=='player')return null;
+    if(kind==='refused'||kind==='board-changed'&&attempt>0||attempt>=waits.length)throw thrown??new FieldSaveError(proposal.type,kind,reason);
+    // The room was refreshed with a stale sequence, so that try only needs a short gap.
+    const wait=waits[attempt]*(.75+Math.random()*.25);
+    await new Promise(resolve=>setTimeout(resolve,(cause as {code?:string}|undefined)?.code==='STALE_SEQUENCE'?wait/3:wait));
   }
-  throw new Error(`Could not save the field update (${proposal.type}${reason?`: ${reason}`:''}). Use Retry field update.`);
 }
 
 /**

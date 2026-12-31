@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom, RemoteSeat, RemoteVisibility } from "@yugidraft/shared/remote";
 import { AlertTriangle, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, Crown, FlaskConical, Layers, ShieldCheck, SlidersHorizontal, UserPlus, X } from "lucide-react";
-import { cx, SheetButton, sheetButtonClass, sheetPage, SheetSegmented } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, sheetButtonClass, SheetSegmented } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import room_ from "@/components/duel/room-lobby.module.css";
@@ -22,6 +22,7 @@ import { LobbyRulesForm, type LobbyRules } from "./lobby-rules";
 import { CameraStep, LobbyActions } from "./lobby-parts";
 import r from "./lobby-room.module.css";
 import g from "./activity-greenroom.module.css";
+import { deckSheetPage } from "./deck-sheet";
 
 const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
 const SEAT_CHOICES = [{ value: 2, label: "1v1" }, { value: 3, label: "3-way" }, { value: 4, label: "4-way" }] as const;
@@ -79,7 +80,7 @@ function SeatCard({ room, seat, mine, host, editable, decks, busy, cameraOff, op
       <span className={g.seatText}>
         <span className={g.seatName} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
           {seat.displayName}
-          {isHost ? <Crown size={14} strokeWidth={1.9} style={{ color: "#e8c067", flexShrink: 0 }} aria-label="Host" data-testid="host-crown" /> : null}
+          {isHost ? <Crown size={14} strokeWidth={1.9} style={{ color: "var(--accent-hi)", flexShrink: 0 }} aria-label="Host" data-testid="host-crown" /> : null}
         </span>
         <span className={g.seatMeta}><i className={r.dot} style={{ background: `rgb(${COLORS[seat.seat]})` }} aria-hidden />{SEAT_NAMES[seat.seat]}{mine ? " · You" : seat.bot ? " · Test opponent" : ""}
           {!editable && seat.deckRegistered ? " · Deck registered" : ""}</span>
@@ -118,13 +119,13 @@ function SeatCard({ room, seat, mine, host, editable, decks, busy, cameraOff, op
   </li>;
 }
 
-/** A player alone at the table opens a solo demo in one click (the same action as More → Solo demo). */
+/** A player alone at the table opens solo practice in one click (the same action as More → Solo practice). */
 function SoloDemoButton({ start }: { start: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const open = () => { setBusy(true); setProblem(""); void start().catch((e: unknown) => setProblem(e instanceof Error ? e.message : "Could not start the solo demo.")).finally(() => setBusy(false)); };
+  const open = () => { setBusy(true); setProblem(""); void start().catch((e: unknown) => setProblem(e instanceof Error ? e.message : "Could not start solo practice.")).finally(() => setBusy(false)); };
   return <div className={g.soloDemo}>
-    <SheetButton kind="quiet" size="sm" block disabled={busy} onClick={open} data-testid="lobby-solo-demo" title="You play every seat"><FlaskConical size={14} strokeWidth={1.6} aria-hidden />Try solo demo</SheetButton>
+    <SheetButton kind="quiet" size="sm" block disabled={busy} onClick={open} data-testid="lobby-solo-demo" title="Only you and your camera, no opponent"><FlaskConical size={14} strokeWidth={1.6} aria-hidden />Solo practice</SheetButton>
     {problem ? <p className={ui.alert} role="alert">{problem}</p> : null}
   </div>;
 }
@@ -167,7 +168,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
   const bestOf = room.bestOf ?? room.state.match?.bestOf ?? 1;
   const summary = [room.solo ? null : room.visibility === "private" ? "Private" : "Public", `Bo${bestOf}`,
     savedMatchTime > 0 ? remoteMatchTimeLabel(savedMatchTime) : "No timer", `${current.settings.startingLP} LP`].filter(Boolean).join(" · ");
-  return <SetupHelpProvider room={room} setup={setup} coached onCameraFault={onCameraFault}><div className={cx(sheetPage, g.page)} data-testid="remote-lobby-room" data-greenroom="">
+  return <SetupHelpProvider room={room} setup={setup} coached onCameraFault={onCameraFault}><div className={cx(deckSheetPage, g.page)} data-testid="remote-lobby-room" data-greenroom="">
     <header className={g.head}>
       <h1 className={g.title}>{room.solo ? "Solo demo" : "Remote table"}</h1>
       <p className={g.chips}>

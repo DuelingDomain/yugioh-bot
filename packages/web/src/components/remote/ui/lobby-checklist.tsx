@@ -8,7 +8,7 @@ import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import c from "./lobby-checklist.module.css";
 
 /** What the camera step knows about this player's camera. The lobby keeps it and the checklist reads it. */
-export type LobbySetup = { kind: "webcam" | "phone" | "manual"; camera: boolean; cardCheck: boolean; /** The card check cannot run on this device, so it counts as passed. */ cardSkipped?: boolean; /** What the webcam preview in this lobby is doing or why it failed; the setup status tells the table. */ local?: LocalCamera | null };
+export type LobbySetup = { kind: "webcam" | "phone" | "manual"; camera: boolean; cardCheck: boolean; /** The card check cannot run on this device, so it counts as passed. */ cardSkipped?: boolean; /** What the webcam preview in this lobby is doing or why it failed; the setup status tells the table. */ local?: LocalCamera | null; remembered?: boolean };
 export const EMPTY_SETUP: LobbySetup = { kind: "webcam", camera: false, cardCheck: false };
 
 /** The step a player is on: 1 camera, 2 camera check, 3 deck and Ready. 4 means every step is done. */
@@ -55,7 +55,7 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
   const phone = setup.kind === "phone", manual = setup.kind === "manual";
   const status = [
     setup.camera ? (manual ? "No camera: tap and type" : phone ? "Phone camera connected" : "Camera is on") : "Turn on your camera",
-    done[1] ? (manual ? "Not needed" : setup.cardSkipped ? "Skipped on this device" : "Camera sees your cards") : "Hold a card up to the camera",
+    done[1] ? (manual ? "Not needed" : setup.cardSkipped ? "Skipped on this device" : setup.remembered ? "Saved from last time" : "Camera sees your cards") : "Hold a card up to the camera",
     ready ? "You are ready" : deckName ? `Deck: ${deckName}` : "Pick a deck, then press Ready",
   ];
 

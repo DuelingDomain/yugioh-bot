@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode }
 import { createPortal } from "react-dom";
 import { cardArt, isMonsterInfo, useCardStatus, type CardInfo } from "./catalog";
 import { Icon } from "./icons";
+import { DoubtName } from "./card-identity";
 import { markTapStage, type TapTiming } from "./tap-timing";
 import s from "./remote-ui.module.css";
 import pop from "./card-pop.module.css";
@@ -50,8 +51,9 @@ export function placePopup(at: PopAt, w: number, h: number, vw: number, vh: numb
   const clipped: Rect | null = at.feed ? { left: Math.max(at.feed.left, view.left), top: Math.max(at.feed.top, view.top), right: Math.min(at.feed.right, view.right), bottom: Math.min(at.feed.bottom, view.bottom) } : null;
   const placed = (clipped && tryBox(clipped)) ?? tryBox(view);
   if (placed) return placed;
-  // No room beside the card: cover the lower part of the window and keep the card visible above it.
-  return { left: Math.max(MARGIN, Math.min(vw - w - MARGIN, (card.left + card.right) / 2 - w / 2)), top: Math.max(MARGIN, Math.min(vh - MARGIN, ...(at.avoid ?? []).filter(box => box.top > vh * 0.85).map(box => box.top - MARGIN)) - h), side: "none", arrow: 0 };
+  // No room beside the card: cover the lower part of the window and keep the card visible above it. A popup taller than the room starts at the top edge, never above it.
+  const floor = Math.min(vh - MARGIN, ...(at.avoid ?? []).filter(box => box.top > vh * 0.85).map(box => box.top - MARGIN));
+  return { left: Math.max(MARGIN, Math.min(vw - w - MARGIN, (card.left + card.right) / 2 - w / 2)), top: Math.max(MARGIN, floor - h), side: "none", arrow: 0 };
 }
 
 /**
@@ -79,7 +81,7 @@ export function PopupFrame({ at, layer, label, busy, testid, className, dock, mo
       const floor = keepAboveRail && rail && rail.top > window.innerHeight / 2 ? Math.round(rail.top) - 4 : window.innerHeight;
       const limit = Math.min(window.innerHeight, floor);
       // A popup that is too tall for the room above the bottom bar scrolls inside itself (read by `.cardPop`) instead of covering the bar.
-      if (keepAboveRail) node.style.setProperty("--popmax", `${limit - 8}px`);
+      if (keepAboveRail) node.style.setProperty("--popmax", `${limit - 2 * MARGIN}px`);
       const next = placePopup({ ...at, avoid }, node.offsetWidth, node.offsetHeight, window.innerWidth, limit);
       return old && old.left === next.left && old.top === next.top && old.side === next.side && old.arrow === next.arrow ? old : next;
     });
@@ -140,7 +142,7 @@ export function cardFacts(info: CardInfo | undefined): { facts: string; combat: 
 /** Card text up to this many characters shows in full; only a longer text scrolls inside its own block. */
 const LONG_TEXT = 900;
 /** Name, facts, combat line and the full card text. `children` sit between the facts and the text. `art` puts a card image beside the name and facts, with the text full width under both. */
-export function CardText({ id, info: given, name, fallbackName, art, split, children }: { id?: number; info?: CardInfo | undefined; name?: string; fallbackName: string; art?: ReactNode;
+export function CardText({ id, info: given, name, fallbackName, art, split, doubt, children }: { /** Why the name is not certain (`split` only). */ doubt?: string; id?: number; info?: CardInfo | undefined; name?: string; fallbackName: string; art?: ReactNode;
   /** The name on top, then the picture beside the facts and the full card text (the tile card popup). `children` sit under the name. */ split?: boolean; children?: ReactNode }) {
   const status = useCardStatus(id); const info = given ?? status.info;
   const { facts, combat } = cardFacts(info);
@@ -153,7 +155,7 @@ export function CardText({ id, info: given, name, fallbackName, art, split, chil
       : <div className={s.bfacts}><p className={s.bdetails}>Loading card…</p></div>}
   </>;
   if (split) {
-    const title = <h2 className={s.bname} data-testid="popover-name">{info?.name ?? name ?? fallbackName}</h2>;
+    const title = <h2 className={s.bname} data-testid="popover-name"><DoubtName name={info?.name ?? name ?? fallbackName} doubt={doubt} /></h2>;
     const facing = facts || combat ? <div className={s.bfacts}>{facts ? <p className={s.bdetails}>{facts}</p> : null}{combat ? <p className={s.bcombat}>{combat}</p> : null}</div>
       : status.failed ? <div className={s.bfacts} role="alert" data-testid="card-load-error"><p className={s.bdetails}>Could not load this card.</p>
         <button type="button" className={`${s.btn} ${s.sm}`} onClick={status.retry} data-testid="card-load-retry">Try again</button></div>

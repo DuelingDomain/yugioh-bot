@@ -1,7 +1,7 @@
 export { createRecognizer, loadHybridCatalog } from './client';
 export { warmModelCache, warmHybridCache } from './model-cache';
 export {fitToMat} from './client';
-export {fitMat,matFitCalibration} from './mat-fit';
+export {fitMat,matFitCalibration,proposeMatGrid} from './mat-fit';
 export type {MatFitResult,MatFitOptions} from './mat-fit';
 export { relatedPriors, VoicePrior } from './context-prior';
 export type { RelatedCards } from './context-prior';

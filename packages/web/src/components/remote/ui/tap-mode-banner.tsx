@@ -26,7 +26,7 @@ export function TapModeBanner({ playerId }: { playerId?: number }) {
  * While they switch back to auto-detect the board is still catching up, and the chip says that instead.
  */
 export function TapModeChip({ name, syncing = false }: { name: string; syncing?: boolean }) {
-  return <span className={`${s.ctag} ${s.tapChip}`} title={syncing ? `${name} turned Auto-detect on: their board is catching up.` : `${name} has Auto-detect off: their cards are read only when someone taps them.`} tabIndex={0} data-testid="feed-tap-tag">{syncing ? "Syncing board…" : "Tap mode — auto-detect off"}</span>;
+  return <span className={`${s.ctag} ${s.tapChip}`} title={syncing ? `${name} turned Auto-detect on and has not synced their board yet.` : `${name} has Auto-detect off: their cards are read only when someone taps them.`} tabIndex={0} data-testid="feed-tap-tag">{syncing ? "Waiting for owner to sync" : "Tap mode — auto-detect off"}</span>;
 }
 
 /**

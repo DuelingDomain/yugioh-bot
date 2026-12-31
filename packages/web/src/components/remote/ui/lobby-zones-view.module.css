@@ -1,5 +1,5 @@
 /* The large zone check. Tokens come from the sheet root (sheetRoot) on the backdrop. */
-.backdrop{position:fixed;inset:0;z-index:260;display:grid;place-items:center;padding:12px;background:rgb(3 2 8/.88)}
+.backdrop{position:fixed;inset:0;z-index:260;display:grid;place-items:center;padding:12px;background:rgb(var(--ground-rgb)/.88)}
 .dialog{width:min(100%,90vw);max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;padding:14px 18px 16px;border:1px solid var(--duel-rule-hi);border-radius:10px;background:var(--duel-panel);box-shadow:0 24px 70px rgb(0 0 0/.7)}
 .dialog:focus-visible{outline:none}
 .head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}

@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { PENDING_DRAFT_MAX_AGE_MS, safeAvatarUrl } from "@yugidraft/shared/admin";
 import { DUEL_WAITING_IDLE_TIMEOUT_MS } from "@yugidraft/shared/duels";
-import { DUEL_LIVE_IDLE_AFTER_MS, REMOTE_IDLE_CLOSE_MS, TEST_BOT_DISCORD_PREFIX } from "@yugidraft/shared/services";
+import { DUEL_LIVE_IDLE_AFTER_MS, REMOTE_IDLE_CLOSE_MS, REMOTE_SEAT_COUNT_SQL, TEST_BOT_DISCORD_PREFIX } from "@yugidraft/shared/services";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { failed, notConfigured, ok, type SectionLoader } from "./section";
@@ -163,7 +163,7 @@ type RemoteSeatRow = { table_id: number; display_name: string; user_id: number |
 
 function liveRemoteTables(db: Database.Database, guild: string, now: number): LiveRemoteTable[] {
   const rows = db.prepare(`
-    select id, slug, source, discord_instance_id, discord_guild_id, status, seat_count, solo, visibility, created_at, started_at, last_event_at
+    select id, slug, source, discord_instance_id, discord_guild_id, status, ${REMOTE_SEAT_COUNT_SQL}, solo, visibility, created_at, started_at, last_event_at
     from remote_tables
     where guild_id = ? and status in ('lobby', 'active') and last_event_at > ?
     order by id desc limit ?`).all(guild, now - REMOTE_IDLE_CLOSE_MS, MAX_ROWS) as RemoteRow[];

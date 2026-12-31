@@ -226,6 +226,18 @@ describe("remote duel API foundation", () => {
     }
     for(const showCardsSetFromDeck of ["true",1,null]) expect((await POST(request("",{gameId:"ygo",seatCount:2,showCardsSetFromDeck}))).status).toBe(400);
   });
+  it("creates a one-seat practice table only with solo, and starts it without Ready", async () => {
+    vi.stubEnv("REMOTE_DUELS", "1");
+    const { POST } = await import("../app/api/remote/route");
+    expect((await POST(request("", { gameId: "ygo", seatCount: 1 }))).status).toBe(400);
+    const response = await POST(request("", { gameId: "ygo", seatCount: 1, solo: true }));
+    expect(response.status).toBe(201);
+    const made = await response.json();
+    expect(made).toMatchObject({ seatCount: 1, solo: true, seats: [{ seat: 0, bot: false }] });
+    const { POST: start } = await import("../app/api/remote/[slug]/start/route");
+    const started = await start(request(`/${made.slug}/start`, {}), { params: Promise.resolve({ slug: made.slug }) });
+    expect(await started.json()).toMatchObject({ status: "active", state: { seatCount: 1, turn: 1, turnSeat: 0 } });
+  });
   it.each([2, 3, 4])("creates a %i-seat solo table and authorizes only its owner to act as bots", async seatCount => {
     vi.stubEnv("REMOTE_DUELS", "1");
     const { POST } = await import("../app/api/remote/route");

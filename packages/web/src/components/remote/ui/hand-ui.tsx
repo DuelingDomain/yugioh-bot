@@ -101,7 +101,7 @@ export function HandCount({ seat, hand: { count, onCount, give } }: { seat: numb
     <span>Hand: <b className={s.num}>{count ?? "?"}</b></span>
     {onCount ? <button type="button" onClick={() => onCount(1)} aria-label="Hand plus one">+</button> : null}
     {give ? <button type="button" className={s.hgive} aria-pressed={give.active} data-testid={`give-open-${seat}`} onClick={give.onGive}
-      title="Give a card from your hand to an opponent's field (a Kaiju, Lava Golem). It shows there as your proxy.">Give card</button> : null}
+      title="Give a Monster, Spell or Trap from your hand to an opponent's field. It shows there as your proxy.">Give card</button> : null}
   </span>;
 }
 

@@ -166,9 +166,12 @@ test("a peer and a spectator see each player's vision speed on that player's fee
       }).toPass({ timeout: 90_000, intervals: [2_000] });
     }
     const chip = (page: Page) => page.locator('[data-testid="feed-col-0"] [data-testid="peer-vision"]').first();
-    await expect(chip(b)).toContainText("GPU · 82 ms", { timeout: 90_000 });
-    await expect(chip(w)).toContainText("GPU · 82 ms", { timeout: 90_000 });
-    await expect(chip(w)).toHaveAttribute("title", /Alice's computer.*Last read: about 82 ms/);
+    // The pill has one short status. The numbers are in its tooltip, which is always in the page.
+    const details = (page: Page) => page.getByTestId("peer-vision-details").first();
+    await expect(chip(b)).toContainText("Watching field", { timeout: 90_000 });
+    await expect(details(b)).toContainText("GPU · 82 ms", { timeout: 90_000 });
+    await expect(details(w)).toContainText("GPU · 82 ms", { timeout: 90_000 });
+    await expect(details(w)).toContainText(/Alice's computer.*Last read: about 82 ms/);
     // Your own feed carries no chip, and a seat without video shows none.
     await expect(a.locator('[data-testid="feed-col-0"] [data-testid="peer-vision"]')).toHaveCount(0);
     await expect(b.locator('[data-testid="feed-col-1"] [data-testid="peer-vision"]')).toHaveCount(0);

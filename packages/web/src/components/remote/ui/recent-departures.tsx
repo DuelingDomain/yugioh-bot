@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { RemoteActionProposal, RemoteRoom } from '@yugidraft/shared/remote';
 import { FIELD_LEAVE_DESTINATIONS, fieldLeaveLabel } from '@/lib/remote/field-proposals';
+import { useAutoPiles } from '@/lib/remote/auto-piles';
 import { inActivity } from '@/lib/activity/runtime';
 import { useActivityTableSlot } from '@/lib/activity/table-slot';
 import { playerStamp } from '@/lib/remote/field-timing';
@@ -25,7 +26,8 @@ type Anchor = { l: number; b: number; w: number; h: number };
  * (`departing`), and no notes pop up over the camera.
  */
 export function RecentDepartures({ room, seat, onAction }: { room: RemoteRoom; seat: number; onAction(action: RemoteActionProposal): void }) {
-  const mine = room.solo || seat === room.mySeat;
+  // With automatic piles off nobody is asked where a card went.
+  const mine = useAutoPiles() && (room.solo || seat === room.mySeat);
   const activitySlot = useActivityTableSlot();
   const activity = !!activitySlot || inActivity();
   const piles = activity ? [...PILES, 'departing'] : PILES;

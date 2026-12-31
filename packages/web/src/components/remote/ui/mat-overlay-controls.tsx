@@ -21,15 +21,15 @@ function SkinSwatch({ id }: { id: MatOverlaySkinId }) {
   return <svg className={css.swatch} viewBox="0 0 28 28" aria-hidden="true" data-skin={id}>
     <rect x="1" y="1" width="26" height="26" rx="5" className={css.swatchBg} />
     {id === "solid-vision" ? <>
-      <path d="M7,15V7H15" fill="none" stroke="#f6e9c6" strokeWidth="1.4" />
+      <path d="M7,15V7H15" fill="none" stroke="var(--ink)" strokeWidth="1.4" />
       <path d="M10,12V10H12" fill="none" stroke="#53e2ff" strokeWidth="1.1" />
       <path d="M21,13V21H13" fill="none" stroke="#53e2ff" strokeWidth="1.4" />
     </> : id === "shadow-tablet" ? <>
-      <rect x="6" y="6" width="16" height="16" rx="2" fill="rgb(28 20 66 / .9)" stroke="#d6b46a" strokeWidth="1" />
+      <rect x="6" y="6" width="16" height="16" rx="2" fill="rgb(28 20 66 / .9)" stroke="var(--accent-hi)" strokeWidth="1" />
       <path d="M6,3L9,6L6,9L3,6Z M22,19L25,22L22,25L19,22Z" fill="#8f7aff" />
     </> : <>
-      <path d="M6,16V10H8V8H10V6H16" fill="none" stroke="#f3d68a" strokeWidth="1.2" />
-      <path d="M22,12V18H20V20H18V22H12" fill="none" stroke="#f3d68a" strokeWidth="1.2" />
+      <path d="M6,16V10H8V8H10V6H16" fill="none" stroke="var(--pen-ink)" strokeWidth="1.2" />
+      <path d="M22,12V18H20V20H18V22H12" fill="none" stroke="var(--pen-ink)" strokeWidth="1.2" />
       <circle cx="14" cy="14" r="3" fill="none" stroke="#64a8ff" strokeWidth="1" />
     </>}
   </svg>;

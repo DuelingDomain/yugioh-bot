@@ -1952,6 +1952,8 @@ function migrateRemoteDuels(db: Database.Database) {
   migrateTournamentRemoteEvidence(db);
   addColumnIfMissing(db, "remote_tables", "privacy_revision", "integer not null default 0");
   addColumnIfMissing(db, "remote_tables", "solo", "integer not null default 0 check (solo in (0,1))");
+  // Solo practice: a table with one seat. Its seat_count stays 2 as a placeholder, because the check on that column has no 1. Read REMOTE_SEAT_COUNT_SQL, never the raw column.
+  addColumnIfMissing(db, "remote_tables", "practice", "integer not null default 0 check (practice in (0,1))");
   addColumnIfMissing(db, "remote_tables", "format_json", "text");
   addColumnIfMissing(db, "remote_tables", "show_cards_set_from_deck", "integer not null default 1 check (show_cards_set_from_deck in (0,1))");
   // Tables from before this setting stay closed to spectators. New tables choose at creation.

@@ -2,6 +2,20 @@ import { remoteAssert, remoteOrderedPileContains, type RemoteAction, type TwinCa
 import { remotePhysicalSlot, type RemoteReductionContext } from "./deck-checks.js";
 import type { RemoteState } from "./types.js";
 
+/** The mirrored Extra Monster Zone slot in the facing seat's view (1 <-> 2). */
+export const remoteMirrorEmzSlot = (slot: number): 1 | 2 => (slot === 1 ? 2 : 1);
+
+/**
+ * The seat that faces `seat` and shares its Extra Monster Zones:
+ * 2-player pairs 0<->1; 3-player pairs 0<->1 (seat 2 is unpaired); 4-player pairs 0<->1 and 2<->3.
+ */
+export function remoteFacingSeat(seat: number, seatCount: number): number | null {
+  if (seatCount === 2) return seat === 0 ? 1 : seat === 1 ? 0 : null;
+  if (seatCount === 3) return seat === 0 ? 1 : seat === 1 ? 0 : null;
+  if (seatCount === 4) return seat >= 0 && seat < 4 ? seat ^ 1 : null;
+  return null;
+}
+
 type Identity = { cardId?: number; passcode?: number; name?: string; token?: unknown };
 const fold = (name?: string) => name?.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 export const remoteFieldZone = (zone: string) => ["monster", "spell-trap", "extra-monster", "field", "pendulum"].includes(zone);
@@ -15,17 +29,37 @@ export function parkRemoteFieldDeparture(card: TwinCard, at: number): void {
   delete card.trapZone;
 }
 
-/** A controlled card reserves its physical cell even though its paper card is elsewhere. */
+/** No paper card of this seat backs it: another player owns it, or it is a practice proxy. The camera never moves it and it is no copy from this seat's deck. */
+export const remoteCardIsProxy = (card: Pick<TwinCard, "ownerSeat" | "proxy">): boolean => card.ownerSeat !== undefined || !!card.proxy;
+
+/** A proxy reserves its physical cell even though its paper card is elsewhere. */
 export function remoteProxyInSlot(twins: readonly TwinCard[], land: { zone: string; slot?: number }, exceptRef?: string): TwinCard | undefined {
   if (!remoteFieldZone(land.zone)) return;
   const slot = remotePhysicalSlot(land.zone, land.slot);
   if (land.zone !== "field" && slot === undefined) return;
   const spellSlot = land.zone === "spell-trap" ? slot : land.zone === "pendulum" ? (slot === 1 ? 1 : 5) : undefined;
-  return twins.find(card => card.ownerSeat !== undefined && !card.token && card.ref !== exceptRef && (
+  return twins.find(card => remoteCardIsProxy(card) && !card.token && card.ref !== exceptRef && (
     card.zone === land.zone && (land.zone === "field" || card.slot === slot) ||
     spellSlot !== undefined && (card.zone === "spell-trap" && card.slot === spellSlot ||
       card.zone === "pendulum" && (card.slot === 1 && spellSlot === 1 || card.slot === 2 && spellSlot === 5))
   ));
+}
+
+const PROXY_ZONES: ReadonlySet<string> = new Set(["monster", "extra-monster", "spell-trap", "field", "pendulum"]);
+/** A card on `seat`'s field that another player owns, or a practice proxy: it shows there as a proxy, with no physical card on that mat. */
+export const remoteProxyOnField = (card: TwinCard, seat: number): boolean =>
+  !card.token && remoteCardIsProxy(card) && card.ownerSeat !== seat && PROXY_ZONES.has(card.zone);
+export const remoteProxyLayoutKey = (seat: number, ref: string): string => `${seat}:${ref}`;
+/** The saved placement of a proxy on its controller's camera feed, if a player moved or resized it. */
+export const remoteProxyLayoutOf = (state: Pick<RemoteState, "proxyLayouts">, seat: number, ref: string) => state.proxyLayouts?.[remoteProxyLayoutKey(seat, ref)];
+/** Drop the placements of proxies that left their field (returned, sent away, given again elsewhere). An empty map is absent. */
+export function pruneRemoteProxyLayouts(state: RemoteState): void {
+  if (!state.proxyLayouts) return;
+  for (const key of Object.keys(state.proxyLayouts)) {
+    const cut = key.indexOf(":"), seat = Number(key.slice(0, cut)), ref = key.slice(cut + 1);
+    if (!state.seats[seat]?.twin.some(card => card.ref === ref && remoteProxyOnField(card, seat))) delete state.proxyLayouts[key];
+  }
+  if (!Object.keys(state.proxyLayouts).length) delete state.proxyLayouts;
 }
 
 export function remoteProxyClashMessage(card: TwinCard, catalogName?: string): string {
@@ -117,7 +151,7 @@ export function guardTwinPlacement(state: RemoteState, action: Placement, contex
   // The watcher can move an unnamed card or finish naming it. Its explicit
   // ref still identifies that instance, even when there is no name to match.
   if (cameraTwinGuardOn(context) && action.source === "auto" && !action.fromRef) {
-    const exact = state.seats[action.seat].twin.find(t => t.ref === action.card.ref && !t.token && t.ownerSeat === undefined && t.zone !== "material");
+    const exact = state.seats[action.seat].twin.find(t => t.ref === action.card.ref && !t.token && !remoteCardIsProxy(t) && t.zone !== "material");
     if (exact) {
       const sameCell = exact.zone === action.zone && exact.slot === action.card.slot;
       const sameObservation = (Object.keys(action.card) as (keyof Placement["card"])[])
@@ -138,7 +172,7 @@ export function guardTwinPlacement(state: RemoteState, action: Placement, contex
     if (returned) return {ref:returned.ref,card:returned};
   }
   const physical = action.source === "auto" && (!context?.replay || context.proxyPlacementGuard === 1);
-  const matches = state.seats[action.seat].twin.filter(t => (!physical || t.ownerSeat === undefined) && sameTwinIdentity(state, action.seat, action.card, t, context));
+  const matches = state.seats[action.seat].twin.filter(t => !t.proxy && (!physical || t.ownerSeat === undefined) && sameTwinIdentity(state, action.seat, action.card, t, context));
   if (action.fromRef) {
     const selected = matches.find(t => t.ref === action.fromRef);
     remoteAssert(selected, "The chosen card origin is no longer available", 409);

@@ -229,7 +229,7 @@
 .chip > svg { flex: none; color: var(--duel-ink-3); }
 .chipAccent { border-color: rgb(155 126 255 / 0.45); background: var(--duel-pen-soft); color: var(--duel-pen-ink); }
 .chipAccent > svg { color: inherit; }
-.chipGold { border-color: rgb(228 182 79 / 0.4); color: var(--duel-chain-ink); }
+.chipGold { border-color: rgb(var(--gold-rgb, 228 182 79) / 0.4); color: var(--duel-chain-ink); }
 .chipGold > svg { color: inherit; }
 
 .banner {
@@ -251,7 +251,7 @@
 .bannerBad > svg { color: var(--duel-loss-ink); }
 .bannerOk { border-color: rgb(134 207 161 / 0.32); background: var(--duel-ok-soft); }
 .bannerOk > svg { color: var(--duel-ok); }
-.bannerWarn { border-color: rgb(228 182 79 / 0.36); background: var(--duel-chain-soft); }
+.bannerWarn { border-color: rgb(var(--gold-rgb, 228 182 79) / 0.36); background: var(--duel-chain-soft); }
 .bannerWarn > svg { color: var(--duel-chain); }
 .bannerList { display: grid; gap: 4px; padding-left: 16px; list-style: disc; color: var(--duel-ink); }
 .bannerList li::marker { color: var(--duel-loss-ink); }

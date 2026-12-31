@@ -47,7 +47,7 @@
 .readyName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--s-ink); font-weight: 600; }
 .readyState { display: inline-flex; align-items: center; gap: 7px; flex: none; color: var(--s-ink-2); font-size: 0.9em; white-space: nowrap; }
 .readyState i { width: 7px; height: 7px; border-radius: 50%; background: var(--s-pen); animation: oppWait 1.4s ease-in-out infinite; }
-.readyRow[data-ready="true"] { border-color: rgb(228 182 79 / 0.45); }
+.readyRow[data-ready="true"] { border-color: rgb(var(--gold-rgb, 228 182 79) / 0.45); }
 .readyRow[data-ready="true"] .readyState { color: var(--s-gold); }
 .readyRow[data-ready="true"] .readyState i { background: var(--s-gold); animation: none; }
 .next[data-viewer="spectator"] .status { color: var(--s-ink-2); }
@@ -93,7 +93,7 @@
   font-size: calc(12.5px * var(--tt, 1)); line-height: 1; white-space: nowrap;
 }
 .badge[data-tone="accent"] { border-color: rgb(155 126 255 / 0.45); background: rgb(155 126 255 / 0.13); color: var(--s-pen); }
-.badge[data-tone="gold"] { border-color: rgb(228 182 79 / 0.4); color: var(--s-gold); }
+.badge[data-tone="gold"] { border-color: rgb(var(--gold-rgb, 228 182 79) / 0.4); color: var(--s-gold); }
 .badge[data-tone="score"] { font-variant-numeric: tabular-nums; color: var(--s-ink); }
 a.badge:hover { border-color: var(--s-rule-hi); color: var(--s-ink); }
 a.badge:focus-visible { outline: 2px solid var(--s-ink); outline-offset: 2px; }

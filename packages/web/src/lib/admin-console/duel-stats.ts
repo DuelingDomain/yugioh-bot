@@ -13,7 +13,7 @@ import type { DuelEndingCounts, DuelPeriodStats, DuelRangeInfo, DuelStatsData } 
  * daylight-saving time zone.
  *
  * A counted duel started inside the period (duels.started_at, or remote_tables.started_at); a table that closed in its lobby
- * never started and is not counted. Replay forks are never counted. Practice-bot duels (a bot seat) and test duels
+ * never started and is not counted. Replay forks are never counted. Practice-bot duels (a bot seat, or a one-seat DuelCam practice table) and test duels
  * (setup_json.testDuel) are counted apart always, and join the totals only when `includeBots` is on.
  *
  * Indexes: duels_play_history_idx (guild_id, julianday(coalesce(ended_at, created_at))) where kind = 'play' bounds the duel
@@ -90,7 +90,7 @@ type RemoteGroup = { p: 0 | 1; has_bot: number; is_discord: number; solo: number
 function remoteGroups(db: Database.Database, guild: string, range: DuelRangeInfo): RemoteGroup[] {
   return db.prepare(`
     select case when t.started_at >= @curFromMs then 1 else 0 end as p,
-      exists(select 1 from remote_bot_seats rb where rb.table_id = t.id) as has_bot,
+      (t.practice = 1 or exists(select 1 from remote_bot_seats rb where rb.table_id = t.id)) as has_bot,
       case when t.source = 'discord_activity' or t.discord_instance_id is not null then 1 else 0 end as is_discord,
       t.solo as solo, count(*) as n
     from remote_tables t
@@ -103,7 +103,7 @@ function remoteStarts(db: Database.Database, guild: string, range: DuelRangeInfo
   const rows = db.prepare(`
     select t.started_at as ms from remote_tables t
     where t.guild_id = @guild and t.started_at >= @from and t.started_at < @to
-      and (@all = 1 or not exists(select 1 from remote_bot_seats rb where rb.table_id = t.id))`)
+      and (@all = 1 or (t.practice = 0 and not exists(select 1 from remote_bot_seats rb where rb.table_id = t.id)))`)
     .all({ guild, from: range.fromMs, to: range.toMs, all: all ? 1 : 0 }) as { ms: number }[];
   return rows.map((row) => row.ms);
 }
@@ -121,7 +121,7 @@ function playerRows(db: Database.Database, b: Bounds, range: DuelRangeInfo): Pla
       select rs.user_id as u, t.started_at as ms
       from remote_seats rs join remote_tables t on t.id = rs.table_id
       where t.guild_id = @guild and t.started_at is not null
-        and (@all = 1 or not exists(select 1 from remote_bot_seats rb where rb.table_id = t.id)))
+        and (@all = 1 or (t.practice = 0 and not exists(select 1 from remote_bot_seats rb where rb.table_id = t.id))))
     group by u having in_cur = 1 or in_prev = 1`).all({
     guild: b.guild, all: b.all, curFromMs: range.fromMs, curToMs: range.toMs, prevFromMs: range.previous.fromMs, prevToMs: range.previous.toMs,
   }) as PlayerRow[];

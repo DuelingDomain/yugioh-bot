@@ -57,7 +57,7 @@
   font-variant-numeric: tabular-nums;
 }
 .chip b { color: var(--duel-ink); font-weight: 500; }
-.chip[data-tone="gold"] { border-color: rgb(228 182 79 / 0.4); color: var(--b-gold); }
+.chip[data-tone="gold"] { border-color: rgb(var(--gold-rgb, 228 182 79) / 0.4); color: var(--b-gold); }
 .chip[data-tone="gold"] b { color: var(--b-gold); font-weight: 600; }
 
 /* ---------- body: the deck on the left, the siding panel on the right ---------- */
@@ -77,7 +77,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgb(181 153 99 / 0.3) transparent;
+  scrollbar-color: rgb(var(--hair-rgb, 181 153 99) / 0.3) transparent;
 }
 .section { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--b-rule); border-radius: 8px; background: rgb(10 17 32 / 0.55); }
 .sectionHead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 22px; }
@@ -110,7 +110,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgb(181 153 99 / 0.3) transparent;
+  scrollbar-color: rgb(var(--hair-rgb, 181 153 99) / 0.3) transparent;
 }
 .preview { min-height: 0; overflow: hidden; }
 
@@ -127,7 +127,7 @@
   color: var(--duel-ink);
 }
 .counterNote { color: var(--duel-ink-3); font-size: 12.5px; }
-.counter[data-state="even"] { border-color: rgb(228 182 79 / 0.45); }
+.counter[data-state="even"] { border-color: rgb(var(--gold-rgb, 228 182 79) / 0.45); }
 .counter[data-state="even"] .counterNote { color: var(--b-gold); }
 .counter[data-state="uneven"] { border-color: rgb(228 90 77 / 0.55); background: var(--duel-loss-soft, rgb(228 90 77 / 0.1)); }
 .counter[data-state="uneven"] .counterNote { color: var(--duel-loss-ink, #ff9489); }
@@ -162,7 +162,7 @@ button.tile[data-tag="in"] {
   box-shadow:
     0 0 0 1px rgb(0 0 0 / 0.55),
     0 0 0 2px var(--b-gold),
-    0 0 8px 2px rgb(228 182 79 / 0.4);
+    0 0 8px 2px rgb(var(--gold-rgb, 228 182 79) / 0.4);
 }
 .tag, .exTag {
   position: absolute;

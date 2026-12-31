@@ -1,5 +1,5 @@
 import type { RemoteActionProposal, RemoteRoom } from '@yugidraft/shared/remote';
-import { cardCode, cellsFor, hasExtraZones, mirrorEmz, type ZoneKey } from './model';
+import { cardCode, cellsFor, facingEmzOccupant, hasExtraZones, type ZoneKey } from './model';
 import { landingForCell, type Landing } from './placement';
 import { cardInfo } from './catalog';
 import { playerStamp } from '@/lib/remote/field-timing';
@@ -50,7 +50,7 @@ export function zonePlacement(room: RemoteRoom, pick: ZonePick, newRef: string):
   const target = pick.targetRef ? twins.find(c => c.ref === pick.targetRef) : !pick.top && occupant && !cardCode(occupant) && !occupant.token ? occupant : undefined;
   if(pick.targetRef&&(!target||occupant?.ref!==target.ref||!['monster','spell-trap','field','extra-monster','pendulum'].includes(target.zone)))throw new Error('That card left the field. Open the zone again.');
   if (!fieldSpell && occupant && occupant.ref !== target?.ref) throw new Error('This zone is occupied. Move that card first.');
-  if (land.zone === 'extra-monster' && room.state.seats.some(s => s.seat !== pick.seat && s.twin.some(c => c.zone === 'extra-monster' && c.slot === mirrorEmz(land.slot ?? 1)))) throw new Error('That shared Extra Monster Zone is occupied.');
+  if (land.zone === 'extra-monster' && facingEmzOccupant(room.state.seats, pick.seat, land.slot ?? 1)) throw new Error('That shared Extra Monster Zone is occupied.');
   if (twins.some(c => c.trapZone === (land.zone === 'pendulum' ? land.slot === 1 ? 1 : 5 : land.zone === 'spell-trap' ? land.slot : undefined) && c.trapZone !== undefined)) throw new Error('A Trap Monster holds this zone.');
   const actorSeat = room.solo ? pick.seat : room.mySeat, cam = playerStamp('zone-picker');
   if (target && !target.faceUp && pick.faceUp) return [

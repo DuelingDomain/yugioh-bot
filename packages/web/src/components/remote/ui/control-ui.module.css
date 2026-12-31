@@ -1,0 +1,6 @@
+/* Give control / Take control: the row, face and position segments and the zone buttons are touch targets. */
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg button,.zone{min-height:40px}
+.zone{min-width:44px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
+.group{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px}

@@ -661,18 +661,24 @@ it('keeps the Field Zone choice for a Field Spell unless a proxy occupies it',as
  expect(freeFieldZones([field],facts)).toEqual(['FIELD']);
  expect(freeFieldZones([{...field,ownerSeat:0}],facts)).toEqual([]);
 });
-it('field legality: occupied Spell/Trap columns (also a Trap Monster zone) use the nearest free column with lower-column ties',async()=>{
+it('field legality: occupied Spell/Trap columns (also a Trap Monster zone) abstain on same-row observation and use nearest free column on type-driven row correction',async()=>{
  const {projectFieldZone}=await import('../src/lib/remote/field-legality');
  const twins=[{ref:'occupied',zone:'spell-trap',slot:3}];
- expect(projectFieldZone({zone:'S3',facts:{type:'Spell Card'},twins}).zone).toBe('S2');
- expect(projectFieldZone({zone:'S3',facts:{type:'Spell Card'},twins:[...twins,{ref:'left',zone:'spell-trap',slot:2}]}).zone).toBe('S4');
- expect(projectFieldZone({zone:'S3',facts:{type:'Spell Card'},twins:[{ref:'apophis',zone:'monster',slot:3,trapZone:3}]}).zone).toBe('S2');
+ expect(projectFieldZone({zone:'S3',facts:{type:'Spell Card'},twins}).zone).toBeUndefined();
+ expect(projectFieldZone({zone:'S3',facts:{type:'Spell Card'},twins:[{ref:'apophis',zone:'monster',slot:3,trapZone:3}]}).zone).toBeUndefined();
+ // Explicit type-driven row correction (Spell in M3 → S-row) still picks nearest free column with lower-column ties.
+ expect(projectFieldZone({zone:'M3',facts:{type:'Spell Card'},twins}).zone).toBe('S2');
+ expect(projectFieldZone({zone:'M3',facts:{type:'Spell Card'},twins:[...twins,{ref:'left',zone:'spell-trap',slot:2}]}).zone).toBe('S4');
+ expect(projectFieldZone({zone:'M3',facts:{type:'Spell Card'},twins:[{ref:'apophis',zone:'monster',slot:3,trapZone:3}]}).zone).toBe('S2');
 });
 it('field legality: a full row abstains instead of overwriting a twin',async()=>{
  const {projectFieldZone}=await import('../src/lib/remote/field-legality');
- for(const [type,zone,seen] of [['Spell Card','spell-trap','S3'],['Normal Monster','monster','M3']] as const){
-  const result=projectFieldZone({zone:seen,facts:{type},twins:[1,2,3,4,5].map(slot=>({ref:String(slot),zone,slot}))});
-  expect(result.zone).toBeUndefined();expect(result.reason).toMatch(/no free|full/i);
+ for(const [type,zone,seen,wrongRow] of [['Spell Card','spell-trap','S3','M3'],['Normal Monster','monster','M3','EMZ1']] as const){
+  const full=[1,2,3,4,5].map(slot=>({ref:String(slot),zone,slot}));
+  const sameRow=projectFieldZone({zone:seen,facts:{type},twins:full});
+  expect(sameRow.zone).toBeUndefined();expect(sameRow.reason).toMatch(/occupied/i);
+  const crossRow=projectFieldZone({zone:wrongRow,facts:{type},twins:full});
+  expect(crossRow.zone).toBeUndefined();expect(crossRow.reason).toMatch(/no free|full/i);
  }
 });
 it('field legality: Field Spells use the Field Spell Zone even when it is occupied',async()=>{
@@ -739,17 +745,21 @@ it('field legality: missing or unrecognized full types abstain without trusting 
   expect(result.zone).toBeUndefined();expect(result.label).toBe('Main Monster Zone 4');expect(result.reason).toMatch(/type.*unknown|unknown.*type/i);
  }
 });
-it('field legality: occupancy excludes the current physical ref and ignores unspecified row slots',async()=>{
+it('field legality: occupancy excludes the current physical ref, ignores unspecified row slots, and abstains on an occupied legal slot',async()=>{
  const {projectFieldZone}=await import('../src/lib/remote/field-legality');
  const twins=[{ref:'self',zone:'spell-trap',slot:4},{ref:'legacy',zone:'spell-trap'}];
  expect(projectFieldZone({zone:'S4',facts:{type:'Trap Card'},twins,ref:'self'}).zone).toBe('S4');
- expect(projectFieldZone({zone:'S4',facts:{type:'Trap Card'},twins}).zone).toBe('S3');
+ const occupiedS4=projectFieldZone({zone:'S4',facts:{type:'Trap Card'},twins});
+ expect(occupiedS4.zone).toBeUndefined();
+ expect(occupiedS4.reason).toMatch(/occupied/i);
  expect(projectFieldZone({zone:'M2',facts:{type:'Spell Card',race:'Field'},twins:[{ref:'self',zone:'field'}],ref:'self'}).zone).toBe('FIELD');
 });
-it('field legality: face-down geometry can be retained without catalog facts',async()=>{
+it('field legality: face-down geometry can be retained without catalog facts and abstains instead of shunting when occupied',async()=>{
  const {projectFieldZone}=await import('../src/lib/remote/field-legality');
  expect(projectFieldZone({zone:'S4',faceDown:true,twins:[]})).toEqual({zone:'S4',label:'Spell/Trap Zone 4'});
- expect(projectFieldZone({zone:'M2',faceDown:true,twins:[{ref:'busy',zone:'monster',slot:2}]}).zone).toBe('M1');
+ const occupiedM2=projectFieldZone({zone:'M2',faceDown:true,twins:[{ref:'busy',zone:'monster',slot:2}]});
+ expect(occupiedM2.zone).toBeUndefined();
+ expect(occupiedM2.reason).toMatch(/occupied/i);
 });
 it('field legality: face-down extra-row observations use aligned main zones in every format',async()=>{
  const {projectFieldZone}=await import('../src/lib/remote/field-legality');

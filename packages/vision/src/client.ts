@@ -24,7 +24,7 @@ export function fitToMat(frame:ImageData|ImageBitmap, options:MatFitOptions&{sig
   const {signal,workerUrl,...opts}=options;
   signal?.throwIfAborted();
   return new Promise((resolve,reject)=>{
-    const worker=new Worker(workerUrl??'/dev/vision-lab/assets/worker.js?v=mat-fit-v1',{type:'module',name:'mat-fit'});
+    const worker=new Worker(workerUrl??'/dev/vision-lab/assets/worker.js?v=mat-fit-v2',{type:'module',name:'mat-fit'});
     const finish=(error?:Error,result?:MatFitResult)=>{
       clearTimeout(timeout);signal?.removeEventListener('abort',abort);worker.terminate();
       if(error)reject(error);else resolve(result!);
@@ -130,7 +130,8 @@ export async function chooseWorkerLayout(layout: WorkerLayout, backend: 'auto' |
 }
 interface Lane {
   role: 'both' | 'scene' | 'read';
-  worker?: Worker; initial?: Promise<unknown>; inFlight: boolean; status?: BackendStatus;
+  generation: number;
+  worker?: Worker; initial?: Promise<unknown>; inFlightToken: number | null; status?: BackendStatus;
   pending: Map<number, { resolve(value: unknown): void; reject(error: Error): void }>;
 }
 class HybridWorkerFailed extends Error {}
@@ -152,8 +153,10 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
   let selectedReader=config.reader, readerNote:string|undefined, lastPrepare:PrepareOptions|undefined;
   let restorePrepare = false;
   let layout: Promise<{ split: boolean; threads?: number; readThreads?: number }> | undefined;
-  const fixedSplit = config.workers === 'split' || config.workers === 'interactive';
-  const single: Lane = { role: 'both', inFlight: false, pending: new Map() };
+  const fixedSplit = config.workers === 'split';
+  let degradedToSingle = false;
+  let inFlightSerial = 0;
+  const single: Lane = { role: 'both', generation: 0, inFlightToken: null, pending: new Map() };
   let scene = single, read = single;
   const lanes = () => scene === read ? [read] : [scene, read];
   const failAll = (lane: Lane, error: Error) => { for (const value of lane.pending.values()) value.reject(error); lane.pending.clear(); };
@@ -167,7 +170,16 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     const failed = models.filter(m => m.backend === 'wasm' && m.fallbackReason);
     const reasons = failed.length > 1 && new Set(failed.map(m => m.fallbackReason)).size === 1 ? [failed[0].fallbackReason!] : failed.map(m => `${m.model}: ${m.fallbackReason}`);
     const note=readerNote??read.status?.readerNote;
-    backendStatus = { backend: models.every(m => m.backend === 'webgpu') ? 'webgpu' : 'wasm', fallbackReason: reasons.length ? reasons.join('; ') : undefined, models, ...(note?{readerNote:note}:{}) };
+    const activeReader = read.status?.activeReader ?? (selectedReader === 'current' && config.reader === 'hybrid' ? 'current' : undefined);
+    const compatibilityReason = read.status?.compatibilityReason;
+    backendStatus = {
+      backend: models.every(m => m.backend === 'webgpu') ? 'webgpu' : 'wasm',
+      fallbackReason: reasons.length ? reasons.join('; ') : undefined,
+      models,
+      ...(note?{readerNote:note}:{}),
+      ...(activeReader?{activeReader}:{}),
+      ...(compatibilityReason?{compatibilityReason}:{}),
+    };
     config.onBackendChange?.(backendStatus);
   }
   function fallbackReader(lane:Lane) {
@@ -175,18 +187,19 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     readerNote='Hybrid reader stopped responding. Using the current reader. Switch readers to retry.';
     reset(lane);lane.status=undefined;
     failAll(lane,new HybridWorkerFailed(readerNote));
-    backendStatus={backend:backendStatus?.backend??'wasm',models:[],readerNote};
+    backendStatus={backend:backendStatus?.backend??'wasm',activeReader:'current',models:[],readerNote};
     config.onBackendChange?.(backendStatus);
   }
   function request(lane: Lane, message: {type: string} & Record<string, unknown>, transfers: Transferable[] = [], signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const id = ++serial;
     const worker = lane.worker!;
+    const generation = lane.generation;
     const hybrid=selectedReader==='hybrid'&&lane.role!=='scene';
     const setup = message.type === 'init' || message.type === 'prepare';
     const hangMs = hybrid ? setup ? HYBRID_SETUP_WAIT_MS : HYBRID_WORKER_WAIT_MS : setup ? SETUP_WORKER_HANG_MS : FOREGROUND_WORKER_HANG_MS;
     const timer = setTimeout(() => {
-      if (lane.worker === worker) workerFailed(lane, new Error('Recognition worker stopped responding'));
+      if (lane.worker === worker && lane.generation === generation) workerFailed(lane, new Error('Recognition worker stopped responding'));
     }, hangMs);
     const pending=new Promise((resolve, reject) => {
       lane.pending.set(id, { resolve, reject });
@@ -205,6 +218,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     }).finally(()=>clearTimeout(timer));
   }
   function reset(lane: Lane) {
+    lane.generation++;
     lane.worker?.terminate(); lane.worker = undefined; lane.initial = undefined;
     if (lane === read) prepared = undefined;
   }
@@ -218,9 +232,10 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
   function startLane(lane: Lane, threads?: number) {
     if (!lane.initial) {
       if (lane !== read) detectorBackend = undefined;
+      const generation = lane.generation;
       const worker = lane.worker = new Worker(config.workerUrl ?? '/dev/vision-lab/assets/worker.js?v=gpu-recovery-v1', { type: 'module', name: lane.role === 'both' ? 'card-recognition' : `card-recognition-${lane.role}` });
       worker.onmessage = event => {
-        if (lane.worker !== worker) return;
+        if (lane.worker !== worker || lane.generation !== generation) return;
         const { id, result, error, detectorBackend: backend, timingsMs, backendStatus: status, type, reason } = event.data;
         if (type === 'gpu-device-lost' && typeof reason === 'string') {
           config.onGpuDeviceLost?.(new Error(reason));
@@ -234,13 +249,13 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
         }
         if (error) value.reject(new Error(error)); else value.resolve(result);
       };
-      const crash = (error: Error) => { if (lane.worker === worker) workerFailed(lane, error); };
+      const crash = (error: Error) => { if (lane.worker === worker && lane.generation === generation) workerFailed(lane, error); };
       worker.onerror = event => crash(new Error(event.message || 'Recognition worker failed'));
       worker.onmessageerror = () => crash(new Error('Recognition worker message failed'));
       lane.initial = request(lane, { type: 'init', profile, backend: config.backend ?? 'auto', runtimeBase: config.runtimeBase ?? '/dev/vision-lab/assets/ort/', role: lane.role, threads,
         ...(config.onGpuDeviceLost ? {reportGpuLoss: true} : {}),
         ...(selectedReader==='hybrid'&&lane.role!=='scene'?{reader:'hybrid'}:{}) }).catch(error => {
-        if (lane.worker === worker) { reset(lane); useOneWorker(lane); }
+        if (lane.worker === worker && lane.generation === generation) { reset(lane); useOneWorker(lane); }
         throw error;
       });
     }
@@ -250,6 +265,8 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
   function useOneWorker(failed: Lane) {
     if (scene === read || fixedSplit) return;
     const other = failed === scene ? read : scene;
+    degradedToSingle = true;
+    if (lastPrepare) restorePrepare = true;
     scene = read = single;prepared = undefined;
     layout = Promise.resolve(oneCpuWorker(globalThis.navigator?.hardwareConcurrency ?? 1));
     failAll(other, new Error('Recognition worker stopped; continuing with one worker'));reset(other);
@@ -261,8 +278,8 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     singleThreads = chosen.split ? undefined : chosen.threads;
     if (chosen.split && scene === single) {
       sceneThreads = chosen.threads;readThreads = chosen.readThreads ?? chosen.threads;
-      scene = { role: 'scene', inFlight: false, pending: new Map() };
-      read = { role: 'read', inFlight: false, pending: new Map() };
+      scene = { role: 'scene', generation: 0, inFlightToken: null, pending: new Map() };
+      read = { role: 'read', generation: 0, inFlightToken: null, pending: new Map() };
     }
     return which === 'scene' ? scene : read;
   }
@@ -277,29 +294,35 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
   }
   async function frameRequest(lane: Lane, type: 'detect' | 'peek' | 'readAll', frame: ImageBitmap | ImageData, opts: object, signal?: AbortSignal, background = false) {
     signal?.throwIfAborted();
-    if (lane.inFlight && (type !== 'detect' || lane === read)) throw new Error('Recognition is already in progress');
-    const stopLane = (error: DOMException) => {
+    if (lane.inFlightToken !== null && (type !== 'detect' || lane === read)) throw new Error('Recognition is already in progress');
+    const token = ++inFlightSerial;
+    const releaseInFlight = () => { if (lane.inFlightToken === token) lane.inFlightToken = null; };
+    const stopLane = (error: Error) => {
       if (lane === read && lastPrepare) restorePrepare = true;
       reset(lane);
       failAll(lane, error);
+      releaseInFlight();
     };
     const abort = () => {
-      stopLane(new DOMException('Recognition aborted', 'AbortError'));
-      lane.inFlight = false;
+      const reason = signal?.reason instanceof Error ? signal.reason : new DOMException('Recognition aborted', 'AbortError');
+      stopLane(reason);
     };
     let watchdog: ReturnType<typeof setTimeout> | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let inferenceAbort: (() => void) | undefined;
+    let inferenceSignal = signal;
     const watchWorker = () => {
       clearTimeout(watchdog);
       const worker = lane.worker;
+      const generation = lane.generation;
       watchdog = setTimeout(() => {
-        if (!worker || lane.worker !== worker) return;
+        if (!worker || lane.worker !== worker || lane.generation !== generation) return;
         const error = new DOMException('Recognition worker stopped responding', 'TimeoutError');
         stopLane(error);
         config.onWorkerFailure?.(error);
       }, BACKGROUND_WORKER_HANG_MS);
     };
-    lane.inFlight = true;
+    lane.inFlightToken = token;
     if (!background) signal?.addEventListener('abort', abort, { once: true });
     try {
       const initializing = startLane(lane, threadsOf(lane));
@@ -308,7 +331,6 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
       if (disposed) throw new Error('Recognizer is disposed');
       signal?.throwIfAborted();
       if (type !== 'detect') await restoreReadOptions(lane, signal);
-      let inferenceSignal = signal;
       if (background) {
         // The detector is ready after init. A peek also needs the index and embedder before its budget starts.
         if (type === 'peek') await prepare();
@@ -317,6 +339,15 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
         const limit = new AbortController();
         timeout = setTimeout(() => limit.abort(new DOMException('Background inference timed out', 'TimeoutError')), BACKGROUND_INFERENCE_MS);
         inferenceSignal = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
+        const inferenceGeneration = lane.generation;
+        inferenceAbort = () => {
+          if (lane.generation !== inferenceGeneration) return;
+          const reason = inferenceSignal?.reason instanceof Error
+            ? inferenceSignal.reason
+            : new DOMException('Background inference aborted', 'AbortError');
+          stopLane(reason);
+        };
+        inferenceSignal.addEventListener('abort', inferenceAbort, { once: true });
       }
       const begin = performance.now();
       const result = await request(lane, { type, frame, opts }, typeof ImageBitmap !== 'undefined' && frame instanceof ImageBitmap ? [frame] : [], inferenceSignal).catch(error => {
@@ -330,9 +361,14 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
       }
       return result;
     } finally {
-      if (background) { clearTimeout(timeout); clearTimeout(watchdog); }
-      else signal?.removeEventListener('abort', abort);
-      if (background || !signal?.aborted) lane.inFlight = false;
+      if (background) {
+        clearTimeout(timeout);
+        clearTimeout(watchdog);
+        if (inferenceAbort) inferenceSignal?.removeEventListener('abort', inferenceAbort);
+      } else {
+        signal?.removeEventListener('abort', abort);
+      }
+      releaseInFlight();
     }
   }
   async function boardRequest(type: 'peek' | 'readAll', frame: ImageBitmap | ImageData, opts: (PeekOptions | ReadAllOptions) & BackgroundFrameOptions) {
@@ -352,7 +388,12 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     if(opts)lastPrepare=opts;
     // A split scene worker loads (and warms) its detector alongside the read worker.
     const warmScene=()=>{if(scene!==read)void initialize('scene').catch(()=>undefined);};
-    if(opts)return initialize('read').then(async()=>{if(disposed)throw new Error('Recognizer is disposed');warmScene();const info=await request(read,{type:'prepare',opts}) as {backend:'webgpu'|'wasm'};restorePrepare=false;return info;});
+    if(opts) {
+      const p = initialize('read').then(async()=>{if(disposed)throw new Error('Recognizer is disposed');warmScene();const info=await request(read,{type:'prepare',opts}) as {backend:'webgpu'|'wasm'};restorePrepare=false;return info;})
+        .catch(error=>{if(prepared===p)prepared=undefined;throw error;});
+      prepared = p;
+      return p;
+    }
     prepared??=initialize('read').then(async()=>{if(disposed)throw new Error('Recognizer is disposed');warmScene();return await request(read,{type:'prepare'}) as {backend:'webgpu'|'wasm'};}).catch(error=>{prepared=undefined;throw error;});
     // Readiness is cached, but an inference may since have moved either model to WASM.
     return prepared.then(info => ({ backend: backendStatus?.backend ?? info.backend }));
@@ -366,7 +407,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
     },
     get detectorBackend() { return detectorBackend; },
     get detectorTimingsMs() { return detectorTimingsMs; },
-    get separateDetector() { return fixedSplit || scene !== read; },
+    get separateDetector() { return fixedSplit || (config.workers === 'interactive' && !degradedToSingle) || scene !== read; },
     warmup: async()=>{await prepare();},
     prepare,
     async peek(frame, opts) { return await boardRequest('peek',frame,opts) as PeekResult; },
@@ -376,8 +417,9 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
       validateOptions(opts);
       if (!frames.length || frames.length > 12 || frames.some(f => f.width < 3 || f.height < 3 || f.width * f.height > 16_000_000)) throw new Error('Supply 1–12 frames, each 3 pixels to 16 MP');
       const lane = await laneFor('read');
-      if (lane.inFlight) throw new Error('Recognition is already in progress');
-      lane.inFlight = true;
+      if (lane.inFlightToken !== null) throw new Error('Recognition is already in progress');
+      const token = ++inFlightSerial;
+      lane.inFlightToken = token;
       try {
         await startLane(lane, threadsOf(lane));
         if (disposed) throw new Error('Recognizer is disposed');
@@ -390,7 +432,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
           result.reader={selected:'hybrid',stage:'fallback',model:'current',second:{score,runnerUp,margin:Math.max(0,score-runnerUp),ms:result.timingsMs.total},ms:performance.now()-start};
         }
         if(result.timingsMs){result.timingsMs.roundTrip=performance.now()-start;result.timingsMs.transfer=Math.max(0,result.timingsMs.roundTrip-(result.timingsMs.worker??0)-(result.timingsMs.queue??0));}return result;
-      } finally { lane.inFlight = false; }
+      } finally { if (lane.inFlightToken === token) lane.inFlightToken = null; }
     },
     async detectCards(frame, opts = {}, signal) {
       signal?.throwIfAborted();
