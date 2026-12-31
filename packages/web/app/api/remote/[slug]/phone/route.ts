@@ -1,6 +1,7 @@
 import { remoteBody, remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { remoteAssert } from "@yugidraft/shared/remote";
-import { setupSteps } from "@/lib/remote/setup-steps";
+import { cameraSeats, cameraStates } from "@/lib/remote/camera-gate";
+import { setupViews } from "@/lib/remote/setup-help-server";
 import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, cleanupPhones, cameraDevicesEnabled, type PairKind } from "@/lib/remote/phone-server";
 export const runtime = "nodejs";
 async function handle(method:string, context:RemoteRouteContext, kind:PairKind = "phone") {
@@ -11,7 +12,11 @@ async function handle(method:string, context:RemoteRouteContext, kind:PairKind =
     remoteAssert(room.status !== "ended", "Table has ended",409);
     if(method === "POST") return remoteJson(await issuePhone(room,actor.userId,{kind,allowDesktop:actor.source === "discord_activity"}),201);
     if(method === "DELETE") { await removePhones(slug,actor.userId); return remoteJson({ok:true}); }
-    return remoteJson({phones:phoneRoster(room),modes:cameraModes(room),setup:setupSteps(room)});
+    const phones = phoneRoster(room);
+    // The setup status of each seat, for seated players; spectators read a shorter form from /cameras.
+    const help = room.mySeat >= 0 ? setupViews(slug, room.status, room.seats.flatMap(s => s.userId === null ? [] : [{seat:s.seat,userId:s.userId,ready:s.ready,bot:s.bot}]),
+      new Map(phones.filter(p => p.kind === "desktop").map(p => [p.seat, p.id])), cameraStates(slug, cameraSeats(slug, actor.guildId)).off) : [];
+    return remoteJson({phones,modes:cameraModes(room),help});
   } catch(e) { return remoteError(e); }
 }
 export const GET = (_request:Request,ctx:RemoteRouteContext) => handle("GET",ctx);

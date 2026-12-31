@@ -12,7 +12,7 @@ import { readDuelcamSetup, useDuelcamSetup } from "@/lib/remote/duelcam-setup";
 import { cameraPermissionGranted, markCameraReady } from "./camera-choice";
 import { remoteFormatName, useSavedDecks } from "./create";
 import { readGuidedQuery } from "./GuidedSetupCoach";
-import type { LobbySetup } from "./lobby-checklist";
+import type { LobbySetup } from "./lobby-setup";
 import { CameraStep } from "./lobby-parts";
 import { remoteRetentionNotice } from "./retention-notice";
 import type { RoomController } from "./use-remote-room";
@@ -76,7 +76,7 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
       </header>
       {alert}
       <div className={green ? g.grid : p.grid}>
-        <section className={green ? g.room : p.camera} aria-label="Field camera"><CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setCamera} greenroom={green} /></section>
+        <section className={green ? g.room : p.camera} aria-label="Field camera"><CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setCamera} /></section>
         <aside className={green ? g.panel : p.panel} aria-label="Start practice">
           <div className={p.body}>
             <p className={ui.hint}>Set up your camera once. Practice starts when the camera and your play mat zones are ready. Next time you go straight to the table.</p>

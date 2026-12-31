@@ -21,3 +21,9 @@ export const PHONE_CAMERA_ENABLED = false;
  * Settings board switch, and spectator virtual field view.
  */
 export const VIRTUAL_FIELD_ENABLED = false;
+
+/**
+ * "No camera" (play by tapping and typing). Off: a duel needs a camera from every seated player, the choice is not offered,
+ * and a saved one falls back to the webcam. On: the choice shows again and passes the lobby camera gate (lib/remote/camera-gate.ts).
+ */
+export const NO_CAMERA_ENABLED: boolean = false;

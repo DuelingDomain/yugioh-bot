@@ -351,7 +351,9 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     // A reload: the camera was on in this tab, so it comes back by itself when the browser already allows it. Otherwise the Turn camera on button stays.
     void cameraPermissionGranted().then(granted => { if (granted) void hub.enableCamera(); });
   }, [live, hub, room.slug, mySeat]);
-  useEffect(() => { if (hub.cameraOn) rememberCameraWanted(room.slug, true); }, [hub.cameraOn, room.slug]);
+  // A paired phone or companion is the camera then: a later reload must not open this page's webcam by itself.
+  const otherCamera = hub.phones.some(item => item.seat === mySeat && item.paired);
+  useEffect(() => { if (otherCamera) rememberCameraWanted(room.slug, false); else if (hub.cameraOn) rememberCameraWanted(room.slug, true); }, [hub.cameraOn, otherCamera, room.slug]);
 
   // Nobody has the turn until the opening die roll is decided: no turn glow, tag or banner before that.
   // "Roll your own dice" tables wait the same way, with no dice screen: the bottom bar asks who goes first.

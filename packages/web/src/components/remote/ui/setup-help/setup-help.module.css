@@ -1,0 +1,73 @@
+/* DuelCam first-time setup status. Match Sheet tokens (--duel-*) from sheetRoot. Spacing is 8 px steps (4 px inside one
+   line of text), buttons are the sheet's 40 px ones, purple is the action and the accent, red is a fault. */
+
+/* The provider adds no box of its own. */
+.host { display: contents; }
+
+/* The one clear next action: a ring on the lobby's own button, so there is no second button that does the same. */
+.host[data-setup-next="open"] :global([data-testid="activity-use-webcam"]),
+.host[data-setup-next="ready"] :global([data-testid="ready"]) { box-shadow: 0 0 0 2px var(--duel-ground), 0 0 0 4px var(--duel-pen), 0 0 24px rgb(155 126 255 / 0.5); animation: ring 2s ease-in-out infinite; }
+@keyframes ring { 50% { box-shadow: 0 0 0 2px var(--duel-ground), 0 0 0 4px var(--duel-pen-ink), 0 0 8px rgb(155 126 255 / 0.3); } }
+
+.srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.kbd { margin-left: 0; padding: 3px 6px; border: 1px solid rgb(255 255 255 / 0.24); border-radius: 4px; background: rgb(0 0 0 / 0.2); font: 600 11px / 1 ui-monospace, monospace; }
+
+/* ---------- my own setup, above the camera ---------- */
+.coach { display: grid; flex: none; gap: 8px; min-width: 0; margin-bottom: 8px; padding: 12px 16px; border: 1px solid var(--duel-rule); border-top-color: var(--duel-rule-hi); border-radius: 12px;
+  background: linear-gradient(180deg, rgb(109 82 245 / 0.14), rgb(10 17 32 / 0.92) 70%); }
+.main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-width: 0; }
+.text { display: grid; flex: 1 1 320px; gap: 4px; min-width: 0; }
+.coach .eyebrow { margin: 0; color: var(--duel-pen-ink); font-size: 12px; letter-spacing: 0.06em; }
+.coach .title { margin: 0; color: var(--duel-ink); font-size: 18px; font-weight: 450; line-height: 1.25; }
+.coach .lead { margin: 0; color: var(--duel-ink-2); font-size: 14px; line-height: 1.45; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.coach .note { margin: 0; color: var(--duel-pen-ink); font-size: 13px; line-height: 1.45; }
+.coach[data-tone="bad"] { border-color: var(--duel-loss); }
+.coach .track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.track li { display: grid; gap: 4px; min-width: 0; color: var(--duel-ink-3); font-size: 12px; }
+.bar { height: 4px; border-radius: 4px; background: rgb(239 231 213 / 0.12); }
+.track li[data-state="done"] .bar { background: var(--duel-ok); }
+.track li[data-state="current"] { color: var(--duel-ink); }
+.track li[data-state="current"] .bar { background: var(--duel-pen); }
+.stepName { display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; }
+.stepName svg { flex: none; color: var(--duel-ok); }
+
+.done { display: flex; align-items: center; gap: 12px; border-color: rgb(134 207 161 / 0.4); background: var(--duel-ok-soft); }
+.done p { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; color: var(--duel-ink-2); font-size: 14px; }
+.done b { color: var(--duel-ink); font-weight: 500; }
+.doneMark { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--duel-ok); color: #06140c; }
+
+/* ---------- another player's setup, on their seat (players and spectators) ---------- */
+/* grid-column: the website's seat card is a two-column grid. minmax(0, 1fr): a long line wraps and never widens the card. */
+.status { grid-column: 1 / -1; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 4px 8px; min-width: 0; padding: 8px 12px; border: 1px solid var(--duel-rule-lo); border-radius: 8px; overflow-wrap: anywhere; }
+.status > svg, .dot { margin-top: 2px; }
+.status p { margin: 0; font-size: 13px; line-height: 1.45; }
+.statusStep { color: var(--duel-ink); font-weight: 500; }
+.statusNow { color: var(--duel-ink-2); }
+.statusFix { color: var(--duel-ink); }
+.status .statusWait { grid-column: 2; color: var(--duel-ink-3); font-size: 12px; }
+.dot { width: 8px; height: 8px; margin: 6px 4px 0; border-radius: 50%; background: var(--duel-pen); }
+.status[data-tone="wait"] { border-color: rgb(155 126 255 / 0.6); background: var(--duel-pen-soft); }
+.status[data-tone="wait"] > svg { color: var(--duel-pen-ink); }
+.status[data-tone="bad"] { border-color: var(--duel-loss); background: rgb(228 90 77 / 0.14); }
+.status[data-tone="bad"] > svg { color: var(--duel-loss-ink); }
+.status[data-tone="bad"] .statusNow { color: var(--duel-loss-ink); font-weight: 600; }
+
+/* ---------- short desktop frames: the page does not scroll, so the coach stays small and the camera keeps its room ---------- */
+@media (min-width: 1000px) and (max-height: 700px) {
+  .coach { padding: 8px 12px; }
+  .coach .text { flex-basis: 200px; }
+  .coach .track .stepName { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .status { padding: 4px 8px; }
+}
+
+/* ---------- narrow frames ---------- */
+@media (max-width: 640px) {
+  .coach { padding: 12px; }
+  .actions { width: 100%; }
+  .actions > button { flex: 1 1 auto; }
+  .kbd { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .host[data-setup-next] :global(button) { animation: none; }
+}

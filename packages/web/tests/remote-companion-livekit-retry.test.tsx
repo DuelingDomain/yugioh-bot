@@ -135,8 +135,8 @@ it("tells the DuelCam player when table video joins or is down, and Reconnect jo
   const pair = { id: 5, seat: 0, kind: "desktop", paired: true, mode: "webcam" };
   let current = { ...hub, phones: [pair] as never, connection: ConnectionState.Connecting as ConnectionState, error: "", receivePhone, refreshPhones };
   vi.spyOn(videoHub, "useVideoHub").mockImplementation(() => current);
-  vi.spyOn(companionCamera, "useCompanionCamera").mockReturnValue({ pair: pair as never, source: null, live: false, busy: false, error: "", opened: null, setOpened: vi.fn(), open, stop: vi.fn(async () => undefined) });
-  const view = () => <LobbyCameraPreview room={room} mode="webcam" onModeChange={vi.fn()} greenroom />;
+  vi.spyOn(companionCamera, "useCompanionCamera").mockReturnValue({ pair: pair as never, source: null, live: false, busy: false, error: "", opened: null, setOpened: vi.fn(), open, stop: vi.fn(async () => true) });
+  const view = () => <LobbyCameraPreview room={room} mode="webcam" onModeChange={vi.fn()} />;
   const { rerender } = render(view());
   await act(async () => undefined);
 

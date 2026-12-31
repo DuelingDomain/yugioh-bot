@@ -2,6 +2,7 @@ import { recordPresence } from "@yugidraft/shared/presence";
 import { remoteAssert } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import { remoteError, remoteJson, remoteRoomForViewer, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
+import { lobbyPolled } from "@/lib/remote/lobby-presence";
 export const runtime = "nodejs";
 export async function GET(request: Request, context: RemoteRouteContext) {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
@@ -15,6 +16,7 @@ export async function GET(request: Request, context: RemoteRouteContext) {
       actor.remote.seenFromActivity(slug, actor.guildId, actor.userId);
       recordPresence(getDb(), actor.userId, "/discord/remote/[slug]");
     } else actor.remote.seenFromWebsite(slug, actor.guildId, actor.userId);
+    await lobbyPolled(actor.remote, slug, actor.guildId, actor.userId);
     return remoteJson(remoteRoomForViewer(actor.remote.get(slug, actor.guildId, actor.userId, raw === null ? undefined : Number(raw)), actor.userId));
   } catch (error) { return remoteError(error); }
 }

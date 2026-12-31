@@ -1,44 +1,29 @@
-/* Remote table setup room. Panels, seat cards, chips, buttons and fields come from the online table lobby
-   (room-lobby.module.css and sheet-ui.module.css); this file only adds the layout and the few remote parts. */
+/* Remote table lobby: Ready and Start, the rules form and the deck list. The page layout is in activity-greenroom.module.css. */
 
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 344px;
-  grid-template-areas: "camera side" "seats side";
-  grid-template-rows: auto 1fr;
-  gap: 20px clamp(20px, 2.6vw, 32px);
-  align-items: start;
-}
-/* A player still on the camera steps sees the camera panel first, right under the checklist. */
-.layout[data-camera-first] { grid-template-areas: "camera side" "seats side"; grid-template-rows: auto auto; }
-.seatsPanel { grid-area: seats; }
-.cameraPanel { grid-area: camera; }
-/* Ready and Start sit on top of the sticky column, so they stay on screen while the camera step scrolls. */
-.side { grid-area: side; position: sticky; top: 24px; display: grid; gap: 16px; min-width: 0; }
-.actions { display: grid; gap: 12px; padding: 16px 18px; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(var(--p3-rgb)/0.4), rgb(var(--p1-rgb)/0.85)); }
+.actions { display: grid; gap: 12px; padding: 16px 18px; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(19 32 55 / 0.4), rgb(10 17 32 / 0.85)); }
 /* Ready and Start share the row in equal halves; a lone Ready button takes the full width, and narrow cards stack them. */
 .primary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
 .primary > button { padding-inline: 14px; white-space: nowrap; }
-/* Close, Leave and the close confirmation sit below a rule, full width, at the same height and radius as Ready and Start. */
 /* Close table is a quiet red text button at the top right, away from Ready and Start. */
 .closeText { color: var(--duel-loss-ink, var(--loss)); }
 .closeText:hover { background: var(--duel-loss-soft); }
+/* Leave and the close confirmation sit below a rule, full width, at the same height and radius as Ready and Start. */
 .leaveZone:empty { display: none; }
 .leaveZone { display: grid; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--duel-rule-lo); }
 .closeConfirm { display: grid; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid rgb(var(--loss-rgb)/0.4); border-radius: 10px; background: var(--duel-loss-soft); }
 .closeTitle { margin: 0; color: var(--duel-ink); font-size: 15px; font-weight: 450; }
 .closeRow { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 10px; margin-top: 4px; }
 .startHint { margin: 0; color: var(--duel-ink-3); font-size: 13.5px; }
-.seatsPanel ul > li { align-content: start; }
+.spectate { display: grid; gap: 8px; }
+.kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: 1px solid var(--duel-rule); border-radius: 5px; color: var(--duel-ink-3); font: 500 12px/1 var(--font-duel-ui), system-ui, sans-serif; }
+@media (pointer: coarse) { .kbd { display: none; } }
 
 /* ---------- seats and decks ---------- */
 .dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; vertical-align: 0.5px; }
-.deck { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--duel-rule-lo); }
 .valid { display: flex; align-items: center; gap: 7px; color: var(--duel-ok); font-size: 13px; }
 .valid > svg { flex: none; }
 .issues { display: grid; gap: 4px; padding-left: 16px; list-style: disc; color: var(--duel-loss-ink); font-size: 13px; }
 .issues li::marker { color: var(--duel-loss-ink); }
-.footnote { margin: 0; }
 
 /* ---------- rules ---------- */
 .fieldset { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -50,24 +35,10 @@
 .toggle input { flex: none; width: 18px; height: 18px; accent-color: var(--duel-pen); }
 .fieldset:disabled .toggle { cursor: default; }
 
-/* ---------- camera step ---------- */
-.camHead { display: grid; gap: 4px; }
-
-@media (max-width: 1040px) {
-  .layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "camera" "seats" "rules" "actions"; grid-template-rows: none; }
-  .side { display: contents; }
-  .rulesPanel { grid-area: rules; }
-  .actions { grid-area: actions; }
-  /* The camera-first areas above have two columns and win over the plain .layout rule: keep one column on narrow screens
-     (website and DuelCam Activity). */
-  .layout[data-camera-first] { grid-template-areas: "camera" "seats" "rules" "actions"; grid-template-rows: none; }
-}
-
 /* ---------- header ---------- */
 .code { color: var(--duel-ink); font-weight: 500; letter-spacing: 0.04em; }
 .invite { display: grid; gap: 8px; min-width: 0; justify-items: end; }
 .manual { display: grid; gap: 6px; width: min(320px, 100%); color: var(--duel-ink-3); font-size: 12.5px; }
-.alert { margin-bottom: 20px; }
 
 /* The deck list step and the "Deck list: on" label under a seat's deck picker. */
 .deckList { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px dashed var(--duel-rule-lo); border-radius: 8px; }
@@ -83,7 +54,4 @@
 .tourneyChip { color: var(--pen-ink); text-decoration: none; border-color: rgb(var(--accent-rgb)/0.5); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tourneyChip:hover, .tourneyChip:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 
-/* The website keeps the camera column wrapper invisible (display: contents). The DuelCam Activity has its own layout
-   (activity-greenroom.module.css). */
-.mainCol { display: contents; }
 .retention { margin: 0; }

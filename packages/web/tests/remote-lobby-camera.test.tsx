@@ -16,7 +16,7 @@ afterEach(cleanup);
 it('shows the history and video disclosure to a casual invite guest',()=>{
  const room={slug:'invite-guest',mySeat:1,createdBy:16,solo:false,seatCount:2,state:{match:{bestOf:3}},seats:[{seat:0,userId:16,displayName:'Host',ready:false},{seat:1,userId:17,displayName:'Guest',ready:false}]} as RemoteRoom;
  const ctl={operation:vi.fn(),busy:false,realtime:'Connected'} as unknown as RoomController;
- state.hub={rosterReady:false,manual:()=>false,phones:[]};
+ state.hub={health:()=>({label:'Off'}),sourceFor:()=>null,rosterReady:false,manual:()=>false,phones:[]};
  render(<RemoteLobbyRoom room={room} ctl={ctl}/>);
  expect(screen.getByText('Remote match history and board-state replays are kept with no time limit by default. Video is not recorded.')).toBeVisible();
  // A recorded table (the server sets recordingEnabled for seated players) says so in plain words instead.
@@ -26,13 +26,14 @@ it('shows the history and video disclosure to a casual invite guest',()=>{
  expect(screen.queryByText(/Video is not recorded/)).toBeNull();
 });
 
-it.each([['manual','manual'],['phone','webcam']] as const)('waits for the saved %s camera choice before mounting the preview (%s)',(mode,expected)=>{
+// "No camera" and the phone are hidden, so a saved choice of either falls back to the webcam.
+it.each([['manual','webcam'],['phone','webcam']] as const)('waits for the saved %s camera choice before mounting the preview (%s)',(mode,expected)=>{
  const room={slug:'saved-choice',mySeat:0,createdBy:16,solo:true,seatCount:2,state:{match:{bestOf:1}},seats:[{seat:0,userId:16,displayName:'Smoke',ready:false}]} as RemoteRoom;
  const ctl={operation:vi.fn(),busy:false,realtime:'Connected'} as unknown as RoomController;
- state.hub={rosterReady:false,manual:()=>false,phones:[]};
+ state.hub={health:()=>({label:'Off'}),sourceFor:()=>null,rosterReady:false,manual:()=>false,phones:[]};
  const view=render(<RemoteLobbyRoom room={room} ctl={ctl}/>);
  expect(screen.queryByTestId('preview-mode')).toBeNull();
- state.hub={rosterReady:true,manual:()=>mode==='manual',phones:mode==='phone'?[{seat:0,paired:true}]:[]};
+ state.hub={health:()=>({label:'Off'}),sourceFor:()=>null,rosterReady:true,manual:()=>mode==='manual',phones:mode==='phone'?[{seat:0,paired:true}]:[]};
  view.rerender(<RemoteLobbyRoom room={room} ctl={ctl}/>);
  expect(screen.getByTestId('preview-mode')).toHaveTextContent(expected);
 });

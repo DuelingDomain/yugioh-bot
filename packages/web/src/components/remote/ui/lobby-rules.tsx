@@ -45,10 +45,9 @@ export function useLobbyRules(room: RemoteRoom) {
 }
 export type LobbyRules = ReturnType<typeof useLobbyRules>;
 
-/** The rules form. The website lobby and the DuelCam Match rules dialog show the same fields. */
-export function LobbyRulesForm({ ctl, room, rules, host, tournament, className, heading = true, before, onApplied }: {
+/** The rules form of the Match rules dialog. */
+export function LobbyRulesForm({ ctl, room, rules, host, tournament, className, before, onApplied }: {
   ctl: RoomController; room: RemoteRoom; rules: LobbyRules; host: boolean; tournament: boolean; className?: string;
-  /** The website shows the "Rules" title; the Activity dialog has its own. */ heading?: boolean;
   /** Extra settings above the rule fields (the voice table's Who may watch). */ before?: ReactNode;
   onApplied?: () => void;
 }) {
@@ -56,9 +55,8 @@ export function LobbyRulesForm({ ctl, room, rules, host, tournament, className, 
   const rulesLocked = isTournamentTable(room);
   const { formatChoices, format, setFormat, bestOf, setBestOf, banlist, setBanlist, points, setPoints, lp, setLp,
     showCardsSetFromDeck, setPublicityDraft, firstPlayer, setFirstPlayerDraft, matchTime, setMatchTimeDraft, savedMatchTime } = rules;
-  return <form className={cx(room_.panel, r.rulesPanel, className)} aria-label="Rules" onSubmit={e => { e.preventDefault();
+  return <form className={cx(room_.panel, className)} aria-label="Rules" onSubmit={e => { e.preventDefault();
     void rules.apply(operation).then(saved => { if (saved) onApplied?.(); }); }}>
-    {heading ? <h2 className={ui.sectionTitle}>Rules</h2> : null}
     {before}
     <fieldset disabled={busy || !host || rulesLocked} className={r.fieldset}>
       <SheetSelect label="Match length" value={bestOf} testId="room-best-of"

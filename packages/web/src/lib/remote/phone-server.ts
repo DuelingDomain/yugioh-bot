@@ -157,6 +157,21 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     device:createRemotePhoneToken("device",claimsFor(p,p.device_expires_at),secret()) };
 }
 
+/**
+ * Who a webcam companion speaks for, for its setup-status report: the device token of its camera, or the unused link it
+ * still holds before Start camera. It redeems nothing. One small query, so a report every few seconds stays cheap.
+ */
+export function companionSeat(slug: string, token: unknown) {
+  const device = typeof token === "string" ? verifyRemotePhoneToken("device", token, secret()) : null;
+  const claims = device ?? (typeof token === "string" ? verifyRemotePhoneToken("pair", token, secret()) : null);
+  const db = database(); const now = Date.now();
+  const p = claims?.slug === slug ? db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND slug=? AND revoked=0").get(claims.id, slug) as Pair | undefined : undefined;
+  const expires = p && (device ? p.device_expires_at : p.expires_at);
+  if (!p || p.kind !== "desktop" || !expires || expires <= now || !!p.used_at !== !!device || JSON.stringify(claimsFor(p, expires)) !== JSON.stringify(claims)
+    || !isRemoteDuelAccount(db, p.user_id)) { invalid(); throw new Error("unreachable"); }
+  return { userId: p.user_id, seat: p.seat, guildId: p.guild_id, pairId: p.id };
+}
+
 export function cameraModes(room:RemoteRoom) {
   const rows=database().prepare("SELECT seat,user_id,mode FROM remote_phone_modes WHERE slug=?").all(room.slug) as {seat:number;user_id:number;mode:string}[];
   return rows.filter(p=>room.seats.some(s=>s.seat===p.seat&&s.userId===p.user_id)).map(p=>({seat:p.seat,mode:p.mode}));
@@ -266,10 +281,10 @@ const hasTable = (db: ReturnType<typeof database>, name: string) => !!db.prepare
  *  (they are in Discord now). The table the Activity showed last wins; the voice channel's heartbeat alone does not. */
 function activitySeat(db: ReturnType<typeof database>, userId: number, guildId: string, now: number) {
   if (!hasTable(db, "remote_instance_members")) return undefined;
-  return db.prepare(`SELECT t.slug AS slug FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
+  return db.prepare(`SELECT t.slug AS slug, m.viewed_at AS viewedAt FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
     JOIN remote_instance_members m ON m.table_id=t.id AND m.user_id=s.user_id
     WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND (t.last_event_at>? OR ${REMOTE_NO_IDLE_LIMIT_SQL}) AND m.last_seen_at>?
-    ORDER BY COALESCE(m.viewed_at,0) DESC, m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string } | undefined;
+    ORDER BY COALESCE(m.viewed_at,0) DESC, m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string; viewedAt: number | null } | undefined;
 }
 /** Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera or a stopped camera. */
 const wantsWebcam = (db: ReturnType<typeof database>, slug: string, userId: number) =>
@@ -302,6 +317,8 @@ export async function claimCameraDevice(credential: unknown, liveToken?: unknown
   const seat = activitySeat(db, device.user_id, device.guild_id, now);
   if (!seat) return { state: "idle" };
   if (live?.slug === seat.slug) return { state: "connected", slug: seat.slug };
+  // A live camera moves only to a table its player looks at in the Activity: a voice heartbeat is no view, and a website read ends older views.
+  if (live && !seat.viewedAt) return { state: "connected", slug: live.slug };
   if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
   // 30 s grace: a camera that just used its link is still joining the room. No grace when this PC's camera is live on
   // another table: it left this one, so only the room list counts and a quick switch back gets a new link at once.
@@ -347,7 +364,7 @@ export async function followCameraPair(liveToken: unknown): Promise<CameraClaim>
   if (p.kind !== "desktop" || !isRemoteDuelAccount(db, p.user_id, "discord_activity")) { invalid(); throw new Error("unreachable"); }
   const seat = activitySeat(db, p.user_id, p.guild_id, now);
   if (!seat) return { state: "idle" };
-  if (seat.slug === p.slug) return { state: "connected", slug: seat.slug };
+  if (seat.slug === p.slug || !seat.viewedAt) return { state: "connected", slug: p.slug };
   if (!wantsWebcam(db, seat.slug, p.user_id)) return { state: "busy", slug: seat.slug };
   // No join grace: this tab is live on another table, so a pair here counts only while its camera is in the room.
   return offerSeatCamera(db, { slug: seat.slug, userId: p.user_id, guildId: p.guild_id, now, deviceId: p.device_id ?? undefined,

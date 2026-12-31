@@ -7,6 +7,7 @@ import { ConnectionState } from "livekit-client";
 import type { RemoteRoom, RemoteFieldTracks, RemoteFieldCard } from "@yugidraft/shared/remote";
 import {markBackTiming} from '@/lib/remote/field-timing';
 import {FieldTrackCache,type FieldBack} from '@/lib/remote/field-track-cache';
+import { isWebRtcAvailable } from "@/lib/remote/ws-video-viewer";
 import { RemoteVideo, type VideoSnapshot } from "@/lib/remote/video";
 import type { RescanReply, RescanResult } from "@/lib/remote/video-protocol";
 import type { CameraTraffic } from "@/lib/remote/video-stats";
@@ -14,6 +15,7 @@ import { cardInfo, loadCards } from "./catalog";
 import { readSavedCamera, saveCamera, savedCameraIfPresent } from "./camera-choice";
 import { CAMERA_UNPLUGGED_MESSAGE, cameraErrorMessage, listCameras, openCamera, watchCameras } from "@/lib/remote/camera-hotplug";
 import { companionCameraMode } from "./companion-camera";
+import { noteRosterRead } from "./roster-age";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
 import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
@@ -51,6 +53,10 @@ type Hub = {
   answerPhoneScan(note: string): void;
   connection: ConnectionState | "local" | "off";
   cameraOn: boolean;
+  /** Lobby only: show my preview camera to the table. null stops it. After the start it does nothing. */
+  shareLobbyCamera(track: MediaStreamTrack | null): void;
+  /** True where video comes over the relay only and that seat sends nothing to it (a website webcam, seen from Discord). */
+  unrelayed(seat: number): boolean;
   /** My webcam was lost while table video stayed up: `cameraOn` is false, and picking a camera starts it again. */
   captureLost?: boolean;
   /** The browser encoder stayed CPU limited while sending the camera. Used only for the "Switch to 15 fps?" offer. */
@@ -110,7 +116,7 @@ const noop = async () => undefined;
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
 const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
-const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
+const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, shareLobbyCamera: () => undefined, unrelayed: () => false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
   read: async () => ({ guesses: [], reader: "none", frames: 0, note: "" }), askAi: async () => ({ status: "off", note: "" }), recordFeedback: async () => ({ ok: false, note: "" }),
@@ -136,16 +142,25 @@ export function useFieldBacks(seat:number){
 
 const emptySnapshot: VideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], devices: [], cameraId: "", microphone: false, error: "", videoRate: 30 };
 
+const HIDDEN_ROSTER_MS = 5000;
+
 export function VideoHubProvider({ room, children }: { room: RemoteRoom; children: ReactNode }) {
   const solo = room.solo;
   const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
+    // A server or gateway failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
+    if (response.status >= 500 || response.status === 429) throw new Error(`Camera roster unavailable (${response.status})`);
     if (!response.ok) return {phones:[],modes:[]};
-    return response.json();
-  }, {refreshInterval:1500});
+    const data = await response.json();
+    noteRosterRead(room.slug);
+    return data;
+  // A hidden lobby page still reads, slowly: the player may be fixing their webcam in another window.
+  // In the lobby the others' setup steps ride on this poll. SWR's default 2 s dedupe would drop every other 1.5 s tick.
+  }, {refreshInterval:()=>typeof document!=="undefined"&&document.hidden?HIDDEN_ROSTER_MS:1500,refreshWhenHidden:room.status==="lobby"&&room.mySeat>=0,dedupingInterval:room.status==="lobby"?1000:2000});
   const rosterReady = roster.data !== undefined || !!roster.error;
   const phones = roster.data?.phones ?? [];
   const phoneWanted = phones.some(p => p.seat === room.mySeat);
+  const phonePaired = phones.some(p => p.seat === room.mySeat && p.paired);
   // In the Activity without a camera permission, the camera of a solo table comes through table video (the browser companion).
   const companion = companionCameraMode();
   const localOnly = solo && !phoneWanted && !companion;
@@ -171,7 +186,8 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const localEpoch = useRef(0);
   const members = JSON.stringify(room.seats.map(({ seat, userId }) => ({ seat, userId })));
   const mySeat = room.mySeat;
-  const lockTrack = phoneWanted ? undefined : localOnly ? local?.getVideoTracks()[0] : controller?.rawLocalTrack;
+  // In the lobby the preview holds the camera lock; the copy that the table gets takes it over at the start.
+  const lockTrack = phoneWanted ? undefined : localOnly ? local?.getVideoTracks()[0] : room.status === "lobby" ? undefined : controller?.rawLocalTrack;
   /** The player whose DuelCam setup (camera choice) this table uses. */
   const setupUser = room.seats.find(seat => seat.seat === mySeat)?.userId;
   const cameraUserKey = `${room.guildId}:${room.seats.find(seat => seat.seat === mySeat)?.userId ?? 'local'}`;
@@ -235,7 +251,12 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   useEffect(() => { controller?.phone.setRoster(JSON.parse(rosterKey),JSON.parse(members)); },[controller,rosterKey,members]);
   // A seat with a phone, or with no camera, still joins table video receive-only to see the other seats.
   // In the Activity (companion camera) every table joins at once, so the browser camera shows as soon as it publishes.
-  const shouldReceive = !!controller && (phoneWanted || manual(mySeat) || phones.some(p=>p.paired) || companion);
+  // Before the start every table joins: the players see each other's cameras in the lobby.
+  const inLobby = room.status === "lobby";
+  // My seat's camera is not this page's: another seat's phone or camera page says nothing about it (`cameraOn`).
+  const ownOtherCamera = phoneWanted || manual(mySeat) || companion;
+  const otherReceive = ownOtherCamera || phones.some(p=>p.paired);
+  const shouldReceive = !!controller && (otherReceive || (inLobby && !solo));
   // A failed join (network, proxy, ICE) or a later drop tries again: at once, then after 1.5 s, 3 s, 6 s and 8 s.
   const receiveAttempt = useRef(0);
   // What the player wants from table video. Only "receive" joins and retries by itself; a stopped camera or a webcam session is left alone.
@@ -264,6 +285,17 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const timer = setTimeout(() => { receiveAttempt.current = attempt + 1; join(); }, Math.min(8_000, 1_500 * 2 ** (attempt - 1)));
     return () => { cancelled = true; clearTimeout(timer); };
   },[controller,shouldReceive,phoneWanted,manual,mySeat,snap.connection,retryTick]);
+  useEffect(() => { controller?.setLobby?.(inLobby); }, [controller, inLobby]);
+  // The lobby preview's track: the table gets a copy of it (`RemoteVideo.shareCamera`), which stays on after the start.
+  const [shared, setShared] = useState<MediaStreamTrack | null>(null);
+  const shareLobbyCamera = useCallback((track: MediaStreamTrack | null) => { if (roomRef.current.status === "lobby") setShared(track); }, []);
+  useEffect(() => {
+    if (!controller || !inLobby || solo) return;
+    // A paired phone or webcam companion is this seat's camera: the copy of this page's webcam goes.
+    if (phonePaired) { void controller.shareCamera?.(null); return; }
+    if (phoneWanted || (shared && snap.connection !== ConnectionState.Connected)) return;
+    void controller.shareCamera?.(shared);
+  }, [controller, shared, snap.connection, snap.watching, inLobby, solo, phoneWanted, phonePaired]);
   useEffect(() => { if(phoneScan && !phones.some(p=>p.id===phoneScan.pairId))setPhoneScan(null); },[rosterKey,phoneScan]);
   useEffect(() => () => { ++localEpoch.current; const media = localRef.current; localRef.current = null; if (media) void Promise.all(media.getVideoTracks().map(releaseCameraLock)).then(() => media.getTracks().forEach(t => t.stop())); disposeRecognizer(); }, []);
 
@@ -307,6 +339,15 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const connected = snap.connection === ConnectionState.Connected;
   // Table video can be up while my webcam is not. A phone or manual seat has no webcam of its own to lose.
   const captureLost = !localOnly && !!snap.captureLost && !phoneWanted && !manual(mySeat);
+  // My seat's webcam companion is still paired, but table video has no picture from it (window closed, camera stopped).
+  // The short wait covers a feed that is only late after a join.
+  const pairSilent = !companion && connected && phones.some(p => p.seat === mySeat && p.paired && p.kind === "desktop" && p.mode !== "scan") && !snap.feeds.some(f => f.seat === mySeat && f.video);
+  const [companionLost, setCompanionLost] = useState(false);
+  useEffect(() => {
+    if (!pairSilent) return;
+    const timer = setTimeout(() => setCompanionLost(true), 3_000);
+    return () => { clearTimeout(timer); setCompanionLost(false); };
+  }, [pairSilent]);
   const guard = useCallback(async (work: () => Promise<unknown>) => {
     setStarting(true); setLocalError("");
     try { await work(); } catch (e) { const message = cameraErrorMessage(e); setLocalError(message); controller?.fail(new Error(message)); }
@@ -319,14 +360,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     // A lost webcam reopens inside the connected room; anything else joins table video with it.
     if (controller?.getSnapshot().captureLost) await controller.restartCamera(id); else await controller?.connect(id);
   }, [controller, setupUser]);
-  const enableCamera = useCallback(() => guard(async () => {
-    if(phoneWanted){receiveModeRef.current="receive";await controller?.connect("",false);return;}
-    const response=await fetch(`/api/remote/${roomRef.current.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"webcam"})});
-    if(!response.ok)throw new Error("Could not select webcam mode");
-    await roster.mutate();
-    if(localOnly)await startLocal(localCamera);else await openWebcam();
-  }), [guard, localOnly, phoneWanted, startLocal, localCamera, controller,roster.mutate,openWebcam]);
-  const useWebcam = useCallback(() => guard(async () => {
+  const takeWebcam = useCallback(async () => {
     const slug = roomRef.current.slug;
     // A paired phone is dropped first; its row would otherwise keep the table in phone mode.
     if (phones.some(p => p.seat === roomRef.current.mySeat)) { const gone = await fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }); if (!gone.ok) throw new Error("Could not leave phone mode"); setPhoneScan(null); }
@@ -334,7 +368,17 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     if (!response.ok) throw new Error("Could not select webcam mode");
     await roster.mutate();
     if (solo) await startLocal(localCamera); else await openWebcam();
-  }), [guard, phones, solo, startLocal, localCamera, roster.mutate, openWebcam]);
+  }, [phones, solo, startLocal, localCamera, roster.mutate, openWebcam]);
+  const useWebcam = useCallback(() => guard(takeWebcam), [guard, takeWebcam]);
+  const enableCamera = useCallback(() => guard(async () => {
+    // A silent companion: the player's press drops it and starts this page's webcam.
+    if (companionLost) return takeWebcam();
+    if(phoneWanted){receiveModeRef.current="receive";await controller?.connect("",false);return;}
+    const response=await fetch(`/api/remote/${roomRef.current.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"webcam"})});
+    if(!response.ok)throw new Error("Could not select webcam mode");
+    await roster.mutate();
+    if(localOnly)await startLocal(localCamera);else await openWebcam();
+  }), [guard, companionLost, takeWebcam, localOnly, phoneWanted, startLocal, localCamera, controller,roster.mutate,openWebcam]);
   const disableCamera = useCallback(() => guard(async () => { receiveModeRef.current = "stopped"; if (localOnly) await stopLocal(); else await controller?.stop(); }), [guard, localOnly, stopLocal, controller]);
   const selectCamera = useCallback((id: string) => guard(async () => {
     if (localOnly) await startLocal(id); else await controller?.selectCamera(id);
@@ -495,11 +539,12 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     },
     answerPhoneScan: note => {if(phoneScan)controller?.phone.answer(phoneScan.id,note);},
     clearPhoneScan: note => {if(phoneScan)controller?.phone.answer(phoneScan.id,note ?? "Scan cancelled. Try again when ready.");setPhoneScan(null);},
-    connection: localOnly ? (local ? "local" : "off") : snap.connection, cameraOn: localOnly ? !!local : connected && !captureLost, captureLost, cpuConstrained: !localOnly && !!snap.cpuConstrained, videoRate: snap.videoRate ?? readVideoRate(), videoRateAvailable: !localOnly && connected && !captureLost && !phones.some(p => p.seat === roomRef.current.mySeat), setVideoRate, sendFailed: !localOnly && !!snap.sendFailed, retryVideo, cpuStillLimited, starting: starting || snap.connection === ConnectionState.Connecting || snap.connection === ConnectionState.Reconnecting,
+    connection: localOnly ? (local ? "local" : "off") : snap.connection, cameraOn: localOnly ? !!local : connected && !captureLost && !companionLost && !(snap.watching && !ownOtherCamera), captureLost, shareLobbyCamera,
+    unrelayed: (seat: number) => !isWebRtcAvailable() && connected && !snap.feeds.some(feed => feed.seat === seat), cpuConstrained: !localOnly && !!snap.cpuConstrained, videoRate: snap.videoRate ?? readVideoRate(), videoRateAvailable: !localOnly && connected && !captureLost && !phones.some(p => p.seat === roomRef.current.mySeat), setVideoRate, sendFailed: !localOnly && !!snap.sendFailed, retryVideo, cpuStillLimited, starting: starting || snap.connection === ConnectionState.Connecting || snap.connection === ConnectionState.Reconnecting,
     error: localError || snap.error, devices: localOnly ? localDevices : snap.devices, cameraId: localOnly ? localCamera : snap.cameraId, micPublished: micOn && connected,
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
     sourceFor, health, trafficStats: () => controller?.trafficStats() ?? Promise.resolve([]), setFrozen, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, tapMode,
     enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
-  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
+  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
   return <Ctx value={value}>{children}</Ctx>;
 }

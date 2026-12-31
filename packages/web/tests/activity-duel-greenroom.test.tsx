@@ -263,7 +263,9 @@ it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overla
   const cards = screen.getByTestId("settings-cards");
   expect(within(cards).getByTestId("settings-card-camera")).toHaveTextContent("Camera Source");
   const cameraPairing = within(screen.getByTestId("settings-card-camera")).getByTestId("phone-pairing");
-  expect(cameraPairing).toHaveTextContent(/Webcam.*Manual/);
+  expect(cameraPairing).toHaveTextContent("Webcam");
+  // "No camera" is hidden (NO_CAMERA_ENABLED): a seated player needs a camera.
+  expect(cameraPairing).not.toHaveTextContent(/Manual/);
   expect(cameraPairing).not.toHaveTextContent(/Phone/i);
   expect(within(cards).getByTestId("settings-card-playmat")).toHaveTextContent("Playmat Setup");
   expect(within(screen.getByTestId("settings-card-playmat")).getByTestId("zone-grid-adjust")).toHaveTextContent("Set up zones");
@@ -285,7 +287,7 @@ it("keeps the website Settings drawer as before in the Classic fallback", () => 
   expect(screen.getByTestId("camera-switch")).toBeInTheDocument();
   expect(screen.queryByTestId("board-switch")).toBeNull();
   expect(screen.getByTestId("card-detection")).toBeInTheDocument();
-  expect(within(screen.getByTestId("camera-source")).getByTestId("phone-pairing")).toHaveTextContent("No camera (manual)");
+  expect(within(screen.getByTestId("camera-source")).getByTestId("phone-pairing")).not.toHaveTextContent("No camera (manual)");
 });
 
 it("keeps the website duel screen as before in the Classic fallback", () => {

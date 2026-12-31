@@ -1,0 +1,88 @@
+/* The lobby camera stage (players and spectators): one 16:9 tile per seat with a name bar under it. Spacing on the 8 px scale. */
+.box { display: grid; min-width: 0; min-height: 0; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: center; min-width: 0; }
+.grid[data-count="1"] { grid-template-columns: minmax(0, 1fr); }
+
+/* The colours of the Hide and Report buttons in the bar (camera-safety.module.css gives them to its own rows only). */
+.tile {
+  --line2: rgb(167 139 255 / 0.36); --pen: #a78bff; --p0: #0d0819; --p3: #2a1d4b; --ink: #f1ead9; --ink2: #d4cbbd; --ink3: #aaa1ba;
+  --gold: #e8b94f; --loss: #ff8f84; --lossd: #e45a4d;
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden; container: seat / inline-size;
+  border: 1px solid var(--duel-rule-lo); border-radius: 12px;
+  background: linear-gradient(180deg, rgb(16 26 46 / 0.72), rgb(8 13 24 / 0.92));
+  box-shadow: 0 24px 60px -30px rgb(0 0 0 / 0.85);
+}
+.tile[data-live="true"] { border-color: rgb(134 207 161 / 0.35); }
+.tile[data-mine="true"] { border-color: rgb(155 126 255 / 0.42); }
+.empty { border-style: dashed; opacity: 0.78; }
+.stage {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; container-type: size;
+  display: grid; place-items: center;
+  background: radial-gradient(80% 90% at 50% 40%, var(--duel-panel-3) 0%, var(--duel-ground) 75%);
+}
+
+.waiting { display: grid; justify-items: center; gap: 8px; padding: 16px; text-align: center; }
+.icon {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px;
+  border: 1px solid rgb(155 126 255 / 0.32); background: var(--duel-pen-soft); color: var(--duel-pen-ink);
+}
+.title { margin: 0; color: var(--duel-ink); font-size: 15px; font-weight: 450; }
+.sub { margin: 0; color: var(--duel-ink-3); font-size: 12.5px; max-width: 28ch; line-height: 1.4; }
+/* The reason why this screen has no picture of a camera that is on stays in short frames. */
+@container (max-height: 200px) { .sub:not(.keep) { display: none; } }
+@container (max-height: 120px) { .icon { display: none; } }
+
+/* One row always: the desktop sizes below count on the bar's height. */
+.bar {
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 4px 8px 4px 16px;
+  border-top: 1px solid var(--duel-rule-lo); background: rgb(6 11 22 / 0.72);
+}
+.who { display: inline-flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--duel-ink); font-size: 14px; font-weight: 500; }
+.you { flex: none; color: var(--duel-ink-3); font-size: 12px; }
+.crown { flex: none; color: #e8c067; }
+.meta { display: inline-flex; flex: none; align-items: center; gap: 8px; }
+.meta > [role="group"] { display: inline-flex; gap: 4px; }
+.meta > [role="group"] > button { min-height: 32px; min-width: 32px; }
+@media (pointer: coarse) { .meta > [role="group"] > button { min-height: 40px; min-width: 40px; } }
+/* A narrow tile: Hide and Report are icons (their names stay in the label and the tooltip); a very narrow one shows the Ready state as its icon. */
+@container seat (max-width: 420px) { .meta > [role="group"] > button > span, .meta > [role="group"] > button > kbd { display: none; } }
+@container seat (max-width: 280px) { .meta > span:last-child:has(svg) { gap: 0; padding-inline: 4px; font-size: 0; } .bar { padding-left: 8px; } }
+/* The smallest tiles (4-way in a short frame): the name before "You" and the crown, which the seat list also shows. */
+@container seat (max-width: 160px) { .you, .who > .crown { display: none; } }
+.off.off { border-color: rgb(228 90 77 / 0.45); color: #ff8f84; }
+.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+/* Desktop frames: the tiles are as large as fit both ways. --w is one column; --bar is the name bar with the tile border. */
+@media (min-width: 1000px) and (min-height: 560px) {
+  .box { flex: 1; min-height: 240px; container-type: size; place-items: center; }
+  .grid {
+    --gap: 16px; --bar: 48px; --cols: 2; --rows: 1;
+    --w: min(calc((100cqw - var(--gap) * (var(--cols) - 1)) / var(--cols)), calc(((100cqh - var(--gap) * (var(--rows) - 1)) / var(--rows) - var(--bar)) * 16 / 9));
+    grid-template-columns: repeat(var(--cols), var(--w)); justify-content: center;
+  }
+  .grid[data-count="1"] { --cols: 1; grid-template-columns: var(--w); }
+  .grid[data-count="3"], .grid[data-count="4"] { --rows: 2; }
+
+  /* Setting up: my tile is --f times as wide as the others, which stand in one column beside it. */
+  .grid[data-focus] {
+    --others: 1; --f: 2;
+    --w: min(calc((100cqw - var(--gap)) / (var(--f) + 1)), calc(((100cqh - var(--gap) * (var(--others) - 1)) / var(--others) - var(--bar)) * 16 / 9), calc((100cqh - var(--bar)) * 16 / 9 / var(--f)));
+  }
+  .grid[data-count="2"][data-focus="0"] { grid-template-columns: calc(var(--w) * var(--f)) var(--w); }
+  .grid[data-count="2"][data-focus="1"] { grid-template-columns: var(--w) calc(var(--w) * var(--f)); }
+  .grid[data-count="3"][data-focus] { --others: 2; grid-template-columns: calc(var(--w) * var(--f)) var(--w); }
+  .grid[data-count="4"][data-focus] { --others: 3; --f: 3; grid-template-columns: calc(var(--w) * var(--f)) var(--w); }
+  .grid[data-count="3"][data-focus] > *, .grid[data-count="4"][data-focus] > * { grid-column: 2; }
+  .grid[data-count="3"][data-focus] > [data-mine], .grid[data-count="4"][data-focus] > [data-mine] { grid-column: 1; grid-row: 1 / span var(--others); align-self: center; }
+  .grid[data-count="2"][data-focus] { align-items: center; }
+}
+
+/* Narrow screens: one column, my own camera first. The order is only visual, so no video element moves. */
+@media (max-width: 640px) {
+  .grid, .grid[data-count] { grid-template-columns: minmax(0, 1fr); }
+  .grid > [data-mine] { order: -1; }
+}
