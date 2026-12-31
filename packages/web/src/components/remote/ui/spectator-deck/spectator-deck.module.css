@@ -1,0 +1,227 @@
+/* Spectator page, Command Deck look (obsidian navy, sovereign violet, gold only for what is active). Inside remote-ui's .app. 8 px spacing. */
+/* Wraps the camera safety provider too, so its note can sit in the notice place. */
+.root{display:contents}
+.app.app{--hdr:64px}
+.root :global([data-testid="camera-safety-note"]){top:auto;bottom:var(--note-bottom,16px);left:var(--note-left,16px);transform:none}
+/* The note takes the notice place for its few seconds. */
+.root:has([data-testid="camera-safety-note"]) .slot > *{visibility:hidden}
+
+.deck{
+  --glass:rgba(10,17,32,.86);--glass-strong:rgba(10,17,32,.97);--hover:rgba(20,31,56,.92);
+  --edge:rgba(148,163,214,.14);--edge2:rgba(148,163,214,.26);
+  --text:#eceaf4;--muted:#b8bccd;--dim:#8e94ab;
+  --primary:#6d52f5;--primary-hi:#9b7eff;--soft:rgba(124,92,255,.2);--primary-line:rgba(143,122,255,.5);
+  --turn:#e8b94f;--turn-line:#b59963;
+  --shadow:0 10px 30px rgba(0,0,0,.52),0 1px 0 rgba(255,255,255,.05) inset;
+  --left:max(16px,var(--discord-safe-area-inset-left,env(safe-area-inset-left,0px)));
+  --right:max(16px,var(--discord-safe-area-inset-right,env(safe-area-inset-right,0px)));
+  --top:max(8px,var(--discord-safe-area-inset-top,env(safe-area-inset-top,0px)));
+  --bottom:max(8px,var(--discord-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
+  display:flex;flex-direction:column;gap:8px;width:100%;height:100dvh;min-width:0;overflow:hidden;
+  padding:var(--top) var(--right) var(--bottom) var(--left);color:var(--text);font-size:14px;
+  background:radial-gradient(1100px 680px at 50% 42%,rgba(109,82,245,.14),transparent 72%),radial-gradient(880px 460px at 50% 108%,rgba(232,185,79,.05),transparent 70%),#070b15;
+}
+.deck :is(button,a,summary):focus-visible{outline:2px solid var(--primary-hi);outline-offset:2px}
+.deck p{margin:0}
+.deck kbd{font-size:10px;padding:1px 5px;border-color:var(--edge2);color:var(--muted)}
+
+/* ============ top ============ */
+.hud{display:flex;flex-wrap:wrap;align-items:stretch;justify-content:space-between;gap:8px;flex:none;min-width:0;z-index:30}
+.cluster{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;padding:4px 8px;border:1px solid var(--edge2);border-radius:12px;background:var(--glass);box-shadow:var(--shadow)}
+.logo{display:flex;align-items:center;gap:8px;flex:none;min-height:40px;padding:0 4px;border-radius:8px;white-space:nowrap}
+.logo b{font:700 16px/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:.03em}
+.badge{display:inline-flex;align-items:center;gap:8px;flex:none;font-weight:700;font-size:13px;white-space:nowrap}
+.badge i{width:8px;height:8px;border-radius:50%;background:#4fd19b;box-shadow:0 0 8px #4fd19b}
+.badge i[data-q="warn"]{background:#f0b24f;box-shadow:0 0 8px #f0b24f}
+.badge i[data-q="bad"]{background:#e45a4d;box-shadow:0 0 8px #e45a4d}
+.meta{display:flex;flex-direction:column;gap:2px;min-width:0;padding:0 8px;border-inline:1px solid var(--edge2);white-space:nowrap}
+.meta b{font-size:12px;font-weight:700;color:var(--muted)}
+.crumb{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}
+.watching{flex:none;padding-right:4px;color:var(--muted);font-weight:600;font-size:12px;white-space:nowrap}
+.actions{margin-left:auto}
+.deck .hudBtn,.actions :global([data-testid="activity-invite"]),.actions :global([data-testid="activity-more"]){
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none;height:40px;padding:0 12px;border:1px solid transparent;border-radius:8px;
+  background:transparent;color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap;cursor:pointer;
+}
+.deck .hudBtn:hover,.actions :global([data-testid="activity-invite"]):hover,.actions :global([data-testid="activity-more"]):hover{background:var(--hover);border-color:var(--edge2);color:var(--text)}
+.deck .hudBtn[aria-expanded="true"],.deck .actions :global([data-testid="activity-more"][aria-expanded="true"]){background:var(--soft);border-color:var(--primary-line);color:var(--text)}
+
+/* ============ stage ============ */
+.stage{position:relative;flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:8px 16px;min-width:0;min-height:0}
+.stage[data-seats="1"]{grid-template-columns:minmax(0,1fr)}
+.stage:is([data-seats="3"],[data-seats="4"]){grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+.stage:is([data-seats="3"],[data-seats="4"]) .cell{grid-column:span 2}
+.stage[data-seats="3"]:not([data-focus]) .cell:nth-child(3){grid-column:2 / span 2}
+.cell{container-type:size;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}
+.cell:has([data-open]){position:relative;z-index:35}
+
+/* The tile is as wide as its picture (never under 440 px when the cell has it, so the nameplate stays readable). */
+.tile{
+  --plate:48px;--under:48px;--chrome:calc(var(--plate) + var(--under) + 2px);
+  display:flex;flex-direction:column;flex:none;min-width:0;
+  width:max(min(100cqw,440px),min(100cqw,calc((100cqh - var(--chrome)) * var(--r) + 2px)));
+  border:1px solid var(--edge2);border-radius:14px;background:var(--glass);box-shadow:var(--shadow);
+}
+.stage:is([data-seats="1"],[data-seats="3"],[data-seats="4"]) .tile{--under:0px}
+.tile[data-turn]{border-color:var(--turn-line);box-shadow:0 0 0 1px rgba(232,185,79,.3),0 0 32px rgba(232,185,79,.14)}
+.tile[data-out]{opacity:.55}
+
+.plate{container:plate/inline-size;display:flex;align-items:center;gap:8px;flex:none;height:var(--plate);min-width:0;padding:0 4px 0 12px}
+.facts{display:flex;align-items:center;gap:8px;flex:1;min-width:0;white-space:nowrap}
+.name{margin:0;flex:0 1 auto;min-width:48px;overflow:hidden;text-overflow:ellipsis;font:700 16px/24px var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
+.tag{flex:none;padding:3px 6px;border:1px solid var(--edge2);border-radius:4px;color:var(--muted);font-size:10px;font-weight:800;line-height:1;letter-spacing:.1em;text-transform:uppercase}
+.turnTag{border-color:var(--turn-line);background:rgba(232,185,79,.16);color:var(--turn)}
+.lp{display:inline-flex;align-items:baseline;gap:4px;flex:none}
+.lp small,.hand{color:var(--muted);font-size:12px;font-weight:600}
+.lp b{font-size:22px;font-weight:800;line-height:24px;color:#fff}
+.counts{display:inline-flex;align-items:center;gap:8px;flex:none}
+.hand{display:inline-flex;align-items:center;gap:4px}
+.hand b{color:var(--text);font-size:14px}
+.piles{display:inline-flex;gap:4px}
+.deck .pile{height:40px;min-width:40px;padding:0 8px;border:1px solid var(--edge);border-radius:8px;background:transparent;color:var(--muted);font-size:12px;font-weight:700;cursor:pointer}
+.pile b{color:var(--text);font-size:14px}
+.pile[data-empty]{color:var(--dim)}
+.deck .pile:hover{background:var(--hover);border-color:var(--primary-line);color:var(--text)}
+.tools{display:flex;align-items:center;gap:4px;flex:none}
+.disclosure{position:relative;flex:none}
+.deck .tool{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:40px;min-width:40px;padding:0 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);font-size:13px;font-weight:700;cursor:pointer}
+.deck .tool:hover{background:var(--hover);border-color:var(--edge2);color:var(--text)}
+.deck .tool:is([aria-pressed="true"],[aria-expanded="true"]){background:var(--soft);border-color:var(--primary-line);color:var(--text)}
+
+/* A narrow nameplate keeps every number and drops the words; the focus button is in the camera menu too. */
+@container plate (max-width:600px){.hand span{display:none}.facts{gap:6px}.counts{gap:4px}.focusBtn kbd{display:none}}
+@container plate (min-width:601px){.hand :global(svg){display:none}}
+@container plate (max-width:470px){.focusBtn{display:none!important}.lp small{display:none}.lp b{font-size:19px}.deck .pile{padding:0 4px;min-width:36px}}
+
+.panel{position:absolute;top:calc(100% + 8px);right:0;z-index:20;overflow-y:auto;overscroll-behavior:contain;width:max-content;min-width:240px;max-width:min(320px,calc(100vw - 32px));padding:8px;border:1px solid var(--edge2);border-radius:12px;background:var(--glass-strong);box-shadow:0 22px 58px rgba(0,0,0,.72),0 0 0 1px rgba(143,122,255,.16);text-align:left;white-space:normal}
+.panel[data-up]{top:auto;bottom:calc(100% + 8px)}
+.menu{display:flex;flex-direction:column;gap:4px;width:240px}
+.deck .item,.menu :global([data-safety-row] button){display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:40px;padding:0 12px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
+.deck .item:hover,.menu :global([data-safety-row] button):hover{background:var(--hover);border-color:var(--edge2)}
+.item kbd,.state{margin-left:auto}
+.menu :global([data-safety-row] button) kbd{display:inline-block;margin-left:auto}
+.state{color:var(--dim);font-size:12px}
+.menu :global([data-safety-row]){flex-direction:column;align-items:stretch;gap:4px;padding-top:4px;border-top:1px solid var(--edge)}
+.menu :global([data-safety-row]) > span{display:none}
+.menu :global([data-safety-row] button span span){display:inline}
+
+.frame{position:relative;flex:none;container-type:size;height:min(calc(100cqh - var(--chrome)),calc((100cqw - 2px) / var(--r)));background:#05030b;overflow:hidden}
+.deck .frame :global([data-testid^="camera-show-"]){min-height:40px;padding:0 16px}
+/* No picture for this camera: its Try again is a normal button here (gold is only for what is active). */
+.deck .frame :global([data-testid^="spectator-picture-retry-"]){display:block;min-height:40px;margin:8px auto 0;padding:0 16px;border:1px solid var(--edge2);border-radius:8px;background:var(--glass-strong);color:var(--text);font-weight:600}
+.deck .frame :global([data-testid^="spectator-picture-retry-"]):hover{background:var(--hover);border-color:var(--primary-line)}
+.frame > div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;width:auto;min-width:0;min-height:0;margin:0}
+/* The picture box has the camera's own shape, so the overlays on it line up with the video. */
+.frame > div > [data-testid^="feed-"]{flex:none;align-self:center;width:min(100cqw,calc(100cqh * var(--vr)));height:auto;aspect-ratio:var(--vr);max-width:none;max-height:none;border:0;border-radius:0}
+
+.under{flex:none;height:var(--under);min-width:0}
+.strip{display:flex;align-items:center;gap:8px;height:100%;min-width:0;padding:0 8px 0 12px;white-space:nowrap}
+.stripLabel{flex:none;color:var(--dim);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.chips{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden}
+.group{display:contents}
+.group li{display:flex;flex:0 1 auto;min-width:0;max-width:208px}
+.group li > button{max-width:100%}
+.deck .card{display:inline-flex;align-items:center;gap:6px;min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge2);border-radius:8px;background:rgba(7,11,21,.72);color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
+.card span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card[data-kind="hand"] :global(svg){color:var(--primary-hi)}
+.deck .card:hover{background:var(--hover);border-color:var(--primary-line)}
+.deck .strip .card:focus-visible{outline-offset:-2px}
+.none{color:var(--dim);font-size:13px}
+.set{flex:none;color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+.listBox{display:flex;flex-direction:column;gap:8px;width:264px}
+.listTitle{margin:0 0 4px;color:var(--dim);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.list{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+.list .card{width:100%}
+
+/* ============ bottom ============ */
+.bottom{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);grid-template-areas:"slot dock .";align-items:center;gap:8px 16px;flex:none;min-width:0}
+.slot{grid-area:slot;display:flex;align-items:center;min-width:0;min-height:40px}
+.note{display:flex;align-items:center;gap:8px;max-width:100%;padding:0 12px;min-height:40px;border:1px solid var(--primary-line);border-radius:12px;background:var(--glass-strong);font-size:13px;font-weight:600;line-height:1.25}
+.note:has(button){padding-right:4px}
+.deck .note .hudBtn{height:32px;border-color:var(--edge2);color:var(--text)}
+.hint{color:var(--dim);font-size:13px}
+.dock{grid-area:dock;display:flex;align-items:center;gap:16px;min-width:0;max-width:100%;height:52px;padding:0 8px 0 16px;border:1px solid var(--edge2);border-radius:14px;background:var(--glass);box-shadow:var(--shadow)}
+.turnBox{display:flex;align-items:center;gap:12px;min-width:0;padding-right:16px;border-right:1px solid var(--edge)}
+.turnText{display:flex;flex-direction:column;gap:2px;min-width:0;white-space:nowrap}
+.turnText small{color:var(--dim);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.turnText b{max-width:208px;overflow:hidden;text-overflow:ellipsis;font-size:15px}
+.phases{display:flex;align-items:center;gap:4px;margin:0;padding:0;list-style:none}
+.phases li{display:flex;align-items:center;height:32px;padding:0 12px;border:1px solid transparent;border-radius:999px;color:var(--dim);font-size:13px;font-weight:600;white-space:nowrap}
+.phases li[data-done]{color:var(--muted);background:var(--soft)}
+.phases li[aria-current="step"]{background:var(--turn);color:#1b1204;font-weight:800}
+
+/* Four or three seats: the two columns meet in the middle, so a short screen does not leave a wide gap between them. */
+@media (min-width:721px){
+  .stage:is([data-seats="3"],[data-seats="4"]):not([data-focus]) .cell:nth-child(1),.stage:is([data-seats="3"],[data-seats="4"]):not([data-focus]) .cell:nth-child(2){justify-content:flex-end}
+  .stage[data-seats="4"]:not([data-focus]) .cell:nth-child(even),.stage[data-seats="3"]:not([data-focus]) .cell:nth-child(2){justify-content:flex-start}
+  .stage[data-seats="4"]:not([data-focus]) .cell:nth-child(3){justify-content:flex-end}
+  .stage[data-seats="3"]:not([data-focus]) .cell:nth-child(3){justify-content:center}
+}
+
+/* ============ focus one camera ============ */
+@media (min-width:721px){
+  .stage[data-focus]{grid-template-columns:minmax(0,1fr) clamp(240px,22vw,344px);grid-template-rows:repeat(var(--others),minmax(0,1fr))}
+  .stage[data-focus] .cell{grid-column:2}
+  .stage[data-focus] .cell[data-focused]{grid-column:1;grid-row:1 / -1}
+  /* A thumbnail has two lines: who and LP, then the counts and its buttons. */
+  .stage[data-focus] .cell:not([data-focused]) .tile{--plate:88px;--under:0px;width:min(100cqw,max(240px,calc((100cqh - var(--chrome)) * var(--r))))}
+  .stage[data-focus] .cell:not([data-focused]) .plate{position:relative;padding:0 4px 0 8px}
+  .stage[data-focus] .cell:not([data-focused]) .facts{flex-wrap:wrap;align-content:center;align-self:stretch;row-gap:0}
+  .stage[data-focus] .cell:not([data-focused]) .counts{flex-basis:100%;height:40px}
+  .stage[data-focus] .cell:not([data-focused]) .tools{position:absolute;right:4px;bottom:4px}
+  .stage[data-focus] .cell:not([data-focused]) .focusBtn{display:inline-flex!important}
+  .stage[data-focus] .cell:not([data-focused]) .focusBtn kbd{display:none}
+  .stage[data-focus] .cell:not([data-focused]) .under{display:none}
+}
+
+@media (max-width:1500px){.crumb{display:none}}
+@media (max-width:1279px){
+  .bottom{grid-template-columns:minmax(0,1fr);grid-template-areas:"slot" "dock";justify-items:center}
+  .slot{justify-content:center}
+  .root{--note-bottom:72px;--note-left:16px}
+  .meta{display:none}
+}
+/* A short screen keeps the notice beside the dock: the cameras need the height. */
+@media (min-width:901px) and (max-width:1279px) and (max-height:719px){
+  .bottom{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"slot dock"}
+  .slot{justify-content:flex-start}
+  .root{--note-bottom:16px}
+}
+@media (max-width:900px){
+  .turnBox{display:none}
+  .dock{padding:0 8px}
+}
+/* Narrow screens: the cameras stack and scroll between the top bar and the bottom bar, so a notice covers none of them. */
+@media (max-width:720px){
+  .deck{--left:max(8px,env(safe-area-inset-left,0px));--right:max(8px,env(safe-area-inset-right,0px))}
+  .root{--note-bottom:84px;--note-left:8px}
+  .hud{gap:4px}
+  .cluster{flex:1 1 auto;gap:4px}
+  .logo b{display:none}
+  .actions{justify-content:flex-end}
+  .stage{display:flex;flex-direction:column;gap:8px;padding:1px;overflow-y:auto;overscroll-behavior:contain}
+  .stage > :global([data-testid="roll-overlay"]){position:fixed;z-index:130}
+  .deck .menu .focusItem{display:none}
+  .cell{container-type:normal;flex:none}
+  .stage .cell .tile{width:100%}
+  .plate{height:auto;min-height:48px;padding:4px 4px 4px 8px;gap:4px}
+  .facts{flex-wrap:wrap;row-gap:0}
+  .frame{height:auto;aspect-ratio:var(--r)}
+  .under{height:48px}
+  .focusBtn{display:none!important}
+  /* A notice takes its own line above the dock. A touch screen needs no hint. */
+  .bottom{gap:4px;padding-top:4px;border-top:1px solid var(--edge)}
+  .slot{min-height:0}
+  .root:has([data-testid="camera-safety-note"]) .slot{min-height:48px}
+  .hint{display:none}
+  .dock{width:100%;height:auto;min-height:48px;padding:4px 8px;justify-content:center;flex-direction:column;gap:4px}
+  .turnBox{display:flex;padding:0;border:0}
+  .turnBox .turnText{flex-direction:row;align-items:baseline;gap:8px}
+  .phases{width:100%;gap:2px}
+  .phases li{flex:1;justify-content:center;padding:0;font-size:12px}
+}
+@media (max-width:480px){
+  .watching{display:none}
+  .badge{font-size:12px}
+}
+@media (pointer:coarse){.deck kbd,.menu :global([data-safety-row] button) kbd{display:none}}
