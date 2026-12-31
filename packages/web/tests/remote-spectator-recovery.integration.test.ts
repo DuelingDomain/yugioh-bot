@@ -139,13 +139,39 @@ it("a spectator gets the video, gets it back after a lapsed slot, and stays out 
   room.state = "disconnected"; room.emit(RoomEvent.Disconnected);
   expect([website.getSnapshot().connection, website.getSnapshot().error, seen()]).toEqual([ConnectionState.Connected, "", [[0, "relay"]]]);
 
-  // The app sends to LiveKit too (someone who can watch joined): that picture goes first, and the relay closes once it is not needed.
-  const publication = { source: "camera", isDesired: false, isMuted: false, videoTrack: { sid: "livekit", attachedElements: [] }, setSubscribed() {}, setVideoQuality() {} };
+  // The app sends to LiveKit too (someone who can watch joined). Its picture counts from the first decoded frame, and only while frames come.
+  let decoded = 0, flowing = false;
+  const flow = setInterval(() => { if (flowing) decoded += 5; }, 100);
+  cleanup.push(() => clearInterval(flow));
+  const videoTrack = { sid: "livekit", attachedElements: [], getRTCStatsReport: async () => new Map([["in", { type: "inbound-rtp", kind: "video", framesDecoded: decoded }]]) };
+  const publication = { source: "camera", isDesired: false, isMuted: false, videoTrack, setSubscribed() {}, setVideoQuality() {} };
   room.state = "connected";
   room.remoteParticipants.set("remote-phone-p", { identity: "remote-phone-p", metadata: JSON.stringify({ role: "field-phone", tableId: slug, guildId: "g", pairId: "p", seat: 0, userId: 101 }), trackPublications: new Map([["t", publication]]) });
   room.emit(RoomEvent.TrackSubscribed, { kind: "video" });
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  expect(seen()).toEqual([[0, "relay"]]); // Subscribed, no frame yet.
+  flowing = true;
+  await vi.waitFor(() => expect(seen()).toEqual([[0, "livekit"]]), { timeout: 2000 });
+  expect(await website.requestRead(0, 0.5, 0.5)).toBeUndefined(); // The player is in Discord, not in the room: no one to ask.
+  // The frames stall: the relay shows the seat again. In a hidden tab a stall is not judged.
+  flowing = false;
+  await vi.waitFor(() => expect(seen()).toEqual([[0, "relay"]]), { timeout: 8000 });
+  flowing = true;
+  await vi.waitFor(() => expect(seen()).toEqual([[0, "livekit"]]), { timeout: 2000 });
+  page.visibilityState = "hidden"; flowing = false;
+  await new Promise(resolve => setTimeout(resolve, 4500));
   expect(seen()).toEqual([[0, "livekit"]]);
-  expect(relay.stats().viewers).toBe(1);
-  await vi.waitFor(() => expect(relay.stats().viewers).toBe(0), { timeout: 13_000 });
-  expect(seen()).toEqual([[0, "livekit"]]);
-}, 70_000);
+  page.visibilityState = "visible"; flowing = true; page.dispatchEvent(new Event("visibilitychange"));
+
+  // The relay link is lost, and LiveKit brings the picture while the slot is renewed: the relay does not open again.
+  flowing = false;
+  await vi.waitFor(() => expect(seen()).toEqual([[0, "relay"]]), { timeout: 8000 });
+  let release = () => {}; held = new Promise<void>(resolve => { release = resolve; });
+  const renewals = spectates; lapse(); await gone();
+  await vi.waitFor(() => expect(spectates).toBeGreaterThan(renewals), { timeout: 8000 });
+  flowing = true;
+  await vi.waitFor(() => expect(seen()).toEqual([[0, "livekit"]]), { timeout: 2000 });
+  release(); held = undefined;
+  await new Promise(resolve => setTimeout(resolve, 700));
+  expect([relay.stats().viewers, service.isSpectating(slug, "g", 103), seen()]).toEqual([0, true, [[0, "livekit"]]]);
+}, 100_000);

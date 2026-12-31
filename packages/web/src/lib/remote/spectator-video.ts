@@ -17,9 +17,23 @@ const REFUSED_RETRY_MS = 60_000;
 /** On the website the relay opens after a seat had no LiveKit picture for this long, and closes after every seat had one for this long. */
 const RELAY_OPEN_MS = 3000;
 const RELAY_CLOSE_MS = 10_000;
+/** A LiveKit track is a picture only while it decodes frames: none for this long and it is not one. */
+const LIVEKIT_STALL_MS = 3000;
+const FRAME_CHECK_MS = 500;
 export const UNDECODABLE_VIDEO = "This browser cannot decode table video.";
 /** The two transports. Each one fails and comes back alone. */
 type Lane = "room" | "relay";
+
+/** Frames that a LiveKit track has decoded so far. Undefined: not known yet. A track that cannot say counts as always decoding. */
+async function decodedFrames(track: RemoteVideoTrack): Promise<number | undefined> {
+  if (!track.getRTCStatsReport) return Date.now();
+  const report = await track.getRTCStatsReport().catch(() => undefined);
+  let count: number | undefined;
+  report?.forEach((entry: { type?: string; kind?: string; framesDecoded?: number }) => {
+    if (entry.type === "inbound-rtp" && entry.kind === "video") count = entry.framesDecoded ?? Date.now();
+  });
+  return count;
+}
 
 /** A server-minted phone identity. A spectator has no phone roster, and the server removes a revoked phone from the room. */
 function phoneSeat(identity: string, metadata: string | undefined, guildId: string, slug: string, members: VideoMember[]): number | undefined {
@@ -36,6 +50,7 @@ function phoneSeat(identity: string, metadata: string | undefined, guildId: stri
  *
  * A desktop camera app sends to LiveKit only while it sees someone in the room who can watch, and a spectator is hidden from it. So a seat
  * without a LiveKit picture is also taken from the `/remote-video` relay, which the app always feeds. One feed per seat, LiveKit first.
+ * A LiveKit picture means decoded frames (`checkFrames`), so a track that is subscribed but stalled gives way to the relay.
  *
  * Video ends with the spectator slot, which only requests keep (a suspended or throttled page can miss them). So a lost link renews the
  * slot first and then connects with a new token (`recover`). The server decides: a person who may not watch stays out.
@@ -60,6 +75,11 @@ export class SpectatorVideo {
   private needsClick = false;
   /** The page is being left (the slot was just freed): no renewal until it is shown again. */
   private away = false;
+  /** What each subscribed LiveKit track has decoded: `at` is when the count last grew; `flowing` is unset until the first frame. */
+  private frames = new WeakMap<object, { count: number; at: number; flowing?: boolean }>();
+  private frameCheck?: ReturnType<typeof setInterval>;
+  private checking = false;
+  private visibleSince = 0;
   /** Seats with a LiveKit picture, and seats shown from the relay. */
   private live = new Set<number>();
   private relayed = new Set<number>();
@@ -83,6 +103,7 @@ export class SpectatorVideo {
       window.addEventListener("pagehide", this.leaving);
     }
     const sync = () => this.sync();
+    if (!this.wsMode) this.frameCheck = setInterval(() => void this.checkFrames(), FRAME_CHECK_MS);
     this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
     for (const event of [RoomEvent.TrackPublished, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed, RoomEvent.TrackUnpublished, RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.ParticipantMetadataChanged, RoomEvent.ConnectionStateChanged]) this.room.on(event, sync);
     this.room.on(RoomEvent.Disconnected, reason => {
@@ -126,11 +147,12 @@ export class SpectatorVideo {
   /**
    * Asks the player who owns a feed to read the card at a point of the frame (0..1). Same reader and same answer as a seated player's click.
    * One request at a time per spectator, at most one a second; the owner checks the same limit.
-   * Undefined: there is no one to ask (a picture from the relay, no connection, no player). `NO_ANSWER`: the owner was asked and named nothing.
+   * Undefined: there is no one to ask (a picture from the relay, no connection, no player, or the owner is not in the LiveKit room,
+   * as for a player in Discord whose camera app publishes there). `NO_ANSWER`: the owner was asked and named nothing.
    */
   async requestRead(owner: number, x: number, y: number): Promise<RecognitionAnswer | undefined> {
     const member = this.options.members.find(m => m.seat === owner && m.userId !== null);
-    if (!member || this.wsMode || this.relayed.has(owner) || this.room.state !== ConnectionState.Connected) return undefined;
+    if (!member || this.wsMode || this.relayed.has(owner) || this.room.state !== ConnectionState.Connected || !this.room.remoteParticipants.has(`remote-user-${member.userId}`)) return undefined;
     const now = Date.now();
     if (this.reads.size || now - this.lastRead < SPECTATOR_READ_GAP_MS) throw new Error("Wait before reading another card");
     this.lastRead = now;
@@ -154,10 +176,36 @@ export class SpectatorVideo {
     if (this.closed) return;
     this.snapshot = { ...this.snapshot, ...value }; for (const listener of this.listeners) listener();
   }
+  private hidden() { return typeof document !== "undefined" && document.visibilityState === "hidden"; }
+  /**
+   * Counts decoded frames from the receiver, not from a `<video>`: a track that is not on screen is judged too, and a slow timer of a
+   * hidden tab only compares counts. A hidden tab never turns a picture into none, because a browser may stop decoding there.
+   */
+  private async checkFrames() {
+    if (this.checking || this.closed) return;
+    this.checking = true;
+    let changed = false;
+    try {
+      const tracks = [...this.room.remoteParticipants.values()].flatMap(participant => [...participant.trackPublications.values() as Iterable<RemoteTrackPublication>])
+        .flatMap(publication => publication.videoTrack ? [publication.videoTrack as RemoteVideoTrack] : []);
+      await Promise.all(tracks.map(async track => {
+        const count = await decodedFrames(track);
+        if (count === undefined) return;
+        const now = Date.now(), seen = this.frames.get(track) ?? { count: 0, at: now };
+        let { flowing } = seen, { at } = seen;
+        if (count > seen.count) { flowing = true; at = now; }
+        else if (flowing && !this.hidden() && now - Math.max(at, this.visibleSince) >= LIVEKIT_STALL_MS) flowing = false;
+        changed ||= flowing !== seen.flowing;
+        this.frames.set(track, { count, at, flowing });
+      }));
+    } finally { this.checking = false; }
+    if (changed) this.sync();
+  }
   /** One feed per seat from both transports, and the state of the better one. */
   private sync() {
     if (this.closed) return;
-    const feeds = new Map<number, { seat: number; video: RemoteVideoTrack; phone: boolean; muted: boolean }>();
+    const feeds = new Map<number, { seat: number; video: RemoteVideoTrack; phone: boolean }>();
+    const fromRelay = this.relayFeeds();
     for (const participant of this.wsMode ? [] : this.room.remoteParticipants.values()) {
       const seat = this.seatOf(participant), phone = participant.identity.startsWith("remote-phone-");
       for (const publication of participant.trackPublications.values() as Iterable<RemoteTrackPublication>) {
@@ -165,13 +213,16 @@ export class SpectatorVideo {
         if (publication.isDesired !== wanted) publication.setSubscribed(wanted);
         if (!wanted) continue;
         publication.setVideoQuality(this.layer);
+        const video = publication.videoTrack as RemoteVideoTrack | undefined;
+        if (!video || publication.isMuted) continue;
+        // A hidden tab cannot judge a new track: it counts, unless the relay already shows the seat.
+        const flowing = this.frames.get(video)?.flowing ?? (this.hidden() && !fromRelay.some(feed => feed.seat === seat));
         // As at the table: a seat's phone replaces its webcam.
-        if (publication.videoTrack && !feeds.get(seat!)?.phone) feeds.set(seat!, { seat: seat!, video: publication.videoTrack as RemoteVideoTrack, phone, muted: publication.isMuted });
+        if (flowing && !feeds.get(seat!)?.phone) feeds.set(seat!, { seat: seat!, video, phone });
       }
     }
-    this.live = new Set([...feeds.values()].filter(feed => !feed.muted).map(feed => feed.seat));
-    // A muted LiveKit track shows no picture: a relay picture of the seat goes before it.
-    const relayed = this.relayFeeds().filter(feed => !this.live.has(feed.seat));
+    this.live = new Set(feeds.keys());
+    const relayed = fromRelay.filter(feed => !this.live.has(feed.seat));
     this.relayed = new Set(relayed.map(feed => feed.seat));
     const shown = new Map<number, { seat: number; video: RemoteVideoTrack }>([...feeds.values()].map(({ seat, video }) => [seat, { seat, video }]));
     for (const feed of relayed) shown.set(feed.seat, feed);
@@ -304,12 +355,14 @@ export class SpectatorVideo {
     }
     // Stop watching was pressed while the request ran: free the slot that it took.
     if (hasStoppedWatching(slug)) { void stopWatching(slug); return; }
+    // LiveKit may have brought every picture while the request ran: the relay must not open for nothing.
+    if (lane === "relay" && !this.relayWanted()) { this.relayLost = false; this.lanes.relay.error = ""; this.sync(); return; }
     if (!this.closed && !this.away) await (lane === "room" ? this.connectRoom() : this.connectWs());
   }
   /** A page that comes back recovers what is down at once, without the wait of a backoff. */
   private shown = () => {
     if (document.visibilityState !== "visible") return;
-    this.away = false;
+    this.away = false; this.visibleSince = Date.now();
     if (this.closed || this.needsClick) return;
     if (!this.wsMode && this.room.state !== ConnectionState.Connected) { this.reset("room"); void this.recover("room"); }
     // On the website the relay is only brought back here when it was in use: `plan` alone opens it the first time.
@@ -329,7 +382,7 @@ export class SpectatorVideo {
       window.removeEventListener("pageshow", this.shown);
       window.removeEventListener("pagehide", this.leaving);
     }
-    this.reset("room"); this.reset("relay"); clearTimeout(this.relayPlan); this.closed = true;
+    this.reset("room"); this.reset("relay"); clearTimeout(this.relayPlan); clearInterval(this.frameCheck); this.closed = true;
     for (const read of this.reads.values()) { clearTimeout(read.timer); read.resolve(NO_ANSWER); }
     this.reads.clear(); this.listeners.clear(); this.tracks.clear(); this.vision.clear(); this.dropViewer(); void this.room.disconnect();
   }
