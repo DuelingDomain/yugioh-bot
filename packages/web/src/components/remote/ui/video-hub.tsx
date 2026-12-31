@@ -137,6 +137,8 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const solo = room.solo;
   const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[]}>(`remote-phones:${room.slug}`, async () => {
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
+    // A server or gateway failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
+    if (response.status >= 500 || response.status === 429) throw new Error(`Camera roster unavailable (${response.status})`);
     if (!response.ok) return {phones:[],modes:[]};
     return response.json();
   }, {refreshInterval:1500});

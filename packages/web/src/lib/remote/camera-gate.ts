@@ -10,24 +10,36 @@ import { waitingForCameras } from "./camera-wait";
  * (its own webcam preview, or the companion's feed as it arrives from table video). Kept in memory in the one web process.
  */
 export const CAMERA_GRACE_MS = 10_000;
+/** A hidden tab's timers can be slowed to once a minute, so its last "live" counts this long. An explicit "not live" ends it at once. */
+export const CAMERA_HIDDEN_GRACE_MS = 90_000;
 const FORGET_MS = 10 * 60_000;
-type Beat = { liveAt?: number; seenAt: number };
+/** `tabs`: until when each tab's last "live" report counts. A tab that says "not live" takes its own entry out. */
+type Beat = { liveAt?: number; seenAt: number; tabs: Map<string, number> };
 const store = globalThis as typeof globalThis & { __remoteCameraBeats?: Map<string, Beat> };
 const beats = () => store.__remoteCameraBeats ??= new Map<string, Beat>();
 const keyOf = (slug: string, userId: number) => `${slug}:${userId}`;
 
-export function reportCamera(slug: string, userId: number, live: boolean, now = Date.now()): void {
-  const all = beats(), key = keyOf(slug, userId), beat = all.get(key) ?? { seenAt: now };
-  if (live) beat.liveAt = now;
+export function reportCamera(slug: string, userId: number, live: boolean, from: { tab?: string; hidden?: boolean } = {}, now = Date.now()): void {
+  const all = beats(), key = keyOf(slug, userId), beat = all.get(key) ?? { seenAt: now, tabs: new Map<string, number>() };
+  const tab = from.tab ?? "";
+  if (live) { beat.liveAt = now; beat.tabs.set(tab, now + (from.hidden ? CAMERA_HIDDEN_GRACE_MS : CAMERA_GRACE_MS)); }
+  else {
+    // A tab that counted as live until now had a picture until now: the grace for Ready starts here.
+    if (now <= (beat.tabs.get(tab) ?? 0)) beat.liveAt = now;
+    beat.tabs.delete(tab);
+  }
   all.set(key, beat);
   for (const [other, entry] of all) if (now - (entry.liveAt ?? entry.seenAt) > FORGET_MS) all.delete(other);
 }
 /** A person who takes or gives up a seat starts with no camera. */
 export function forgetCamera(slug: string, userId: number): void { beats().delete(keyOf(slug, userId)); }
 
-const live = (slug: string, userId: number, now: number) => {
+/** Some tab's last word is "live" and still counts. This is what Ready and Start need: an explicit loss ends it at once. */
+const live = (slug: string, userId: number, now: number) => [...(beats().get(keyOf(slug, userId))?.tabs.values() ?? [])].some(until => now <= until);
+/** A ready player stays ready: live now, or only a short loss or silence. */
+const holds = (slug: string, userId: number, now: number) => {
   const liveAt = beats().get(keyOf(slug, userId))?.liveAt;
-  return liveAt !== undefined && now - liveAt <= CAMERA_GRACE_MS;
+  return live(slug, userId, now) || (liveAt !== undefined && now - liveAt <= CAMERA_GRACE_MS);
 };
 
 export type LobbyCameraSeat = { seat: number; userId: number; name: string; ready: boolean };
@@ -46,11 +58,11 @@ export function cameraPasses(slug: string, seat: LobbyCameraSeat, manual: readon
   return gateOff() || live(slug, seat.userId, now) || (NO_CAMERA_ENABLED && manual.includes(seat.seat));
 }
 
-/** Seats whose camera is live, and seats that had a camera and lost it ("Camera off"). */
+/** Seats whose camera is live, and seats that had a camera and lost it for longer than the grace ("Camera off"). */
 export function cameraStates(slug: string, seats: readonly LobbyCameraSeat[], now = Date.now()): { live: number[]; off: number[] } {
   return {
     live: seats.filter(seat => live(slug, seat.userId, now)).map(seat => seat.seat),
-    off: seats.filter(seat => !live(slug, seat.userId, now) && beats().get(keyOf(slug, seat.userId))?.liveAt !== undefined).map(seat => seat.seat),
+    off: seats.filter(seat => !holds(slug, seat.userId, now) && beats().get(keyOf(slug, seat.userId))?.liveAt !== undefined).map(seat => seat.seat),
   };
 }
 
@@ -60,9 +72,9 @@ export function cameraStates(slug: string, seats: readonly LobbyCameraSeat[], no
  */
 export function lostCameras(slug: string, seats: readonly LobbyCameraSeat[], manual: readonly number[], now = Date.now()): LobbyCameraSeat[] {
   return seats.filter(seat => {
-    if (!seat.ready || cameraPasses(slug, seat, manual, now)) return false;
+    if (!seat.ready || cameraPasses(slug, seat, manual, now) || holds(slug, seat.userId, now)) return false;
     const key = keyOf(slug, seat.userId), beat = beats().get(key);
-    if (!beat) { beats().set(key, { seenAt: now }); return false; }
+    if (!beat) { beats().set(key, { seenAt: now, tabs: new Map() }); return false; }
     return now - (beat.liveAt ?? beat.seenAt) > CAMERA_GRACE_MS;
   });
 }

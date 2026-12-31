@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from "react";
 import useSWR from "swr";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { workerInterval } from "@/lib/remote/keep-alive";
-import { remoteApi } from "./api";
+import { remoteApi, tabId } from "./api";
 
 /** The lobby's camera state of each seat (GET and POST /api/remote/[slug]/cameras). */
 export type LobbyCameras = { on: number[]; manual: number[]; live: number[]; off: number[] };
@@ -24,11 +24,21 @@ export function useCameraHeartbeat(room: RemoteRoom, live: boolean | null) {
   const beat = useCallback(async () => {
     const { live, mutate } = current.current;
     if (!enabled || live === null) return;
-    try { await mutate(await remoteApi<LobbyCameras>(`/${slug}/cameras`, { live }), { revalidate: false }); }
+    try { await mutate(await remoteApi<LobbyCameras>(`/${slug}/cameras`, { live, tab: tabId, hidden: document.hidden }), { revalidate: false }); }
     catch { /* The next beat tries again. */ }
   }, [slug, enabled]);
   useEffect(() => { void beat(); }, [beat, live]);
-  // A worker timer: a covered or background window slows ordinary timers to more than the server's grace.
-  useEffect(() => { if (enabled) return workerInterval(() => void beat(), BEAT_MS); }, [enabled, beat]);
+  // A worker timer: a covered or background window slows ordinary timers to more than the server's grace. Where a worker is
+  // not allowed, the report says the page is hidden, and the server then waits longer. Going to the background reports at once;
+  // a page that closes or reloads says that its picture is gone.
+  useEffect(() => {
+    if (!enabled) return;
+    const stop = workerInterval(() => void beat(), BEAT_MS);
+    const shown = () => void beat();
+    const gone = () => void fetch(`/api/remote/${slug}/cameras`, { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ live: false, tab: tabId }) }).catch(() => undefined);
+    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("pagehide", gone);
+    return () => { stop(); document.removeEventListener("visibilitychange", shown); window.removeEventListener("pagehide", gone); };
+  }, [enabled, beat, slug]);
   return { cameras: data, beat };
 }

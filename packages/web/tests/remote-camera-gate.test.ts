@@ -31,7 +31,7 @@ it("lets Ready and Start through only with a live camera, and makes a ready play
     const response = await remoteMutation(request(body), context, operation);
     return { status: response.status, body: await response.json() };
   };
-  const beat = async (userId: number, live: boolean) => { mocks.userId = userId; return (await cameras.POST(request({ live }), context)).json(); };
+  const beat = async (userId: number, live: boolean, hidden = false) => { mocks.userId = userId; return (await cameras.POST(request({ live, tab: `tab-of-${userId}`, hidden }), context)).json(); };
 
   // A direct request without a camera is refused.
   expect(await as(101, "ready", { ready: true })).toMatchObject({ status: 409, body: { code: "CAMERA_REQUIRED" } });
@@ -44,13 +44,26 @@ it("lets Ready and Start through only with a live camera, and makes a ready play
   await beat(101, true);
   expect((await beat(102, false)).off).toEqual([]);
   expect(service.get(slug, "gate", 101).seats[1]!.ready).toBe(true);
-  vi.advanceTimersByTime(6_000);
+  vi.advanceTimersByTime(11_000);
   expect(await beat(101, true)).toMatchObject({ live: [0], off: [1] });
   expect(service.get(slug, "gate", 101).seats[1]!.ready).toBe(false);
 
   // Also a ready seat cannot be started around: the server names who is missing.
   service.ready(slug, "gate", 102, true);
   expect(await as(101, "start")).toMatchObject({ status: 409, body: { code: "CAMERA_MISSING", error: "Waiting for P102's camera." } });
+  await beat(102, true);
+
+  // A background tab can report only once a minute: its "live" keeps the seat ready and startable.
+  await beat(102, true, true);
+  vi.advanceTimersByTime(60_000);
+  expect(await beat(101, true)).toMatchObject({ live: [0, 1], off: [] });
+  expect(service.get(slug, "gate", 101).seats[1]!.ready).toBe(true);
+
+  // An explicit loss: Start is refused at once, and Ready stays for the grace.
+  expect((await beat(102, false)).live).toEqual([0]);
+  expect(await as(101, "start")).toMatchObject({ status: 409, body: { code: "CAMERA_MISSING" } });
+  expect(service.get(slug, "gate", 101).seats[1]!.ready).toBe(true);
+  await beat(101, true);
   await beat(102, true);
   expect((await as(101, "start")).status).toBe(200);
 });

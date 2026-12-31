@@ -1,4 +1,4 @@
-import { manualSeats, notifyRemoteChange, remoteBody, remoteError, remoteJson, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
+import { manualSeats, notifyRemoteChange, remoteBody, remoteError, remoteJson, remoteTabId, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { cameraSeats, cameraStates, lostCameras, reportCamera } from "@/lib/remote/camera-gate";
 import { seatOfUser, setupSteps } from "@/lib/remote/setup-steps";
 import { getDb } from "@/lib/db";
@@ -31,17 +31,18 @@ export async function GET(_request: Request, context: RemoteRouteContext) {
 }
 
 /**
- * A seated player's heartbeat: `{live}` says whether this browser shows the player's camera picture. A ready player whose
+ * A seated player's heartbeat: `{live}` says whether this browser shows the player's camera picture (`tab` names the page,
+ * `hidden` says it is in the background, where its timers can be slow). A ready player whose
  * camera stays gone past the grace becomes not ready. The answer is the same as GET.
  */
 export async function POST(request: Request, context: RemoteRouteContext) {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params;
-    const body = await remoteBody(request, ["live"]);
-    remoteAssert(typeof body.live === "boolean", "Invalid camera state");
+    const body = await remoteBody(request, ["live", "tab", "hidden"]);
+    remoteAssert(typeof body.live === "boolean" && (body.hidden === undefined || typeof body.hidden === "boolean"), "Invalid camera state");
     remoteAssert(seatOfUser(slug, actor.guildId, actor.userId) >= 0, "Remote table not found", 404, "REMOTE_NOT_FOUND");
-    reportCamera(slug, actor.userId, body.live);
+    reportCamera(slug, actor.userId, body.live, { tab: remoteTabId(body.tab), hidden: body.hidden === true });
     const lost = lostCameras(slug, cameraSeats(slug, actor.guildId), await manualSeats(slug, actor.guildId));
     for (const seat of lost) actor.remote.ready(slug, actor.guildId, seat.userId, false);
     if (lost.length) await notifyRemoteChange(slug, actor.guildId);
