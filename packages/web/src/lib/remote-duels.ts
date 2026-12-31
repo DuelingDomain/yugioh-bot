@@ -86,14 +86,14 @@ export async function notifyRemoteChange(slug: string, guildId: string) {
   if (!result.ok) log("warn", "Remote broadcast unavailable", { status: result.status });
 }
 export type RemoteRouteContext = { params: Promise<{ slug: string }> };
-export async function remoteMutation(request: Request, context: RemoteRouteContext, operation: "seat" | "leave" | "close" | "ready" | "start" | "actions" | "deck" | "format" | "activity" | "rematch" | "transfer-host") {
+export async function remoteMutation(request: Request, context: RemoteRouteContext, operation: "seat" | "leave" | "close" | "ready" | "start" | "actions" | "deck" | "format" | "activity" | "rematch" | "lobby" | "transfer-host") {
   const started=performance.now(),timings:string[]=[];
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params;
-    const keys = { rematch: ["answer"], seat: ["seat"], "transfer-host": ["seat"], leave: [], close: [], activity: [], ready: ["ready"], start: [], actions: ["baseSeq", "action"], deck: ["savedDeckId", "seat"], format: ["format", "bestOf", "rules", "showCardsSetFromDeck", "revealedHand", "firstPlayer", "matchTimeMinutes"] };
+    const keys = { rematch: ["answer"], lobby: [], seat: ["seat"], "transfer-host": ["seat"], leave: [], close: [], activity: [], ready: ["ready"], start: [], actions: ["baseSeq", "action"], deck: ["savedDeckId", "seat"], format: ["format", "bestOf", "rules", "showCardsSetFromDeck", "revealedHand", "firstPlayer", "matchTimeMinutes"] };
     // Empty bodies are accepted for the bodyless operations.
-    const body = operation === "leave" || operation === "close" || operation === "start" || operation === "activity" ? {} : await remoteBody(request, keys[operation]);
+    const body = operation === "leave" || operation === "close" || operation === "start" || operation === "activity" || operation === "lobby" ? {} : await remoteBody(request, keys[operation]);
     // A website session at a DuelCam voice-channel table: its Activity check-ins stop counting (no stale seat release).
     if (actor.source !== "discord_activity") actor.remote.seenFromWebsite(slug, actor.guildId, actor.userId);
     let result;
@@ -120,6 +120,7 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
       case "rematch":
         remoteAssert(body.answer === "request" || body.answer === "accept" || body.answer === "decline", "Invalid rematch answer");
         result = actor.remote.rematch(slug, actor.guildId, actor.userId, body.answer); break;
+      case "lobby": result = actor.remote.returnToLobby(slug, actor.guildId, actor.userId); break;
       case "leave": result = actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { handover: actor.source === "discord_activity" }); break;
       // The host ends the lobby table: no handover, also in a voice channel.
       case "close": result = actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { hostOnly: true }); break;

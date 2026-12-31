@@ -42,7 +42,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     try { return newest(await remoteApi<RemoteRoom>(`/${slug}`)); }
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
   }, [slug, newest, watchAsAdmin]);
-  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && latest.endReason === "game" && latest.mySeat >= 0 && !latest.solo && !latest.tournamentMatchId ? 2000 : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
+  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && (latest.endReason === "game" || latest.endReason === "forfeit") && !latest.solo && !latest.tournamentMatchId ? (latest.mySeat >= 0 ? 2000 : 4000) : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
     still here (a DuelCam voice-channel lobby frees a seat whose player stopped checking in, see seenFromWebsite). */ refreshWhenHidden: watching || heldSeat });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -214,6 +214,24 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     } catch (e) { setError(isTransientError(e) ? "Could not reach the table. Try again in a moment." : (e as Error).message); void mutate(); return false; } finally { setBusy(false); }
   }, [slug, router, mutate, activity]);
 
+  const openTable = useCallback((next: string) => router.push(remotePath(`/duels/remote/${encodeURIComponent(next)}`)), [router]);
+  /** "Return to lobby" after a finished match: the server keeps one new lobby for the players. Go there. */
+  const returnToLobby = useCallback(async () => {
+    setBusy(true); setError("");
+    try {
+      const next = (await remoteApi<RemoteRoom>(`/${slug}/lobby`, {})).rematch?.slug;
+      if (next) openTable(next);
+      await mutate();
+    } catch (e) { setError(isTransientError(e) ? "Could not reach the table. Try again in a moment." : (e as Error).message); void mutate(); } finally { setBusy(false); }
+  }, [slug, mutate, openTable]);
+  /** The lobby that another player opened. The seat is kept; if it was freed meanwhile, take it again. */
+  const joinLobby = useCallback(async (next: string, seat: number) => {
+    setBusy(true);
+    try { await remoteApi(`/${next}/seat`, { seat }); } catch { /* The lobby shows which seats are free. */ }
+    openTable(next);
+    setBusy(false);
+  }, [openTable]);
+
   /** Lobby-only host setting; the server validates permissions and clears Ready marks. */
   const setBestOf = useCallback((bestOf: RemoteBestOf) => operation("format", { bestOf }), [operation]);
 
@@ -304,5 +322,5 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     dataHandlers.current.add(handler); return () => { dataHandlers.current.delete(handler); };
   }, []);
 
-  return { slug, room, loadError, busy, error, setError, reconnecting, realtime, operation, setBestOf, action, transaction, mutate, sendData, onData };
+  return { slug, room, loadError, busy, error, setError, reconnecting, realtime, operation, setBestOf, returnToLobby, joinLobby, action, transaction, mutate, sendData, onData };
 }

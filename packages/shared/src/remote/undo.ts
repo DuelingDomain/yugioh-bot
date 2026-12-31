@@ -4,7 +4,7 @@ import { ygoBattleAllowed } from "./phases.js";
 import { remoteAssert, remoteOrderedPileContains, type RemoteAction } from "./actions.js";
 import { remotePhysicalSlot, remotePublicCard } from "./deck-checks.js";
 import { isRemoteTimerEdit, remoteTimerDurationLabel, startRemoteMatchClock } from "./match-clock.js";
-import { REMOTE_EXTRA_TURNS } from "./match-contract.js";
+import { REMOTE_EXTRA_TURNS, type RemoteMatchClock } from "./match-contract.js";
 import { remoteFirstPending, remoteGameDecided } from "./match.js";
 import { parkRemoteFieldDeparture, remoteFieldZone } from "./twin-placement.js";
 import type { RemotePosition, RemoteState, RemoteUndoEntry } from "./types.js";
@@ -161,6 +161,27 @@ export function rememberRemoteAction(before: RemoteState, next: RemoteState, act
   next.undo = { actionId: action.idempotencyKey, at: next.updatedAt, before: previous };
 }
 
+function timerSetting(clock: RemoteMatchClock | undefined) {
+  if (!clock) return clock;
+  const setting = { ...clock };
+  delete setting.startedAt; delete setting.remainingMs;
+  return setting;
+}
+
+/** The timer as it would stand if the edit had not happened: the time played since the edit also counts on the old timer, and pauses still do not. */
+function timerBeforeEdit(current: RemoteMatchClock | undefined, entry: RemoteUndoEntry, before: RemoteMatchClock, after: RemoteMatchClock | undefined): RemoteMatchClock {
+  const used = (clock: RemoteMatchClock | undefined) => clock?.startedAt !== undefined ? entry.at - clock.startedAt
+    : clock?.remainingMs !== undefined ? clock.minutes * 60_000 - clock.remainingMs : 0;
+  const difference = used(before) - used(after);
+  const restored = { ...before };
+  delete restored.startedAt; delete restored.remainingMs;
+  if (current?.startedAt !== undefined) return { ...restored, startedAt: current.startedAt - difference };
+  if (before.startedAt === undefined && before.remainingMs === undefined && current?.remainingMs === undefined) return restored;
+  const sinceEdit = current?.remainingMs !== undefined && after ? after.minutes * 60_000 - current.remainingMs : 0;
+  const duration = before.minutes * 60_000;
+  return { ...restored, remainingMs: Math.min(duration, Math.max(0, duration - sinceEdit - difference)) };
+}
+
 function restoredPosition(state: RemoteState, entry: RemoteUndoEntry, fieldDeparturesOn = true): RemotePosition {
   const before = entry.before ?? (state.undo?.actionId === entry.actionId ? state.undo.before : undefined);
   const after = entry.after ?? (state.undo?.actionId === entry.actionId ? remotePosition(state) : undefined);
@@ -173,7 +194,8 @@ function restoredPosition(state: RemoteState, entry: RemoteUndoEntry, fieldDepar
     const startedAt = afterClock?.startedAt === undefined && clockMayHaveStarted ? state.match.clock?.startedAt : undefined;
     const expectedClock = afterClock && startedAt !== undefined ? { ...afterClock, startedAt } : afterClock;
     const superseded = state.undoHistory?.some(item => item.order > entry.order && !item.undone && isRemoteTimerEdit(item.action));
-    remoteAssert(!superseded && equal(state.match.clock, expectedClock), "The match timer changed after this action", 409, "UNDO_CONFLICT");
+    // Starting, pausing and continuing the timer between games is not a change of the timer.
+    remoteAssert(!superseded && equal(timerSetting(state.match.clock), timerSetting(expectedClock)), "The match timer changed after this action", 409, "UNDO_CONFLICT");
     const clock = before.match.clock;
     const calledTurn = clock?.offAt === undefined ? clock?.called?.turn : undefined;
     remoteAssert(calledTurn == null || (state.match.phase === "duel" && state.turn >= calledTurn && state.turn <= calledTurn + REMOTE_EXTRA_TURNS),
@@ -369,13 +391,17 @@ export function remoteUndoLinkedIds(state: RemoteState, targetActionId: string):
   return ids;
 }
 
-export function undoRemoteAction(state: RemoteState, action: Extract<RemoteAction, {type: "undo"}>, fieldDeparturesOn = true): RemoteState {
+export function undoRemoteAction(state: RemoteState, action: Extract<RemoteAction, {type: "undo"}>, fieldDeparturesOn = true, pausedClock = true): RemoteState {
   const entry = state.undoHistory?.find(e => e.actionId === action.targetActionId);
   remoteAssert(entry, "Undo is limited to your last 20 recent actions in the current and previous turn", 409, "UNDO_UNAVAILABLE");
   const reason = remoteUndoReason(state, entry, action.actorSeat, false, false, fieldDeparturesOn);
   remoteAssert(!reason, reason ?? "Undo unavailable", 409, "UNDO_CONFLICT");
   const next = restoreRemoteUndo(state, entry, fieldDeparturesOn);
   next.updatedAt = action.at ?? state.updatedAt;
+  const before = entry.before?.match?.clock;
+  if (pausedClock && isRemoteTimerEdit(entry.action) && entry.before && before) {
+    next.match = { ...next.match, clock: timerBeforeEdit(state.match.clock, entry, before, entry.after?.match?.clock) };
+  }
   if (next.match.phase === "duel" && !remoteFirstPending(next.match)) {
     startRemoteMatchClock(next.match, next.updatedAt);
   }

@@ -7,12 +7,12 @@ import x from "./surrender.module.css";
 /** "Surrender this game?" The Cancel button has the focus, so Enter never gives the game up by accident. */
 export function SurrenderConfirm({ open, mode = "game", game, bestOf, seatCount, solo, practice = false, endsMatch = false, name, busy, onConfirm, onCancel }: {
   open: boolean; /** "game": lose this game. "match": quit the whole match, which cannot be undone. */ mode?: "game" | "match"; /** The game in progress: 1, 2 or 3. */ game: number; bestOf: number; seatCount: number;
-  /** A solo table: the seat whose turn it is gives up, to end the test game. */ solo: boolean; /** One seat: the same dialog ends the practice table. */ practice?: boolean; /** Best of 3: losing this game also loses the match. */ endsMatch?: boolean; /** Who gives up. */ name: string;
+  /** A solo table: the seat whose turn it is gives up, to end the test game. */ solo: boolean; /** One seat: the same dialog ends the practice table. */ practice?: boolean; /** This also decides the match: the last needed game of a best of three, or a quit that leaves one player. */ endsMatch?: boolean; /** Who gives up. */ name: string;
   busy: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
   if (!open) return null;
   const quit = mode === "match";
-  const body = practice ? "The table closes and you go back. You can start a new one at any time." : quit ? (seatCount > 2 ? "You leave the match for good. The others play on without you. This cannot be undone." : "You lose the whole match and your opponent wins. This cannot be undone.")
+  const body = practice ? "The table closes and you go back. You can start a new one at any time." : quit ? (seatCount > 2 && !endsMatch ? "You leave the match for good. The others play on without you. This cannot be undone." : "You lose the whole match and your opponent wins. This cannot be undone.")
     : solo ? `${name} gives up. The test game ends right away.`
     : seatCount > 2 ? "You are out of this game right away. The others play on."
       : bestOf === 3 ? endsMatch ? "You lose this game and the match. Your opponent wins." : "You lose this game. Side decking starts next."
@@ -47,13 +47,11 @@ export function DeckMenu({ open, anchor, deckCards, practice = false, onView, on
 }
 
 /**
- * Surrender and Quit for the screens that cover the top bar: the die roll, the result and side decking.
- * Surrender is only offered while a game is live (the die roll); between games only Quit makes sense.
+ * Surrender for the die roll, which covers the top bar. The result and side decking screens have their own Quit match button.
  */
-export function LeaveDock({ onSurrender, onQuit }: { onSurrender?: () => void; onQuit?: () => void }) {
-  if (!onSurrender && !onQuit) return null;
+export function LeaveDock({ onSurrender }: { onSurrender?: () => void }) {
+  if (!onSurrender) return null;
   return <div className={x.dock} role="group" aria-label="Leave" data-testid="leave-dock">
-    {onSurrender ? <button type="button" className={`${s.btn} ${s.sm} ${x.dockBtn}`} onClick={onSurrender} data-testid="dock-surrender">Surrender</button> : null}
-    {onQuit ? <button type="button" className={`${s.btn} ${s.sm} ${x.dockBtn}`} onClick={onQuit} data-testid="dock-quit">Quit match</button> : null}
+    <button type="button" className={`${s.btn} ${s.sm} ${x.dockBtn}`} onClick={onSurrender} data-testid="dock-surrender">Surrender</button>
   </div>;
 }

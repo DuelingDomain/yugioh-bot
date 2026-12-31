@@ -183,7 +183,7 @@ function advance(state: RemoteState, at: number, initialState: GameModule["initi
   const firstSeat = state.seats[chosen].accountDeleted ? state.seats.find(s=>!s.accountDeleted)!.seat : chosen;
   const next = initialState({ seatCount: state.seatCount, firstSeat, bestOf: match.bestOf, tournament: state.tournament });
   next.match = match; next.match.phase = "duel";
-  // A casual table times each game on its own: the new game begins with the full configured time and no time call.
+  // Historic casual events (`matchTimerReset`): the new game began with the full configured time and no time call.
   if (resetClock && match.clock?.minutes && match.clock.offAt === undefined) {
     match.clock.startedAt = at;
     delete match.clock.called; delete match.clock.result; delete match.clock.tiedSeats;
@@ -291,13 +291,13 @@ export function reduceRemoteMatch(state: RemoteState, input: RemoteAction, initi
     remoteAssert(match.phase === "result", "Continue requires a nonfinal game result", 409);
     const extendedFor = next.seats.filter(s => !!next.deckChecks.registrations[s.seat]).map(s => s.seat);
     match.phase = "siding";
-    // One deadline for the table: a deck list needs the longer time to side, and Ready from every seat still ends siding sooner.
+    // One siding deadline for the table, and Ready from every seat ends siding sooner. Every table gets 3 minutes;
+    // older events gave a longer time when a seat had a deck list.
+    const sideRule = context?.replay ? context.sharedSideClock : 2;
     const sharedMs = extendedFor.length ? REMOTE_SIDE_DECK_MS : REMOTE_SIDE_MS;
-    const seatDeadlines = Object.fromEntries(next.seats.map(s => [s.seat, at + (context?.sharedSideClock === 1 ? sharedMs : extendedFor.includes(s.seat) ? REMOTE_SIDE_DECK_MS : REMOTE_SIDE_MS)]));
-    // Casual tables: the game timer waits during siding and starts again, from its full time, when the next game starts.
-    // A tournament table keeps one timer for the whole match: siding counts and nothing restarts.
+    const seatDeadlines = Object.fromEntries(next.seats.map(s => [s.seat, at + (sideRule === 2 ? REMOTE_SIDE_MS : sideRule === 1 ? sharedMs : extendedFor.includes(s.seat) ? REMOTE_SIDE_DECK_MS : REMOTE_SIDE_MS)]));
     if (gameTimer && match.clock) { delete match.clock.startedAt; delete match.clock.called; }
-    match.siding = { deadline: Math.max(...Object.values(seatDeadlines)), seatDeadlines, ready: next.seats.filter(s=>s.accountDeleted).map(s=>s.seat), extendedFor };
+    match.siding = { deadline: Math.max(...Object.values(seatDeadlines)), seatDeadlines, ready: next.seats.filter(s=>s.accountDeleted).map(s=>s.seat), extendedFor: sideRule === 2 ? [] : extendedFor };
     return next;
   }
   remoteAssert(match.phase === "siding" && match.siding, "Side decking is only available during siding", 409);

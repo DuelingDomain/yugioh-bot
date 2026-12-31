@@ -1,5 +1,5 @@
 import type { DuelDeck } from "@yugidraft/shared/duels";
-import { REMOTE_EXTRA_TURNS, REMOTE_SIDE_DECK_MS, REMOTE_SIDE_MS, remoteGameTimed, remoteMatchDeadline, remoteSideDeadline, remoteTimeTurn, type RemoteGameResult, type RemoteMatch, type RemoteRoom, type RemoteSiding } from "@yugidraft/shared/remote";
+import { REMOTE_EXTRA_TURNS, REMOTE_SIDE_DECK_MS, REMOTE_SIDE_MS, remoteMatchDeadline, remoteSideDeadline, remoteTimeTurn, type RemoteGameResult, type RemoteMatch, type RemoteRoom, type RemoteSiding } from "@yugidraft/shared/remote";
 
 export type Match = RemoteMatch;
 export type MatchGame = RemoteGameResult;
@@ -49,16 +49,8 @@ export function reasonLine(game: MatchGame | undefined, name: (seat: number) => 
   return winnerSeat === null ? "Both players ran out of Life Points." : `${who(winnerSeat)} reduced the last opponent to 0 Life Points.`;
 }
 
-/** The end of a timed game at a casual table, in one sentence (tooltip, timer menu, lobby hint). In a best of three every game gets the full time. */
-export const MATCH_TIME_RULE = `When time runs out, the turn in play is Turn 0. ${REMOTE_EXTRA_TURNS} extra turns follow, then the game goes to the player with the most Life Points. Equal Life Points is a draw. In a best of three, every game starts with the full time.`;
-
-/** The Konami end of a timed tournament match: one timer for the whole match, siding included. */
-export const MATCH_TIME_RULE_TOURNAMENT = `One timer runs for the whole match, siding included. When time runs out, the turn in play is Turn 0. ${REMOTE_EXTRA_TURNS} extra turns follow, then the player with the most Life Points wins. Equal Life Points is a draw.`;
-
-/** The rule text for a table: a tournament table has one match timer. */
-export function matchTimeRule(tournament?: boolean): string {
-  return tournament ? MATCH_TIME_RULE_TOURNAMENT : MATCH_TIME_RULE;
-}
+/** The end of a timed match, in a few sentences (tooltip, timer menu, lobby hint). Casual and tournament tables follow the same rule. */
+export const MATCH_TIME_RULE = `One timer runs for the whole match and pauses between games. When time runs out, the turn in play is Turn 0. ${REMOTE_EXTRA_TURNS} extra turns follow, then the game goes to the player with the most Life Points and the match ends. In a 1v1, the most games won wins the match. A tie is a draw.`;
 
 /**
  * Why the match ended on time. LP text only when Life Points decided it: "Time — Alice won on LP (8,000 vs 3,200)".
@@ -105,23 +97,37 @@ export function clock(ms: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export type MatchClockDisplay = { text: string; label: string; tone?: "amber" | "red" | "muted"; rule?: string };
+export type MatchClockDisplay = { text: string; label: string; tone?: "amber" | "red" | "muted"; rule?: string; /** The timer stands still between games. */ paused?: boolean };
+
+/** The match timer stands still on the result screen and in siding. */
+const betweenGames = (match: Match) => match.phase === "result" || match.phase === "siding";
+
+/** The time left at `at` (server ms): the paused time, else what the running timer shows. */
+function matchTimeLeft(match: Match, at: number): number {
+  const timer = match.clock!;
+  const duration = timer.minutes * 60_000;
+  if (timer.remainingMs !== undefined) return timer.remainingMs;
+  const deadline = remoteMatchDeadline(timer);
+  if (deadline === undefined) return duration;
+  // A table saved before the pause rule can still hold a running timer between games: it stopped when the last game ended.
+  const stop = betweenGames(match) ? Math.min(at, match.games.at(-1)?.endedAt ?? at) : at;
+  return Math.min(duration, Math.max(0, deadline - stop));
+}
 
 /** What the top-bar match clock shows at time `at` (server ms). Undefined when the match has no timer. */
-export function matchClockDisplay(match: Match, turn: number, at: number, tournament?: boolean): MatchClockDisplay | undefined {
+export function matchClockDisplay(match: Match, turn: number, at: number): MatchClockDisplay | undefined {
   const timer = match.clock;
   if (!timer?.minutes) return undefined;
-  const rule = matchTimeRule(tournament);
+  const rule = MATCH_TIME_RULE;
   if (timer.offAt !== undefined) return { text: "No timer", label: "Match timer is off", tone: "muted" };
   if (timer.result) return { text: "Time", label: "Match time is over", tone: "red", rule };
   const extra = remoteTimeTurn({ match, turn });
   if (extra === 0) return { text: "Time · Turn 0", label: "Time. This is Turn 0", tone: "red", rule };
   if (extra !== undefined) return { text: `Extra ${extra}/${REMOTE_EXTRA_TURNS}`, label: `Time. Extra turn ${extra} of ${REMOTE_EXTRA_TURNS}`, tone: "red", rule };
-  const deadline = remoteMatchDeadline(timer);
-  const duration = timer.minutes * 60_000;
-  const left = deadline === undefined ? duration : Math.min(duration, Math.max(0, deadline - at));
+  const left = matchTimeLeft(match, at);
   const text = clock(left).padStart(5, "0");
-  return { text, label: `${remoteGameTimed({ match, tournament }) ? "Game" : "Match"} time left ${text}`, tone: left < 60_000 ? "red" : left < 300_000 ? "amber" : undefined, rule };
+  const paused = betweenGames(match);
+  return { text, label: paused ? `Match timer paused, ${text} left` : `Match time left ${text}`, tone: left < 60_000 ? "red" : left < 300_000 ? "amber" : undefined, rule, ...(paused ? { paused } : {}) };
 }
 
 /** The deck of a seat, as the server holds it now (swaps included). Null: the seat plays with physical cards only. */

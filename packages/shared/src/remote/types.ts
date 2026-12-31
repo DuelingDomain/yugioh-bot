@@ -125,10 +125,13 @@ export type RemoteEvent = {
   effects?: RemoteReductionContext;
   messages?: string[];
 };
-/** A rematch asked for after a finished match. Seats, not user ids; `slug` is the new table once every player agreed. */
-export type RemoteRematch = { requestedBy: number; accepted: number[]; declinedBy?: number; slug?: string };
+/**
+ * What follows a finished match. Seats, not user ids; `slug` is the new table: a rematch once every player agreed, or (`lobby`)
+ * the lobby that the player in `requestedBy` opened with "Return to lobby".
+ */
+export type RemoteRematch = { requestedBy: number; accepted: number[]; declinedBy?: number; slug?: string; lobby?: true };
 export type RemoteTable = {
-  /** Only on a table read for a room view, after the match ended and someone asked for a rematch. */
+  /** Only on a table read for a room view, after the match ended and someone asked for a rematch or returned to the lobby. */
   rematch?: RemoteRematch;
   tournamentMatchId?: number;
   /** Starting mode chosen for this tournament table. Player's choice uses each player's saved preference. */

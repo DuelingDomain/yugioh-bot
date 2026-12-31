@@ -88,7 +88,7 @@ describe("result screen", () => {
     const match = { ...room.state.match, bestOf: 3 as const, phase: "result" as const, games: [{ n: 1, winnerSeat: 1 }] } as ComponentProps<typeof MatchResultScreen>["match"];
     render(<MatchResultScreen room={room} match={match} mySeat={0} name={seat => `Player ${seat + 1}`} final={false} busy={false} undo={null}
       onContinue={vi.fn()} onLeave={vi.fn()} onClose={vi.fn()} onQuit={onQuit} />);
-    const quit = within(screen.getByTestId("match-result")).getByTestId("dock-quit");
+    const quit = within(screen.getByTestId("match-result")).getByTestId("match-quit");
     expect(quit.parentElement).toContainElement(screen.getByTestId("match-continue"));
     fireEvent.click(quit);
     expect(onQuit).toHaveBeenCalledWith(quit);
