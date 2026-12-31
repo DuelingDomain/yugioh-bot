@@ -1002,6 +1002,8 @@
   .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
   .cdRoot .topHud > :last-child { margin-left: auto; }
   .cdRoot .stage { --cd-top-safe: 112px; }
+  /* The way back is its arrow only: a label would push the LP to a third row. The text stays for a screen reader. */
+  .hudTournament > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
 }
 @container command-deck (max-width: 979px) {
   .cdRoot .topHud[data-viewer] { flex-wrap: wrap; justify-content: space-between; }

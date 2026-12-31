@@ -24,7 +24,7 @@ export type BarVoice = {
  * History, Back and whose turn it is. Centre: only the ONE shared phase track (the turn player's). Right: the signals, More,
  * the mic and the violet Pass turn. Surrender and Quit match are in More, never beside OK.
  */
-export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, onSurrender, onQuit, practice = false, activity }: {
+export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, onSurrender, onQuit, exit, practice = false, activity }: {
   players: Player[]; turnSeat: number; turn: number; phase: string; canAct: boolean; nextSeat: number; passHot: boolean;
   /** The turn is mine (never true on a solo test table, where one person plays every seat). */ mine: boolean; turnIn: boolean;
   /** The phase before this one in this turn (`previousYgoPhase`), or null on the first phase. */ backTo: string | null;
@@ -32,6 +32,7 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
   onPass: () => void; /** The table measures this bar (--dockh on a phone). */ dockRef?: React.Ref<HTMLDivElement>; undo: ComponentProps<typeof UndoSection>; center?: ReactNode;
   /** Null when there is no mic control (a spectator, or voice is not available at this table). */ voice: BarVoice | null;
   /** Surrender and Quit match (the existing confirm flow, same gates). Each is undefined when the player may not use it. */ onSurrender?: (el: HTMLElement) => void; onQuit?: (el: HTMLElement) => void;
+  /** Website Command Deck: the way back to Duels (or to the tournament). A plain link: the seat stays, the same as the Classic logo. */ exit?: { href: string; label: string };
   /** Solo practice: one seat. Pass turn leads to the player's own next turn, and the Surrender button ends the practice. */ practice?: boolean;
   /** DuelCam: the shared phase track in the dock. `canPhase` gates its clicks; `onPhase` goes forward or asks before going back. */
   activity?: { canPhase: boolean; onPhase: (id: string) => void };
@@ -108,10 +109,10 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
         <PhaseTrack shared seat={turnSeat} name={current?.name ?? "Table"} turn={turnSeat >= 0} phase={phase} canAct={activity.canPhase} onPick={activity.onPhase} />
       </div>
       <div className={s.dright} data-testid="dock-right">
-        <div ref={moreRef} className={s.dmore} data-empty={!onSurrender && !onQuit ? "" : undefined}>
+        <div ref={moreRef} className={s.dmore} data-empty={!onSurrender && !onQuit && !exit ? "" : undefined}>
           <div className={s.dpanel} id="bar-more-panel" data-open={more || undefined} onClick={closeMoreOnButton}>
             <div className={s.bsig} data-testid="dock-signals">{center}</div>
-            {more && (onSurrender || onQuit) ? <div className={s.dleave} role="group" aria-label="Table menu">{leaveButtons}</div> : null}
+            {more && (onSurrender || onQuit || exit) ? <div className={s.dleave} role="group" aria-label="Table menu">{exit ? <a className={s.bmbtn} href={exit.href} data-testid="more-duels-link"><Icon name="back" /><span>{exit.label}</span></a> : null}{leaveButtons}</div> : null}
           </div>
           {moreButton}
         </div>

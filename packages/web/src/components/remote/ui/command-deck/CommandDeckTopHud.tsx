@@ -36,6 +36,8 @@ export type CommandDeckTopHudProps = {
   adminWatchers?: string[];
   /** A tournament table: its name and page. */
   tournament?: { name: string; href: string };
+  /** Website, after the duel: the way back to Duels. During a duel it is in the dock More menu. */
+  exit?: { href: string; label: string };
   health: { q: "good" | "warn" | "bad" | "off"; text: string };
   healthOpen: boolean;
   onHealth?: (el: HTMLElement) => void;
@@ -137,6 +139,7 @@ export function CommandDeckTopHud({
   matchTimer,
   adminWatchers = [],
   tournament,
+  exit,
   health,
   healthOpen,
   onHealth,
@@ -177,7 +180,9 @@ export function CommandDeckTopHud({
           <span className={cd.hudMeta}>{chip}</span>
         </button>}
 
-        {tournament ? <a className={`${cd.hudBtn} ${cd.hudTournament}`} href={tournament.href} data-testid="table-tournament-link" title={`Leave the table and return to ${tournament.name}`}><span>{tournament.name}</span></a> : null}
+        {tournament ? <a className={`${cd.hudBtn} ${cd.hudTournament}`} href={tournament.href} data-testid="table-tournament-link" title={`Leave the table and return to ${tournament.name}`}><Icon name="back" /><span>{tournament.name}</span></a> : null}
+
+        {exit && !tournament ? <a className={`${cd.hudBtn} ${cd.hudTournament}`} href={exit.href} title={exit.label} data-testid="table-duels-link"><Icon name="back" /><span>{exit.label}</span></a> : null}
 
         {matchTimer !== undefined ? matchTimer : <DuelTimer startedAt={startedAt} endedAt={endedAt} />}
         {viewer?.meta}

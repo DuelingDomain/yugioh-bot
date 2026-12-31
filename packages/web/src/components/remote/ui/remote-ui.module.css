@@ -2218,6 +2218,7 @@
 .dleave{position:absolute;right:0;bottom:calc(100% + 16px);z-index:40;display:flex;flex-direction:column;gap:8px;min-width:200px;padding:8px;border:1px solid var(--line3);border-radius:12px;background:var(--p3);box-shadow:0 12px 36px rgb(0 0 0/.65)}
 .dleave .bmbtn{height:40px;justify-content:flex-start}
 .dleave .bmore{display:inline}
+.dleave a.bmbtn{text-decoration:none}
 /* Three regions. Both sides get the same width whatever they hold, so the phase track is centred and never moves. */
 @media (min-width:901px){
   .bar[data-activity]{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}

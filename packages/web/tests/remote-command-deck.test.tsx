@@ -349,6 +349,13 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "practice");
     expect(screen.queryByTestId("cd-layout-toggle")).toBeNull();
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
+    // The website deck has a way back: in the More menu during a duel, in the top bar after it.
+    expect(screen.queryByTestId("table-duels-link")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^More:/ }));
+    expect(screen.getByTestId("more-duels-link")).toHaveAttribute("href", "/duels");
+    cleanup();
+    renderActivityTable({ ...makeRoom(2), status: "ended" }, false);
+    expect(screen.getByTestId("table-duels-link")).toHaveAttribute("href", "/duels");
   });
 
   it.each(["button", "hotkey"])("opens both original 3D boards with the %s and returns to Focus view without remounting cameras", method => {

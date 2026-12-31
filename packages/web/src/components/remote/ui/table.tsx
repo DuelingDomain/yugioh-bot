@@ -2624,6 +2624,9 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)} suppressTapDepartures={activityUi && (multi || autoDetect !== true)}
       onOpenPile={zone => { cancelRead(); setPile({ seat: mySeat, zone }); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin === true && feedbackPref.collectionEnabled} />
   </div>;
+  // The website deck has no TopBar logo: these are its way back. The Activity has its own leave actions.
+  const deckExit = commandDeckUi && !inActivity ? { href: tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels"), label: tournament ? "Back to tournament" : "Back to Duels" } : undefined;
+  const tableOver = room.status === "ended" || match.phase === "done" || (state.ended && !state.match);
   const stageOverlays = <>
     {firstPick}
     {commandDeckUi ? null : <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
@@ -2689,7 +2692,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={event => { okNow(); event.currentTarget.blur(); }} title="OK: no response" data-testid="ok-button">OK <kbd>Space</kbd></button>
         {handShown ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} ref={handButton} aria-pressed={!!handRow} aria-expanded={!!handRow} onClick={event => { setHandRow(row => row ? null : { seat: handSeat }); event.currentTarget.blur(); }} aria-label="Hand effect" title="Hand effect: activate a card from your hand, such as a hand trap" data-testid="hand-effect-button"><span>Hand<span className={s.hef}> effect</span></span> <kbd>H</kbd></button> : null}
       </div> : null}</>}
-    onSurrender={canSurrender ? el => openLeave("game", el) : undefined} onQuit={canQuit ? el => openLeave("match", el) : undefined}
+    onSurrender={canSurrender ? el => openLeave("game", el) : undefined} onQuit={canQuit ? el => openLeave("match", el) : undefined} exit={deckExit}
     voice={micSection ? { state: micState, muted, onMute: () => setMuted(v => !v), level: voice.level, recognition: voiceRecognition, proposal: !!chip, onOpenSettings: () => openDrawer("settings"), details:
       <VoxSection recognition={voiceRecognition} transcript={shownTranscript} proposal={chip} samples={voiceRecognition ? [...voiceCommands] : []} onConfirm={() => { chip?.run(); setProposal(null); }} onCancel={cancelChip}
         onSample={text => apply(interpret(text, voiceContext()), text, `sample-${Date.now()}`)} /> } : null} />;
@@ -2715,6 +2718,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         matchTimer: matchTimerNode,
         adminWatchers: (room.adminWatchers ?? []).map(watcher => watcher.name),
         tournament: tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : undefined,
+        exit: tableOver ? deckExit : undefined,
         health: { q: worstQ, text: healthSummary },
         healthOpen: layers.layer === "log" && drawerTab === "info",
         onHealth: el => openDrawer("info", el),
