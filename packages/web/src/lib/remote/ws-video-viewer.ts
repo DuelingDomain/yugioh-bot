@@ -293,6 +293,8 @@ export type WsVideoViewerOptions = {
   onState?: (state: WsVideoViewerState, error?: string) => void;
   /** Decoder problems that the player should know about (for example no WebCodecs). */
   onError?: (error: Error) => void;
+  /** False: the caller shows this seat from elsewhere, so its frames are not decoded. Absent: every seat is wanted. */
+  wants?: (seat: number) => boolean;
 };
 
 /** A table video viewer over the WebSocket relay: the stand-in for a receive-only LiveKit room where WebRTC is unavailable. */
@@ -421,6 +423,8 @@ export class WsVideoViewer {
     if (frame.type === RemoteVideoType.VIDEO) {
       // Frames of a seat without a publisher in the roster are not shown.
       if (frame.seat === REMOTE_VIDEO_ROOM_SEAT || !this.roster.has(frame.seat)) return;
+      // Its decoder and old picture go. A seat that is wanted again waits for the next keyframe.
+      if (this.options.wants?.(frame.seat) === false) { this.dropSeat(frame.seat); return; }
       this.decoder(frame.seat).push(frame);
       return;
     }

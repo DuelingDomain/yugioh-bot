@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { io, type Socket } from "socket.io-client";
 import { remoteApi, tabId } from "./api";
+import { hasStoppedWatching, spectate } from "@/lib/remote/spectator-slot";
 import { remotePath, remoteSocketUrl } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { cardInfo, preloadRoomCards } from "./catalog";
@@ -36,7 +37,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const [heldSeat, setHeldSeat] = useState(false);
   const load = useCallback(async () => {
     // The Watch button of the admin list asks for the admin view; the server grants it to the owner list only, and a private table stays closed to everyone else.
-    const watch = async () => { const view = await remoteApi<RemoteRoom>(`/${slug}/spectate`, watchAsAdmin ? { admin: true, tab: tabId } : { tab: tabId }); spectating.current = !!view.spectator; setWatching(spectating.current); return newest(view); };
+    const watch = async () => { const view = await spectate(slug, watchAsAdmin); spectating.current = !!view.spectator; setWatching(spectating.current); return newest(view); };
     if (spectating.current || watchAsAdmin) return watch();
     try { return newest(await remoteApi<RemoteRoom>(`/${slug}`)); }
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
@@ -102,6 +103,16 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     document.addEventListener("visibilitychange", shown);
     return () => document.removeEventListener("visibilitychange", shown);
   }, [repair]);
+  // SWR stops its poll after a failed read and, in a hidden tab, plans no new try: a spectator's slot would lapse, and the video with it.
+  // So a failed spectator read is tried again after 5, 10, 20, then every 30 s, hidden or not. A refusal stays a refusal.
+  const slotAtRisk = watching && !!loadError;
+  useEffect(() => {
+    if (!slotAtRisk) return;
+    let delay = 5000; let timer: ReturnType<typeof setTimeout>;
+    const wait = () => { timer = setTimeout(() => { if (!hasStoppedWatching(slug)) void mutate(); delay = Math.min(30_000, delay * 2); wait(); }, delay); };
+    wait();
+    return () => clearTimeout(timer);
+  }, [slotAtRisk, slug, mutate]);
   // A spectator who closes the tab frees the slot at once, so a watching admin's badge and the count end quickly. A GET poll would take up to 90 s.
   useEffect(() => {
     const leave = () => { if (spectating.current) void fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined); };

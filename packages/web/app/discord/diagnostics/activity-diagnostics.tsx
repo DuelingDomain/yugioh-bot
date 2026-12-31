@@ -148,7 +148,7 @@ export function ActivityDiagnostics({ clientId, livekitHost }: { clientId: strin
   </main>;
 }
 
-/** Receive-only video from a public table, through the same spectator path as the website. No camera or microphone is used. */
+/** Receive-only video from a public table, through the spectator path of the website, without its relay backup. No camera or microphone is used. */
 function LiveKitCheck({ enabled, livekitHost, report }: { enabled: boolean; livekitHost: string | null; report: (id: CheckId, status: Status, detail?: string) => void }) {
   const [slug, setSlug] = useState("");
   const [video, setVideo] = useState<SpectatorVideo | null>(null);
@@ -166,7 +166,7 @@ function LiveKitCheck({ enabled, livekitHost, report }: { enabled: boolean; live
       const response = await fetch(`/api/remote/${name}/spectate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tab: tab.current }) });
       const room = await response.json();
       if (!response.ok) throw new Error(`${room.error ?? "Cannot watch"} (HTTP ${response.status})`);
-      const controller = new SpectatorVideo({ slug: room.slug, guildId: room.guildId, members: room.seats.map(({ seat, userId }: { seat: number; userId: number | null }) => ({ seat, userId })) });
+      const controller = new SpectatorVideo({ slug: room.slug, guildId: room.guildId, members: room.seats.map(({ seat, userId }: { seat: number; userId: number | null }) => ({ seat, userId })), relayBackup: false });
       setVideo(controller); void controller.connect();
       report("livekitSignal", "pending", "connecting"); report("livekitIce", "pending"); report("livekitFrames", "pending");
     } catch (error) { setError(message(error)); }
