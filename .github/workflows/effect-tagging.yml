@@ -166,11 +166,14 @@ jobs:
             "The effect-tagging run found an unverified Genesys points mapping on YGOPRODeck: \`$REVISION\`." \
             '' \
             'Effect tags and bridges are not published until this is fixed. Old points stay in use (worker sync also keeps them).' \
+            'Also compare the full official table: https://www.yugioh-card.com/en/genesys/' \
             '' \
             'To fix: compare the new cards with the official Konami Genesys points posts (https://yugiohblog.konami.com/category/genesys/), add the exact table as a new fixture and a new entry in VERIFIED_LISTS in packages/shared/src/services/genesys-points.ts.' \
             'Steps: docs/architecture/card-data/genesys-points.md#checking-a-list-update' \
             '' \
             "Run: $RUN_URL")"
+          # gh issue create fails when the label does not exist, so no alert is sent.
+          gh label create needs-info --repo "$GITHUB_REPOSITORY" --color d876e3 --description 'Waiting for more information' >/dev/null 2>&1 || true
           number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label needs-info --search "in:title \"$title\"" --json number --jq '.[0].number // empty')"
           if [ -n "$number" ]; then gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body "Still unverified: \`$REVISION\`. Run: $RUN_URL"
           else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label needs-info --body "$body"; fi
