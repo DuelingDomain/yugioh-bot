@@ -281,18 +281,11 @@ const hasTable = (db: ReturnType<typeof database>, name: string) => !!db.prepare
  *  (they are in Discord now). The table the Activity showed last wins; the voice channel's heartbeat alone does not. */
 function activitySeat(db: ReturnType<typeof database>, userId: number, guildId: string, now: number) {
   if (!hasTable(db, "remote_instance_members")) return undefined;
-  return db.prepare(`SELECT t.slug AS slug, COALESCE(m.viewed_at, m.last_seen_at) AS seenAt FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
+  return db.prepare(`SELECT t.slug AS slug, m.viewed_at AS viewedAt FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
     JOIN remote_instance_members m ON m.table_id=t.id AND m.user_id=s.user_id
     WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND (t.last_event_at>? OR ${REMOTE_NO_IDLE_LIMIT_SQL}) AND m.last_seen_at>?
-    ORDER BY COALESCE(m.viewed_at,0) DESC, m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string; seenAt: number } | undefined;
+    ORDER BY COALESCE(m.viewed_at,0) DESC, m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string; viewedAt: number | null } | undefined;
 }
-/**
- * A live camera moves only to a table its player read after it connected. An older table is one the player left: its check-in
- * can still be fresh, while the camera's own table lost its row to a website read (`seenFromWebsite`). A table that is open
- * in the Activity is read again every few seconds, so a real move passes.
- */
-const movedSince = (pairId: string, seenAt: number) =>
-  seenAt > ((database().prepare("SELECT used_at FROM remote_phone_pairs WHERE id=?").get(pairId) as { used_at: number | null } | undefined)?.used_at ?? 0);
 /** Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera or a stopped camera. */
 const wantsWebcam = (db: ReturnType<typeof database>, slug: string, userId: number) =>
   ((db.prepare("SELECT mode FROM remote_phone_modes WHERE slug=? AND user_id=?").get(slug, userId) as { mode: string } | undefined)?.mode ?? "webcam") === "webcam";
@@ -324,7 +317,8 @@ export async function claimCameraDevice(credential: unknown, liveToken?: unknown
   const seat = activitySeat(db, device.user_id, device.guild_id, now);
   if (!seat) return { state: "idle" };
   if (live?.slug === seat.slug) return { state: "connected", slug: seat.slug };
-  if (live && !movedSince(live.id, seat.seenAt)) return { state: "connected", slug: live.slug };
+  // A live camera moves only to a table its player looks at in the Activity: a voice heartbeat is no view, and a website read ends older views.
+  if (live && !seat.viewedAt) return { state: "connected", slug: live.slug };
   if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
   // 30 s grace: a camera that just used its link is still joining the room. No grace when this PC's camera is live on
   // another table: it left this one, so only the room list counts and a quick switch back gets a new link at once.
@@ -370,7 +364,7 @@ export async function followCameraPair(liveToken: unknown): Promise<CameraClaim>
   if (p.kind !== "desktop" || !isRemoteDuelAccount(db, p.user_id, "discord_activity")) { invalid(); throw new Error("unreachable"); }
   const seat = activitySeat(db, p.user_id, p.guild_id, now);
   if (!seat) return { state: "idle" };
-  if (seat.slug === p.slug || !movedSince(p.id, seat.seenAt)) return { state: "connected", slug: p.slug };
+  if (seat.slug === p.slug || !seat.viewedAt) return { state: "connected", slug: p.slug };
   if (!wantsWebcam(db, seat.slug, p.user_id)) return { state: "busy", slug: seat.slug };
   // No join grace: this tab is live on another table, so a pair here counts only while its camera is in the room.
   return offerSeatCamera(db, { slug: seat.slug, userId: p.user_id, guildId: p.guild_id, now, deviceId: p.device_id ?? undefined,

@@ -914,12 +914,18 @@ export function createRemoteDuelService(db: Database.Database, options: {
     /**
      * The person used this table from the website (a room read or an action of a website session). Their Activity check-ins
      * no longer say whether they are here, so their member row goes: a website player never loses a seat to a stale row, and
-     * never shows as disconnected. Read first, so an ordinary website poll takes no write lock.
+     * never shows as disconnected. For a seated player their Activity views of other tables end too, so a live camera page
+     * stays here and does not go back to an older table. Read first, so an ordinary website poll takes no write lock.
      */
     seenFromWebsite(slug: string, guildId: string, userId: number): void {
       const row = db.prepare("select id from remote_tables where slug=? and guild_id=?").get(slug, guildId) as { id: number } | undefined;
-      if (!row || !db.prepare("select 1 from remote_instance_members where table_id=? and user_id=?").get(row.id, userId)) return;
-      transaction(() => { db.prepare("delete from remote_instance_members where table_id=? and user_id=?").run(row.id, userId); });
+      if (!row) return;
+      const seated = !!db.prepare("select 1 from remote_seats where table_id=? and user_id=?").get(row.id, userId);
+      if (!db.prepare("select 1 from remote_instance_members where user_id=? and (table_id=? or (? and viewed_at is not null))").get(userId, row.id, seated ? 1 : 0)) return;
+      transaction(() => {
+        db.prepare("delete from remote_instance_members where table_id=? and user_id=?").run(row.id, userId);
+        if (seated) db.prepare("update remote_instance_members set viewed_at=null where user_id=? and viewed_at is not null").run(userId);
+      });
     },
     /** A lobby past the idle close that the sweep has not closed yet closes now (true), so DuelCam does not open a dead table. */
     closeIdleLobby(slug: string, guildId: string, now = Date.now()): boolean {
