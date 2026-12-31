@@ -105,6 +105,20 @@ it("lets a seated player give up the seat to watch, by button or S, and warns a 
   await act(async () => { fireEvent.keyDown(document.body, { key: "s" }); });
   expect(ctl.operation).not.toHaveBeenCalled();
   expect(screen.getByTestId("spectate")).toHaveFocus();
+
+  // A reload or a short disconnect keeps the seat: leaving the page sends no "leave" (the voice channel's presence decides).
+  window.dispatchEvent(new Event("pagehide"));
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/leave"))).toEqual([]);
+
+  // The website lobby has Spectate for a guest too; a private table says why it cannot.
+  cleanup();
+  const web = (visibility: string) => <RemoteLobbyRoom room={{ ...two, mySeat: 1, visibility } as RemoteRoom} ctl={ctl} />;
+  const page = render(web("public"));
+  await act(async () => undefined);
+  expect(screen.getByTestId("spectate")).toBeEnabled();
+  page.rerender(web("private"));
+  expect(screen.getByTestId("spectate")).toBeDisabled();
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("Private table: no spectators.");
 });
 
 it("opens a seated deck with problems at once", async () => {

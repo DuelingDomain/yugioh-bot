@@ -158,24 +158,6 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
 }) {
   const { busy, operation } = ctl;
   const voice = activity.voiceTable;
-  // Auto-handover host immediately when closing/leaving the Discord Activity while in the lobby.
-  useEffect(() => {
-    if (!voice || room.status !== "lobby" || room.mySeat < 0) return;
-    const onLeave = () => {
-      try {
-        void fetch(`/api/remote/${room.slug}/leave`, {
-          method: "POST",
-          keepalive: true,
-          headers: { "content-type": "application/json" },
-          body: "{}",
-        });
-      } catch {
-        // best-effort on unload
-      }
-    };
-    window.addEventListener("pagehide", onLeave);
-    return () => window.removeEventListener("pagehide", onLeave);
-  }, [voice, room.status, room.mySeat, room.slug]);
   const [rulesOpen, setRulesOpen] = useState(false);
   const closeRules = useRef(() => setRulesOpen(false)).current;
   const { current, savedMatchTime } = rules;

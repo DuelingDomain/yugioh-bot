@@ -28,11 +28,11 @@ function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom, stepOf }:
 }
 
 /**
- * DuelCam: a seated player gives up the seat and keeps watching. Only where leaving does not shut the person out: the voice
- * channel's table, and a public table the player does not host (a host who leaves an ordinary table closes it).
- * S presses it for a guest; for the host, who hands the table on, S only moves focus to it.
+ * A seated player gives up the seat and keeps watching (the website lobby and DuelCam). The voice channel's table has it for
+ * every seated player; another table for a guest only (a host who leaves closes it), disabled when the table is private.
+ * The server does both in one step, so a full spectator list keeps the seat. S presses it for a guest; for the host, who hands the table on, S only moves focus to it.
  */
-function SpectateButton({ ctl, room, host }: { ctl: RoomController; room: RemoteRoom; host: boolean }) {
+function SpectateButton({ ctl, room, host, closed }: { ctl: RoomController; room: RemoteRoom; host: boolean; /** The table takes no spectators. */ closed: boolean }) {
   const { operation, busy } = ctl;
   const hint = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -51,11 +51,11 @@ function SpectateButton({ ctl, room, host }: { ctl: RoomController; room: Remote
     return () => window.removeEventListener("keydown", onKey);
   }, [host]);
   return <div className={r.spectate} ref={box}>
-    <SheetButton kind="secondary" size="lg" block disabled={busy || alone} data-testid="spectate" aria-describedby={hint} aria-keyshortcuts="s" onClick={() => void operation("leave", {}, { watch: true })}>
+    <SheetButton kind="secondary" size="lg" block disabled={busy || alone || closed} data-testid="spectate" aria-describedby={hint} aria-keyshortcuts="s" onClick={() => void operation("leave", {}, { watch: true })}>
       <Eye size={17} strokeWidth={1.6} aria-hidden />Spectate<kbd className={r.kbd} aria-hidden>S</kbd>
     </SheetButton>
     <p id={hint} className={r.startHint} data-testid="spectate-hint">
-      {alone ? "You are the only player. You can spectate when another player joins." : heir ? `Give up your seat and watch. ${heir.displayName} becomes the host.` : "Give up your seat and watch."}
+      {closed ? "Private table: no spectators." : alone ? "You are the only player. You can spectate when another player joins." : heir ? `Give up your seat and watch. ${heir.displayName} becomes the host.` : "Give up your seat and watch."}
     </p>
   </div>;
 }
@@ -71,7 +71,10 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
   // A player who is ready can always take it back, also without a camera.
   const readyDisabled = busy || blocked || (cameraMissing && !me?.ready);
   const cameraWait = room.seats.length === room.seatCount && waitingFor.length ? waitingForCameras(waitingFor) : "";
-  const spectate = greenroom && !room.solo && !room.tournamentMatchId && !!me && (voice || (!host && room.visibility === "public"));
+  // A voice channel's table: every seated player. Elsewhere a guest (the host leaving closes the table), on the website too.
+  const spectate = !room.solo && !room.tournamentMatchId && !!me && (voice || !host);
+  // A private table has no spectators: the button says so.
+  const noSpectators = !voice && room.visibility !== "public";
   return <div className={cx(r.actions, className)}>
     <div className={r.primary}>
       <SheetButton kind={me?.ready ? "secondary" : "primary"} size="lg" disabled={readyDisabled} data-testid="ready" onClick={() => void operation("ready", { ready: !me?.ready })}>
@@ -88,7 +91,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
       : !canStart ? <p className={r.startHint} data-testid="start-hint">{cameraWait ? cameraWait : greenroom
         ? room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."
         : room.seats.length < room.seatCount ? "Start unlocks when every seat is filled and ready." : "Start unlocks when every seat is ready."}</p> : null}
-    {spectate ? <SpectateButton ctl={ctl} room={room} host={host} /> : null}
+    {spectate ? <SpectateButton ctl={ctl} room={room} host={host} closed={noSpectators} /> : null}
     <div className={r.leaveZone}>
       {canClose && confirmClose
         // The host of any table (voice channel too) can close it, after a confirmation.
