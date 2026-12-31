@@ -5,7 +5,7 @@
 .title { margin: 0; color: var(--duel-ink); font-size: clamp(24px, 2vw, 30px); font-weight: 300; line-height: 1.15; }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 24px; align-items: start; min-width: 0; }
 .camera { min-width: 0; padding: 16px; border: 1px solid var(--duel-rule); border-radius: 12px; }
-.panel { position: sticky; top: 24px; display: grid; min-width: 0; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(19 32 55 / 0.4), rgb(10 17 32 / 0.85)); }
+.panel { position: sticky; top: 24px; display: grid; min-width: 0; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(var(--p3-rgb)/0.4), rgb(var(--p1-rgb)/0.85)); }
 .body { display: grid; gap: 16px; padding: 16px; }
 .actions { display: grid; gap: 8px; padding: 16px; border-top: 1px solid var(--duel-rule-lo); }
 .issues { display: grid; gap: 4px; margin: 0; padding-left: 16px; list-style: disc; color: var(--duel-loss-ink); font-size: 13px; }

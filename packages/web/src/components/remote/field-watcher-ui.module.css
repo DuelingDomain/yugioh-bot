@@ -1,19 +1,18 @@
 .theme{
-  --p0:#0d0819;--p1:#140d26;--p2:#1c1334;--line:rgb(167 139 255/.16);--line2:rgb(167 139 255/.36);
-  --pen:#a78bff;--gold:#e8b94f;--gold-ink:#f6dc9a;--ink:#f1ead9;--ink2:#d4cbbd;--ink3:#aaa1ba;
+  composes: theme from "./ui/theme.module.css";
   color:var(--ink);font:15px/1.4 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;color-scheme:dark;
 }
 .theme,.theme *{box-sizing:border-box}
 .theme button{font:inherit;cursor:pointer}
 .theme button:disabled{cursor:default;opacity:.55}
-.theme :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.theme :focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
 .controls{display:flex;align-items:center;gap:6px;flex:none;pointer-events:none}
 .controls>*{pointer-events:auto}
 .toggle{cursor:pointer;white-space:nowrap}
-.toggle input{margin:0;accent-color:var(--gold)}
-.chip{display:block;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid rgb(121 217 168/.35);border-radius:4px;padding:3px 6px;background:rgb(7 4 14/.85);color:var(--ok,#79d9a8);font:600 10px/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:0}
+.toggle input{margin:0;accent-color:var(--accent-hi)}
+.chip{display:block;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid rgb(var(--ok-rgb)/.35);border-radius:4px;padding:3px 6px;background:rgb(var(--ground-rgb)/.85);color:var(--ok);font:600 10px/1.2 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:0}
 .announcement{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.prompt,.notice{position:fixed;z-index:220;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--gold);border-radius:10px;background:linear-gradient(180deg,#1a1030,var(--p0));box-shadow:0 16px 50px rgb(0 0 0/.65)}
+.prompt,.notice{position:fixed;z-index:220;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;border:1px solid var(--accent-hi);border-radius:10px;background:linear-gradient(180deg,var(--p2),var(--p0));box-shadow:0 16px 50px rgb(0 0 0/.65)}
 .prompt{width:300px;padding:14px}
 /* In the notification stack beside the field: in flow, as wide as the stack. */
 .prompt.docked,.notice.docked{position:static;z-index:auto;width:100%;max-width:100%;max-height:none;overflow:visible;box-shadow:0 12px 36px rgb(0 0 0/.6)}
@@ -27,7 +26,7 @@
 .notice.docked{padding:8px 10px;font-size:12.5px}
 .prompt header{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .prompt strong{font-size:18px;line-height:1.2}
-.queue{flex:none;color:var(--gold-ink);font-size:12px;font-weight:600}
+.queue{flex:none;color:var(--pen-ink);font-size:12px;font-weight:600}
 .zone{margin:8px 0 12px;color:var(--ink2);font-size:13px;line-height:1.4}
 .choices{display:flex;flex-direction:column;gap:6px}
 .choices button{height:auto;min-height:38px;justify-content:flex-start;text-align:left;white-space:normal;line-height:1.3;padding:8px 10px}
@@ -40,17 +39,17 @@
 .notice [data-leave-tags] button{white-space:nowrap}
 .notice [data-notice-line]{display:block}
 @media(pointer:coarse),(max-width:600px){.notice [data-leave-tags] button,.notice [data-leave-tags]~button{min-height:44px}}
-.backdrop{position:fixed;inset:0;z-index:250;display:grid;place-items:center;padding:24px;background:rgb(3 2 8/.8)}
-.calibration{width:min(100%,1120px);max-height:calc(100dvh - 48px);overflow:hidden;border:1px solid rgb(232 185 79/.55);border-radius:14px;background:linear-gradient(180deg,#1a1030,var(--p0));box-shadow:0 24px 70px rgb(0 0 0/.7)}
-.corner{position:absolute;display:grid;place-items:center;width:24px;height:24px;transform:translate(-50%,-50%);border-radius:50%;background:var(--gold);color:#1b1204;font-weight:700;pointer-events:none}
+.backdrop{position:fixed;inset:0;z-index:250;display:grid;place-items:center;padding:24px;background:rgb(var(--ground-rgb)/.8)}
+.calibration{width:min(100%,1120px);max-height:calc(100dvh - 48px);overflow:hidden;border:1px solid rgb(var(--accent-rgb)/.55);border-radius:14px;background:linear-gradient(180deg,var(--p2),var(--p0));box-shadow:0 24px 70px rgb(0 0 0/.7)}
+.corner{position:absolute;display:grid;place-items:center;width:24px;height:24px;transform:translate(-50%,-50%);border-radius:50%;background:var(--accent);color:var(--on-accent);font-weight:700;pointer-events:none}
 @media(max-width:600px){.backdrop:has([data-large]){padding:0}.backdrop{padding:12px}.calibration{max-height:calc(100dvh - 24px)}.prompt{width:calc(100vw - 16px)}.choices button{min-height:44px}}
 
-.chip[data-tone="off"]{border-color:var(--line2,#3a2f55);color:var(--ink3,#8d83a3)}
-.chip[data-tone="weak"]{border-color:rgb(240 178 79/.55);color:var(--warn,#f0b24f)}
-.chip[data-attention]{max-width:200px;border-color:var(--gold,#e8b94f);background:var(--gold-soft,rgb(232 185 79/.16));color:var(--gold-ink,#f6dc9a);animation:attention 1.6s ease-in-out infinite}
-:global([data-activity]) .chip[data-attention]{--attention-glow:rgb(143 122 255/.32)}
+.chip[data-tone="off"]{border-color:var(--line2,var(--solid-edge));color:var(--ink3)}
+.chip[data-tone="weak"]{border-color:rgb(var(--warn-rgb)/.55);color:var(--warn)}
+.chip[data-attention]{max-width:200px;border-color:var(--accent-hi);background:var(--gold-soft,rgb(var(--accent-rgb)/.16));color:var(--pen-ink);animation:attention 1.6s ease-in-out infinite}
+:global([data-activity]) .chip[data-attention]{--attention-glow:rgb(var(--accent-rgb)/.32)}
 button.chip{cursor:pointer;font-family:inherit}
-@keyframes attention{50%{box-shadow:0 0 0 3px var(--attention-glow,rgb(232 185 79/.28))}}
+@keyframes attention{50%{box-shadow:0 0 0 3px var(--attention-glow,rgb(var(--accent-rgb)/.28))}}
 @media (prefers-reduced-motion:reduce){.chip[data-attention]{animation:none}}
 
 /* Wrong card / Not a card / Later: one row of equal buttons. */
@@ -68,10 +67,10 @@ button.chip{cursor:pointer;font-family:inherit}
 .pilePrompt kbd{font:600 11px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;padding:2px 5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;color:var(--ink2);background:rgb(0 0 0/.25)}
 .pilePrompt .pileLater{border:0;background:none;color:var(--ink2);min-height:0;padding:3px;text-decoration:underline;font-size:12px}
 /* On-zone prompt: a gold "?" on the cell, the choices in a floating panel. */
-.zoneBadge.zoneBadge{position:absolute;top:-4px;right:-4px;z-index:15;display:grid;place-items:center;width:15px;height:15px;padding:0;border:0;border-radius:50%;background:var(--gold);color:#1b1204;font:800 11px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;box-shadow:0 0 0 2px rgb(7 4 14/.85);cursor:pointer;animation:attention 1.6s ease-in-out infinite}
+.zoneBadge.zoneBadge{position:absolute;top:-4px;right:-4px;z-index:15;display:grid;place-items:center;width:15px;height:15px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);font:800 11px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;box-shadow:0 0 0 2px rgb(var(--ground-rgb)/.85);cursor:pointer;animation:attention 1.6s ease-in-out infinite}
 .zoneBadge::after{content:"";position:absolute;inset:-8px}
-.zoneBadge:hover,.zoneBadge[aria-expanded="true"]{background:var(--gold-ink);animation:none}
-.zonePanel{position:fixed;z-index:230;width:min(300px,calc(100vw - 16px));padding:10px;border:1px solid var(--gold);border-radius:10px;background:linear-gradient(180deg,#1a1030,var(--p0));box-shadow:0 16px 50px rgb(0 0 0/.65)}
+.zoneBadge:hover,.zoneBadge[aria-expanded="true"]{background:var(--accent);animation:none}
+.zonePanel{position:fixed;z-index:230;width:min(300px,calc(100vw - 16px));padding:10px;border:1px solid var(--accent-hi);border-radius:10px;background:linear-gradient(180deg,var(--p2),var(--p0));box-shadow:0 16px 50px rgb(0 0 0/.65)}
 .zonePanel p{margin:0 0 8px;color:var(--ink2);font-size:13px;line-height:1.35}
 .zonePanel p b{color:var(--ink)}
 .zoneActions{display:flex;gap:6px}
@@ -84,11 +83,11 @@ button.chip{cursor:pointer;font-family:inherit}
   .prompt.docked .choices button,.prompt.docked .dismiss,.prompt.docked .promptActions button{min-height:44px}
 }
 /* Changed here: a quiet purple square with a turn arrow, bottom right, outside the card. It does not pulse and never covers the art; the "?" above is the gold round one. */
-.changedCue.changedCue{position:absolute;right:-7px;bottom:-7px;z-index:14;display:grid;place-items:center;width:15px;height:15px;padding:0;border:1px solid var(--pen,#a78bff);border-radius:5px;background:#1c1334;color:#d2c7ff;box-shadow:0 0 0 2px rgb(7 4 14/.85);cursor:pointer;animation:cueIn .2s ease-out}
+.changedCue.changedCue{position:absolute;right:-7px;bottom:-7px;z-index:14;display:grid;place-items:center;width:15px;height:15px;padding:0;border:1px solid var(--pen,var(--pen-ink));border-radius:5px;background:var(--p3);color:var(--pen-ink);box-shadow:0 0 0 2px rgb(var(--ground-rgb)/.85);cursor:pointer;animation:cueIn .2s ease-out}
 .changedCue svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .changedCue::after{content:"";position:absolute;inset:-8px}
-.changedCue:hover{background:var(--pen,#a78bff);color:#150c2a}
-.changedCue:focus-visible{outline:2px solid var(--gold,#e8b94f);outline-offset:2px}
+.changedCue:hover{background:var(--pen,var(--pen-ink));color:var(--p2)}
+.changedCue:focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
 @keyframes cueIn{from{opacity:0;transform:scale(.8)}}
 @media(pointer:coarse),(max-width:900px){.changedCue.changedCue{width:20px;height:20px;right:-9px;bottom:-9px}.changedCue svg{width:12px;height:12px}.changedCue::after{inset:-11px}}
 @media(prefers-reduced-motion:reduce){.zoneBadge,.changedCue{animation:none}}
@@ -96,10 +95,8 @@ button.chip{cursor:pointer;font-family:inherit}
 /* DuelCam Activity calibration (`data-activity` on the backdrop): Green Room navy and violet tokens, no gold or purple surfaces.
    The gold tokens point at violet, so every rule that reads them (focus rings, badges, chips) follows. */
 .theme[data-activity]{
-  --p0:#080d1a;--p1:#0c1528;--p2:#121d36;--line:rgb(148 163 214/.16);--line2:rgb(148 163 214/.28);
-  --pen:#8f7aff;--gold:#8f7aff;--gold-ink:#cbbfff;--ink:#eceaf4;--ink2:#b8bccd;--ink3:#868ca3;
-  --duel-chain:#8f7aff;--duel-ink:#eceaf4;--duel-ink-2:#b8bccd;--duel-rule-hi:rgb(148 163 214/.3);--duel-panel-2:#121d36;
+  --duel-chain:var(--accent-hi);--duel-ink:var(--ink);--duel-ink-2:var(--ink2);--duel-rule-hi:rgb(var(--border-rgb)/.3);--duel-panel-2:var(--p3);
 }
-.backdrop[data-activity]{background:rgb(4 7 15/.84);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
-.backdrop[data-activity] .calibration{border:1px solid rgb(148 163 214/.22);background:linear-gradient(180deg,#0e172c,#080d1a);box-shadow:0 24px 70px rgb(0 0 0/.72)}
-.backdrop[data-activity] .corner{background:#8f7aff;color:#fff}
+.backdrop[data-activity]{background:rgb(var(--ground-rgb)/.84);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.backdrop[data-activity] .calibration{border:1px solid rgb(var(--border-rgb)/.22);background:linear-gradient(180deg,var(--p2),var(--p0));box-shadow:0 24px 70px rgb(0 0 0/.72)}
+.backdrop[data-activity] .corner{background:var(--accent-hi);color:#fff}

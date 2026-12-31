@@ -1,6 +1,6 @@
 /* An uncertain card name: quieter and italic, with a small "?" beside it. The card itself is never dimmed or cut out. */
-.unsure{color:#c9bff0;font-style:italic}
-.mark{display:inline-grid;place-items:center;width:16px;height:16px;margin-left:6px;border-radius:50%;background:#f0b24f;color:#1a1405;font:800 12px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-style:normal;text-shadow:none;vertical-align:2px;cursor:help}
+.unsure{color:var(--pen-ink);font-style:italic}
+.mark{display:inline-grid;place-items:center;width:16px;height:16px;margin-left:6px;border-radius:50%;background:var(--warn);color:#1a1405;font:800 12px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-style:normal;text-shadow:none;vertical-align:2px;cursor:help}
 .mark::before{content:"?"}
 /* The feed layer lets clicks through. The mark takes the pointer for its tooltip only: a click on it still reaches the camera under it. */
-.corner{position:absolute;right:-10px;top:-10px;margin:0;pointer-events:auto;box-shadow:0 0 0 2px rgb(5 8 16/.82)}
+.corner{position:absolute;right:-10px;top:-10px;margin:0;pointer-events:auto;box-shadow:0 0 0 2px rgb(var(--ground-rgb)/.82)}

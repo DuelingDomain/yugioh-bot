@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type RemoteRoom } from "@yugidraft/shared/remote";
 import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Crown, Link2, UserPlus } from "lucide-react";
-import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, sheetButtonClass } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import room_ from "@/components/duel/room-lobby.module.css";
@@ -22,6 +22,7 @@ import { ActivityLobby } from "./activity-lobby";
 import { PracticeLobby } from "./practice-lobby";
 import { isPracticeRoom } from "./practice";
 import { CameraStep, LobbyActions } from "./lobby-parts";
+import { deckSheetPage } from "./deck-sheet";
 
 const formatName = remoteFormatName;
 
@@ -104,7 +105,7 @@ function DuelLobbyRoom({ ctl, room, voiceRecognition = false, tournament = null 
     stepOf={stepOf} onSetup={setReported} />;
   const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked || cameraMissing} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
     onReady={next => void operation("ready", { ready: next })} /> : null;
-  return <div className={sheetPage} data-testid="remote-lobby-room">
+  return <div className={deckSheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
         <div className={room_.titleBlock}>
@@ -190,7 +191,6 @@ function DuelLobbyRoom({ ctl, room, voiceRecognition = false, tournament = null 
             <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setReported} />
           </section>
         </div>
-
 
         <div className={r.side}>
           <LobbyActions ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose} />

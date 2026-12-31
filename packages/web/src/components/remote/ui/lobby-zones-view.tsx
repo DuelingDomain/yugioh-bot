@@ -4,13 +4,14 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Check, Crosshair } from "lucide-react";
 import { createFieldCalibration, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
-import { cx, SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
+import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import { banishedOf, defaultSideFor, startGridCorners, withBanished } from "@/lib/remote/zone-grid";
 import type { FeedRotation } from "@/lib/remote/feed-rotation";
 import { FieldMoveSurface, FieldTransformControls, useFieldTransform } from "../field-transform";
 import { FieldOrientationControls } from "../field-orientation";
 import { PreviewGrid } from "./lobby-preview-grid";
 import s from "./lobby-zones-view.module.css";
+import { deckSheetRoot } from "./deck-sheet";
 
 /**
  * The large check for the lobby webcam: the live feed under the zone grid, as big as the screen allows.
@@ -78,7 +79,7 @@ export function LobbyZonesView({ autoDetect=true, stream, ratio, format, calibra
   }, []);
 
   if (typeof document === "undefined") return null;
-  return createPortal(<div className={cx(sheetRoot, s.backdrop)} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
+  return createPortal(<div className={cx(deckSheetRoot, s.backdrop)} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
     <div ref={dialog} className={s.dialog} role="dialog" aria-modal="true" aria-label={autoDetect?"Check field zones":"Camera preview"} tabIndex={-1} data-testid="lobby-zones-view">
       <header className={s.head}>
         <h2>{autoDetect?<><Crosshair size={16} strokeWidth={1.6} aria-hidden /> Check your zones</>:"Camera preview"}</h2>

@@ -458,10 +458,10 @@ describe("Command Deck integration in RemoteTableScreen", () => {
   });
 
   it("enforces Dueling Domain Brand DNA (obsidian-navy, Sovereign Violet, antique gold; zero cold Cobalt blue)", () => {
-    const css = readFileSync(
-      join(__dirname, "../src/components/remote/ui/command-deck/command-deck.module.css"),
-      "utf8",
-    );
+    const read = (file: string) => readFileSync(join(__dirname, "../src/components/remote/ui", file), "utf8");
+    // theme.module.css is the one token source of every DuelCam window.
+    const css = read("theme.module.css");
+    expect(read("command-deck/command-deck.module.css")).not.toMatch(/#[0-9a-f]{6}/i);
     expect(css).toContain("#070b15");
     expect(css).toContain("#6d52f5");
     expect(css).toContain("#e8b94f");

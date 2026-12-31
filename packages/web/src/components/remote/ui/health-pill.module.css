@@ -1,22 +1,23 @@
+.tip { composes: theme from "./theme.module.css"; }
 /* The camera status pill and its tooltip. The tooltip is in the page body, outside the table theme, so every colour has its own value here. */
 .wrap{display:inline-flex;min-width:0;max-width:100%;pointer-events:auto}
-.pill{position:relative;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;height:26px;padding:0 8px;border:1px solid rgb(167 139 255/.36);border-radius:999px;background:rgb(7 4 14/.86);color:#f1ead9;font:600 12px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:help}
-.pill:hover{border-color:#a78bff}
-.pill:focus-visible{outline:2px solid #e8b94f;outline-offset:-2px}
+.pill{position:relative;display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;height:26px;padding:0 8px;border:1px solid rgb(var(--accent-rgb)/.36);border-radius:999px;background:rgb(var(--ground-rgb)/.86);color:var(--ink);font:600 12px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;cursor:help}
+.pill:hover{border-color:var(--pen-ink)}
+.pill:focus-visible{outline:2px solid var(--accent-hi);outline-offset:-2px}
 .label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3}
-.dot{flex:none;width:8px;height:8px;border-radius:50%;background:#79d9a8}
-.pill[data-tone=warning] .dot,.dot[data-tone=warning]{background:#f0b24f}
-.pill[data-tone=off] .dot,.dot[data-tone=off]{background:#8d83a3}
-.pill[data-attention]{border-color:#e8b94f;cursor:pointer;animation:ask 1.6s ease-in-out infinite}
-.pill[data-attention] .dot{background:#e8b94f}
-@keyframes ask{50%{box-shadow:inset 0 0 0 1px rgb(232 185 79/.7)}}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.pill[data-tone=warning] .dot,.dot[data-tone=warning]{background:var(--warn)}
+.pill[data-tone=off] .dot,.dot[data-tone=off]{background:var(--ink3)}
+.pill[data-attention]{border-color:var(--accent-hi);cursor:pointer;animation:ask 1.6s ease-in-out infinite}
+.pill[data-attention] .dot{background:var(--accent)}
+@keyframes ask{50%{box-shadow:inset 0 0 0 1px rgb(var(--accent-rgb)/.7)}}
 /* A finger gets a taller target without a taller pill. */
 @media(pointer:coarse){.pill::after{content:"";position:absolute;inset:-8px 0}}
 @media(prefers-reduced-motion:reduce){.pill[data-attention]{animation:none}}
 
-.tip{position:fixed;left:8px;top:8px;z-index:330;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));display:grid;gap:4px;padding:8px 12px;border:1px solid rgb(167 139 255/.36);border-radius:8px;background:rgb(13 8 25/.98);color:#d4cbbd;box-shadow:0 12px 36px rgb(0 0 0/.6);font:500 13px/1.4 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;pointer-events:none;visibility:hidden}
+.tip{position:fixed;left:8px;top:8px;z-index:330;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));display:grid;gap:4px;padding:8px 12px;border:1px solid rgb(var(--accent-rgb)/.36);border-radius:8px;background:rgb(var(--p0-rgb)/.98);color:var(--ink2);box-shadow:0 12px 36px rgb(0 0 0/.6);font:500 13px/1.4 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;pointer-events:none;visibility:hidden}
 .tip[data-open]{visibility:visible}
 .tip p{margin:0}
-.state{display:flex;align-items:center;gap:6px;color:#f1ead9;font-weight:700}
+.state{display:flex;align-items:center;gap:6px;color:var(--ink);font-weight:700}
 .slot{display:grid;gap:4px}
 .slot:empty{display:none}

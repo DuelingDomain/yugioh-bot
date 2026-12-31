@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { AlertTriangle, Play } from "lucide-react";
-import { cx, SheetButton, sheetPage } from "@/components/duel/sheet-ui";
+import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { ACTIVITY_DISCLAIMER, PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
@@ -18,6 +18,7 @@ import { remoteRetentionNotice } from "./retention-notice";
 import type { RoomController } from "./use-remote-room";
 import g from "./activity-greenroom.module.css";
 import p from "./practice-lobby.module.css";
+import { deckSheetPage } from "./deck-sheet";
 
 /**
  * The start of a solo practice table. A player who finished the camera setup before goes straight to the table. A new player
@@ -62,7 +63,7 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
   const leave = <SheetButton kind="quiet" block disabled={busy} onClick={() => void operation("close")} data-testid="practice-leave">Leave</SheetButton>;
   const alert = error ? <div className={cx(ui.banner, ui.bannerBad)} role="alert"><AlertTriangle size={16} strokeWidth={1.7} aria-hidden /><div className={ui.bannerBody}>{error}</div></div> : null;
 
-  if (autoStart && !failed && !issues.length) return <div className={sheetPage} data-testid="practice-starting">
+  if (autoStart && !failed && !issues.length) return <div className={deckSheetPage} data-testid="practice-starting">
     <div className={p.starting} role="status"><h1 className={p.title}>{guided ? "Guided camera setup" : "Solo practice"}</h1><p className={ui.hint}>{guided ? "Opening live practice table for your setup…" : "Starting with your saved camera setup…"}</p></div>
   </div>;
 
@@ -92,8 +93,8 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
       {green ? <footer className={g.footer}>{ACTIVITY_DISCLAIMER}{" "}<a href={PRIVACY_URL}>Privacy</a>{" · "}<a href={TERMS_URL}>Terms</a></footer>
         : <p className={ui.hint}>{remoteRetentionNotice(!!room.recordingEnabled)}</p>}
   </>;
-  return green ? <div className={cx(sheetPage, g.page)} data-testid="practice-lobby" data-greenroom="">{page}</div>
-    : <div className={sheetPage} data-testid="practice-lobby"><div className={p.wrap}>{page}</div></div>;
+  return green ? <div className={cx(deckSheetPage, g.page)} data-testid="practice-lobby" data-greenroom="">{page}</div>
+    : <div className={deckSheetPage} data-testid="practice-lobby"><div className={p.wrap}>{page}</div></div>;
 }
 
 function PracticeDeck({ room, ctl }: { room: RemoteRoom; ctl: RoomController }) {

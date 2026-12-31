@@ -7,11 +7,11 @@
 .root:has([data-testid="camera-safety-note"]) .slot > *{visibility:hidden}
 
 .deck{
-  --glass:rgba(10,17,32,.86);--glass-strong:rgba(10,17,32,.97);--hover:rgba(20,31,56,.92);
-  --edge:rgba(148,163,214,.14);--edge2:rgba(148,163,214,.26);
-  --text:#eceaf4;--muted:#b8bccd;--dim:#8e94ab;
-  --primary:#6d52f5;--primary-hi:#9b7eff;--soft:rgba(124,92,255,.2);--primary-line:rgba(143,122,255,.5);
-  --turn:#e8b94f;--turn-line:#b59963;
+  --glass:rgb(var(--p1-rgb)/.86);--glass-strong:rgb(var(--p1-rgb)/.97);--hover:rgb(var(--p3-rgb)/.92);
+  --edge:rgb(var(--border-rgb)/.14);--edge2:rgb(var(--border-rgb)/.26);
+  --text:var(--ink);--muted:var(--ink2);--dim:var(--ink3);
+  --primary:var(--accent-hi);--primary-hi:var(--accent-hi);--soft:rgb(var(--accent-rgb)/.2);--primary-line:rgb(var(--accent-rgb)/.5);
+--turn-line:var(--turn);
   --shadow:0 10px 30px rgba(0,0,0,.52),0 1px 0 rgba(255,255,255,.05) inset;
   --left:max(16px,var(--discord-safe-area-inset-left,env(safe-area-inset-left,0px)));
   --right:max(16px,var(--discord-safe-area-inset-right,env(safe-area-inset-right,0px)));
@@ -19,7 +19,7 @@
   --bottom:max(8px,var(--discord-safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));
   display:flex;flex-direction:column;gap:8px;width:100%;height:100dvh;min-width:0;overflow:hidden;
   padding:var(--top) var(--right) var(--bottom) var(--left);color:var(--text);font-size:14px;
-  background:radial-gradient(1100px 680px at 50% 42%,rgba(109,82,245,.14),transparent 72%),radial-gradient(880px 460px at 50% 108%,rgba(232,185,79,.05),transparent 70%),#070b15;
+  background:radial-gradient(1100px 680px at 50% 42%,rgb(var(--accent-rgb)/.14),transparent 72%),radial-gradient(880px 460px at 50% 108%,rgb(var(--accent-rgb)/.05),transparent 70%),var(--p0);
 }
 .deck :is(button,a,summary):focus-visible{outline:2px solid var(--primary-hi);outline-offset:2px}
 .deck p{margin:0}
@@ -31,9 +31,9 @@
 .logo{display:flex;align-items:center;gap:8px;flex:none;min-height:40px;padding:0 4px;border-radius:8px;white-space:nowrap}
 .logo b{font:700 16px/1 var(--font-duel-display),Oxanium,sans-serif;letter-spacing:.03em}
 .badge{display:inline-flex;align-items:center;gap:8px;flex:none;font-weight:700;font-size:13px;white-space:nowrap}
-.badge i{width:8px;height:8px;border-radius:50%;background:#4fd19b;box-shadow:0 0 8px #4fd19b}
-.badge i[data-q="warn"]{background:#f0b24f;box-shadow:0 0 8px #f0b24f}
-.badge i[data-q="bad"]{background:#e45a4d;box-shadow:0 0 8px #e45a4d}
+.badge i{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.badge i[data-q="warn"]{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+.badge i[data-q="bad"]{background:var(--lossd);box-shadow:0 0 8px var(--lossd)}
 .meta{display:flex;flex-direction:column;gap:2px;min-width:0;padding:0 8px;border-inline:1px solid var(--edge2);white-space:nowrap}
 .meta b{font-size:12px;font-weight:700;color:var(--muted)}
 .crumb{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}
@@ -63,14 +63,14 @@
   border:1px solid var(--edge2);border-radius:14px;background:var(--glass);box-shadow:var(--shadow);
 }
 .stage:is([data-seats="1"],[data-seats="3"],[data-seats="4"]) .tile{--under:0px}
-.tile[data-turn]{border-color:var(--turn-line);box-shadow:0 0 0 1px rgba(232,185,79,.3),0 0 32px rgba(232,185,79,.14)}
+.tile[data-turn]{border-color:var(--turn-line);box-shadow:0 0 0 1px rgb(var(--turn-rgb)/.3),0 0 32px rgb(var(--accent-rgb)/.14)}
 .tile[data-out]{opacity:.55}
 
 .plate{container:plate/inline-size;display:flex;align-items:center;gap:8px;flex:none;height:var(--plate);min-width:0;padding:0 4px 0 12px}
 .facts{display:flex;align-items:center;gap:8px;flex:1;min-width:0;white-space:nowrap}
 .name{margin:0;flex:0 1 auto;min-width:48px;overflow:hidden;text-overflow:ellipsis;font:700 16px/24px var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
 .tag{flex:none;padding:3px 6px;border:1px solid var(--edge2);border-radius:4px;color:var(--muted);font-size:10px;font-weight:800;line-height:1;letter-spacing:.1em;text-transform:uppercase}
-.turnTag{border-color:var(--turn-line);background:rgba(232,185,79,.16);color:var(--turn)}
+.turnTag{border-color:var(--turn-line);background:rgb(var(--turn-rgb)/.16);color:var(--turn)}
 .lp{display:inline-flex;align-items:baseline;gap:4px;flex:none}
 .lp small,.hand{color:var(--muted);font-size:12px;font-weight:600}
 .lp b{font-size:22px;font-weight:800;line-height:24px;color:#fff}
@@ -93,7 +93,7 @@
 @container plate (min-width:601px){.hand :global(svg){display:none}}
 @container plate (max-width:470px){.focusBtn{display:none!important}.lp small{display:none}.lp b{font-size:19px}.deck .pile{padding:0 4px;min-width:36px}}
 
-.panel{position:absolute;top:calc(100% + 8px);right:0;z-index:20;overflow-y:auto;overscroll-behavior:contain;width:max-content;min-width:240px;max-width:min(320px,calc(100vw - 32px));padding:8px;border:1px solid var(--edge2);border-radius:12px;background:var(--glass-strong);box-shadow:0 22px 58px rgba(0,0,0,.72),0 0 0 1px rgba(143,122,255,.16);text-align:left;white-space:normal}
+.panel{position:absolute;top:calc(100% + 8px);right:0;z-index:20;overflow-y:auto;overscroll-behavior:contain;width:max-content;min-width:240px;max-width:min(320px,calc(100vw - 32px));padding:8px;border:1px solid var(--edge2);border-radius:12px;background:var(--glass-strong);box-shadow:0 22px 58px rgba(0,0,0,.72),0 0 0 1px rgb(var(--accent-rgb)/.16);text-align:left;white-space:normal}
 .panel[data-up]{top:auto;bottom:calc(100% + 8px)}
 .menu{display:flex;flex-direction:column;gap:4px;width:240px}
 .deck .item,.menu :global([data-safety-row] button){display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:40px;padding:0 12px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
@@ -105,7 +105,7 @@
 .menu :global([data-safety-row]) > span{display:none}
 .menu :global([data-safety-row] button span span){display:inline}
 
-.frame{position:relative;flex:none;container-type:size;height:min(calc(100cqh - var(--chrome)),calc((100cqw - 2px) / var(--r)));background:#05030b;overflow:hidden}
+.frame{position:relative;flex:none;container-type:size;height:min(calc(100cqh - var(--chrome)),calc((100cqw - 2px) / var(--r)));background:var(--ground);overflow:hidden}
 .deck .frame :global([data-testid^="camera-show-"]){min-height:40px;padding:0 16px}
 /* No picture for this camera: its Try again is a normal button here (gold is only for what is active). */
 .deck .frame :global([data-testid^="spectator-picture-retry-"]){display:block;min-height:40px;margin:8px auto 0;padding:0 16px;border:1px solid var(--edge2);border-radius:8px;background:var(--glass-strong);color:var(--text);font-weight:600}
@@ -121,7 +121,7 @@
 .group{display:contents}
 .group li{display:flex;flex:0 1 auto;min-width:0;max-width:208px}
 .group li > button{max-width:100%}
-.deck .card{display:inline-flex;align-items:center;gap:6px;min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge2);border-radius:8px;background:rgba(7,11,21,.72);color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
+.deck .card{display:inline-flex;align-items:center;gap:6px;min-width:0;height:40px;padding:0 12px;border:1px solid var(--edge2);border-radius:8px;background:rgb(var(--p0-rgb)/.72);color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
 .card span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card[data-kind="hand"] :global(svg){color:var(--primary-hi)}
 .deck .card:hover{background:var(--hover);border-color:var(--primary-line)}
@@ -148,7 +148,7 @@
 .phases{display:flex;align-items:center;gap:4px;margin:0;padding:0;list-style:none}
 .phases li{display:flex;align-items:center;height:32px;padding:0 12px;border:1px solid transparent;border-radius:999px;color:var(--dim);font-size:13px;font-weight:600;white-space:nowrap}
 .phases li[data-done]{color:var(--muted);background:var(--soft)}
-.phases li[aria-current="step"]{background:var(--turn);color:#1b1204;font-weight:800}
+.phases li[aria-current="step"]{background:var(--accent);color:var(--on-accent);font-weight:800}
 
 /* Four or three seats: the two columns meet in the middle, so a short screen does not leave a wide gap between them. */
 @media (min-width:721px){

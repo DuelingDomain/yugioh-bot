@@ -8,7 +8,7 @@ import useSWR from "swr";
 import { ConnectionState } from "livekit-client";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
-import { cx, SheetButton, SheetSegmented, sheetRoot } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, SheetSegmented } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { DESKTOP_COMPANION_CAMERA_KEY, loadFieldCalibrationRecord, saveFieldCalibration } from "@/lib/remote/use-field-watcher";
@@ -42,6 +42,7 @@ import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } f
 import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
 import { PHONE_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
 import g from "./activity-greenroom.module.css";
+import { deckSheetRoot } from "./deck-sheet";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
@@ -948,7 +949,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       </div>
       <input id={detectId} type="checkbox" className={g.switch} aria-describedby={`${detectId}-note`} checked={autoDetect} disabled={ended || fixedDetection} onChange={event => chooseDetection(event.target.checked)} />
       {fixedDetection ? <p className={cx(s.tcheckNote, g.detectFixed)}>The organizer chose the starting detection mode.</p> : null}</div> : null;
-    return <div className={cx(sheetRoot, s.root, g.cam)} data-testid="lobby-camera-preview" data-mode={effectiveMode} data-greenroom="">
+    return <div className={cx(deckSheetRoot, s.root, g.cam)} data-testid="lobby-camera-preview" data-mode={effectiveMode} data-greenroom="">
       <GreenroomContext.Provider value={slots}>
         <div className={g.stageBox}><div className={g.stage} data-mode={effectiveMode}>{panel}</div></div>
         <CameraDock modes={modes} onSlots={setSlots} detection={detection} device={<RecognitionSetting />} />
@@ -959,7 +960,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
     </div>;
   }
 
-  return <div className={cx(sheetRoot, s.root)} data-testid="lobby-camera-preview" data-mode={effectiveMode}>
+  return <div className={cx(deckSheetRoot, s.root)} data-testid="lobby-camera-preview" data-mode={effectiveMode}>
     {MODES.length > 1 ? <SheetSegmented label="Camera source" hideLabel value={effectiveMode} disabled={busy || ended} full
       choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} /> : null}
     {error ? <p className={s.err} role="alert">{error}</p> : null}

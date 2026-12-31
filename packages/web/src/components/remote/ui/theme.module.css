@@ -1,0 +1,76 @@
+/* One token source for every DuelCam screen and window: the players' Command Deck.
+   Surfaces are obsidian navy, the accent is sovereign violet, gold is only the turn mark. */
+.theme {
+  /* Surfaces, darkest first. The -rgb forms are for glass and scrims. */
+  --ground: #070b15;
+  --ground-rgb: 7 11 21;
+  --p0: #0a1120;
+  --p0-rgb: 10 17 32;
+  --p1: #0e1729;
+  --p1-rgb: 14 23 41;
+  --p2: #132037;
+  --p2-rgb: 19 32 55;
+  --p3: #1c2b4a;
+  --p3-rgb: 28 43 74;
+
+  /* Borders */
+  --border-rgb: 148 163 214;
+  --line: rgb(148 163 214 / .16);
+  --line2: rgb(148 163 214 / .3);
+  --line3: rgb(148 163 214 / .42);
+  --solid-edge: #2b3759;
+
+  /* Text */
+  --ink: #eceaf4;
+  --ink-rgb: 236 234 244;
+  --ink2: #b8bccd;
+  --ink3: #868ca3;
+
+  /* Accent: fills, outlines, text */
+  --accent: #6d52f5;
+  --accent-hover: #7c5cff;
+  --accent-hi: #9b7eff;
+  --accent-rgb: 124 92 255;
+  --accent-soft: rgb(124 92 255 / .16);
+  --accent-line: rgb(143 122 255 / .44);
+  --on-accent: #fff;
+  --pen: #9b7eff;
+  --pen-ink: #cbbfff;
+  --pen-deep: #5b34d6;
+
+  /* The turn mark, and nothing else */
+  --turn: #e8b94f;
+  --turn-ink: #f6dc9a;
+  --turn-rgb: 232 185 79;
+
+  /* Status */
+  --loss: #ff8f84;
+  --lossd: #e45a4d;
+  --loss-rgb: 228 90 77;
+  --ok: #4fd19b;
+  --ok-rgb: 79 209 155;
+  --warn: #f0b24f;
+  --warn-rgb: 240 178 79;
+
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  color-scheme: dark;
+}
+
+/* The shared match-sheet chrome (lobby, result, siding, opening roll) in the same tokens. `.sheet.sheet` beats the defaults of those modules. */
+.sheet { composes: theme; }
+.sheet.sheet, .sheet.sheet * {
+  --duel-ground: var(--ground); --duel-panel: var(--p0); --duel-panel-2: var(--p1); --duel-panel-3: var(--p2);
+  --duel-ink: var(--ink); --duel-ink-2: var(--ink2); --duel-ink-3: var(--ink3);
+  --duel-rule-rgb: var(--border-rgb); --duel-rule: var(--line2); --duel-rule-hi: rgb(var(--border-rgb) / .45); --duel-rule-lo: var(--line);
+  --duel-pen: var(--accent-hi); --duel-pen-ink: var(--pen-ink); --duel-pen-fill: var(--accent); --duel-pen-soft: var(--accent-soft);
+  --duel-chain: var(--accent-hi); --duel-chain-ink: var(--pen-ink); --duel-chain-soft: var(--accent-soft);
+  --duel-loss: var(--lossd); --duel-loss-ink: var(--loss); --duel-ok: var(--ok);
+  --panel: var(--p0); --panel-2: var(--p1); --ink-2: var(--ink2); --ink-3: var(--ink3);
+  --rule-rgb: var(--border-rgb); --rule: var(--line2); --rule-hi: rgb(var(--border-rgb) / .45); --rule-lo: var(--line);
+  --pen-fill: var(--accent); --pen-hi: var(--accent-hover); --gold: var(--accent-hi); --gold-ink: var(--pen-ink);
+  --loss-ink: var(--loss); --o-rule: var(--line2); --o-rule-lo: var(--line); --o-gold: var(--pen-ink);
+  --gold-rgb: var(--accent-rgb); --hair-rgb: var(--border-rgb); --win-rgb: var(--accent-rgb);
+  --title-1: #fff; --title-2: #e2dcff; --title-3: var(--accent-hi); --title-4: var(--accent);
+}
+.sheet.sheet[data-outcome="win"] { --glow: var(--accent-rgb); }
+.page.page { background: radial-gradient(70% 60% at 52% 30%, rgb(var(--accent-rgb) / .12), transparent 72%), linear-gradient(180deg, var(--p0), var(--ground) 55%); }

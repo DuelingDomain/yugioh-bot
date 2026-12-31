@@ -1,5 +1,5 @@
 /* A pill on the camera picture, the same look as Expand. Tokens come from the sheet root. */
-.rotate { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--duel-rule); border-radius: 99px; background: rgb(7 11 21 / 0.78); color: var(--duel-ink); font-size: 12px; letter-spacing: 0.04em; white-space: nowrap; cursor: pointer; }
+.rotate { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--duel-rule); border-radius: 99px; background: rgb(var(--p0-rgb)/0.78); color: var(--duel-ink); font-size: 12px; letter-spacing: 0.04em; white-space: nowrap; cursor: pointer; }
 .rotate:hover { border-color: var(--duel-chain); }
 .rotate[aria-pressed="true"] { border-color: var(--duel-pen); }
 .rotate:focus-visible { outline: 2px solid var(--duel-chain); outline-offset: 2px; }

@@ -6,7 +6,7 @@ export function ZoneRowDiagram({ className }: { className?: string }) {
   const cols = [0, 1, 2, 3, 4];
   const left = 64, step = 30, size = 24, top = 4, rowStep = 32;
   const cell = (row: number, col: number, lit: boolean) => (
-    <rect key={`${row}-${col}`} x={left + col * step} y={top + row * rowStep} width={size} height={size + 2} rx="3.5" fill={lit ? "var(--gold, #e8b94f)" : "currentColor"} fillOpacity={lit ? 1 : 0.06} stroke={lit ? "var(--gold-ink, #f6dc9a)" : "currentColor"} strokeOpacity={lit ? 1 : 0.4} strokeWidth="1.2" />
+    <rect key={`${row}-${col}`} x={left + col * step} y={top + row * rowStep} width={size} height={size + 2} rx="3.5" fill={lit ? "var(--accent-hi)" : "currentColor"} fillOpacity={lit ? 1 : 0.06} stroke={lit ? "var(--pen-ink)" : "currentColor"} strokeOpacity={lit ? 1 : 0.4} strokeWidth="1.2" />
   );
   return (
     <svg className={className} viewBox="0 0 224 84" role="img" aria-label="Seen from your seat: M1 is the far left card of the Main Monster row, the row nearer the middle of the table. S5 is the far right card of the Spell and Trap row, the row nearest you." style={{ display: "block", maxWidth: "100%", height: "auto", color: "var(--ink2, #cdbfe8)" }}>
