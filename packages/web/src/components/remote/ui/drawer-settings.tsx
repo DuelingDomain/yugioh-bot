@@ -6,6 +6,7 @@ import { ThemedSelect } from "@/components/ui/themed-select";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
 import { saveFieldClip, uploadFieldClip, useFieldClipReady } from "@/lib/remote/clip-capture";
 import { setFieldDebugEnabled, useCardDetection, useFieldClipOwner, useFieldDebugEnabled, useFieldDeveloper, useFieldWatcherError, useGridPreference, useHoverFreeze, useZoneGrid, writeHoverFreeze } from "@/lib/remote/zone-grid";
+import { saveAutoPiles, useAutoPiles } from "@/lib/remote/auto-piles";
 import type { useCameraLock } from "@/lib/remote/use-camera-lock";
 import { SET_GUARD_SETTINGS, useSetGuards } from "@/lib/remote/set-card-settings";
 import { stateMode } from "@/lib/remote/tournament-detection";
@@ -62,6 +63,13 @@ function RememberedPcsRow({ compact = false }: { compact?: boolean }) {
 
 function Switch({ on, onChange, label, disabled, testId }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean; testId?: string }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} className={d.tog} disabled={disabled} data-testid={testId} onClick={() => onChange(!on)} />;
+}
+
+/** Off by default: in paper play the piles are fanned on the mat and read with a click. */
+function AutoPilesRow() {
+  const on = useAutoPiles();
+  return <Row label="Track GY and banished cards automatically" note={on ? "With Auto-detect on, the camera also moves cards to the Graveyard and Banished." : "Off: open a pile or click it on the camera."} testId="auto-piles-row">
+    <Switch on={on} onChange={saveAutoPiles} label="Track GY and banished cards automatically" testId="auto-piles-toggle" /></Row>;
 }
 
 /** A section. `id` is the jump target of the chips and the camera menu's Settings button; `title` and the rows are what the search reads. */
@@ -163,6 +171,7 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   if (activity) return <Group id="detection" title="Detection">
     {grouped ? null : detectionRow ?? <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />}
     {grouped ? null : zoneRows}
+    <AutoPilesRow />
     {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
       <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
     <details className={d.det} data-testid="drawer-detection-advanced">
@@ -174,6 +183,7 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   </Group>;
   return <Group id="detection" title="Detection">
     <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />
+    <AutoPilesRow />
     {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
       <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
     <details className={d.det} open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)} data-testid="drawer-detection-advanced">

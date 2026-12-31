@@ -13,6 +13,8 @@ const listeners=new Set<()=>void>();
 const stored=()=>{try{return typeof localStorage!=='undefined'&&localStorage.getItem(AUTO_PILES_KEY)==='1';}catch{return false;}};
 /** Read once per page, then kept: the watcher asks on every camera event. */
 export const autoPilesEnabled=()=>choice??=stored();
+/** The player's switch in Settings: it stays in this browser. */
+export function saveAutoPiles(on:boolean) {try{localStorage.setItem(AUTO_PILES_KEY,on?'1':'0');}catch{/* not remembered */}setAutoPiles(on);}
 /** Tests and tools. `undefined` goes back to the saved choice of this browser. */
 export function setAutoPiles(on:boolean|undefined) {choice=on;for(const listener of [...listeners])listener();}
 const subscribe=(listener:()=>void)=>{

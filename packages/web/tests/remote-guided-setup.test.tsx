@@ -347,6 +347,15 @@ describe("SettingsTab Run Guided Setup again", () => {
     expect(readDuelcamSetup(42).duelcamSetupCompleted).toBe(false);
     expect(onRunGuidedSetup).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Automatic Graveyard and Banished tracking has a switch: off until the player turns it on in this browser.
+    const piles = screen.getByRole("switch", { name: "Track GY and banished cards automatically" });
+    expect(piles).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(piles);
+    expect(piles).toHaveAttribute("aria-checked", "true");
+    expect(localStorage.getItem("dd-remote-auto-piles")).toBe("1");
+    fireEvent.click(piles);
+    expect(localStorage.getItem("dd-remote-auto-piles")).toBe("0");
   });
 
   it("resets duelcamSetupCompleted and navigates to a fresh Solo Practice ?guided=1 table when no callback is provided", async () => {
