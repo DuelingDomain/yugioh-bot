@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { CommandDeckTopHud, type CommandDeckTopHudProps } from "./CommandDeckTopHud";
 import { CommandDeckStage, type CommandDeckStageProps } from "./CommandDeckStage";
 import { DEFAULT_PIP_PREFS, readPipPrefs, writePipPrefs, type PipLayout, type PipPrefs } from "./pip-state";
@@ -95,7 +95,7 @@ export function CommandDeckShell({
   const is1v1 = stage.seatIds.length === 2 && !stage.practice;
 
   return (
-    <div ref={rootRef} className={stage.fieldOpen ? s.shell : cd.cdRoot} data-command-deck={stage.fieldOpen ? undefined : ""} data-pip-corner={stage.fieldOpen ? undefined : pipPrefs.corner} data-testid={stage.fieldOpen ? "classic-field-shell" : "command-deck-shell"}>
+    <div ref={rootRef} className={stage.fieldOpen ? s.shell : cd.cdRoot} data-command-deck={stage.fieldOpen ? undefined : ""} data-pip-corner={stage.fieldOpen ? undefined : pipPrefs.corner} style={{ "--cd-pip-width": `${pipPrefs.widthPx}px` } as CSSProperties} data-testid={stage.fieldOpen ? "classic-field-shell" : "command-deck-shell"}>
       {departureSlot}
       {stage.fieldOpen ? classicTop : <CommandDeckTopHud
         {...topHud}

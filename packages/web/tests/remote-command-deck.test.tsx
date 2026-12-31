@@ -284,7 +284,7 @@ function renderActivityTable(room: RemoteRoom, activity = true) {
 describe("Command Deck integration in RemoteTableScreen", () => {
   it("renders 1v1 Focus view by default in Activity, swaps hero/PiP, persists 180° rotation, and switches to Split", () => {
     const room = makeRoom(2);
-    renderActivityTable({ ...room, events: [...room.events, { id: "think", seq: (room.events.at(-1)?.seq ?? 0) + 1, at: Date.now(), actorSeat: 1, action: { type: "chain.thinking", on: true } } as unknown as RemoteRoom["events"][number]] });
+    renderActivityTable({ ...room, state: { ...room.state, phase: "battle", turnSeat: 0, turn: 2 }, events: [...room.events, { id: "think", seq: (room.events.at(-1)?.seq ?? 0) + 1, at: Date.now(), actorSeat: 1, action: { type: "chain.thinking", on: true } } as unknown as RemoteRoom["events"][number]] });
     // The Thinking counter stays in the top bar after the call-out is gone.
     expect(screen.getByTestId("thinking-chip-1")).toBeInTheDocument();
     expect(screen.getByTestId("command-deck-shell")).toBeInTheDocument();
@@ -301,6 +301,13 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("field-0")).toBeNull();
     expect(screen.queryByTestId("field-1")).toBeNull();
     expect(screen.getByTestId("seat-1")).toHaveAttribute("data-wc");
+
+    // Battle Phase with no attacker picked: the hint on the opponent's camera opens the damage entry.
+    expect(screen.queryByTestId("lp-popover")).toBeNull();
+    fireEvent.click(screen.getByTestId("direct-hint-1"));
+    expect(screen.getByTestId("lp-popover")).toHaveAttribute("data-seat", "1");
+    fireEvent.keyDown(screen.getByTestId("lp-popover"), { key: "Escape" });
+    expect(screen.queryByTestId("lp-popover")).toBeNull();
 
     // Opponent is hero, self (seat 0) is PiP; Swap flips them.
     expect(screen.getByTestId("cd-self-pip")).toHaveAttribute("data-cd-pip", "0");

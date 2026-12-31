@@ -142,7 +142,7 @@ export function SeatPanel(p: SeatPanelProps) {
   // Scan field (S) lives in the camera "..." menu only. The main area has no scan row.
   const previous = useRef(p.lp); const [delta, setDelta] = useState(0);
   // The LP total opens the LP popover. The text is what its box starts with; null is closed.
-  const reduced = usePrefersReducedMotion(); const [lpText, setLpText] = useState<string | null>(null); const lpButton = useRef<HTMLButtonElement>(null);
+  const reduced = usePrefersReducedMotion(); const [lpText, setLpText] = useState<string | null>(null); const lpButton = useRef<HTMLButtonElement>(null); const hintButton = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (!p.canLp) setLpText(null); }, [p.canLp]);
   // A click on the opponent's LP or on the hint: with an attacker picked it declares the direct attack, else the LP popover opens with the attacker's ATK.
   const onDirect = () => { if (p.pickPlate) p.onPlate(); else if (p.canLp) setLpText(p.direct?.atk ? `-${p.direct.atk}` : ""); };
@@ -263,8 +263,10 @@ export function SeatPanel(p: SeatPanelProps) {
               </button>;
             })}
           </div> : null}
-          {directive ? <button type="button" className={s.directHint} onClick={onDirect} data-testid={`direct-hint-${p.seat}`} aria-label={`Attack ${p.name} directly`}><Icon name="bolt" />{p.pickPlate ? "Attack directly" : "Click webcam or LP to attack directly"}</button> : null}
+          {directive ? <button type="button" ref={hintButton} className={s.directHint} onClick={onDirect} data-testid={`direct-hint-${p.seat}`} aria-label={`Attack ${p.name} directly`}><Icon name="bolt" />{p.pickPlate ? "Attack directly" : "Click webcam or LP to attack directly"}</button> : null}
           </div> : null}
+          {/* The Command Deck has no LP row under the camera: the damage entry of the direct attack hint opens at the hint. */}
+          {p.minimal && lpText !== null && p.canLp ? <LpPopover anchor={hintButton} seat={p.seat} name={p.name} you={p.you} lp={p.lp} prefill={lpText} onLp={p.onLp} undo={p.lpUndo} onClose={() => setLpText(null)} /> : null}
           {compact && p.hand ? <HandStrip seat={p.seat} name={p.name} hand={{ ...p.hand, overlay: true }} /> : null}
           <div className={s.fz} aria-live="off">FEED FROZEN<small>Last good frame shown</small></div>
           <div className={`${s.dwarn} ${p.deckWarning ? s.on : ""}`} data-testid="deck-warning" role={p.deckWarning ? "status" : undefined}>

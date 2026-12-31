@@ -2439,6 +2439,10 @@
 /* A full-stage camera runs under the top bar and the dock: the attack target list, the direct attack hint and the proxy chips stay clear of both. */
 .app[data-command-deck] :is([data-cd-hero], [data-cd-frame="split"]:not([data-cd-stacked])) .wclist.wctargets { top:calc(var(--cd-top-safe,60px) + 8px); max-height:calc(100% - var(--cd-top-safe,60px) - var(--cd-dock-inset,0px) - 16px); }
 .app[data-command-deck] :is([data-cd-hero], [data-cd-frame="split"]:not([data-cd-stacked])) .feedGutter { bottom:calc(var(--cd-dock-inset,0px) + 8px); }
+/* The direct attack hint never sits under the small self-view: it takes the other side, and on a phone the room above it. */
+.app[data-command-deck] [data-cd-frame="hero"] .wcproxies+.directHint { margin-left:0; }
+.app[data-command-deck] [data-pip-corner="bl"] [data-cd-frame="hero"] .feedGutter { justify-content:flex-end; }
+@media (max-width: 639px) { .app[data-command-deck] [data-pip-corner^="b"] [data-cd-frame="hero"] .feedGutter { bottom:calc(var(--cd-dock-inset,0px) + min(var(--cd-pip-width,320px), 100vw - 32px) * 9 / 16 + 30px); } }
 .app[data-command-deck] [data-cd-hints]:has([data-testid="stage-zone-prompt"]) .firstHint { display:none; }
 .app[data-command-deck]:has([data-testid="stage-zone-prompt"]) [data-testid="calibrate-zones-callout"] { display:none; }
 .app[data-command-deck] .seatActions { padding:10px; border-bottom:1px solid var(--line); min-width:0; }
