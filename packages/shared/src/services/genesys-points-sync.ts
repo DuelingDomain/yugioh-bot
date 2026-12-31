@@ -6,7 +6,7 @@ type ScheduledJob = { stop(): unknown; destroy(): unknown };
 
 /** Shared lifecycle; bot/worker supply their existing node-cron scheduler. */
 export function createGenesysPointsSync(options: {
-  cards: { syncGenesysPoints(options?: { effectiveDate?: string; expectedRevision?: string }): Promise<unknown> };
+  cards: { syncGenesysPoints(options?: { effectiveDate?: string; expectedRevision?: string; onlyIfChanged?: boolean }): Promise<unknown> };
   schedule: (expression: string, tick: () => void, options: { timezone: string }) => ScheduledJob;
   expression?: string;
   timezone?: string;
@@ -17,10 +17,10 @@ export function createGenesysPointsSync(options: {
   let scheduled: ScheduledJob | undefined;
   let pending: Promise<void> | undefined;
   let closed = false;
-  function tick(): Promise<void> {
+  function tick(onlyIfChanged = false): Promise<void> {
     if (closed) return Promise.resolve();
     return pending ??= Promise.resolve()
-      .then(async () => { await options.cards.syncGenesysPoints({ effectiveDate: options.effectiveDate, expectedRevision: options.expectedRevision }); })
+      .then(async () => { await options.cards.syncGenesysPoints({ effectiveDate: options.effectiveDate, expectedRevision: options.expectedRevision, ...(onlyIfChanged ? { onlyIfChanged } : {}) }); })
       .catch(error => {
         if (options.onError) options.onError(error);
         else report(error, { tags: { operation: "[genesys] points sync failed" } });
@@ -28,12 +28,13 @@ export function createGenesysPointsSync(options: {
       .finally(() => { pending = undefined; });
   }
   return {
-    tick,
+    tick: () => tick(),
     async start() {
       if (closed || scheduled) return;
       scheduled = options.schedule(options.expression ?? DEFAULT_GENESYS_SYNC_CRON, () => { void tick(); },
         { timezone: options.timezone ?? "UTC" });
-      await tick();
+      // The full write holds the database for minutes on the server, so a restart does it only for a new list.
+      await tick(true);
     },
     async stop() {
       closed = true;
