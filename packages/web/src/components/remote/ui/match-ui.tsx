@@ -55,7 +55,8 @@ function useDialogFocus(ref: RefObject<HTMLElement | null>, ready = true, trap =
   useEffect(() => {
     const root = ref.current; if (!root || !trap) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Tab") return;
+      // A question opened over this dialog (Quit match) owns Tab while it has the focus.
+      if (event.key !== "Tab" || document.activeElement?.closest("[data-layer]")) return;
       const items = Array.from(root.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex='-1'])"))
         .filter(item => item.getClientRects().length > 0);
       if (!items.length) { event.preventDefault(); return; }
@@ -89,7 +90,7 @@ const lpOf = (room: RemoteRoom) => ({ of: (seat: number) => room.state.seats[sea
  * the Life Points tray and the match score. A game that did not decide the match offers Continue to side decking;
  * the final screen names the match winner.
  */
-export function MatchResultScreen({ room, match, mySeat, name, final, busy, error, undo, tournamentResult, rematch, matchTimeControl, onContinue, onLeave, onClose }: {
+export function MatchResultScreen({ room, match, mySeat, name, final, busy, error, undo, tournamentResult, rematch, matchTimeControl, onQuit, onContinue, onLeave, onClose }: {
   room: RemoteRoom; match: Match; mySeat: number; name: (seat: number) => string; final: boolean; busy: boolean;
   /** The last action was refused: shown here, above the result. */ error?: string | null;
   /** A wrong result is fixed with Undo; null when there is nothing to undo. */ undo: { label: string; onUndo: () => void } | null;
@@ -97,6 +98,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
   /** What follows a finished match, for a seated player: null when there is nothing (spectator, solo, tournament, a quit). */
   rematch?: RematchControl | null;
   matchTimeControl?: ReactNode;
+  /** Quit the whole match between games (asks first). Absent when this viewer cannot quit. */ onQuit?: (opener: HTMLElement) => void;
   onContinue: () => void; onLeave: () => void; onClose: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -114,8 +116,11 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
   const score = matchScore(match, seatCount, mySeat);
   const wins = winsBySeat(match, seatCount);
   const gameNumber = game?.n ?? match.games.length;
+  // A match that a player quit names them: their seat is marked as gone.
+  const quitters = final && room.endReason === "forfeit" ? room.seats.map(seat => seat.seat).filter(seat => room.state.seats[seat]?.accountDeleted) : [];
+  const quitLine = quitters.length ? `${quitters.map(seat => seat === mySeat ? "You" : name(seat)).join(" and ")} quit the match.` : undefined;
   const reason = final
-    ? matchTimeReason(match, name, lpOf(room)) ?? (outcome === "win" ? "You won the match." : outcome === "lose" ? `${name(decided as number)} won the match.` : outcome === "draw" ? "Nobody won the match." : decided === null ? "Nobody won the match." : `${name(decided)} won the match.`)
+    ? quitLine ?? matchTimeReason(match, name, lpOf(room)) ?? (outcome === "win" ? "You won the match." : outcome === "lose" ? `${name(decided as number)} won the match.` : outcome === "draw" ? "Nobody won the match." : decided === null ? "Nobody won the match." : `${name(decided)} won the match.`)
     : reasonLine(game, name, mySeat, game?.winnerSeat ?? null);
   const titleId = "match-result-title";
   const seats = room.seats.map(seat => seat.seat);
@@ -160,12 +165,13 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
       {!final && match.clock ? <div className={s.matchTimer} data-testid="result-match-timer"><span>Match timer</span><MatchTimer match={match} turn={room.state.turn} />{matchTimeControl}</div> : null}
       {error ? <p className={s.resultError} role="alert" data-testid="match-error">{error}</p> : null}
       {rematching ? <RematchPanel room={room} mySeat={mySeat} name={name} {...rematch} /> : null}
-      <div className={cx(resultStyles.actions, rematching && s.endActions)} data-count={final || undo ? 2 : 1}>
+      <div className={cx(resultStyles.actions, rematching && s.endActions)} data-count={!final && undo && onQuit ? 3 : final || undo || onQuit ? 2 : 1}>
         {final
           ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "primary"} data-autofocus={rematching ? undefined : true} onClick={leave} data-testid="match-leave">Leave</button>
           : <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={onContinue} data-testid="match-continue">Continue to side decking</button>}
         {undo ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "secondary"} disabled={busy} onClick={undo.onUndo} title={undo.label} data-testid="match-undo">Undo last action</button> : null}
         {final ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "secondary"} onClick={onClose} data-testid="match-view-board">View board</button> : null}
+        {!final && onQuit ? <button type="button" className={cx(resultStyles.btn, s.quit)} data-kind="secondary" disabled={busy} onClick={event => onQuit(event.currentTarget)} data-testid="match-quit">Quit match</button> : null}
       </div>
     </div></div>
   </div>;
@@ -269,12 +275,13 @@ export function declareChoices(seats: { seat: number; name: string; out?: boolea
  * the player can also swap cards between Main, Extra and Side like the simulator. When every player is Ready or the clock ends, the
  * next game starts. The loser of the last game chooses who goes first.
  */
-export function SidingScreen({ room, match, mySeat, name, now, act, error: outsideError, readOnly, onLeave, matchTimeControl }: {
+export function SidingScreen({ room, match, mySeat, name, now, act, error: outsideError, readOnly, onLeave, matchTimeControl, onQuit }: {
   room: RemoteRoom; match: Match; mySeat: number; name: (seat: number) => string; now: () => number; act: Act;
   /** A spectator: the clock, the ready rows and the score, with no deck and no way to act. */ readOnly?: boolean;
   /** A spectator's only button: stop watching. The screen covers the table, so it must offer a way out. */ onLeave?: () => void;
   /** The last action was refused (the table passes the server's reason). */ error?: string | null;
   matchTimeControl?: ReactNode;
+  /** Quit the whole match (asks first). Absent for a spectator or a seat that cannot quit. */ onQuit?: (opener: HTMLElement) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useDialogFocus(rootRef);
@@ -411,6 +418,7 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
       ? <SheetButton kind="secondary" size="lg" disabled={busy || expired || startLeft === 0 || (choiceLeft !== null && choiceLeft <= 0)} onClick={() => void unready()} data-testid="siding-unready">Not ready</SheetButton>
       : <SheetButton kind="primary" size="lg" loading={busy} disabled={busy || expired || mySeat < 0 || (changed && plan.reason != null)} onClick={() => void ready()} data-testid="siding-ready">Ready</SheetButton>}
   </div>;
+  const quitButton = onQuit ? <SheetButton kind="danger" onClick={event => onQuit(event.currentTarget)} data-testid="siding-quit">Quit match</SheetButton> : null;
   const waitingFirst = everyoneReady && match.firstSeat === undefined && chooser !== null;
   const firstLeft = Math.max(0, Math.ceil((choiceLeft ?? finalLeft) / 1000));
   const status = readOnly ? (startLeft !== null ? `Everyone is ready. The next game starts in ${startLeft} s.` : "The players are side decking. The next game starts when everyone is ready or the clock ends.")
@@ -448,6 +456,7 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
           <p className={betweenStyles.reason} role="status" data-testid="siding-status">{status}</p>
           {error ? <p className={betweenStyles.error} role="alert" data-testid="siding-error">{error}</p> : null}
           {buttons}
+          {quitButton}
         </div>
       </div>
     </div>;
@@ -501,7 +510,10 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
             <p className={betweenStyles.reason} role="status" data-testid="siding-status">{status}</p>
             {error ? <p className={betweenStyles.error} role="alert" data-testid="siding-error">{error}</p> : null}
             {buttons}
-            <SheetButton kind="quiet" disabled={locked || !changed} onClick={() => setMarks(NO_MARKS)}>Undo swaps</SheetButton>
+            <div className={s.leaveRow}>
+              <SheetButton kind="quiet" disabled={locked || !changed} onClick={() => setMarks(NO_MARKS)}>Undo swaps</SheetButton>
+              {quitButton}
+            </div>
           </div>
         </div>
       </aside>

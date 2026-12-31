@@ -536,20 +536,23 @@ test.describe("remote duels screen, solo", () => {
       await expect(b.getByTestId("match-reason")).toContainText("conceded");
       await shot(a, "surrender-4-end-loser"); await shot(b, "surrender-5-end-winner");
       await expect(a.getByTestId("surrender-button")).toHaveCount(0);
-      if (SHOTS) for (const [w, h] of [[1366, 768], [390, 844]]) { await a.setViewportSize({ width: w, height: h }); await a.waitForTimeout(400); await expect(a.getByTestId("dock-quit")).toBeVisible(); await shot(a, `quit-result-${w}`); }
+      if (SHOTS) for (const [w, h] of [[1366, 768], [390, 844]]) { await a.setViewportSize({ width: w, height: h }); await a.waitForTimeout(400); await expect(a.getByTestId("match-quit")).toBeVisible(); await shot(a, `quit-result-${w}`); }
       await a.setViewportSize({ width: 1920, height: 1080 });
       // The match goes on to side decking. There, with nobody ready, the loser quits the match: it asks first, the other player wins and the table ends.
       // The fixture cards have no art. Their image requests never end, and a browser runs only a few requests at once, so they would hold back the Quit request.
       for (const page of [a, b]) await page.route("**/api/cards/*/image*", route => route.abort());
       await a.getByTestId("match-continue").click();
       await expect(a.getByTestId("siding")).toBeVisible({ timeout: 15_000 });
-      if (SHOTS) for (const [w, h] of [[1920, 1080], [1366, 768], [390, 844], [360, 740]]) { await a.setViewportSize({ width: w, height: h }); await a.waitForTimeout(400); await expect(a.getByTestId("dock-quit")).toBeVisible(); await shot(a, `quit-siding-${w}`); }
+      if (SHOTS) for (const [w, h] of [[1920, 1080], [1366, 768], [390, 844], [360, 740]]) { await a.setViewportSize({ width: w, height: h }); await a.waitForTimeout(400); await expect(a.getByTestId("siding-quit")).toBeVisible(); await shot(a, `quit-siding-${w}`); }
       await a.setViewportSize({ width: 1920, height: 1080 });
-      await a.getByTestId("dock-quit").click();
-      await expect(a.getByTestId("quit-yes")).toBeVisible();
+      // One quit button: the siding screen's own.
+      await expect(a.getByTestId("dock-quit")).toHaveCount(0);
+      await a.getByTestId("siding-quit").click();
+      await expect(a.getByTestId("surrender-confirm")).toContainText("your opponent wins");
       await a.getByTestId("quit-yes").click();
       await expect(b.getByTestId("match-kicker")).toHaveText("Match over", { timeout: 15_000 });
-      await expect(b.getByTestId("table-ended")).toContainText("left the match");
+      await expect(b.getByTestId("match-reason")).toContainText("quit the match");
+      await expect(a.getByTestId("match-reason")).toHaveText("You quit the match.");
     } finally { await alice.close(); await bob.close(); }
     // A solo test table: the same button ends the game. Setting a seat to 0 LP ends a game on a table that is not in a tournament.
     const solo = await soloTable(context.request, 2);

@@ -158,6 +158,10 @@ One match timer runs for the whole match (`state.match.clock`, default 50 minute
 - Siding has its own clock: 3 minutes for the whole table, with or without deck lists.
 - Events carry `matchTimerPause: 1` and `sharedSideClock: 2`. Older events keep their old result: `matchTimerReset: 1` (a casual table gave every game the full time) and the 5-minute siding clock for deck lists. A table that was live during the change continues with the new rule at its next action; a casual table already in siding has no saved time, so its next game gets the full time.
 
+## Quit match between games
+
+A seated player (not on a solo table) can give up the whole match on the result screen and on the siding screen with **Quit match** (`player.leave`, after a confirm). The top bar has no quit button during a game. When one player is left, the match ends at once: both players see the final screen, which names who quit. In a 3- or 4-player table the normal departure rules apply: the others play on.
+
 ## After a match: Rematch and Return to lobby
 
 For a finished casual match (not solo, not tournament, `endReason: 'game'`, a player in every seat). A quit between games has neither.

@@ -67,6 +67,10 @@
 .firstLine { margin: 0; color: var(--duel-ink-2); font-size: 14px; }
 .buttons { display: grid; gap: 8px; }
 .buttons > * { width: 100%; }
+/* Quit match sits apart from Ready, in the outline of a leaving action. */
+.leaveRow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.leaveRow > button, .plain .sticky > button { min-height: 40px; }
+.resultRoot .quit { color: var(--duel-loss-ink, #ffb4aa); border-color: rgb(228 90 77 / 0.45); }
 @media (min-width: 901px) { .panel { grid-template-rows: minmax(0, 1fr) auto auto auto auto auto; } }
 @media (prefers-reduced-motion: reduce) { .timerBar i { transition: none; } }
 
