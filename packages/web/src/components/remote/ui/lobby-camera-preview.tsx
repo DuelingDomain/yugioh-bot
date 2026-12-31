@@ -27,6 +27,7 @@ import { readableCards, toFeedCards } from "./quads";
 import { useVideoHub } from "./video-hub";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { RecognitionSetting } from "./recognition-setting";
+import { SeatStage, SeatTile, SeatWaiting } from "./seat-stage";
 import { CameraLockControl } from './camera-lock-control';
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
@@ -95,7 +96,7 @@ async function calibrationCards(frame:HTMLCanvasElement){
   if(result.status!=='ready')throw new Error(result.note);
   return result.cards;
 }
-function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect = false, onRead, remote = false, source: sourceName }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; room?:RemoteRoom; cameraKey?:string;
+function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect = false, onRead, remote = false, tile = false, source: sourceName }: { seat: number; name: string; /** Another person's camera: Hide and Report under it. */ remote?: boolean; /** DuelCam: the picture of another seat's stage tile (the tile has the name, Hide and Report). */ tile?: boolean; room?:RemoteRoom; cameraKey?:string;
   /** What films the mat: it sets the first guess of the player's side. The DuelCam webcam companion is a webcam. */ camKind?: "webcam" | "phone"; autoDetect?:boolean; /** Tells the setup checklist whether a test read found a card. */ onRead?: (found: boolean) => void; /** DuelCam stage badge: "Webcam" or "Phone". */ source?: string }) {
   const hub = useVideoHub();
   // DuelCam green room: my own feed fills the stage; its small controls go to the dock.
@@ -128,6 +129,18 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
     catch (e) { setNote(e instanceof Error ? e.message : "Could not read this frame"); }
     finally { inFlight.current = false; setReading(false); }
   }
+  if (tile && source) return <div className={g.feed}>
+    <div className={cx(s.view, g.view)} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}>
+      <button type="button" className={s.feedButton} disabled={reading} title="Click a card to test the reader." aria-label={`Test card reader on ${name}'s camera`} data-testid={`lobby-phone-feed-${seat}`}
+        onPointerDown={event => { if (event.button === 0 && event.isPrimary) void read(event.clientX, event.clientY); }}
+        onClick={event => { if (event.detail === 0) void read(); }}>
+        <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted aria-label={`${name}'s camera`}
+          onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
+      </button>
+      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live</span>
+    </div>
+    <p className={g.tileNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note}</p>
+  </div>;
   if (veiled) return <div className={s.feed} {...{ [SAFETY_SEAT_ATTR]: seat }}><div className={s.view} style={{ "--ar": ratio.toFixed(4) } as React.CSSProperties}><HiddenFeed seat={seat} name={name} /></div><CameraSafetyControls seat={seat} name={name} /></div>;
   if (!source) return null;
   if (green && room) return <div className={g.feed}>
@@ -740,15 +753,33 @@ function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, o
   </div>;
 }
 
+/** DuelCam: another seat's tile, with its live camera or what it is waiting for. */
+function OtherSeatTile({ room, index, step }: { room: RemoteRoom; index: number; step?: number }) {
+  const hub = useVideoHub();
+  const safety = useCameraSafety();
+  const seat = room.seats.find(item => item.seat === index);
+  const person = !!seat && !seat.bot && seat.userId != null;
+  const veiled = person && !!safety?.hidden(index);
+  const live = person && !veiled && !!hub.sourceFor(index);
+  const manual = !!seat && hub.manual(index);
+  const cameraReady = !manual && (!!seat?.ready || (step ?? 0) >= 2 || hub.phones.some(item => item.seat === index && item.paired));
+  const connecting = hub.connection === ConnectionState.Connecting || hub.connection === ConnectionState.Reconnecting;
+  return <SeatTile index={index} seat={seat} host={!!seat && room.createdBy != null && seat.userId === room.createdBy} live={live} testId={`lobby-seat-cam-${index}`}>
+    {live ? <SeatFeed seat={index} name={seat!.displayName} remote tile />
+      : veiled ? <HiddenFeed seat={index} name={seat!.displayName} />
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} />}
+  </SeatTile>;
+}
+
 /** Table video of the other seats, so each player sees the opponents' cameras and can test the card reader on them. */
-function OtherSeats({ room, greenroom = false }: { room: RemoteRoom; /** DuelCam green room: a compact strip under the dock. */ greenroom?: boolean }) {
+function OtherSeats({ room }: { room: RemoteRoom }) {
   const hub = useVideoHub();
   const safety = useCameraSafety();
   const others = room.seats.filter(item => item.seat !== room.mySeat && item.userId != null && (hub.sourceFor(item.seat) || safety?.hidden(item.seat)));
   if (!others.length) return null;
-  return <div className={cx(s.others, greenroom && g.others)} data-testid="lobby-table-video">
+  return <div className={s.others} data-testid="lobby-table-video">
     <p className={ui.label}>Other seats</p>
-    <div className={cx(s.otherGrid, greenroom && g.otherGrid)}>{others.map(item => <SeatFeed key={item.seat} seat={item.seat} name={item.displayName} remote />)}</div>
+    <div className={s.otherGrid}>{others.map(item => <SeatFeed key={item.seat} seat={item.seat} name={item.displayName} remote />)}</div>
   </div>;
 }
 
@@ -775,7 +806,7 @@ export function TournamentCheck({ camera, zones, detection = "tap" }: { camera: 
   </ul>;
 }
 
-export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false, onSetup, greenroom = false }: { voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void; /** Reports the camera and card check state to the lobby checklist. */ onSetup?: (setup: LobbySetup) => void;
+export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false, onSetup, greenroom = false, stepOf }: { /** The setup step each other seat is on. */ stepOf?: (seat: number) => number | undefined; voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void; /** Reports the camera and card check state to the lobby checklist. */ onSetup?: (setup: LobbySetup) => void;
   /** DuelCam Activity: the camera fills a 16:9 stage with a control dock under it (the green room). */ greenroom?: boolean }) {
   const hub = useVideoHub();
   const [slots, setSlots] = useState<GreenroomSlots>({ live: null, status: null, advanced: null, device: null });
@@ -909,14 +940,25 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       </div>
       <input id={detectId} type="checkbox" className={g.switch} aria-describedby={`${detectId}-note`} checked={autoDetect} disabled={ended || fixedDetection} onChange={event => chooseDetection(event.target.checked)} />
       {fixedDetection ? <p className={cx(s.tcheckNote, g.detectFixed)}>The organizer chose the starting detection mode.</p> : null}</div> : null;
+    // One tile per seat; a solo test has one player, so one tile. While my camera is not on yet, my tile is the larger one.
+    const me = room.seats.find(item => item.seat === seat);
+    const count = room.solo ? 1 : room.seatCount;
+    const ownLive = effectiveMode === "webcam" ? webcamOn : phoneOn;
+    const settingUp = count > 1 && effectiveMode !== "manual" && !me?.ready && !ownLive;
     return <div className={cx(sheetRoot, s.root, g.cam)} data-testid="lobby-camera-preview" data-mode={effectiveMode} data-greenroom="">
       <GreenroomContext.Provider value={slots}>
-        <div className={g.stageBox}><div className={g.stage} data-mode={effectiveMode}>{panel}</div></div>
+        <SeatStage count={count} focus={settingUp ? seat : undefined} testId="lobby-seat-stage">
+          {(room.solo ? [seat] : Array.from({ length: count }, (_, index) => index)).map(index => index === seat
+            ? <SeatTile key={index} index={index} seat={me} host={!!me && me.userId === room.createdBy} mine live={ownLive} testId={`lobby-seat-cam-${index}`} stageClassName={g.ownStage}>
+              <div className={g.stage} data-mode={effectiveMode}>{panel}</div>
+            </SeatTile>
+            : <OtherSeatTile key={index} room={room} index={index} step={stepOf?.(index)} />)}
+        </SeatStage>
         <CameraDock modes={modes} onSlots={setSlots} detection={detection} device={<RecognitionSetting />} />
       </GreenroomContext.Provider>
       {error ? <p className={s.err} role="alert">{error}</p> : null}
       {tournament ? <TournamentCheck {...precheck} /> : null}
-      <OtherSeats room={room} greenroom />
+      {room.solo ? <OtherSeats room={room} /> : null}
     </div>;
   }
 

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { ConnectionState, type RemoteVideoTrack } from "livekit-client";
-import { Bot, Camera, CameraOff, Check, CheckCircle2, CircleDashed, Copy, Crown, LoaderCircle, Plus, ShieldCheck, UserPlus } from "lucide-react";
+import { Bot, Camera, CameraOff, Check, CheckCircle2, CircleDashed, Copy, Crown, Plus, ShieldCheck, UserPlus } from "lucide-react";
 import { normalizeRemoteFormat, remoteConfiguredMatchMinutes, type RemoteRoom, type RemoteSeat } from "@yugidraft/shared/remote";
 import { duelFontClasses } from "@/components/duel/fonts";
 import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
@@ -14,15 +14,15 @@ import { inActivity, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { SpectatorVideo, type SpectatorVideoSnapshot } from "@/lib/remote/spectator-video";
 import { remoteApi, tabId } from "./api";
-import { CameraSafetyControls, CameraSafetyProvider, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
+import { CameraSafetyProvider, HiddenFeed, useCameraSafety } from "./camera-safety";
 import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref } from "./create";
 import { COLORS } from "./model";
+import { SEAT_NAMES, SeatStage, SeatTile, SeatWaiting } from "./seat-stage";
 import type { RoomController } from "./use-remote-room";
 import r from "./lobby-room.module.css";
 import g from "./activity-greenroom.module.css";
 import v from "./spectator-lobby.module.css";
 
-const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
 const EMPTY_VIDEO: SpectatorVideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], error: "" };
 const noopSub = () => () => undefined;
 
@@ -30,26 +30,11 @@ const noopSub = () => () => undefined;
 export const stopWatching = (slug: string) => fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
 
 /** One seat's live camera preview tile in the spectator lobby. */
-function SpectatorLobbyCamTile({
-  index,
-  seat,
-  host,
-  track,
-  cameraReady,
-  manual,
-  connecting,
-}: {
-  index: number;
-  seat: RemoteSeat | undefined;
-  host: boolean;
-  track: RemoteVideoTrack | undefined;
-  cameraReady: boolean;
-  manual: boolean;
-  connecting: boolean;
+function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, connecting }: {
+  index: number; seat: RemoteSeat | undefined; host: boolean; track: RemoteVideoTrack | undefined; cameraReady: boolean; manual: boolean; connecting: boolean;
 }) {
   const safety = useCameraSafety();
-  const reportable = !!seat && !seat.bot && seat.userId != null;
-  const veiled = reportable && !!safety?.hidden(index);
+  const veiled = !!seat && !seat.bot && seat.userId != null && !!safety?.hidden(index);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
@@ -60,53 +45,13 @@ function SpectatorLobbyCamTile({
   }, [track, veiled]);
 
   const live = !!track && !veiled;
-  const name = seat?.displayName ?? "Open seat";
-  const ReadyIcon = seat?.ready ? CheckCircle2 : CircleDashed;
-
-  return (
-    <div
-      className={cx(v.camTile, !seat && v.camTileEmpty)}
-      data-testid={`spectator-cam-${index}`}
-      data-live={live ? "true" : undefined}
-      {...(reportable ? { [SAFETY_SEAT_ATTR]: index } : {})}
-    >
-      <div className={v.camStage}>
-        {live ? (
-          <>
-            <video ref={videoRef} className={v.camVideo} autoPlay playsInline muted aria-label={`${name}'s camera`} />
-            <span className={g.liveBadge}><i aria-hidden />Live</span>
-          </>
-        ) : veiled ? (
-          <HiddenFeed seat={index} name={name} />
-        ) : (
-          <div className={v.camEmpty}>
-            <span className={v.camEmptyIcon} aria-hidden>
-              {!seat ? <UserPlus size={22} strokeWidth={1.5} /> : seat.bot ? <Bot size={22} strokeWidth={1.5} /> : manual ? <CameraOff size={22} strokeWidth={1.5} /> : cameraReady && connecting ? <LoaderCircle size={22} strokeWidth={1.6} className={v.spin} /> : <Camera size={22} strokeWidth={1.5} />}
-            </span>
-            <p className={v.camEmptyTitle}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
-            <p className={v.camEmptySub}>{!seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : cameraReady ? "Camera is live — waiting for video." : `${name} hasn't turned on their camera yet.`}</p>
-          </div>
-        )}
-      </div>
-      <div className={v.camBar}>
-        <span className={v.camWho}>
-          <i className={r.dot} style={{ background: `rgb(${COLORS[index]})` }} aria-hidden />
-          <span className={v.camName}>{name}</span>
-          {host ? <Crown size={13} strokeWidth={1.9} className={v.crown} aria-label="Host" /> : null}
-        </span>
-        <span className={v.camMeta}>
-          {reportable && live ? <CameraSafetyControls seat={index} name={name} compact /> : null}
-          {seat ? (
-            <span className={cx(room_.status, seat.ready && room_.statusReady, g.status)}>
-              <ReadyIcon size={13} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}
-            </span>
-          ) : (
-            <span className={cx(room_.status, g.status)}>{SEAT_NAMES[index]}</span>
-          )}
-        </span>
-      </div>
-    </div>
-  );
+  return <SeatTile index={index} seat={seat} host={host} live={live} testId={`spectator-cam-${index}`}>
+    {live ? <>
+      <video ref={videoRef} className={v.camVideo} autoPlay playsInline muted aria-label={`${seat?.displayName ?? "Open seat"}'s camera`} />
+      <span className={g.liveBadge}><i aria-hidden />Live</span>
+    </> : veiled ? <HiddenFeed seat={index} name={seat!.displayName} />
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} />}
+  </SeatTile>;
 }
 
 /**
@@ -191,7 +136,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                     <SheetButton size="sm" kind="secondary" onClick={() => video?.retry()}>Show video here</SheetButton>
                   </div>
                 ) : null}
-                <div className={v.camGrid} data-count={room.seatCount} data-testid="spectator-cam-grid">
+                <SeatStage count={room.seatCount} testId="spectator-cam-grid">
                   {Array.from({ length: room.seatCount }, (_, index) => {
                     const seat = room.seats.find(item => item.seat === index);
                     const host = !!seat && room.createdBy != null && seat.userId === room.createdBy;
@@ -211,7 +156,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                       />
                     );
                   })}
-                </div>
+                </SeatStage>
               </>
             )}
           </section>

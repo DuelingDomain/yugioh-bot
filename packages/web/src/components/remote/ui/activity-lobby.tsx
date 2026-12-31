@@ -204,7 +204,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
 
     <div className={g.grid}>
       <section className={g.room} aria-label="Field camera">
-        <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom />
+        <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom stepOf={stepOf} />
       </section>
 
       <aside className={g.panel} aria-label="Match">

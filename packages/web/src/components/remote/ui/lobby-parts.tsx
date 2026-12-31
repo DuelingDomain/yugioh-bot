@@ -14,16 +14,16 @@ import type { LobbySetup } from "./lobby-checklist";
 import r from "./lobby-room.module.css";
 
 /** The camera step. It mounts only after the room's saved camera choice has loaded, so no camera starts by mistake. */
-export function CameraStep({ room, voiceRecognition, onSetup, greenroom = false }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom?: boolean }) {
+export function CameraStep({ room, voiceRecognition, onSetup, greenroom = false, stepOf }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom?: boolean; /** DuelCam stage: the step each other seat is on. */ stepOf?: (seat: number) => number | undefined }) {
   const hub = useVideoHub();
   if (!hub.rosterReady) return <p className={ui.hint} role="status" data-testid="lobby-camera-loading">Loading camera choice…</p>;
-  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} />;
+  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} stepOf={stepOf} />;
 }
 
-function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom: boolean }) {
+function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom, stepOf }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom: boolean; stepOf?: (seat: number) => number | undefined }) {
   const hub = useVideoHub();
   const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam");
-  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} />;
+  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} stepOf={stepOf} />;
 }
 
 /**
