@@ -1,6 +1,6 @@
 import { ConnectionQuality, Track, type RemoteVideoTrack } from "livekit-client";
 import {
-  REMOTE_VIDEO_PATH, REMOTE_VIDEO_ROOM_SEAT, RemoteVideoCodec, RemoteVideoFlags, RemoteVideoType,
+  REMOTE_VIDEO_CONTROL_TOPIC, REMOTE_VIDEO_PATH, REMOTE_VIDEO_ROOM_SEAT, RemoteVideoCodec, RemoteVideoFlags, RemoteVideoType,
   decodeRemoteVideoFrame, decodeRemoteVideoJson, encodeRemoteVideoJson, hasRemoteVideoFlag, type RemoteVideoFrame,
 } from "@yugidraft/shared/ws/remote-video-protocol";
 import type { VideoFeed } from "./video";
@@ -280,7 +280,8 @@ export function unwrapDataBytes(payload: unknown): Uint8Array<ArrayBuffer> | nul
   try { return Uint8Array.from(atob(value.b), c => c.charCodeAt(0)); } catch { return null; }
 }
 
-export type WsVideoPublisher = { seat: number; userId?: number; pairId?: string; mode: "video" | "scan" };
+/** `kind: "table"`: a website player's own webcam through their table link, else a companion or phone camera. `off`: that webcam is off. */
+export type WsVideoPublisher = { seat: number; userId?: number; pairId?: string; mode: "video" | "scan" | "off"; kind?: "table" };
 /** One DATA message from the relay. `fromSeat` and `fromUserId` are set by the server from the sender's token, never by the sender. */
 export type WsVideoData = { topic: string; fromSeat: number | null; fromUserId?: number; fromPairId?: string; fromRole?: string; toSeat?: number; payload: unknown };
 export type WsVideoViewerState = "disconnected" | "connecting" | "connected";
@@ -312,6 +313,8 @@ export class WsVideoViewer {
   private authTimer: ReturnType<typeof setTimeout> | undefined;
   /** Each `open` gets a generation; events of an older socket are ignored. */
   private generation = 0;
+  /** The seats last named to the relay as wanted. */
+  private needSent = "";
   constructor(private options: WsVideoViewerOptions) {}
 
   get connected() { return this.state === "connected"; }
@@ -357,7 +360,12 @@ export class WsVideoViewer {
       this.socket = socket;
       const current = () => !this.disposed && generation === this.generation && this.socket === socket;
       this.authTimer = setTimeout(() => { if (current() && this.state !== "connected") { settle(new Error("Table video did not answer")); this.closeSocket(); } }, AUTH_TIMEOUT_MS);
-      socket.onopen = () => { if (current()) socket.send(JSON.stringify({ role: "viewer", token })); };
+      socket.onopen = () => {
+        if (!current()) return;
+        const need = this.need();
+        this.needSent = JSON.stringify(need);
+        socket.send(JSON.stringify({ role: "viewer", token, ...(need ? { need } : {}) }));
+      };
       socket.onmessage = event => {
         if (!current()) return;
         if (typeof event.data === "string") {
@@ -369,6 +377,7 @@ export class WsVideoViewer {
           this.userId = typeof reply.userId === "number" ? reply.userId : undefined;
           this.attempts = 0;
           this.setState("connected");
+          this.refreshNeed();
           settle();
           return;
         }
@@ -389,6 +398,18 @@ export class WsVideoViewer {
         if (terminal) this.halt(message); else this.later(message);
       };
     });
+  }
+
+  private need() { const wants = this.options.wants; return wants ? [0, 1, 2, 3].filter(wants) : undefined; }
+
+  /** `wants` changed: tells the relay, so that no camera is sent that this viewer does not show. */
+  refreshNeed() {
+    const need = this.need(), socket = this.socket;
+    if (!need || !socket || socket.readyState !== WebSocket.OPEN || this.state !== "connected") return;
+    const next = JSON.stringify(need);
+    if (next === this.needSent) return;
+    this.needSent = next;
+    socket.send(encodeRemoteVideoJson(RemoteVideoType.DATA, REMOTE_VIDEO_ROOM_SEAT, { topic: REMOTE_VIDEO_CONTROL_TOPIC, payload: { type: "need", seats: need } }) as Uint8Array<ArrayBuffer>);
   }
 
   /** Reconnects after a drop: 1 s, 2 s, 4 s … at most every 30 s. A fresh token is fetched every time. */
@@ -452,7 +473,8 @@ export class WsVideoViewer {
       const seat = raw.seat;
       if (typeof seat !== "number" || !Number.isInteger(seat) || seat < 0 || seat > 3) continue;
       next.set(seat, {
-        seat, mode: raw.mode === "scan" ? "scan" : "video",
+        seat, mode: raw.mode === "scan" || raw.mode === "off" ? raw.mode : "video",
+        ...(raw.kind === "table" ? { kind: "table" as const } : {}),
         ...(typeof raw.userId === "number" ? { userId: raw.userId } : {}),
         ...(typeof raw.pairId === "string" ? { pairId: raw.pairId } : {}),
       });
@@ -502,8 +524,8 @@ export class WsVideoViewer {
    */
   feeds(): VideoFeed[] {
     return this.publishers().map(p => ({
-      seat: p.seat, phone: true, mode: p.mode,
-      video: p.mode === "scan" ? undefined : this.track(p.seat) as unknown as RemoteVideoTrack | undefined,
+      seat: p.seat, phone: p.kind !== "table", mode: p.mode,
+      video: p.mode === "video" ? this.track(p.seat) as unknown as RemoteVideoTrack | undefined : undefined,
       quality: ConnectionQuality.Excellent, muted: false,
     }));
   }

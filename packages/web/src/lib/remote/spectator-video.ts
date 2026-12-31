@@ -224,6 +224,8 @@ export class SpectatorVideo {
     this.live = new Set(feeds.keys());
     const relayed = fromRelay.filter(feed => !this.live.has(feed.seat));
     this.relayed = new Set(relayed.map(feed => feed.seat));
+    // The relay sends, and asks website players to encode, only the seats without a LiveKit picture.
+    this.wsViewer?.refreshNeed();
     const shown = new Map<number, { seat: number; video: RemoteVideoTrack }>([...feeds.values()].map(({ seat, video }) => [seat, { seat, video }]));
     for (const feed of relayed) shown.set(feed.seat, feed);
     const relay = this.wsViewer?.state ?? (this.relayLost ? "connecting" : "disconnected");

@@ -26,6 +26,7 @@ vi.mock("@/lib/remote/ws-video-viewer", () => {
   return { isWebRtcAvailable: () => false, WsVideoViewer: class {
     state = "disconnected"; connected = false;
     async connect() { this.state = "connected"; this.connected = true; }
+    refreshNeed() {}
     feeds() { return [{ seat: 0, video: track }]; }
     publisher() { return { userId: 101 }; }
     dispose() {}
