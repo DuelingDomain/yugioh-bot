@@ -643,6 +643,14 @@
 .pipFrame[data-cd-frame="hero"] .nameTag { top: calc(var(--cd-top-safe) + 8px); }
 .pipFrame[data-cd-frame="split"] + .pipFrame[data-cd-frame="split"]:not([data-cd-stacked]) .nameTag { left: auto; right: 8px; }
 
+/* The tag of one tile: the spotlight button keeps the other corner. */
+.tileTag { margin: 0; max-width: calc(100% - 72px); }
+.tileDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.tileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tileLp { flex: none; font-family: var(--font-duel-display), Oxanium, sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 800; }
+.tileLp[data-low="true"] { color: var(--loss); }
+.tileTag .lpTurn { display: inline-block; }
+
 .pipBody {
   width: 100%;
   height: 100%;

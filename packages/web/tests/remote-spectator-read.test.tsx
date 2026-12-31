@@ -38,10 +38,13 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("a spectator's click on a camera is read in their own browser, loaded on the first click, and never told as certain when weak", async () => {
   const db = new Database(":memory:"); migrate(db);
-  db.exec("insert into users(id,username,display_name) values (101,'a','Alice'),(103,'c','Carol')");
+  db.exec("insert into users(id,username,display_name) values (101,'a','Alice'),(102,'b','Bob'),(103,'c','Carol'),(104,'d','Dan')");
   const service = createRemoteDuelService(db);
   const { slug } = service.create({ guildId: "g", userId: 101, displayName: "Alice", gameId: "ygo", seatCount: 2, visibility: "public" });
   const room = { ...service.spectate(slug, "g", 103), status: "active" as const, startedAt: Date.now() };
+  const three = service.create({ guildId: "g", userId: 101, displayName: "Alice", gameId: "ygo", seatCount: 3, visibility: "public" });
+  service.join(three.slug, "g", 102, "Bob"); service.join(three.slug, "g", 104, "Dan");
+  const threeRoom = { ...service.spectate(three.slug, "g", 103), status: "active" as const, startedAt: Date.now() };
   db.close();
 
   const asked: { method: string; url: string }[] = [];
@@ -79,4 +82,9 @@ it("a spectator's click on a camera is read in their own browser, loaded on the 
 
   page.unmount();
   await waitFor(() => expect(model.dispose).toHaveBeenCalled());
+
+  // On a 3 player table every tile says whose camera it is, with the life points.
+  const table = render(<SpectatorScreen ctl={{} as RoomController} room={threeRoom} />);
+  expect((await table.findByTestId("cd-tile-tag-0")).textContent).toContain("Alice");
+  expect(table.getByTestId("cd-tile-tag-2").textContent).toContain("8,000");
 }, 30_000);
