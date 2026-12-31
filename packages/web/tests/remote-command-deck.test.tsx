@@ -467,6 +467,17 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     }
   });
 
+  it("keeps guided camera setup off while connected without a local seat feed", () => {
+    window.history.replaceState({}, "", "/?guided=1");
+    const useHub = videoHub.useVideoHub;
+    vi.spyOn(videoHub, "useVideoHub").mockImplementation(() => ({
+      ...useHub(), cameraOn: true, sourceFor: () => null,
+    }));
+    renderActivityTable(makeRoom(1));
+    expect(screen.getByTestId("guided-setup-coach")).toHaveTextContent("Camera off");
+    expect(screen.getByTestId("guided-camera-on")).toBeEnabled();
+  });
+
   it("does not treat a registered deck card as the guided camera test", () => {
     window.history.replaceState({}, "", "/?guided=1");
     const room = makeRoom(1);

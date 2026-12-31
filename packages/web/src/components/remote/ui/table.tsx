@@ -2588,7 +2588,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       setGuidedTestedCardName(subject.name);
     }
   }, [guidedActive, subject, mySeat]);
-  const guidedCameraLive = mySeat >= 0 && Boolean(hub.sourceFor(mySeat) || (activityUi && companionCameraMode() && companion.live) || hub.cameraOn);
+  // A receive-only video connection can be open before our camera has a feed.
+  const guidedCameraLive = mySeat >= 0 && !!hub.sourceFor(mySeat);
   const guidedTurnCameraOn = mySeat < 0 ? undefined : activityUi && companionCameraMode()
     ? () => { void companion.open(); }
     : () => { void (hub.manual(mySeat) ? hub.useWebcam() : hub.enableCamera()); };
