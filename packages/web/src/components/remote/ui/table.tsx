@@ -6,7 +6,7 @@ import { inActivity as inDiscordActivity, remoteNavigate, remotePath } from "@/l
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVENT, type RemoteHandSuggestionEvent, isRemoteTimerEdit, matchCardsByName, pendingRemoteHandActivations, previousYgoPhase, normalizeRemoteFormat, remoteGameTimed, remoteHandActivationAction, remoteOwnFirstPending, remoteRecognitionRef, remoteRecognitionRefs, type RemoteActionProposal, type RemoteEvent, type RemoteRoom, type RemoteUndoEntry } from "@yugidraft/shared/remote";
+import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVENT, type RemoteHandSuggestionEvent, isRemoteTimerEdit, matchCardsByName, pendingRemoteHandActivations, previousYgoPhase, normalizeRemoteFormat, remoteHandActivationAction, remoteOwnFirstPending, remoteRecognitionRef, remoteRecognitionRefs, type RemoteActionProposal, type RemoteEvent, type RemoteRoom, type RemoteUndoEntry } from "@yugidraft/shared/remote";
 import { useSeatFocus } from "./seat-focus";
 import { cardInfo, isLinkInfo, isMonsterInfo, loadCards, searchCards, useCardInfo, warmCardArt } from "./catalog";
 import { EffectControls, EffectPicker } from "./effect-controls";
@@ -517,9 +517,10 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const phaseAsk = usePhaseAsk(state.phase, state.turn, turnShown, setPhase);
   // ---- match: result, declare, side decking ----
   const router = useRouter();
-  // Everyone agreed to the rematch: go to the new table.
-  const rematchSlug = room.rematch?.slug;
-  useEffect(() => { if (rematchSlug && room.mySeat >= 0) router.push(remotePath(`/duels/remote/${encodeURIComponent(rematchSlug)}`)); }, [rematchSlug, room.mySeat, router]);
+  // Everyone agreed to the rematch: go to the new table. A lobby that one player returned to is joined by choice.
+  const rematchSlug = room.rematch?.lobby ? undefined : room.rematch?.slug;
+  const followsRematch = room.mySeat >= 0 && !(room.seatCount > 2 && room.state.seats[room.mySeat]?.accountDeleted);
+  useEffect(() => { if (rematchSlug && followsRematch) router.push(remotePath(`/duels/remote/${encodeURIComponent(rematchSlug)}`)); }, [rematchSlug, followsRematch, router]);
   const matchSeat = mySeat >= 0 ? mySeat : 0;
   const [matchBusy, setMatchBusy] = useState(false);
   const [boardView, setBoardView] = useState(false);
@@ -579,8 +580,14 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const surrenderEndsMatch = !solo && seatCount === 2 && match.bestOf === 3 && match.games.some(game => game.winnerSeat != null && game.winnerSeat !== surrenderSeat);
   // A seat that left the match watches the rest of it: it cannot ready, continue or choose.
   const leftMatch = mySeat >= 0 && !!state.seats[mySeat]?.accountDeleted;
+  const noNextSeat = leftMatch && seatCount > 2;
   const [leaveMode, setLeaveMode] = useState<"game" | "match">("game");
-  const quit = () => { void act({ type: "player.leave", actorSeat: mySeat }).then(done => { if (done) router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels")); }); };
+  // A quit that leaves one player ends the match: the person who quit stays for the final screen. With others still playing they leave the table.
+  const quitEndsMatch = state.seats.filter((seat, index) => index !== mySeat && !seat.accountDeleted).length <= 1;
+  const quit = () => {
+    const stays = quitEndsMatch;
+    void act({ type: "player.leave", actorSeat: mySeat, quitMatch: true }).then(done => { if (done && !stays) router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels")); });
+  };
   const openingShown = match.phase === "duel" && !!match.opening && (match.opening.chosenSeat === undefined || !!match.opening.auto) && !state.ended && room.status === "active";
   // The opening screen can end by itself (a bot roll) while `openingShown` stays true. Its dock then must go, or two Surrender buttons overlap.
   const [openingCovers, setOpeningCovers] = useState(false);
@@ -2472,7 +2479,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         leave={inActivity && room.status !== "ended" ? { onSurrender: canSurrender ? el => openLeave("game", el) : undefined, onQuit: canQuit ? el => openLeave("match", el) : undefined } : undefined}
         matchTimer={match.clock?.minutes || setTimer ? <span className={s.topTimers}>
           {!match.clock?.minutes || match.clock.offAt !== undefined ? <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} /> : null}
-          <MatchTimer match={match} turn={state.turn} tournament={state.tournament} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
+          <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
         </span> : undefined} />
       <AdminWatchStrip names={(room.adminWatchers ?? []).map(watcher => watcher.name)} />
       <RecordingNotice recorded={!!room.recordingEnabled && !inActivity && room.status !== "ended"} />
@@ -2502,7 +2509,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
         <OkBanner hold={okHold} name={name} activity={activityUi} />
         <RollOverlay hold={rollHold} name={name} />
-        <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} game={remoteGameTimed(state)} />
+        <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} />
         <svg className={s.arrow} aria-hidden="true">{arrow ? <><defs><marker id="ah" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#f6dc9a" /></marker></defs>
           <path d={arrow.d} fill="none" stroke="rgba(232,185,79,.35)" strokeWidth="9" strokeLinecap="round" />
           <path className={s.flow} d={arrow.d} fill="none" stroke="#f6dc9a" strokeWidth="3" strokeLinecap="round" markerEnd="url(#ah)" /></> : null}</svg>
@@ -2586,7 +2593,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       onClose={() => layers.close("flag")} />
     <DeckMenu open={layers.layer === "deck" && !!deckAt && surrenderable(deckAt.seat)} anchor={deckAt?.rect ?? null} deckCards={deckAt ? state.seats[deckAt.seat]?.twin.filter(card => card.zone === "deck").length ?? 0 : 0}
       onView={() => { if (deckAt) openPile(deckAt.seat, "deck", null); }} onSurrender={() => { setSurrenderPick(deckAt?.seat ?? null); layers.open("surrender"); }} />
-    <SurrenderConfirm open={layers.layer === "surrender" && (leaveMode === "match" ? canQuit : canSurrender)} mode={leaveMode} game={match.games.length + 1} bestOf={match.bestOf} seatCount={seatCount} solo={solo} endsMatch={surrenderEndsMatch} name={name(surrenderSeat)} busy={matchBusy}
+    <SurrenderConfirm open={layers.layer === "surrender" && (leaveMode === "match" ? canQuit : canSurrender)} mode={leaveMode} game={match.games.length + 1} bestOf={match.bestOf} seatCount={seatCount} solo={solo} endsMatch={leaveMode === "match" ? quitEndsMatch : surrenderEndsMatch} name={name(surrenderSeat)} busy={matchBusy}
       onConfirm={() => { layers.close(); if (leaveMode === "match") quit(); else surrender(); setSurrenderPick(null); }} onCancel={() => { layers.close(); setSurrenderPick(null); }} />
     <HistoryPopover open={layers.layer === "hist"} items={history} style={{ right: 16, bottom: "calc(var(--dock) + 8px)" }} onUndo={id => { const entry = ownUndo.find(item => item.actionId === id); if (entry) { void doUndo(entry); if (!entry.reason) layers.close("hist"); } }} />
     {pile && state.seats[pile.seat] ? <PileViewer fieldHidden={boardHidden(pile.seat)} seat={pile.seat} name={name(pile.seat)} mine={live && (solo || pile.seat === mySeat)} twin={state.seats[pile.seat].twin} zone={pile.zone}
@@ -2644,18 +2651,17 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     <DeclareConfirm match={match} mySeat={mySeat} name={name} busy={matchBusy} onAnswer={(declarationId, accept) => matchStep({ type: "match.confirm", actorSeat: mySeat, declarationId, accept })} />
     {match.phase === "done" && boardView ? <button type="button" className={matchStyles.reopen} onClick={() => setBoardView(false)} data-testid="match-show-result">Show result</button> : null}
     {(match.phase === "result" && room.status === "active") || (match.phase === "done" && !boardView)
-      ? <MatchResultScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} final={match.phase === "done"} busy={matchBusy} error={overlayError} matchTimeControl={matchTimeControl}
+      ? <MatchResultScreen room={room} match={match} mySeat={leftMatch && match.phase !== "done" ? -1 : mySeat} name={name} onQuit={canQuit ? el => openLeave("match", el) : undefined} final={match.phase === "done"} busy={matchBusy} error={overlayError} matchTimeControl={matchTimeControl}
         tournamentResult={tournament ? <RemoteResultSlot tournamentSlug={tournament.tournamentSlug} tournamentMatchId={tournament.tournamentMatchId} pair={tournament.pair} viewerId={tournament.viewerPlayerId} /> : null}
         undo={canUndo && mySeat >= 0 && !newestUndo?.reason ? { label: undoText, onUndo: () => void doUndo() } : null}
-        rematch={mySeat >= 0 && !leftMatch && !solo && !tournament ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }) } : null}
+        rematch={mySeat >= 0 && !noNextSeat && !solo && !tournament ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }), onLobby: () => void ctl.returnToLobby(), onJoin: next => void ctl.joinLobby(next, mySeat) } : null}
         onContinue={() => matchStep({ type: "match.continue", actorSeat: matchSeat })} onLeave={() => router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels"))} onClose={() => setBoardView(true)} />
       : match.phase === "siding" && match.siding && room.status === "active"
-        ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={sidingTimeControl} /> : null}
+        ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} onQuit={canQuit ? el => openLeave("match", el) : undefined} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={sidingTimeControl} /> : null}
     {match.phase === "duel" && match.opening && (match.opening.chosenSeat === undefined || match.opening.auto) && !state.ended && room.status === "active"
       ? <OpeningRollScreen opening={match.opening} mySeat={mySeat} name={name} now={serverNow} act={mySeat >= 0 ? act : undefined} out={state.seats.map(seat => !!seat.eliminated)} error={overlayError} onCover={setOpeningCovers} /> : null}
-    {room.status === "active" && ((openingShown && openingCovers) || match.phase === "result" || (match.phase === "siding" && match.siding))
-      ? <LeaveDock onSurrender={openingShown && openingCovers && canSurrender ? () => { setSurrenderPick(null); setLeaveMode("game"); layers.open("surrender"); } : undefined}
-        onQuit={canQuit ? () => { setLeaveMode("match"); layers.open("surrender"); } : undefined} /> : null}
+    {room.status === "active" && openingShown && openingCovers
+      ? <LeaveDock onSurrender={canSurrender ? () => { setSurrenderPick(null); setLeaveMode("game"); layers.open("surrender"); } : undefined} /> : null}
     <Peek peek={peek} />
     {tokens.node}
     {control.node}

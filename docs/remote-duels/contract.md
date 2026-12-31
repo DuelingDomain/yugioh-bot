@@ -148,6 +148,30 @@ Matching uses only the actor's and living opponents' `monster`/`extra-monster` t
 
 The speech/UI adapter shows a **quick pick** for `ambiguous`, then confirmation of the chosen proposal; `unique` offers **one-tap confirm**. Only a confirmed proposal gets a new `idempotencyKey` and is submitted through the existing action endpoint with the current `baseSeq`. The resolver never executes or persists anything. Turn/phase rules and authoritative validation still run in `reduce`/the service; resolve again after a board update or `STALE_SEQUENCE`. Keep the raw utterance and nickname context in memory; events contain only the confirmed action.
 
+## Match timer and siding clock
+
+One match timer runs for the whole match (`state.match.clock`, default 50 minutes). Casual and tournament tables follow the same rule.
+
+- The timer runs only while a game is played. When a game ends it pauses: `startedAt` is removed and `remainingMs` holds the time that is left. The result screen, siding and the first-player choice use no time. It continues from `remainingMs` when the next game's duel phase starts. `remoteMatchDeadline` returns nothing while paused, and the server sweep looks only at tables whose match phase is `duel`.
+- Undo of a game end continues the timer from the paused time. Undo of a `time.set` / `time.off` keeps pauses out of the old timer. A `time.set` while paused gives a fresh timer that starts with the next game; `time.off` while paused keeps the used time, so Undo can bring it back.
+- The time rules apply to the match. When time runs out the turn in play is Turn 0 and three extra turns follow. A game that ends after the time call also ends the match (`time.result`) and restores no time.
+- Siding has its own clock: 3 minutes for the whole table, with or without deck lists.
+- Events carry `matchTimerPause: 1` and `sharedSideClock: 2`. Older events keep their old result: `matchTimerReset: 1` (a casual table gave every game the full time) and the 5-minute siding clock for deck lists. A table that was live during the change continues with the new rule at its next action; a casual table already in siding has no saved time, so its next game gets the full time.
+
+## Quit match between games
+
+A seated player (not on a solo table) can give up the whole match on the result screen and on the siding screen with **Quit match** (`player.leave` with `quitMatch: true`, after a confirm). `quitMatch` holds in any phase: if the siding countdown ends before the request arrives, the match is still quit. A `player.leave` without it (old events) during a live game only concedes that game. The top bar has no quit button during a game. When one player is left, the match ends at once: both players see the final screen, which names who quit. In a 3- or 4-player table the normal departure rules apply: the others play on.
+
+## After a match: Rematch and Return to lobby
+
+For a finished casual match (not solo, not tournament, `endReason` `game` or `forfeit`). A player who quit a 3- or 4-player match gets no part in it: the other players go on, the host role passes to one of them if the host quit, and the seat stays open. In a 1v1 both players go on, also the one who quit.
+
+- **Rematch**: every player who goes on agrees (at least two); the new table starts at once when every seat is filled and every deck passes. With an open seat it waits in its lobby.
+- **Return to lobby**: one press opens a new table in its lobby with the same players, seats, format, settings, visibility, host and deck choices, and nobody ready. The person who pressed goes there. The other players see "<name> returned to the lobby" and Join lobby; their seat is kept. In a DuelCam voice-channel lobby, a seat of a player who stopped checking in still frees; Join lobby takes it again when it is open.
+- There is one next table. Both presses, and a later rematch answer, end at that table (`remote_rematches.new_slug`, `lobby`). A returned-to lobby that closes before it starts no longer counts.
+- A voice-channel table hands its channel to the new table.
+- Spectators have no vote. The end screen names what opened and follows to the new table when it can be watched.
+
 ## Effect sources, face-down cards and searches
 
 The host sets **Cards Set from Deck are shown to all** (`showCardsSetFromDeck:boolean`, default **true**) in the create form or lobby Rules. The same option controls cards searched from Deck to hand. It is a separate table option, independent of format/banlist rules; changing it is host-only, lobby-only, and clears human readiness. **ON:** the chosen or shown identity is public. **OFF:** strict tables retain private choices and explicit reveals/announcements. Candidate lists remain controller-only in both modes. Ordinary face-down cards do not become public.
@@ -231,6 +255,8 @@ All responses use `Cache-Control: private, no-store`. All routes return 404 when
 | `POST /api/remote/[slug]/start` | none | `RemoteRoom`. Creator only; all seats ready, each human seat with a live camera: 409 `CAMERA_MISSING` names who is missing. |
 | `GET /api/remote/[slug]/cameras` | none | `{on,manual,live,off}`, arrays of seat numbers. Seated players and live spectator slots. |
 | `POST /api/remote/[slug]/cameras` | `{live:boolean}` | Same as GET. Seated players only (404 otherwise). Camera heartbeat; see Camera gate. |
+| `POST /api/remote/[slug]/rematch` | `{answer:'request'|'accept'|'decline'}` | `RemoteRoom` with `rematch`. Seated players after a finished casual match. |
+| `POST /api/remote/[slug]/lobby` | none | `RemoteRoom` with `rematch.lobby` and `rematch.slug`. "Return to lobby"; see After a match. |
 | `GET /api/remote/[slug]` | optional `?afterSeq=N` | `RemoteRoom`: table metadata + `mySeat`, `state`, `events`. |
 | `POST /api/remote/[slug]/actions` | `{baseSeq:number,action:RemoteAction}` | `RemoteRoom`. `action.actorSeat` must match the session seat or a persisted bot of the session owner's solo table. No separate identity override. |
 | `GET /api/remote/[slug]/connection` | no query parameters | `{token,guildId,seat,expiresAt}`; seated, unexpired table only; 503 if WS secret missing. |

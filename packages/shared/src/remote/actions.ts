@@ -175,7 +175,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...meta, type: z.literal("undo"), targetActionId: id, alsoUndid: z.array(id).min(1).max(2).optional() }),
   z.strictObject({ ...meta, type: z.literal("player.concede") }),
   /** Quit the match. 1v1: the opponent wins the match. FFA: only this seat leaves for good. It cannot be undone. */
-  z.strictObject({ ...meta, type: z.literal("player.leave") }),
+  /** `quitMatch`: the player confirmed "Quit match". It holds in any phase, also when the next game started before the request arrived. */
+  z.strictObject({ ...meta, type: z.literal("player.leave"), quitMatch: z.literal(true).optional() }),
 ]);
 export const remoteActionSchema = remoteActionEventSchema.refine(action =>
   !(action.type === "twin.place" && action.pendulum || action.type === "pile.order" && action.zone === "extra"),

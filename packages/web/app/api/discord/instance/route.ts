@@ -52,7 +52,7 @@ function rematchHold(instanceId: string, guildId: string, userId: number, now: n
     t.visibility='private' and t.created_by!=? and not exists(select 1 from remote_seats s where s.table_id=t.id and s.user_id=?) as shut_out from remote_tables t
     left join remote_rematches r on r.table_id=t.id where t.discord_instance_id=? and t.guild_id=? and t.status='ended'
     order by t.ended_at desc,t.id desc limit 1`).get(userId, userId, instanceId, guildId) as { slug: string; ended_at: number; end_reason: string | null; started_at: number | null; asked: number | null; declined_by: number | null; new_slug: string | null; updated_at: number | null; shut_out: number } | undefined;
-  if (!last || last.end_reason !== "game" || last.started_at === null || last.new_slug) return null;
+  if (!last || (last.end_reason !== "game" && last.end_reason !== "forfeit") || last.started_at === null || last.new_slug) return null;
   const open = last.asked !== null ? last.declined_by === null && (last.updated_at ?? 0) > now - REMATCH_ASKED_HOLD_MS : last.ended_at > now - REMATCH_HOLD_MS;
   return open ? { slug: last.slug, shutOut: !!last.shut_out } : null;
 }
