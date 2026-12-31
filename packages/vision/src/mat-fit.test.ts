@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import {warpQuad,type Quad} from './geometry';
 import {fileURLToPath} from 'node:url';
-import {fitMat, matFitCalibration} from './mat-fit';
+import {fitMat, matFitCalibration, proposeMatGrid} from './mat-fit';
 import {createFieldCalibration, fieldMatPoint, fieldZoneCells, mapFieldZone,fieldQuadEnvelope,fieldQuadPoint,moveFieldQuad,resizeFieldQuad,turnFieldQuad,pinchFieldQuad} from './field-zones';
 
 const FIXTURE_BUDGET_MS=10_000;
@@ -199,7 +199,7 @@ test('blurred zones, art-only, noisy cloth and frames without a mat do not yield
     ['three dark outlines',{width,height,data:outlinedTable}],
   ] as const;
   for(const [name,input] of cases){
-    const result=fitMat(input,{budgetMs:FIXTURE_BUDGET_MS});assert.equal(result.corners,null,`${name}: ${JSON.stringify(result)}`);
+    for(const zoom of [1,.7,.5]){const result=fitMat(input,{budgetMs:FIXTURE_BUDGET_MS,zoom});assert.equal(result.corners,null,`${name} at ${zoom}: ${JSON.stringify(result)}`);}
   }
 });
 
@@ -245,4 +245,54 @@ test('scales the deadline with the first pass and keeps its result when the budg
   const preview=fitMat(pale,{playerSide:'top'});
   assert.ok(preview.corners,JSON.stringify(preview));
   assert.equal(preview.confidence,'low');
+});
+
+type Px=[name:string,x:number,y:number];
+const basePoints=centers.map(([x,y],i)=>[names[i],x,y] as Px);
+const palePoints:Px[]=[['S5',249,171],['S4',345,170],['S1',628,171],['M3',439,287],['DECK',170,138],['EXTRA',713,135],['FIELD',733,326]];
+/** Every marked printed box still lands in its own named zone. `at` moves a fixture pixel into the tested picture (0..1). */
+function assertZones(result:ReturnType<typeof fitMat>,points:readonly Px[],at:(x:number,y:number)=>{x:number;y:number},label:string){
+  const grid=matFitCalibration(result);assert.ok(grid,`${label}: ${JSON.stringify(result)}`);
+  for(const [name,x,y] of points){
+    const p=at(x,y),d=.002;
+    assert.equal(mapFieldZone({quad:[{x:p.x-d,y:p.y-d},{x:p.x+d,y:p.y-d},{x:p.x+d,y:p.y+d},{x:p.x-d,y:p.y+d}],confidence:1,partial:false,kind:'face-up'},grid).zone,name,`${label} ${name}`);
+  }
+}
+test('a dim or washed-out picture of a printed mat still fits, and a black one stops at once',async()=>{
+  for(const [name,points] of [['circuit-break-base.png',basePoints],['raging-tempest.png',palePoints]] as const){
+    const image=await frame(name),raw={raw:{width:image.width,height:image.height,channels:4 as const}};
+    for(const [gain,lift] of [[.2,0],[.12,0],[.3,42]]){
+      const data=await sharp(image.data,raw).linear([gain,gain,gain,1],[lift,lift,lift,0]).raw().toBuffer();
+      const result=fitMat({data:new Uint8ClampedArray(data),width:image.width,height:image.height},{playerSide:'top',budgetMs:FIXTURE_BUDGET_MS});
+      assertZones(result,points,(x,y)=>({x:x/image.width,y:y/image.height}),`${name} x${gain}+${lift}`);
+    }
+    const black=await sharp(image.data,raw).linear([.03,.03,.03,1],[0,0,0,0]).raw().toBuffer(),start=performance.now();
+    const result=fitMat({data:new Uint8ClampedArray(black),width:image.width,height:image.height},{playerSide:'top'});
+    assert.equal(result.reason,'too-dark');assert.equal(result.corners,null);assert.ok(performance.now()-start<200);
+  }
+});
+test('a zoomed look finds a printed mat that is small in the picture, and refuses a grid from a cut-off mat',async()=>{
+  const width=1280,height=720;
+  const place=async(name:string,share:number)=>{
+    const image=await frame(name),w=Math.round(width*share),h=Math.round(w*image.height/image.width),left=(width-w)>>1,top=(height-h)>>1;
+    const small=await sharp(image.data,{raw:{width:image.width,height:image.height,channels:4}}).resize(w,h).png().toBuffer();
+    const data=await sharp({create:{width,height,channels:4,background:'#6b5a48'}}).composite([{input:small,left,top}]).raw().toBuffer();
+    return {input:{data:new Uint8ClampedArray(data),width,height},at:(x:number,y:number)=>({x:(left+x*w/image.width)/width,y:(top+y*h/image.height)/height})};
+  };
+  for(const [name,points,share,zoom] of [['circuit-break-base.png',basePoints,.6,.7],['circuit-break-base.png',basePoints,.5,.5],['raging-tempest.png',palePoints,.6,.6],['raging-tempest.png',palePoints,.5,.5]] as const){
+    const {input,at}=await place(name,share);
+    const result=fitMat(input,{playerSide:'top',budgetMs:FIXTURE_BUDGET_MS,zoom});
+    assertZones(result,points,at,`${name} at ${share}`);assert.equal(result.confidence,'low','a zoomed fit stays a best guess');
+  }
+  // This crop cuts the outer columns off; the cards that are left look like a whole, narrower mat.
+  const cut=await place('circuit-break-prod.png',.8);
+  assert.ok(matFitCalibration(fitMat(cut.input,{playerSide:'top',budgetMs:FIXTURE_BUDGET_MS})));
+  assert.equal(fitMat(cut.input,{playerSide:'top',budgetMs:FIXTURE_BUDGET_MS,zoom:.7}).corners,null);
+});
+test('the proposed start grid is centred, shaped like a mat and inside the picture for every camera',()=>{
+  for(const aspect of [21/9,16/9,4/3,9/16])for(const playerSide of ['top','bottom','left','right'] as const){
+    const grid=proposeMatGrid(aspect,{playerSide,mirrored:false}),[a,b,c]=grid.corners;
+    const w=b.x-a.x,h=c.y-b.y,shape=w*aspect/h,wanted=playerSide==='left'||playerSide==='right'?1/2.1:2.1;
+    assert.ok(Math.abs(shape-wanted)<1e-9);assert.ok(Math.max(w,h)<=.84+1e-9);assert.ok(Math.abs(a.x+c.x-1)<1e-9&&Math.abs(a.y+c.y-1)<1e-9);
+  }
 });

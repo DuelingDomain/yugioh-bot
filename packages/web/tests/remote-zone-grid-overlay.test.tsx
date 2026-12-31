@@ -35,3 +35,26 @@ it("draws a desktop companion seat like a webcam (camera faces the player), not 
   expect(mainZone("desktop")).toBe(mainZone());
   expect(mainZone("desktop")).not.toBe(mainZone("phone"));
 });
+
+it("rotates zone polygons 180 degrees while keeping zone text labels upright", () => {
+  const calibration = createFieldCalibration([{ x: 0.1, y: 0.1 }, { x: 0.9, y: 0.9 }], { playerSide: "bottom", mirrored: false });
+  publishZoneGrid({ ownSeat: 0, format: "normal", calibration, placed: true, tracks: [] });
+  const raw = render(<ZoneGridOverlay seat={0} box={box} rotated={false} />);
+  const rawM1 = raw.container.querySelector('polygon[data-zone="M1"]')!.getAttribute("points")!;
+  const rawLabel = Array.from(raw.container.querySelectorAll("span")).find(el => el.textContent === "M1")!;
+  const rawLeft = parseFloat(rawLabel.style.left);
+  const rawTop = parseFloat(rawLabel.style.top);
+  raw.unmount();
+
+  const rot = render(<ZoneGridOverlay seat={0} box={box} rotated={true} />);
+  const rotM1 = rot.container.querySelector('polygon[data-zone="M1"]')!.getAttribute("points")!;
+  const rotLabel = Array.from(rot.container.querySelectorAll("span")).find(el => el.textContent === "M1")!;
+  const rotLeft = parseFloat(rotLabel.style.left);
+  const rotTop = parseFloat(rotLabel.style.top);
+
+  expect(rotM1).not.toBe(rawM1);
+  expect(rotLeft).toBeCloseTo(100 - rawLeft, 1);
+  expect(rotTop).toBeCloseTo(100 - rawTop, 1);
+  // Labels sit in unrotated HTML so text stays upright and readable.
+  expect(rotLabel.style.transform).toBe("");
+});

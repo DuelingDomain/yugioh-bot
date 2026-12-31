@@ -10,7 +10,7 @@ import { ResultTitle } from "@/components/duel/duel-result";
 import { Section, Tile, type Tag } from "@/components/duel/between-games";
 import { useDeckCardMeta } from "@/components/duel/deck-card-types";
 import { DeckCardPreview } from "@/components/duel/deck-card-preview";
-import { cx, sheetRoot, SheetButton } from "@/components/duel/sheet-ui";
+import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import resultStyles from "@/components/duel/duel-result.module.css";
 import betweenStyles from "@/components/duel/between-games.module.css";
@@ -25,6 +25,7 @@ import { remotePath } from "@/lib/activity/runtime";
 import { spectate, watchesAsAdmin } from "@/lib/remote/spectator-slot";
 import { MatchTimer } from "./chrome";
 import s from "./match-ui.module.css";
+import { deckSheetClass, deckSheetRoot } from "./deck-sheet";
 
 /** The longest title animation ends near 1.0 s; the buttons wake up just after it. */
 const INTRO_MS = 1050;
@@ -126,7 +127,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
   const seats = room.seats.map(seat => seat.seat);
   const leave = () => onLeave();
   const rematching = !!(final && rematch && mySeat >= 0);
-  return <div ref={rootRef} data-rematch={rematching || undefined} className={cx(duelFontClasses, resultStyles.root, s.resultRoot)} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+  return <div ref={rootRef} data-rematch={rematching || undefined} className={cx(duelFontClasses, resultStyles.root, s.resultRoot, deckSheetClass)} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
     data-testid="match-result" data-final={final || undefined} data-outcome={outcome === "spectator" ? "ended" : outcome} data-title={outcome === "win" ? "win" : outcome === "lose" ? "lose" : "calm"}
     data-phase={settled ? "settled" : "play"} data-reduced={reduced ? "true" : "false"} onClick={() => { if (!settled) setSkipped(true); }}>
     <div className={cx(resultStyles.backdrop, s.resultScrim)} aria-hidden="true" />
@@ -171,7 +172,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
           : <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={onContinue} data-testid="match-continue">Continue to side decking</button>}
         {undo ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "secondary"} disabled={busy} onClick={undo.onUndo} title={undo.label} data-testid="match-undo">Undo last action</button> : null}
         {final ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "secondary"} onClick={onClose} data-testid="match-view-board">View board</button> : null}
-        {!final && onQuit ? <button type="button" className={cx(resultStyles.btn, s.quit)} data-kind="secondary" disabled={busy} onClick={event => onQuit(event.currentTarget)} data-testid="match-quit">Quit match</button> : null}
+        {!final && onQuit ? <button type="button" className={cx(resultStyles.btn, s.quit)} data-kind="secondary" aria-haspopup="dialog" data-layer-opener disabled={busy} onClick={event => onQuit(event.currentTarget)} data-testid="match-quit">Quit match</button> : null}
       </div>
     </div></div>
   </div>;
@@ -446,7 +447,7 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
     ? <div className={s.matchTimer} data-testid="siding-match-timer"><span>Match timer</span><MatchTimer match={match} turn={room.state.turn} />{matchTimeControl}</div> : null;
 
   if (!deck) {
-    return <div ref={rootRef} className={cx(sheetRoot, s.sidingRoot, s.plainRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="false" data-readonly={readOnly ? "true" : undefined}>
+    return <div ref={rootRef} className={cx(deckSheetRoot, s.sidingRoot, s.plainRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="false" data-readonly={readOnly ? "true" : undefined}>
       <div className={s.plain}>
         <p className={betweenStyles.eyebrow}>Between games{score ? ` · Score ${score}` : ""}</p>
         <h1 className={s.plainTitle}>Game {gameNo}{match.bestOf === 3 ? " of 3" : ""} is next</h1>
@@ -481,7 +482,7 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
   const counterNote = !changed ? "No changes" : !plan.typesReady ? "Loading card types…" : plan.balanced ? "Even" : plan.out === plan.inn ? "Section sizes changed" : "Not even";
   const sideShown = plan.counts.side;
 
-  return <div ref={rootRef} className={cx(sheetRoot, betweenStyles.screen, s.sidingRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="true">
+  return <div ref={rootRef} className={cx(deckSheetRoot, betweenStyles.screen, s.sidingRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="true">
     <header className={betweenStyles.head}>
       <div className={betweenStyles.headMain}>
         <p className={betweenStyles.eyebrow}>Between games</p>
@@ -571,7 +572,7 @@ export function SpectatorEndScreen({ room, match, name, onLeave }: { room: Remot
   const series = match.bestOf >= 3 || match.games.length > 1;
   const titleId = "spectator-end-title";
   const reason = matchTimeReason(match, name, lpOf(room)) ?? (winner !== null ? `${name(winner)} won${match.bestOf >= 3 ? " the match" : ""}.` : "Nobody won.");
-  return <div ref={rootRef} className={cx(duelFontClasses, resultStyles.root, s.resultRoot)} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+  return <div ref={rootRef} className={cx(duelFontClasses, resultStyles.root, s.resultRoot, deckSheetClass)} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
     data-testid="spectator-end" data-phase="settled" data-reduced="true" data-title="calm" data-outcome="ended">
     <div className={cx(resultStyles.backdrop, s.resultScrim)} aria-hidden="true" />
     <div className={resultStyles.scroll}><div className={resultStyles.col}>

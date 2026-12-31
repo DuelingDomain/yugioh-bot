@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FeedbackPreference } from "@/components/settings/vision-feedback-setting";
@@ -40,9 +41,9 @@ function MyCameraGroup({ setup, close }: { setup: CameraMenuSetup; close: () => 
  * Camera: turn it on or off, retry video. Cards: Scan field now, Read board, Freeze picture, Token (an opponent's menu: Token, Ask them to scan again, Freeze).
  * The last row opens the Settings drawer (at Camera for my own seat). Every setting lives there: camera choice, side, board, zones, detection, admin.
  */
-export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, onRescan, setup, onSettings }: {
+export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, onProxy, onRescan, setup, onSettings }: {
   seat: number; name: string; you: boolean; scan: FieldScanState | null; advice: ScanAdvice; /** A bad or lost feed: the button shows a warning dot. */ warn: boolean;
-  onToken?: () => void; onRescan?: () => Promise<string>;
+  onToken?: () => void; /** Solo practice: put a card without a paper copy on my field. */ onProxy?: () => void; onRescan?: () => Promise<string>;
   /** My own seat only: the camera on/off action. */ setup?: CameraMenuSetup;
   /** Opens the Settings drawer at a section ("camera" for my camera, "cards" for another seat). */ onSettings?: (section: string) => void;
 }) {
@@ -79,7 +80,10 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   const who = you ? "my" : `${name}'s`;
   const seatLive = !!hub.sourceFor(seat);
   const activityUi = !!useActivityTableSlot() || inActivity();
+  // On the Command Deck my camera tools sit in the closed "Players" panel, so the answer to S and Shift+R also shows on the stage.
+  const deckSlot = you && (rescanBusy || (tapOwn && tapState === "ready")) && typeof document !== "undefined" ? document.querySelector("[data-cd-watcher-status]") : null;
   return <>
+    {deckSlot ? createPortal(<span role="status" data-cd-rescan="" data-testid="cd-rescan-state">{rescanLabel}</span>, deckSlot) : null}
     <div className={s.toolsBar}>
       {you ? <button type="button" className={`${s.toolsBtn} ${s.rescanBtn}`} data-testid={`rescan-${seat}`} aria-keyshortcuts="S Shift+R" aria-label="Rescan field" aria-busy={rescanBusy || undefined} disabled={!canScan}
         title={canScan ? `Rescan field: ${tapOwn ? "read the cards on the mat again" : "read every card on the mat again"} (S or Shift+R)` : rescanBusy ? "Rescanning the field…" : "Rescan needs the camera on and the duel live (S or Shift+R)"}
@@ -100,6 +104,7 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
         {you ? <Row icon="card" hint="R" aria-keyshortcuts="R" disabled={!seatLive} data-testid={`camera-read-${seat}`} sub={seatLive ? "Freezes the picture, then reads every card" : "Turn the camera on to read the board."} onClick={() => { close(); feedTool(seat, "read"); }}>Read board</Row> : null}
         <Row icon="snow" hint="F" aria-keyshortcuts="F" disabled={!seatLive} data-testid={`camera-freeze-${seat}`} sub={seatLive ? undefined : "Turn the camera on to freeze the picture."} onClick={() => { close(); feedTool(seat, "freeze"); }}>Freeze picture</Row>
         {onToken ? <Row icon="coin" data-testid={`camera-token-${seat}`} onClick={() => { close(); onToken(); }}>{`Token on ${who} field`}</Row> : null}
+        {onProxy ? <Row icon="plus" data-testid={`camera-proxy-${seat}`} sub="A card you do not have on paper" onClick={() => { close(); onProxy(); }}>Add proxy card</Row> : null}
         {!you && onRescan ? <Row icon="refresh" data-testid={`field-rescan-${seat}`} data-sent={note || undefined} sub={note || undefined} onClick={() => { if (!note) void onRescan().then(setNote); }}>{`Ask ${name} to scan again`}</Row> : null}
       </Group>
       {onSettings ? <div className={s.toolsFoot}>

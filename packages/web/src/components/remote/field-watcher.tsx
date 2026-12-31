@@ -5,7 +5,7 @@ import {useCallback,useEffect,useMemo,useRef,useState,type RefObject} from 'reac
 import {catalogCardId,fieldCenter,onMat,fieldGlareChoices,fieldZoneLocation,fieldStackUnder,yugioh,type HeldCardEvent,type HeldUnsureEvent,type FieldEvent,type FieldSnapshot,type FieldTrack,type FieldZone,type KnownFieldCard,type FieldCalibration,fieldPacerDevice,FIELD_ACTIVITY_WINDOW_MS,FIELD_SET_RETURN_MS} from '@yugidraft/vision';
 import {useSendHealth} from '@/lib/remote/send-health-store';
 import {markVideoOfferShown,readVideoChoice,VIDEO_OFFER_MS,videoOfferShown} from '@/lib/remote/video-rate';
-import {createSlowWatch,isWeakDevice,markTapOfferShown,tapOfferShown,TAP_OFFER_MS,type TapChoice} from '@/lib/remote/tap-offer';
+import {createSlowWatch,isWeakDevice,markTapOfferShown,readTapReason,tapOfferShown,TAP_OFFER_MS,type TapChoice} from '@/lib/remote/tap-offer';
 import {isTournamentTable,stateMode,ownDetectionMode,tournamentDetectionDefault,type TournamentMode,type TournamentModeReason} from '@/lib/remote/tournament-detection';
 import {HAND_ACTIVATION_LINK_MS,pendingRemoteHandActivations,RemoteDuelError,remoteActivationLimit,remoteActivationNotice,remoteHandActivationDecision,remoteHandReadDecision,remotePhysicalSlot,REMOTE_HAND_SUGGESTION_EVENT,recentFieldDeparture,REMOTE_UNREAD_PILE_MS,type RemoteActionProposal,type RemoteRoom,type RemoteSummonKind,type RemoteUndoEntry,type TwinCard} from '@yugidraft/shared/remote';
 import {laneOf,PILE_LANES} from '@/lib/remote/room-mutations';
@@ -13,11 +13,12 @@ import type {RoomMutation,RoomTransaction} from '@/lib/remote/room-mutations';
 import {NOT_A_CARD_EVENT} from '@/lib/remote/set-card-diagnostics';
 import {DESKTOP_COMPANION_CAMERA_KEY,useFieldWatcher} from '@/lib/remote/use-field-watcher';
 import {e2eFieldHook} from '@/lib/remote/e2e-field-hook';
-import {fieldPositionMatches,applyFieldFaceFlip,fieldFaceProposal,fieldSetMove,fieldStrongBack,fieldTwinPosition,fieldNamedBanish,fieldPileEvidence,fieldPileTrackEvidence,fieldLeaveLabel,FIELD_LEAVE_DESTINATIONS,heldFieldReadPending,fieldPlacementProposals,fieldCameraWriteAllowed,fieldReadingOnly,fieldNeedsName,fieldPromptCurrent,fieldEvidenceMatches,simultaneousFieldCopies,applyVerifiedFieldMutation,StaleFieldPlacementError,observedFieldZone,staleFieldOccupant,retryFieldMutation} from '@/lib/remote/field-proposals';
+import {fieldPositionMatches,applyFieldFaceFlip,fieldFaceProposal,fieldSetMove,fieldStrongBack,fieldTwinPosition,fieldNamedBanish,fieldPileEvidence,fieldPileTrackEvidence,fieldLeaveLabel,FIELD_LEAVE_DESTINATIONS,heldFieldReadPending,fieldPlacementProposals,fieldCameraWriteAllowed,fieldReadingOnly,fieldNeedsName,fieldPromptCurrent,fieldEvidenceMatches,simultaneousFieldCopies,applyVerifiedFieldMutation,StaleFieldPlacementError,observedFieldZone,staleFieldOccupant,retryFieldMutation,FieldSaveError,FIELD_RETRY_MS} from '@/lib/remote/field-proposals';
 import {OutageGaveUpError,onOutageEnd,outageDown} from '@/lib/remote/outage';
 import {createFieldFaceCheck,type FieldFaceFix} from '@/lib/remote/field-face';
-import {fieldTrackMessage} from '@/lib/remote/field-track-cache';
-import {givenSpotHolds,type GivenSpot} from '@/lib/remote/given-hold';
+import {fieldTrackMessage,idleFieldTrackMessage} from '@/lib/remote/field-track-cache';
+import {autoPilesEnabled,parkedCardsDue,publishOwnMat,useAutoPiles} from '@/lib/remote/auto-piles';
+import {GIVEN_RETURN_GRACE_MS,givenSpotHolds,type GivenSpot} from '@/lib/remote/given-hold';
 import {onManualMove,requestManualZone} from '@/lib/remote/manual-moves';
 import {correctionsFor,cameraCorrectionBlocked} from '@/lib/remote/manual-corrections';
 import {createChangedZones} from '@/lib/remote/changed-zones';
@@ -29,12 +30,13 @@ import {saveLocalFieldDiagnostic} from '@/lib/remote/field-diagnostics';
 import {ownFieldResources,detectCards,prepareOwnReader,readerBusy} from './ui/recognizer';
 import {RecognitionBadge,RecordingBadge} from './ui/recognition-setting';
 import {useTestRecording,type RecordingCalibration} from './ui/use-test-recording';
+import {VIRTUAL_FIELD_ENABLED} from './ui/hidden-controls';
 import {useRecognitionBackend,gpuLossReason} from './ui/recognition-backend';
 import {useVideoHub} from './ui/video-hub';
 import {inActivity as inDiscordActivity} from '@/lib/activity/runtime';
 import {useActivityTableSlot} from '@/lib/activity/table-slot';
 import type {RescanReply} from '@/lib/remote/video-protocol';
-import {cardCode,sameObservedCard,deckIdsOf,facingSeat,hasExtraZones,mirrorEmz,placedTwin} from './ui/model';
+import {cardCode,sameObservedCard,deckIdsOf,facingEmzOccupant,facingSeat,hasExtraZones,mirrorEmz,placedTwin} from './ui/model';
 import {proxyAtLanding,proxyClashLabel} from './ui/placement';
 import {FieldCalibrationControl} from './field-calibration';
 import {NOTIFY_OPEN_EVENT} from './ui/notify-dock';
@@ -68,6 +70,11 @@ const pileActivity=(snap:FieldSnapshot|undefined)=>({
   GY:Math.max(snap?.pileContactAt?.GY??-Infinity,snap?.pileTouchedAt?.GY??-Infinity),
   BANISHED:Math.max(snap?.pileContactAt?.BANISHED??-Infinity,snap?.pileTouchedAt?.BANISHED??-Infinity),
 });
+/** The details of the status pill while Auto-detect is off, with the reason this computer has saved. */
+const tapStatusTitle=(playerId?:number)=>{
+  const reason=readTapReason(playerId);
+  return `Auto-detect is off. Click a card to identify it.${VIRTUAL_FIELD_ENABLED?' Move cards on the virtual field.':''}${reason==='slow'?' Switched because this computer looked slow.':reason==='player'?' You turned it off on this computer.':''}`;
+};
 const FLIP_POLL_MS=250;
 const publicField=(zone:string)=>['monster','extra-monster','spell-trap','field','pendulum'].includes(zone);
 /** A card the camera sent from the field to the hand, a pile or the Extra Deck still owns its field origin. */
@@ -104,21 +111,30 @@ function readPhysicalZones(key:string):Map<string,FieldZone> {
   return new Map();
 }
 type Entry={cardId:string;passcode:number;name:string;frameClass?:string};
-type FieldMutation=(proposal:Parameters<RoomMutation>[0],key?:string,evidence?:FieldEvent,pileTrack?:FieldTrack,verify?:()=>boolean)=>ReturnType<RoomMutation>;
+type FieldMutation=((proposal:Parameters<RoomMutation>[0],key?:string,evidence?:FieldEvent,pileTrack?:FieldTrack,verify?:()=>boolean)=>ReturnType<RoomMutation>)&{/** The key for the next write: the saved one when a Retry repeats the same write. */nextKey?(proposal:RemoteActionProposal):string};
 /** Camera proof that a departed card lies on a pile: an unread stand-in the board holds, or a pile track the board has no card for yet. */
 type PileSeen=NonNullable<ReturnType<typeof fieldPileEvidence>>|NonNullable<ReturnType<typeof fieldPileTrackEvidence>>;
-const knownDepartureName = (card:TwinCard) => !!(cardCode(card)||card.name);
+type FailedWork=(act:RoomMutation)=>Promise<void>;
+type FailedUpdate={work:FailedWork;event?:FieldEvent;humanChoice?:boolean;text:string;kind?:FieldSaveError['kind'];waiting:boolean;/** Its own retry is in the queue now. */running?:boolean;/** The cards the write was for. */refs:readonly string[];valid:()=>boolean;at:number;misses:number};
+/** A failed update tries again by itself this many times when the connection is back, then it asks the player. */
+const RECONNECT_RETRIES=2;
+/** An update nothing can check (an Undo) keeps its Retry button this long. */
+const UNCHECKED_FAILURE_MS=60_000;
+const proposalRefs=(proposal:RemoteActionProposal)=>[(proposal as {cardRef?:string}).cardRef,(proposal as {card?:{ref?:string}}).card?.ref].filter((ref):ref is string=>typeof ref==='string');
+const knownDepartureName =(card:TwinCard) => !!(cardCode(card)||card.name);
 type PileArrival={id:string;zone:PublicPile;faceDown:boolean;cardId?:string};
 type Departure={ref:string;name:string;zone:string;pile?:PublicPile;/** Face-down: only a banished card (Banish face-down). */down?:boolean};
 const destinations=FIELD_LEAVE_DESTINATIONS;
 const handFirst=[...destinations.filter(d=>d.zone==='hand'),...destinations.filter(d=>d.zone!=='hand')];
 const LATE_PILE_MS=REMOTE_UNREAD_PILE_MS;
 /** Owner evidence, table mutations and UI remain isolated from the feed reader. */
-export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock,reviewingPile,onOpenPile,compactDepartures,suppressTapDepartures=false}:{
+export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock,reviewingPile,onOpenPile,compactDepartures,suppressTapDepartures=false,rotated=false}:{
   room:RemoteRoom;transaction:RoomTransaction;diagnosticsAllowed?:boolean;dock?:HTMLElement|null;
   reviewingPile?:RefObject<PublicPile|null>;onOpenPile?(zone:PublicPile):void;compactDepartures?:boolean;
   /** Virtual board off (click-to-recognize only): glare or a hand shadow must not raise a "card left" line. */
   suppressTapDepartures?:boolean;
+  /** Player rotated their own camera feed 180 degrees locally; mid-match calibration matches that view while saving raw corners. */
+  rotated?:boolean;
 }) {
   const hub=useVideoHub(),seat=room.mySeat,source=hub.sourceFor(seat);
   const phone=hub.phones.find(p=>p.seat===seat&&p.paired);
@@ -127,6 +143,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const cameraKey=phone?(phone.kind==='desktop'?DESKTOP_COMPANION_CAMERA_KEY:`phone:${phone.id}`):hub.cameraId;
   const activitySlot=useActivityTableSlot();
   const activityUi=!!activitySlot||inDiscordActivity();
+  const autoPiles=useAutoPiles();
+  /** A card that leaves the field is taken off it with no question: always in DuelCam, and everywhere while automatic piles are off. */
+  const parks=()=>activityUi||!autoPilesEnabled();
   const current=useRef({room,active:false});
   if(current.current.room.slug!==room.slug||room.lastSeq>=current.current.room.lastSeq)current.current.room=room;
   current.current.active=ownsSource&&hub.cameraOn;
@@ -189,7 +208,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const stackUnder=(trackId:string)=>fieldStackUnder(trackId,watch.getTracks()).map(id=>bindings.current.get(id)??id);
   const missingCopies=useRef(new Map<string,number>()),mergedCopies=useRef(new Map<string,number>()),repairingCopies=useRef(false);
   calibrationBusy.current=calibrating;
-  const [failedUpdate,setFailedUpdate]=useState<{work:(act:RoomMutation)=>Promise<void>;event?:FieldEvent;humanChoice?:boolean}|null>(null);
+  /** Works whose write did not save, with the check that says if they still apply. A `waiting` one retries by itself, so only the others show the Retry banner. */
+  const [failedUpdates,setFailedUpdates]=useState<FailedUpdate[]>([]);
+  const failedUpdate=failedUpdates.find(f=>!f.waiting)??null,failedList=useRef<FailedUpdate[]>([]),reconnectRetries=useRef(new WeakMap<FailedWork,number>());
   /** Key + final proposal of every write a work item made, in order. The Retry button runs the same work again and reuses them, so a write whose reply was lost is not applied twice. */
   const workKeys=useRef(new WeakMap<object,{sig:string;key:string;proposal:Parameters<RoomMutation>[0]}[]>());
   /** A card the camera sees in a cell that holds a token: nothing is placed until the player removes the token or picks another zone. */
@@ -234,7 +255,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   // Grid check: when the card type contradicts the camera row for 2+ cards in 2 minutes, the zones are
   // probably shifted by one row. One hint per table and seat.
   // 'placed' events seen while auto-placement was off: held by the sync hold (placed when it ends), or dropped (debug line).
-  const syncHoldRef=useRef(false),heldPlaced=useRef({deferred:0,dropped:0});
+  const syncHoldRef=useRef(false),heldPlaced=useRef({deferred:0,dropped:0}),heldEvents=useRef(new Map<string,FieldEvent>()),releasingHeld=useRef(new Map<string,FieldEvent>());
+  useEffect(()=>{heldEvents.current.clear();releasingHeld.current.clear();},[room.slug,seat,source]);
   /** The time of the last automatic Scan field. */
   const autoScanAt=useRef(-Infinity);
   const rowFixes=useRef(new Map<string,number>()),[shiftHint,setShiftHint]=useState(false),shiftHinted=useRef(false);
@@ -252,11 +274,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       removal?.evidence?.emptyProofAt!==undefined||!!confirmedDeparture(card);
     if(track){
       const previous=departureReads.current.get(card.ref);
-      departureReads.current.set(card.ref,{id:track.id,lastSeen:track.lastSeen,cardId:track.cardId,arrived:arrived??previous?.arrived,tentative,removal:removal??previous?.removal});
+      // With automatic piles off, a pile sighting only proves that the card left its zone.
+      departureReads.current.set(card.ref,{id:track.id,lastSeen:track.lastSeen,cardId:track.cardId,arrived:autoPilesEnabled()?arrived??previous?.arrived:undefined,tentative,removal:removal??previous?.removal});
       if(card.faceUp&&['monster','extra-monster'].includes(card.zone))pendingLeft.current.set(track.id,{ref:card.ref,at:track.lastSeen});
     }
-    // DuelCam never waits for an answer: the card leaves the field either way, and only a pile sighting picks a pile.
-    fieldDepartures.add(card,observedAt,activityUi?(proof?ACTIVITY_LEAVE_MS:ACTIVITY_UNPROVEN_LEAVE_MS):proof&&knownDepartureName(card)?undefined:null,undefined,proof);
+    // With parking on nobody is asked: the card leaves the field either way, and only a pile sighting picks a pile.
+    fieldDepartures.add(card,observedAt,parks()?(proof?ACTIVITY_LEAVE_MS:ACTIVITY_UNPROVEN_LEAVE_MS):proof&&knownDepartureName(card)?undefined:null,undefined,proof);
   }
   const fieldDepartureMissing=(value:Departure)=>outOfView(value.ref);
   // A monster the camera took off the field can go under an Xyz Monster (hint order: Xyz that attach cards first); not once it is on a pile.
@@ -328,6 +351,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     });
   const ownsTrack=(track:FieldTrack)=>bindings.current.get(track.id)??track.id;
   function departurePileEvidence(item:PendingFieldDeparture,card:TwinCard):PileSeen|undefined {
+    if(!autoPilesEnabled())return;
     const evidence=departureReads.current.get(item.ref),arrival=evidence?.arrived,snap=watch.getSnapshot();
     const arrived=arrival&&watch.getTrack(arrival.id);
     const pile=arrived&&observedPile(arrived.zone);
@@ -369,7 +393,14 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(chosen)return {zone:chosen,label:''};
       if(saved)return {zone:saved,label:''};
     }
-    return projectFieldZone({zone:track.zone,facts,twins,ref:card?.ref,faceDown:track.faceDown,format:current.current.room.format?.id??current.current.room.state.deckChecks.format.id,equipSource:equipSourceOn(twins),equipped:!!card?.equippedTo});
+    const seats=current.current.room.state.seats;
+    const facingEmz:TwinCard[]=[];
+    for(const slot of [1,2] as const){
+      const occ=facingEmzOccupant(seats,seat,slot);
+      if(occ)facingEmz.push({...occ.card,ref:`__facing-emz-${slot}:${occ.card.ref}`,zone:'extra-monster',slot});
+    }
+    const effectiveTwins=facingEmz.length?[...twins,...facingEmz]:twins;
+    return projectFieldZone({zone:track.zone,facts,twins:effectiveTwins,ref:card?.ref,faceDown:track.faceDown,format:current.current.room.format?.id??current.current.room.state.deckChecks.format.id,equipSource:equipSourceOn(twins),equipped:!!card?.equippedTo});
   };
   const pileOrders=(pile:PublicPile)=>current.current.room.events?.filter(({action})=>(action.type==='pile.order'||action.type==='pile.set')&&action.seat===seat&&action.zone===pile)??[];
   const watcherTime=(at:number)=>performance.now()+(at-serverNow());
@@ -385,6 +416,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       faceDown:!c.faceUp,position:c.position,...(displaced.length?{pileDisplacedAt:displaced}:{})}];
   });
   const offer=(event:FieldEvent)=>{
+    if(!autoPilesEnabled()&&observedPile(event.track.zone))return;
     const key=`${event.track.id}:${event.track.revision??0}`;
     if(event.track.faceDown&&event.reason!=='card-presence'||prompted.current.has(key))return;
     if(observedPile(event.track.zone)){
@@ -475,24 +507,36 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   },[room.state,seat]);
   /** My card an opponent holds as a proxy: its paper card leaves my zone or stays on the mat, and the camera does nothing about it. Read from the live state, so a reload, a take back, an Undo and a return to my Graveyard all end it. */
   const givenCopy=(ref:string)=>{for(const [i,s] of current.current.room.state.seats.entries()){if(i===seat)continue;const c=s.twin.find(c=>c.ref===ref&&c.ownerSeat===seat);if(c)return c;}};
-  const givenAway=(ref:string)=>!!givenCopy(ref);
-  /** The same card by identity: the camera may start a new track (a new ref) for the paper card that stays on my mat. The mat spot and card id of each given card are kept while it is given, and a track of that card on that spot is held too, until the paper card leaves it (see `givenSpotHolds`). */
+  const givenFieldCopy=(ref:string)=>{const c=givenCopy(ref);return c&&publicField(c.zone)?c:undefined;};
+  const givenAway=(ref:string)=>!!givenFieldCopy(ref);
+  /** The same card by identity: the camera may start a new track (a new ref) for the paper card that stays on my mat. The mat spot, card id and physical face at give time are kept while it is given (plus a brief return tombstone while the owner picks up the paper card; see `givenSpotHolds`). */
   const givenSpots=useRef(new Map<string,GivenSpot>());
   const rememberGiven=(before:readonly TwinCard[])=>{
+    const now=performance.now();
     const given=new Map<string,TwinCard>();
-    current.current.room.state.seats.forEach((s,i)=>{if(i!==seat)for(const c of s.twin)if(c.ownerSeat===seat)given.set(c.ref,c);});
-    for(const ref of givenSpots.current.keys())if(!given.has(ref))givenSpots.current.delete(ref);
+    current.current.room.state.seats.forEach((s,i)=>{if(i!==seat)for(const c of s.twin)if(c.ownerSeat===seat&&publicField(c.zone))given.set(c.ref,c);});
+    for(const [ref,spot] of givenSpots.current){
+      if(given.has(ref)){if(spot.returnedAt!==undefined)givenSpots.current.set(ref,{...spot,returnedAt:undefined});}
+      else if(spot.returnedAt===undefined)givenSpots.current.set(ref,{...spot,returnedAt:now});
+      else if(now-spot.returnedAt>GIVEN_RETURN_GRACE_MS)givenSpots.current.delete(ref);
+    }
     for(const [ref,card] of given){
       if(givenSpots.current.has(ref))continue;
       const mine=before.find(c=>c.ref===ref),zone=mine&&publicField(mine.zone)?knownZone(mine):physical.current!.zones.get(ref)??observedFieldZone(room.slug,seat,ref);
       const code=cardCode(card)??(mine&&cardCode(mine))??card.ownerIdentity?.cardId;
-      if(zone&&/^(M[1-5]|S[1-5]|EMZ[12]|FIELD)$/.test(zone))givenSpots.current.set(ref,{zone,cardId:code?String(code):undefined,at:performance.now()});
+      const liveTrack=watch.getTracks().find(t=>(bindings.current.get(t.id)??t.id)===ref&&!t.removed);
+      const faceDown=liveTrack?liveTrack.faceDown:mine?!mine.faceUp:!card.faceUp;
+      if(zone&&/^(M[1-5]|S[1-5]|EMZ[12]|FIELD)$/.test(zone))givenSpots.current.set(ref,{zone,cardId:code?String(code):undefined,faceDown,at:now});
     }
   };
-  /** True for a track of my given card: the same ref, or the same card (an unread track counts) on the mat spot where it was given. */
+  /** True for a track of my given card: the same ref, or the same physical card (an unread track counts) on the mat spot where it was given. */
   const givenHold=(track:Pick<FieldTrack,'id'|'zone'|'cardId'|'faceDown'>)=>{
-    if(givenAway(bindings.current.get(track.id)??track.id))return true;
-    return givenSpotHolds(givenSpots.current,track,givenCopy,zone=>fieldEmptyProofs(watch.getSnapshot?.())?.[zone as FieldZone]);
+    const ref=bindings.current.get(track.id)??track.id;
+    if(givenAway(ref))return true;
+    const now=performance.now(),emptyAt=(zone:string)=>fieldEmptyProofs(watch.getSnapshot?.())?.[zone as FieldZone];
+    const spot=givenSpots.current.get(ref);
+    if(spot?.returnedAt!==undefined&&now-spot.returnedAt<=GIVEN_RETURN_GRACE_MS&&(emptyAt(spot.zone)??-Infinity)<=spot.at)return true;
+    return givenSpotHolds(givenSpots.current,track,givenFieldCopy,emptyAt,now);
   };
   const undoCards=useRef(new Map<string,Pick<RemoteUndoEntry,'action'|'cards'>>()),undoSeq=useRef<number|null>(null);
   useEffect(()=>{undoCards.current.clear();undoSeq.current=null;},[room.slug,seat]);
@@ -510,6 +554,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const action=entry?.action??events.find(x=>x.id===targetId||(x.action as {idempotencyKey?:string}).idempotencyKey===targetId)?.action;
       // The card goes back to its hand ref. The camera can still show its retired Set ref.
       if(action?.type==='twin.move'&&action.seat===seat&&action.setRef)undoKept.current.add(action.setRef);
+      if(action?.type==='twin.remove'&&action.seat===seat&&action.cam?.ui==='departure-retire'&&e.action.actorSeat===seat&&e.action.cam?.ui!=='departure-undo')returnRetired(action.cardRef);
       if(action?.type==='twin.move'&&action.seat===seat&&action.fieldDeparture)departureHolds.current.set(action.cardRef,performance.now());
       // Fallback when the entry was never seen (action and Undo in one update): the refs the action names.
       const target=action as Record<string,unknown>|undefined;
@@ -564,12 +609,14 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     console.info('[remote field] queued',event?.type,event?.track.id,event?.track.revision);
     markFieldTiming(event?.timing,'queued');
     const kept=workKeys.current.get(work)??[];workKeys.current.set(work,kept);let step=0;
+    let lastWrite:{refs:readonly string[];valid?:()=>boolean}|undefined;
     return transaction(async(latest,act)=>{
       current.current.room=latest;markFieldTiming(event?.timing,'dequeued');
       console.info('[remote field] dequeued',event?.type,event?.track.id,latest.lastSeq);
       const queuedEvent=event;
+      const sigOf=({cam:_cam,...bare}:RemoteActionProposal)=>JSON.stringify(bare);
       const apply:FieldMutation=async (input,idempotencyKey,event=queuedEvent,pileTrack=event?.track,verify)=>{
-        const {cam:_cam,...bare}=input,sig=JSON.stringify(bare),slot=step++,saved=idempotencyKey===undefined&&kept[slot]?.sig===sig?kept[slot]:undefined;
+        const sig=sigOf(input),slot=step++,saved=kept[slot]?.sig===sig&&(idempotencyKey===undefined||idempotencyKey===kept[slot].key)?kept[slot]:undefined;
         const actionId=idempotencyKey??saved?.key??crypto.randomUUID();
         // A Trap that the camera sees go from S/T to a Monster Zone is a Trap Monster: it keeps its S/T zone.
         let proposal=input;if(input.type==='twin.move'&&input.faceUp!==false&&input.trapMonster===undefined){const moving=current.current.room.state.seats[seat].twin.find(c=>c.ref===input.cardRef);if(becomesTrapMonster(moving,cardInfo(moving&&cardCode(moving)),input.zone))proposal={...input,trapMonster:true};}
@@ -581,7 +628,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(humanChoice&&(proposal.type==='twin.place'&&cardCode(proposal.card)||proposal.type==='twin.flip'&&proposal.cardId))proposal={...proposal,confirmIdentity:true};
         // A Retry of this work reuses the saved key AND the saved proposal (its stamp too): the server compares a repeated key field by field.
         if(fieldReadingOnly(proposal))return null;
-        if(saved)proposal=saved.proposal;else if(idempotencyKey===undefined)kept[slot]={sig,key:actionId,proposal};
+        if(saved)proposal=saved.proposal;else kept[slot]={sig,key:actionId,proposal};
         bindFieldTiming(actionId,current.current.room.slug,event?.timing);
         const before=current.current.room.state.seats[seat].twin;
         const move=proposal.type==='twin.move'?proposal:undefined;
@@ -625,8 +672,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           if(event.type==='flipped'&&!event.track.faceDown&&observed?.zone!==event.track.zone)return false;
           return fieldEvidenceMatches(event,observed,humanChoice,!!setReturn&&fieldSetRebind(event));
         };
+        lastWrite={refs:[...proposalRefs(proposal),...(event?[event.track.id]:[])],valid:proposal.type==='undo'?undefined:stillValid};
         console.info('[remote field] write',proposal.type,actionId);markFieldTiming(event?.timing,'mutation',{actionId});
-        let updated=await retryFieldMutation(act,proposal,actionId,stillValid,error=>{const text=error instanceof Error?error.message:String(error);console.warn('[remote field] save failed',proposal.type,text);lastWriteError.current=`${new Date().toLocaleTimeString()} ${text}`;markFieldTiming(event?.timing,'writeFailed',{type:proposal.type});if(!quiet)setNotice(text);},{quiet});
+        let updated=await retryFieldMutation(act,proposal,actionId,stillValid,error=>{const text=error instanceof Error?error.message:String(error);console.warn('[remote field] save failed',proposal.type,text);lastWriteError.current=`${new Date().toLocaleTimeString()} ${text}`;markFieldTiming(event?.timing,'writeFailed',{type:proposal.type});},{quiet});
         console.info('[remote field] write result',proposal.type,updated?.lastSeq??'not saved');
         if(!updated)return null;
         current.current.room=updated;holdReplacedFieldCards(before,updated.state.seats[seat].twin);prunePhysical();
@@ -642,11 +690,60 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         }
         // A successful automatic write proves that detection resumed, even if the startup mode announcement was missed.
         if(proposal.cam?.by==='camera'&&'source' in proposal&&proposal.source==='auto')current.current.room=updated=await announceAuto(updated,act);
+        dropFailed(f=>f.work!==work&&f.refs.some(ref=>lastWrite!.refs.includes(ref)));
         return updated;
       };
-      await work(apply);console.info('[remote field] flushed',event?.type,event?.track.id,current.current.room.lastSeq);workKeys.current.delete(work);setFailedUpdate(previous=>previous?.work===work?null:previous);
-    },lanes??fieldLanes(event)).catch(error=>{if(error instanceof RemoteDuelError&&error.code==='ACTIVATION_LIMIT'){setNotice(error.message);return;}console.error('[remote field] update failed',error);if(quiet)return;if(error instanceof StaleFieldPlacementError)setRecovery(error);else{setFailedUpdate({work,event,humanChoice});setNotice(error instanceof Error?error.message:'Could not save the field update. Use Retry field update.');}});
+      apply.nextKey=proposal=>kept[step]?.sig===sigOf(proposal)?kept[step].key:crypto.randomUUID();
+      await work(apply);console.info('[remote field] flushed',event?.type,event?.track.id,current.current.room.lastSeq);workKeys.current.delete(work);reconnectRetries.current.delete(work);dropFailed(f=>f.work===work);
+    },lanes??fieldLanes(event)).catch(error=>{
+      if(error instanceof RemoteDuelError&&error.code==='ACTIVATION_LIMIT'){dropFailed(f=>f.work===work);setNotice(error.message);return;}
+      console.error('[remote field] update failed',error);if(quiet)return;
+      if(error instanceof StaleFieldPlacementError){dropFailed(f=>f.work===work);setRecovery(error);}
+      else noteFailed(error,{work,event,humanChoice},lastWrite);
+    });
   }
+  /** Removes failed updates, and their text when it is on screen. */
+  function dropFailed(settled:(f:FailedUpdate)=>boolean) {
+    const gone=failedList.current.filter(settled);if(!gone.length)return;
+    failedList.current=failedList.current.filter(f=>!gone.includes(f));setFailedUpdates(failedList.current);
+    setNotice(text=>gone.some(f=>f.text===text)?'':text);
+  }
+  function noteFailed(error:unknown,{work,event,humanChoice}:Pick<FailedUpdate,'work'|'event'|'humanChoice'>,write?:{refs:readonly string[];valid?:()=>boolean}) {
+    const text=error instanceof Error?error.message:'Could not save the field update. Use Retry field update.';
+    const kind=error instanceof FieldSaveError?error.kind:error instanceof OutageGaveUpError?'connection' as const:undefined;
+    dropFailed(f=>f.work===work);
+    // The board moved past the player's own change: a Retry cannot help.
+    if(kind==='board-changed'){workKeys.current.delete(work);setNotice((error as FieldSaveError).reason);return;}
+    const valid=write?.valid??(event?()=>live()&&(event.type==='removed'?watch.isRemoved(event.track.id):fieldEvidenceMatches(event,watch.getTrack(event.track.id),humanChoice)):undefined);
+    const at=performance.now(),waiting=kind==='connection'&&(reconnectRetries.current.get(work)??0)<RECONNECT_RETRIES;
+    failedList.current=[...failedList.current.slice(-7),{work,event,humanChoice,text,kind,waiting,refs:write?.refs??(event?[event.track.id]:[]),
+      valid:valid??(()=>performance.now()-at<UNCHECKED_FAILURE_MS),at,misses:0}];
+    setFailedUpdates(failedList.current);
+    if(!waiting)setNotice(text);
+  }
+  /** The connection is back: failed updates that still apply run again with the same keys. A real refusal waits for the player. */
+  function retryFailed() {
+    for(const failed of failedList.current){
+      const tries=reconnectRetries.current.get(failed.work)??0;
+      if(failed.running||failed.kind==='refused'||tries>=RECONNECT_RETRIES||!failed.valid())continue;
+      reconnectRetries.current.set(failed.work,tries+1);
+      failedList.current=failedList.current.map(f=>f===failed?{...f,waiting:true,running:true}:f);setFailedUpdates(failedList.current);
+      setNotice(text=>text===failed.text?'':text);
+      void queue(failed.work,failed.event,failed.humanChoice);
+    }
+  }
+  const retryFailedNow=useRef(retryFailed);retryFailedNow.current=retryFailed;
+  useEffect(()=>onOutageEnd(()=>retryFailedNow.current()),[]);
+  useEffect(()=>{failedList.current=[];setFailedUpdates([]);},[room.slug,seat,source]);
+  useEffect(()=>{
+    if(!failedUpdates.length)return;
+    // The connection can be back before the failure was noted.
+    const now=!outageDown()&&failedUpdates.some(f=>f.waiting&&!f.running)?setTimeout(()=>retryFailedNow.current(),FIELD_RETRY_MS[2]):undefined;
+    // Two misses in a row: a hand over the card for a moment does not drop the update.
+    const timer=setInterval(()=>dropFailed(f=>f.valid()?(f.misses=0,false):++f.misses>=2),1000);
+    return()=>{clearTimeout(now);clearInterval(timer);};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[failedUpdates]);
   /** A button the player pressed: its writes carry `by:'player'` and the control's name (evidence only). The stamp is made once per write, before the retries. */
   function queueHuman(ui:string,work:(act:RoomMutation)=>Promise<void>,event?:FieldEvent) {
     return queue(act=>work((proposal,key)=>act(proposal.cam?proposal:{...proposal,cam:playerStamp(ui)},key)),event);
@@ -662,7 +759,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(source){
         const [zone,pile]=source;
         if(track.zone===zone)return true;
-        return event.fromRef===card.ref&&!track.faceDown&&!!entry&&!!pileCopy([card],entry)&&
+        return autoPilesEnabled()&&event.fromRef===card.ref&&!track.faceDown&&!!entry&&!!pileCopy([card],entry)&&
           pileExitCandidate(track,card,zone,pile,twins,watch.getSnapshot?.());
       }
       if(card.zone==='departing')return !piles.has(track.zone)&&!!entry&&sameObservedCard(card,{cardId:catalogCardId(entry),name:entry.name});
@@ -742,7 +839,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   }
   /** Match a settled destination to a card whose source shows a change. */
   function pileExit(track:PileDestination,entry:Entry|undefined,twins:readonly TwinCard[]):TwinCard|undefined {
-    if(!entry||track.faceDown)return;
+    // A pile the players keep by hand gives no card to the field on a camera guess.
+    if(!entry||track.faceDown||!autoPilesEnabled())return;
     const snap=watch.getSnapshot?.();if(!snap)return;
     for(const [zone,pile] of orderedPiles){
       if(track.zone===zone)continue;
@@ -921,10 +1019,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   }
   async function apply(event:FieldEvent,act:RoomMutation,chosen?:string,attempt=0,slideUntil?:number,factsWaited=false,replaceRef?:string) {
     if(givenHold(event.track)||reviewing(event))return;
+    if(!autoPilesEnabled()&&observedPile((watch.getTrack(event.track.id)??event.track).zone))return;
     console.info('[remote field] identify',event.track.id,chosen??event.track.cardId,event.track.zone,event.type);
     const humanChoice=!!replaceRef||event.type==='prompt'&&(!!chosen||event.reason==='card-presence');
     const matchesEvidence=(track:FieldTrack|undefined)=>fieldEvidenceMatches(event,trackForChoice(event,track),humanChoice);
-    const mutate=(proposal:Parameters<typeof applyVerifiedFieldMutation>[3])=>applyVerifiedFieldMutation(event,()=>trackForChoice(event),act,proposal,humanChoice);
+    const mutate=(proposal:Parameters<typeof applyVerifiedFieldMutation>[3])=>applyVerifiedFieldMutation(event,()=>trackForChoice(event),act,proposal,humanChoice,(act as FieldMutation).nextKey?.(proposal));
     // Nothing is written yet: a card that is moving or covered defers its identification.
     const defer=(observed:FieldTrack|undefined)=>{
       console.warn('[remote field] identification deferred',event.track.id,observed?.state,observed?.visible,observed?.revision,attempt,fieldEvidenceMismatch(event,observed,humanChoice)??'moved or covered');
@@ -1079,7 +1178,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       }
     }
     // DuelCam parks a lifted card at once: a back that returns to that cell soon is the same card, not a new one from the hand.
-    const parkedBack=activityUi&&canReturn&&!slide?current.current.room.state.seats[seat].twin.find(c=>c.zone==='departing'&&!c.faceUp&&!c.token&&c.ownerSeat===undefined&&
+    const parkedBack=parks()&&canReturn&&!slide?current.current.room.state.seats[seat].twin.find(c=>c.zone==='departing'&&!c.faceUp&&!c.token&&c.ownerSeat===undefined&&
       !departureNeedsChoice(c)&&fieldOriginSpot(c)===track.zone&&serverNow()-(c.departedFrom?.at??0)<ACTIVITY_SET_BACK_MS):undefined;
     const setBack=slide?{kind:'move' as const,card:slide.card}:canReturn?setBackFor(track,event.track.id,freshZoomBack(event,track))??(parkedBack?{kind:'return' as const,card:parkedBack}:undefined):undefined;
     if(setBack){
@@ -1116,7 +1215,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     }
     // A revive: the same card lies in the GY/banished pile and a hand was just over that pile. Let the pile settle
     // (at most ~1 s) and check its cell again before this becomes a new copy. No prompt.
-    if(!existing&&!track.faceDown&&entry&&!piles.has(track.zone)&&attempt<3){
+    if(autoPilesEnabled()&&!existing&&!track.faceDown&&entry&&!piles.has(track.zone)&&attempt<3){
       const touched=watch.getSnapshot?.()?.pileTouchedAt;
       const settling=([['GY','graveyard'],['BANISHED','banished']] as const).some(([zone,pileZone])=>performance.now()-(touched?.[zone]??-Infinity)<1000&&!!pileCopy(twins.filter(c=>c.zone===pileZone),entry));
       if(settling){setTimeout(()=>{if(live())void queue(next=>apply(event,next,chosen,attempt+1,undefined,factsWaited),event,humanChoice);},200);return;}
@@ -1271,7 +1370,10 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       // The departed card may return on a track with its original board ref.
       if(event.track.id!==target.card.ref&&!watch.getTrack(event.track.id)&&
         current.current.room.state.seats[seat].twin.some(c=>c.ref===event.track.id))bindings.current.delete(event.track.id);
-      rememberPhysical(target.card.ref,target.observed.zone);setPrompts(list=>list.filter(p=>p.track.id!==event.track.id));
+      const cardZone=toZone(target.card.zone,target.card.slot);
+      const sameRowShunt=!!cardZone&&cardZone!==target.observed.zone&&/^[MS][1-5]$/.test(cardZone)&&/^[MS][1-5]$/.test(target.observed.zone)&&cardZone[0]===target.observed.zone[0]&&!projected.moved&&!tokenAway.current.has(event.track.id);
+      if(!sameRowShunt)rememberPhysical(target.card.ref,target.observed.zone);
+      setPrompts(list=>list.filter(p=>p.track.id!==event.track.id));
       const wasLeaving=departureRef.current?.ref===target.card.ref;setDeparture(null);
       if(ignoredName)return;
       const materialName=(ref:string)=>{const c=current.current.room.state.seats[seat].twin.find(t=>t.ref===ref);return c?.name??entries.current.get(watch.getTracks().find(t=>(bindings.current.get(t.id)??t.id)===ref)?.cardId??'')?.name??'Card';};
@@ -1406,6 +1508,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       }
     }
     if(reviewing(event))return;
+    // Automatic piles off: a card in a pile region changes nothing on the board and asks nothing. A click still reads it.
+    if(!autoPilesEnabled()&&event.type!=='removed'&&observedPile(zone)){
+      proxyBlockedTracks.current.delete(id);proxyMarkers.current.delete(id);
+      watch.finishInstantPreview?.(id);return;
+    }
     if(!factsStarted&&live()&&event.type!=='removed'){
       const waiting=fieldFacts(event);
       if(waiting){void waiting.then(()=>{if(live())handle(event,true);});return;}
@@ -1429,7 +1536,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       restingReads.current.delete(event.track.id);publishReadings();
     }
     if(event.replacesRef&&fieldNeedsName(event.track,event.result)){offer({...event,type:'prompt',reason:'uncertain'});return;}
-    if(event.type==='placed'&&!live()){if(syncHoldRef.current)heldPlaced.current.deferred++;else heldPlaced.current.dropped++;}
+    if(event.type==='removed'){heldEvents.current.delete(event.track.id);releasingHeld.current.delete(event.track.id);}
+    if(event.type==='placed'&&!live()){if(syncHoldRef.current){heldPlaced.current.deferred++;heldEvents.current.set(event.track.id,event);}else heldPlaced.current.dropped++;}
     if(event.type!=='removed'&&!piles.has(zone)&&event.track.visible&&!event.track.removed&&event.track.state==='identified'){
       const card=current.current.room.state.seats[seat].twin.find(c=>c.ref===observedRef);
       const read=event.track.cardId?entries.current.get(event.track.cardId):undefined;
@@ -1539,7 +1647,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(!live())return;
       if(!card){
         // A card held at a proxy may have no twin yet. Its first move to a free cell or tracked pile is its first placement.
-        if(event.type==='moved'&&(heldIntoPile||!piles.has(zone)&&proxyBlockedTracks.current.has(id)))await apply(event,act);
+        // With automatic piles off, a card the camera follows out of a pile has none either.
+        if(event.type==='moved'&&(heldIntoPile||!piles.has(zone)&&(proxyBlockedTracks.current.has(id)||!autoPilesEnabled())))await apply(event,act);
         return;
       }
       if(card.zone==='hand'&&fieldSetRebind(event)){
@@ -1598,8 +1707,14 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           !sameObservedCard(card,{cardId:catalogCardId(read),name:read.name})){await apply(event,act);return;}
         if(!card.faceUp&&!observed.faceDown&&(isFieldSpell(facts)||read&&differentKnownSet(card,{cardId:catalogCardId(read),name:read.name}))){await apply(event,act);return;}
         const observedLocation=fieldZoneLocation(observed.zone),frame=entries.current.get(observed.cardId??'')?.frameClass;
-        const vacated=twinsNow.find(other=>other.ref!==card.ref&&fieldDepartures.items.has(other.ref)&&
+        let vacated=twinsNow.find(other=>other.ref!==card.ref&&fieldDepartures.items.has(other.ref)&&
           other.zone===observedLocation.zone&&other.slot===observedLocation.slot);
+        let staleMoveVacated:TwinCard|undefined;
+        if(!vacated&&!isFieldSpell(facts)){
+          const candidate=staleFieldOccupant(twinsNow.filter(c=>c.ref!==card.ref&&(!c.identityConfirmed||confirmedDeparture(c))),
+            watch.getTracks().map(t=>({...t,id:ownsTrack(t)})),observed.zone,card.ref);
+          if(candidate&&confirmedDeparture(candidate)){vacated=candidate;staleMoveVacated=candidate;}
+        }
         const available=vacated?twinsNow.filter(other=>other.ref!==vacated.ref):twinsNow;
         const followGeometry=code&&!facts&&!cardFailed(code)&&
           (card.zone===observedLocation.zone||mainDeckOwnRow(frame,observed.zone))&&
@@ -1647,6 +1762,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         const setMove=card.faceUp||card.publicIdentity?fieldSetMove(card,targetTrack,seat,observed.zone!==knownZone(card)):undefined;
         if(card.faceUp&&setMove){await apply(event,act);return;}
         if(setMove||card.zone!==location.zone||card.slot!==location.slot||!fieldPositionMatches(location.zone,card.position,position)){
+          if(staleMoveVacated&&vacatedRef.vacatedRef===staleMoveVacated.ref){
+            const missing=watch.getTracks().find(t=>ownsTrack(t)===staleMoveVacated!.ref&&t.removed);
+            const proofAt=fieldEmptyProofs(watch.getSnapshot())?.[knownZone(staleMoveVacated)??observed.zone];
+            askDeparture(staleMoveVacated,proofAt??missing?.removedFrameAt??performance.now(),missing);
+          }
           if(vacatedRef.vacatedRef)correctionsFor(current.current.room,seat).releaseForDeparture(vacatedRef.vacatedRef);
           const updated=await act({...(setMove??{type:'twin.move',source:'auto',actorSeat:seat,seat,cardRef:card.ref,...location,position}),...vacatedRef});
           if(!updated)return;
@@ -1733,8 +1853,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     for(const card of twins){
       if(card.zone!=='departing'||fieldDepartures.items.has(card.ref))continue;
       const now=performance.now(),elapsed=Math.max(0,serverNow()-(card.departedFrom?.at??serverNow()));
-      if(activityUi){
-        // No countdown and no default pile: a recent one waits for a sighting, the rest stay on "Left the field".
+      if(parks()){
+        // No countdown and no default pile: a recent one waits for a sighting, the rest stay on "Left the field" (or leave the board, see retireParked).
         if(!card.departedFrom?.needsChoice&&elapsed<ACTIVITY_PARKED_WATCH_MS)fieldDepartures.add(card,now-elapsed,null,undefined,true);
         continue;
       }
@@ -1742,7 +1862,57 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         undefined,!card.departedFrom?.needsChoice);
     }
   },[room.state,room.status,seat,watch.snapshot,fieldDepartures.items]);
-  /** DuelCam, no usable pile sighting: try again for a card still on the virtual field, and stop watching for an old parked one. */
+  // Automatic piles off: a parked card that did not come back leaves the board, so none pile up out of sight and none becomes a pile entry.
+  const parkedSince=useRef(new Map<string,number>()),retiring=useRef(false),retireParked=useRef(()=>{});
+  /** Materials removed with their Xyz Monster (its ref → their removal ids, newest first): one Undo brings them all back. */
+  const retiredMaterials=useRef(new Map<string,string[]>());
+  useEffect(()=>{parkedSince.current.clear();retiredMaterials.current.clear();},[room.slug,seat]);
+  const canRetire=(value:RemoteRoom)=>!autoPilesEnabled()&&!value.spectator&&value.status==='active'&&!value.state.ended&&!value.state.seats[seat]?.eliminated;
+  retireParked.current=()=>{
+    if(retiring.current||document.hidden||outageDown()||!canRetire(current.current.room))return;
+    const due=parkedCardsDue(current.current.room.state.seats[seat].twin,parkedSince.current,performance.now()).filter(card=>!fieldDepartures.items.get(card.ref)?.busy);
+    if(!due.length)return;
+    retiring.current=true;
+    void transaction(async(latest,act)=>{
+      let now=latest;
+      const remove=async(ref:string)=>{
+        readerRemovals.current.add(ref);
+        const id=crypto.randomUUID(),updated=await act({type:'twin.remove',source:'auto',actorSeat:seat,seat,cardRef:ref,cam:fieldCameraStamp(undefined,'camera','departure-retire')},id);
+        if(updated)current.current.room=now=updated;else readerRemovals.current.delete(ref);
+        return updated?id:undefined;
+      };
+      for(const {ref} of due){
+        const here=()=>now.state.seats[seat].twin.find(c=>c.ref===ref&&c.zone==='departing');
+        if(!canRetire(now)||!here())continue;
+        // The rules send the materials of a removed Xyz Monster to the Graveyard: they go first, so no pile entry appears.
+        const under:string[]=[];
+        for(const material of now.state.seats[seat].twin.filter(c=>c.zone==='material'&&c.materialOf===ref)){const id=await remove(material.ref);if(id)under.unshift(id);}
+        if(now.state.seats[seat].twin.some(c=>c.zone==='material'&&c.materialOf===ref))continue;
+        if(!here()||!await remove(ref))parkedSince.current.set(ref,performance.now());
+        else if(under.length)retiredMaterials.current.set(ref,under);
+      }
+    },laneOf(due.map(card=>card.ref))).catch(error=>{console.info('[remote field] parked card kept',error instanceof Error?error.message:error);}).finally(()=>{retiring.current=false;});
+  };
+  const hasParked=!autoPiles&&room.state.seats[seat].twin.some(card=>card.zone==='departing');
+  useEffect(()=>{
+    if(!hasParked)return;
+    retireParked.current();
+    const timer=setInterval(()=>retireParked.current(),1000);
+    return()=>clearInterval(timer);
+  },[hasParked,departureScope]);
+  /** The player took back a removal of a parked card: that alone would leave it off the field, so its materials and its place come back with it. */
+  function returnRetired(ref:string) {
+    const materials=retiredMaterials.current.get(ref)??[];retiredMaterials.current.delete(ref);
+    parkedSince.current.set(ref,performance.now());
+    void transaction(async(latest,act)=>{
+      let now=latest;
+      const undo=async(id:string)=>{const updated=await act({type:'undo',actorSeat:seat,targetActionId:id,cam:playerStamp('departure-undo')});if(updated)current.current.room=now=updated;};
+      for(const id of materials)await undo(id);
+      const park=[...now.state.undoHistory??[]].sort((a,b)=>b.order-a.order).find(e=>!e.undone&&!e.reason&&e.action.type==='twin.move'&&e.action.cardRef===ref&&e.action.zone==='departing');
+      if(park)await undo(park.actionId);
+    },laneOf([ref])).catch(error=>{console.info('[remote field] parked card not returned',error instanceof Error?error.message:error);});
+  }
+  /** Parking on, no usable pile sighting: try again for a card still on the virtual field, and stop watching for an old parked one. */
   function recheckActivityDeparture(item:PendingFieldDeparture,card:TwinCard) {
     // A Tap line waits for the player.
     if(item.quiet)return;
@@ -1772,7 +1942,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const seen=departurePileEvidence(item,card);
       // Keep the chip interactive while the pile editor owns this arrival.
       if(!seen||pileDepartureInReview(seen)||seen.faceUp&&!knownDepartureName(card)&&!departurePileName(receivingTrack(seen))){
-        if(activityUi)recheckActivityDeparture(item,card);
+        if(parks())recheckActivityDeparture(item,card);
         continue;
       }
       fieldDepartures.settleSeen(item.ref);
@@ -1790,9 +1960,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const setDetection=useCallback((on:boolean,slow=false)=>{
     setTapOffer(false);
     if(current.current.active)desiredMode.current=on?'auto':'tap';
-    setSyncHold(on&&!watch.enabled&&current.current.room.state.seats[seat].twin.some(card=>publicField(card.zone)));
+    setSyncHold(on&&!watch.enabled&&current.current.room.state.seats[seat].twin.some(card=>publicField(card.zone)&&!card.token&&card.ownerSeat===undefined));
     if(!on){
-      enabledRef.current=false;setCalibrating(false);setShiftHint(false);setPrompts([]);setHeldPick(null);
+      enabledRef.current=false;heldEvents.current.clear();releasingHeld.current.clear();setCalibrating(false);setShiftHint(false);setPrompts([]);setHeldPick(null);
       setDifferentCard(null);keptDifferentCards.current.clear();
 
       if(departureRef.current?.zone==='pending'){setDeparture(null);setNotice('');}
@@ -2094,7 +2264,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const evidence=departureReads.current.get(item.ref);
       const seen=watch.enabled&&!item.tapDefault?departurePileEvidence(item,card):undefined;
       // DuelCam: a pile is chosen only from a sighting. Without one the card is parked off the field.
-      const park=activityUi&&!choice&&!item.tapDefault;
+      const park=parks()&&!choice&&!item.tapDefault;
       if(!choice&&card.zone!=='departing'&&!seen&&!item.removalProven&&!(park&&goneFromView(card)))return seenOnly?'waiting':'blocked';
       if(seenOnly&&(!seen||!live()||document.hidden||pileDepartureInReview(seen)))return 'waiting';
       const arrival=seen??item.arrival;
@@ -2150,7 +2320,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           (!pileName||departurePileName(receivingTrack(latest))?.cardId===pileName.cardId);
       };
       const stillValid=()=>currentDeparture()&&(!!choice||!originStillHere()&&autoAllowed()&&sameArrival());
-      const updated=await retryFieldMutation(act,proposal,crypto.randomUUID(),stillValid,()=>undefined);
+      // With automatic piles off no row shows, so a failed save ends this wait. The board re-sync finds the empty cell and starts a new one.
+      const updated=await retryFieldMutation(act,proposal,crypto.randomUUID(),stillValid,()=>undefined).catch(error=>{
+        if(choice||autoPilesEnabled())throw error;
+        console.warn('[remote field] departure not saved',item.ref,error);return undefined;
+      });
+      if(updated===undefined){clearDepartureRead(item.ref);return true;}
       if(!updated){
         if(!currentDeparture())return true;
         if(!choice&&originStillHere()){clearDepartureRead(item.ref);return true;}
@@ -2184,7 +2359,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(!choice){
         if(!item.tapDefault)current.current.room=await announceAuto(current.current.room,act);
         // DuelCam has one departure notice, "Left the field": no second one over the camera.
-        if(!activityUi){
+        if(!parks()){
           if(watch.enabled)setDeparture({ref:item.ref,name:item.name,zone:move.zone,down:move.zone==='banished'&&!move.faceUp});
           setNotice(`${item.name} left the field${seen?' · seen on camera':''} · auto`);
           setUndoId(undoTarget);
@@ -2226,6 +2401,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   }
   /** A pile read can corroborate or correct a default after its deadline. */
   useEffect(()=>{
+    if(!autoPilesEnabled()){lateDefaults.current.clear();if(leaveChoice)setLeaveChoice(null);return;}
     if(!live()||!lateDefaults.current.size)return;
     const twins=room.state.seats[seat].twin,tracks=watch.getTracks(),owns=ownsTrack,now=performance.now();
     // A later top can identify a card already sent to the GY or Extra Deck by rule.
@@ -2275,7 +2451,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     });
   }
   useEffect(()=>{
-    const message={...(watch.enabled?fieldTrackMessage(watch.snapshot,entries.current,known(),watch.placed?watch.calibration:undefined):{type:'field.tracks' as const,cards:[]}),...(watch.enabled&&!syncHold?{}:{mode:'tap' as const})},key=JSON.stringify(message);lastMessage.current=message;
+    // Tap to identify and a board sync hold send no automatic placements, but the confirmed zone grid still goes to the other players.
+    const grid=watch.placed?watch.calibration:undefined;
+    const message={...(watch.enabled?fieldTrackMessage(watch.snapshot,entries.current,known(),grid):idleFieldTrackMessage(grid)),...(watch.enabled&&!syncHold?{}:{mode:'tap' as const})},key=JSON.stringify(message);lastMessage.current=message;
     if(key!==published.current){published.current=key;hub.publishFieldTracks(message);}
   },[watch.snapshot,watch.calibration,watch.placed,watch.enabled,syncHold,hub.publishFieldTracks,room.state]);
   // The feeds draw the zone grid from the saved calibration and the cards the watcher sees.
@@ -2290,6 +2468,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[seat,gridFormat,phone,phone?.kind,watch.enabled,activityUi,watch.calibration,watch.placed,watch.calibrationNeeded,updateCalibration,gridKey,host,watch.snapshot.tracks.length]);
   useEffect(()=>clearZoneGrid,[]);
+  useEffect(()=>{publishOwnMat(seat,watch.calibration);return()=>publishOwnMat(seat,undefined);},[seat,watch.calibration]);
   // Zone rules (docs/remote-duels/zone-rules.md). Only HARD rules move a card the
   // camera placed: a Field Spell goes to the Field Zone, a Link Monster to the
   // Monster Zones. Every other card stays where the camera saw it; an unusual zone
@@ -2377,7 +2556,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           // Once the old Set has left, the face check can no longer retry on its ref.
           if(written){
             if(error instanceof StaleFieldPlacementError)setRecovery(error);
-            else {setFailedUpdate({event,work:next=>apply(event,next)});setNotice(error instanceof Error?error.message:'Could not save the field update.');}
+            else noteFailed(error,{event,work:next=>apply(event,next)});
           }
           throw error;
         }
@@ -2497,6 +2676,13 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(updated)mergedCopies.current.set(copy.ref,updated.lastSeq);
       }
       // 3. A card the camera knows that the board does not show (or shows off the field): place it again.
+      const takeHeldEvent=(t:FieldTrack):FieldEvent|undefined=>{
+        const held=releasingHeld.current.get(t.id);
+        if(!held)return undefined;
+        releasingHeld.current.delete(t.id);
+        if(held.track.zone!==t.zone||held.track.faceDown!==t.faceDown||(held.track.cardId??undefined)!==(t.cardId??undefined))return undefined;
+        return {...held,track:t};
+      };
       for(const t of settled){
         if(!seenInFullPass(t)&&!recentCommittedSet(t))continue;
         const ref=refOf(t),card=current.current.room.state.seats[seat].twin.find(c=>c.ref===ref);
@@ -2505,7 +2691,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(undoKept.current.has(ref)||keepsManual(ref,fieldZoneLocation(t.zone),t.position)||card?.zone==='hand'||card&&recentFieldDeparture(card,serverNow()))continue;
         const key=`place:${t.id}:${t.zone}:${t.revision??0}`;if(!tryFix(key))continue;
         const before=current.current.room.lastSeq;
-        const event:FieldEvent={type:'placed',track:t,source:'auto'};
+        const event:FieldEvent=takeHeldEvent(t)??{type:'placed',track:t,source:'auto'};
         try{await apply(event,(proposal,id)=>act(proposal,id,event));}catch(error){fixFailed(key,error);}
         if(current.current.room.lastSeq>before){changes++;lastUndo=current.current.room.state.undo?.actionId??lastUndo;}
       }
@@ -2533,6 +2719,22 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           continue;
         }
         askDeparture(card,proofAt??since);
+      }
+      // 5. Reconcile any remaining held placements (e.g. recently seen tracks with preserved event.result) strictly after resync checks.
+      if(manualScan&&releasingHeld.current.size>0){
+        const pending=[...releasingHeld.current.values()];
+        releasingHeld.current.clear();
+        for(const held of pending){
+          const t=watch.getTrack(held.track.id);
+          if(!t||t.state!=='identified'||!t.visible||t.removed||piles.has(t.zone)||(!t.faceDown&&!t.cardId))continue;
+          if(held.track.zone!==t.zone||held.track.faceDown!==t.faceDown||(held.track.cardId??undefined)!==(t.cardId??undefined))continue;
+          const ref=refOf(t),card=current.current.room.state.seats[seat].twin.find(c=>c.ref===ref);
+          if(card&&publicField(card.zone)||keepsManual(ref,fieldZoneLocation(t.zone),t.position))continue;
+          const before=current.current.room.lastSeq;
+          const event:FieldEvent={...held,track:t};
+          try{await apply(event,(proposal,id)=>act(proposal,id,event));}catch(error){console.info('[remote field] held card write skipped',t.id,error instanceof Error?error.message:error);}
+          if(current.current.room.lastSeq>before){changes++;lastUndo=current.current.room.state.undo?.actionId??lastUndo;}
+        }
       }
       const text=`Board re-synced (${changes} change${changes===1?'':'s'})`;
       // The note is a log line only: the server keeps it out of the undo history, so Undo reverts the last fix.
@@ -2573,18 +2775,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     const retry=setTimeout(()=>resyncRef.current(false,false,true),DEPARTURE_RECHECK_MS);
     return()=>{clearTimeout(timer);clearTimeout(sweep);clearTimeout(retry);};
   },[room.slug,seat,watch.enabled,provenMissing]);
-  // End of the hold: the placements dropped during it go on the board now. Moves and removals wait for the sweep, which is the proof they need.
+  // End of the hold: release held events for the forced scan/re-sync to reconcile in one ordered pass with their preserved evidence.
   const placeHeldCards=useRef(()=>{});
   placeHeldCards.current=()=>{
     enabledRef.current=watch.enabled&&!watch.calibrationNeeded;syncHoldRef.current=false;heldPlaced.current.deferred=0;
-    const seen=watch.getTracks().filter(t=>t.state==='identified'&&t.visible&&!t.removed&&!piles.has(t.zone)&&(t.faceDown||t.cardId));
-    if(seen.length)void queue(async act=>{
-      for(const t of seen){
-        const ref=bindings.current.get(t.id)??t.id,card=current.current.room.state.seats[seat].twin.find(c=>c.ref===ref);
-        if(card&&publicField(card.zone)||keepsManual(ref,fieldZoneLocation(t.zone),t.position))continue;
-        try{await apply({type:'placed',track:t,source:'auto'},act);}catch(error){console.info('[remote field] held card write skipped',t.id,error instanceof Error?error.message:error);}
-      }
-    },undefined,false,true,laneOf(seen.map(t=>bindings.current.get(t.id)??t.id),[...seen.map(t=>t.zone),...PILE_LANES]));
+    for(const [id,event] of heldEvents.current)releasingHeld.current.set(id,event);
+    heldEvents.current.clear();
   };
   useEffect(()=>{
     const every=recognition.backend==='webgpu'?4000:8000;
@@ -2772,7 +2968,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     return()=>{clearTimeout(timer);if(noticeLeft.current>=0)noticeLeft.current=Math.max(1500,noticeLeft.current-(Date.now()-started));};
   },[notice,undoId,noticeHeld,departure]);
   useEffect(()=>{if(!kept.length||noticeHeld)return;const timer=setInterval(()=>setKept(list=>list.map(item=>({...item,left:item.left-500})).filter(item=>item.left>0)),500);return()=>clearInterval(timer);},[kept.length,noticeHeld]);
-  const glareTracks=watch.enabled&&!syncHold?watch.snapshot.tracks.filter(track=>track.glare&&!isProxyMarker(track)):[];
+  const glareTracks=watch.enabled&&!syncHold?watch.snapshot.tracks.filter(track=>track.glare&&!isProxyMarker(track)&&(autoPiles||!observedPile(track.zone))):[];
   const shownGlare=useRef(new Set<string>());
   useEffect(()=>{shownGlare.current.clear();undoChain.current.clear();},[room.slug]);
   useEffect(()=>{
@@ -2784,7 +2980,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   },[glareTracks,notice,failedUpdate,recovery,leaveChoice,shiftHint,tokenPrompt,proxyPrompt,rowPrompts.length,heldPick,calibrating,watch.getTrack]);
   const activePrompts=prompts.filter(event=>{
     const track=watch.getTrack(event.track.id)??(!watch.enabled&&observedPile(event.track.zone)?event.track:undefined);
-    return !!track&&!confirmedInCell(track.zone,room.state.seats[seat].twin)&&fieldPromptCurrent(event,track)&&!reviewing(event)&&!isProxyMarker(track)&&!proxyAt(track.zone)&&
+    return !!track&&(autoPiles||!observedPile(track.zone))&&!confirmedInCell(track.zone,room.state.seats[seat].twin)&&fieldPromptCurrent(event,track)&&!reviewing(event)&&!isProxyMarker(track)&&!proxyAt(track.zone)&&
       !correctionsFor(current.current.room,seat).blocks([bindings.current.get(track.id)??track.id],fieldZoneLocation(track.zone));
   });
   if(glareTracks.length){
@@ -2832,7 +3028,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       candidates:choices.map(candidate=>{
         const entry=entries.current.get(candidate.cardId),track={...observed,id:bindings.current.get(event.track.id)??event.track.id,cardId:candidate.cardId};
         const resolved=resolveExisting(event,track,entry,twins);
-        const projected=projectFieldZone({zone:observed.zone,facts:entry?promptInfo(catalogCardId(entry)):undefined,twins,ref:resolved.existing?.ref,faceDown:observed.faceDown,format:current.current.room.format?.id??current.current.room.state.deckChecks.format.id});
+        const facts=entry?promptInfo(catalogCardId(entry)):undefined;
+        const project=(list:readonly TwinCard[])=>projectFieldZone({zone:observed.zone,facts,twins:list,ref:resolved.existing?.ref,faceDown:observed.faceDown,format:current.current.room.format?.id??current.current.room.state.deckChecks.format.id});
+        // As in apply(): an occupant whose card left the mat does not reserve the observed cell, when the choice lands in that cell.
+        const stale=!isFieldSpell(facts)?staleFieldOccupant(twins.filter(c=>!c.identityConfirmed||confirmedDeparture(c)),watch.getTracks().map(t=>({...t,id:ownsTrack(t)})),observed.zone,resolved.existing?.ref??track.id):undefined;
+        const released=stale?project(twins.filter(c=>c.ref!==stale.ref)):undefined;
+        const projected=released?.zone===observed.zone?released:project(twins);
         return {id:candidate.cardId,label:`${observed.faceDown?'Confirm face-down card':entry?.name??candidate.cardId} · ${resolved.blocked?'Another physical card owns this ref':projected.zone?`To ${projected.label}`:projected.reason}`,disabled:resolved.blocked||!projected.zone};
       })};
   });
@@ -2913,7 +3114,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   return <>
     <style>{readingStyles}</style>
     {/* DuelCam: only quiet Tap lines and failed saves show here. "Left the field" holds the rest. */}
-    <FieldDepartureList queue={activityUi?{...fieldDepartures,rows:fieldDepartures.rows.filter(row=>row.quiet||row.error)}:fieldDepartures} dock={dock} compactOnPhone={compactDepartures} defaultChoice={item=>{
+    <FieldDepartureList queue={!autoPiles?{...fieldDepartures,rows:[]}:activityUi?{...fieldDepartures,rows:fieldDepartures.rows.filter(row=>row.quiet||row.error)}:fieldDepartures} dock={dock} compactOnPhone={compactDepartures} defaultChoice={item=>{
       const card=st.seats[seat].twin.find(card=>card.ref===item.ref);
       if(!card||!live(item.tapDefault?'tap':'auto')||departureNeedsChoice(card))return;
       const seen=!item.tapDefault?departurePileEvidence(item,card):undefined;
@@ -2937,7 +3138,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       correctionsFor(current.current.room,seat).begin(ref,[fieldZoneLocation(event.track.zone)]);
       watch.notACard(id);restingReads.current.delete(id);publishReadings();setPrompts(list=>list.filter(p=>p.track.id!==id));
       void queueHuman('not-a-card',async act=>{const card=current.current.room.state.seats[seat].twin.find(c=>c.ref===ref);if(card&&!card.token&&publicField(card.zone))await act({type:'twin.remove',actorSeat:seat,seat,cardRef:ref});});
-    }} dock={dock} host={host} enabled={watch.enabled} onEnabledChange={setDetection} statusLabel={label} attention={attention} onStatusAction={attention?()=>{if(needsZones)setCalibrating(true);else if(syncHold||scanAdvice)scanField();else window.dispatchEvent(new CustomEvent(NOTIFY_OPEN_EVENT,{detail:{seat}}));}:undefined} statusExtra={<><RecognitionBadge phoneCamera={hub.phones.some(p=>p.seat===seat)}/>{recording?<RecordingBadge/>:null}</>} statusTitle={!watch.enabled?'Auto-detect is off. Click a card to identify it. Move cards on the virtual field.':watch.snapshot.error??`Detector ${Math.round(watch.snapshot.metrics.detectorMs)} ms · duty ${watch.snapshot.metrics.dutyPercent.toFixed(1)}%`} calibrated={watch.placed} calibrationDisabled={!video?.videoWidth} onCalibrate={()=>setCalibrating(true)} pending={pending}
+    }} dock={dock} host={host} enabled={watch.enabled} onEnabledChange={setDetection} statusLabel={label} attention={attention} onStatusAction={attention?()=>{if(needsZones)setCalibrating(true);else if(syncHold||scanAdvice)scanField();else window.dispatchEvent(new CustomEvent(NOTIFY_OPEN_EVENT,{detail:{seat}}));}:undefined} statusExtra={<><RecognitionBadge phoneCamera={hub.phones.some(p=>p.seat===seat)}/>{recording?<RecordingBadge/>:null}</>} statusTitle={!watch.enabled?tapStatusTitle(room.seats.find(s=>s.seat===seat)?.userId??undefined):watch.snapshot.error??`Detector ${Math.round(watch.snapshot.metrics.detectorMs)} ms · duty ${watch.snapshot.metrics.dutyPercent.toFixed(1)}%`} calibrated={watch.placed} calibrationDisabled={!video?.videoWidth} onCalibrate={()=>setCalibrating(true)} pending={pending}
       prompts={syncHold?[]:promptViews} pileDeck={deckIdsOf(room,seat)} onPileChoose={acceptPilePrompt} onPileOpen={onOpenPile}
       onChoose={(id,cardId)=>{
         console.info('[remote field] candidate click',id,cardId);
@@ -2946,7 +3147,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(event.reason==='card-presence'&&!watch.acceptSet(id)){setNotice('Keep the card still, then choose again.');return;}
         const glare=event.track.glare;
         const selection=glare?{...event,track:{...event.track,glare:{...glare,candidates:glare.candidates.filter(c=>c.cardId===cardId)}}}:{...event,track:watch.getTrack(id)??track};
-        setFailedUpdate(null);setPending(true);
+        dropFailed(f=>f.event?.track.id===id);setPending(true);
         const chosen=cardId==='face-down'?undefined:cardId;
         const save=()=>queue(act=>apply(selection,act,chosen),selection,!!chosen||event.reason==='card-presence');
         const waiting=chosen?fieldFacts(selection,chosen):undefined;
@@ -2976,7 +3177,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         <button type="button" disabled={pending} onClick={()=>{const {event,token}=tokenPrompt;setTokenPrompt(null);tokenUndo.current=undefined;void queueHuman('token',async act=>{const removed=await act({type:'twin.remove',actorSeat:seat,seat,cardRef:token.ref});const actionId=removed?.state.undo?.actionId;if(!removed||!actionId)return;correctionsFor(current.current.room,seat).release(token.ref);tokenUndo.current={trackId:event.track.id,actionId};setNotice('Token removed · Undo');setUndoId(actionId);},event).then(()=>queue(act=>apply(event,act),event));}} data-testid="token-clash-remove">Remove token</button>
         <button type="button" onClick={()=>setTokenPrompt({...tokenPrompt,choosing:true})} data-testid="token-clash-other">Choose another zone</button></span>:rowPrompts[0]?<span data-testid="monster-in-st">{rowPrompts[0].name} is a monster in {rowZone}.
         <button type="button" disabled={pending} data-testid="monster-in-st-move" onClick={()=>moveFromSpellTrap(rowPrompts[0])}>Move to {rowTarget??'a Monster Zone'}</button>
-        <button type="button" data-testid="monster-in-st-keep" onClick={()=>{const first=rowPrompts[0];rowKept.current.add(first.ref);setRowPrompts(list=>list.filter(p=>p.ref!==first.ref));}}>Keep (equipped or placed by a card)</button></span>:failedUpdate?<>{notice||'Could not save the field update.'}<button type="button" disabled={pending} onClick={()=>void queue(failedUpdate.work,failedUpdate.event,failedUpdate.humanChoice)}>Retry field update</button></>:recovery?<>{recovery.message}<button type="button" onClick={recover}>Remove stale placement</button></>:leaveChoice?<span data-testid="leave-choice">The camera saw a card {leaveChoice.zone==='banished'?`banished${leaveChoice.faceUp?'':' face-down'}`:'in the Graveyard'}. Which card was it?{leaveChoice.options.map(o=><button type="button" key={o.ref} disabled={pending} onClick={()=>chooseLate(o.ref)}>{o.name}</button>)}<button type="button" onClick={()=>{choiceClosed.current.add(leaveChoice.twinRef);setLeaveChoice(null);}}>Neither</button></span>:syncHold&&!watch.calibrationNeeded?<span data-testid="sync-board-hold">Auto-detect is on. The board keeps its cards until you sync it.<button type="button" onClick={()=>{scanField();}}>Sync board to camera</button></span>:watch.enabled&&shiftHint?<span data-testid="zone-shift-hint">Zones look shifted — Recalibrate?<button type="button" onClick={()=>{setShiftHint(false);setCalibrating(true);}}>Recalibrate</button><button type="button" onClick={()=>setShiftHint(false)}>Dismiss</button></span>:notice?<>{departure?<span data-notice-line>{notice}</span>:notice}{departure?<span data-leave-tags>{departure.zone!=='pending'?` → ${fieldLeaveLabel(departure.zone,!departure.down)}`:null} {attachTargets.map(t=><button type="button" key={`attach-${t.ref}`} disabled={pending} onClick={()=>attachTo(t)}>Attach to {t.name}</button>)}{(departure.pile?handFirst:destinations).map(d=><button type="button" key={d.title} disabled={pending||(departure.zone==='pending'&&d.zone===departure.pile)||d.zone===departure.zone&&(d.zone!=='banished'||('down' in d)===!!departure.down)} onClick={()=>redirect(d.zone,'down' in d)}>{d.title}</button>)}</span>:null}
+        <button type="button" data-testid="monster-in-st-keep" onClick={()=>{const first=rowPrompts[0];rowKept.current.add(first.ref);setRowPrompts(list=>list.filter(p=>p.ref!==first.ref));}}>Keep (equipped or placed by a card)</button></span>:failedUpdate?<>{failedUpdate.text}<button type="button" disabled={pending} onClick={()=>void queue(failedUpdate.work,failedUpdate.event,failedUpdate.humanChoice)}>Retry field update</button></>:recovery?<>{recovery.message}<button type="button" onClick={recover}>Remove stale placement</button></>:leaveChoice?<span data-testid="leave-choice">The camera saw a card {leaveChoice.zone==='banished'?`banished${leaveChoice.faceUp?'':' face-down'}`:'in the Graveyard'}. Which card was it?{leaveChoice.options.map(o=><button type="button" key={o.ref} disabled={pending} onClick={()=>chooseLate(o.ref)}>{o.name}</button>)}<button type="button" onClick={()=>{choiceClosed.current.add(leaveChoice.twinRef);setLeaveChoice(null);}}>Neither</button></span>:syncHold&&!watch.calibrationNeeded?<span data-testid="sync-board-hold">Auto-detect is on. The board keeps its cards until you sync it.<button type="button" onClick={()=>{scanField();}}>Sync board to camera</button></span>:watch.enabled&&shiftHint?<span data-testid="zone-shift-hint">Zones look shifted — Recalibrate?<button type="button" onClick={()=>{setShiftHint(false);setCalibrating(true);}}>Recalibrate</button><button type="button" onClick={()=>setShiftHint(false)}>Dismiss</button></span>:notice?<>{departure?<span data-notice-line>{notice}</span>:notice}{departure?<span data-leave-tags>{departure.zone!=='pending'?` → ${fieldLeaveLabel(departure.zone,!departure.down)}`:null} {attachTargets.map(t=><button type="button" key={`attach-${t.ref}`} disabled={pending} onClick={()=>attachTo(t)}>Attach to {t.name}</button>)}{(departure.pile?handFirst:destinations).map(d=><button type="button" key={d.title} disabled={pending||(departure.zone==='pending'&&d.zone===departure.pile)||d.zone===departure.zone&&(d.zone!=='banished'||('down' in d)===!!departure.down)} onClick={()=>redirect(d.zone,'down' in d)}>{d.title}</button>)}</span>:null}
         {undoId&&undoOk(undoId)?<button type="button" onClick={()=>undoNotice(undoId)}>Undo</button>:null}</>:proxyPrompt?<span data-testid="proxy-clash">
         {proxyClashLabel(proxyAt(proxyPrompt.zone)?.proxy??proxyPrompt.proxy)}
         {proxyOptions.length?<span> Free zones: {proxyOptions.join(', ')}.</span>:null}
@@ -2985,6 +3186,6 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       </span>:heldPick?<span data-testid="held-pick">Which card did you hold up?
         {heldPick.options.map(o=><button type="button" key={o.cardId} disabled={pending} data-testid="held-pick-card" onClick={()=>{const pick=heldPick;setHeldPick(null);void queueHuman('held-pick',act=>commitHeld(act,o.cardId,o.name,`${pick.id}-pick`,performance.now(),`${pick.id}-pick`));}}>{o.name}</button>)}
         <button type="button" data-testid="held-pick-none" onClick={()=>setHeldPick(null)}>Not an activation</button></span>:tapOffer?<span data-testid="tap-identify-offer">{tournament?'This computer is slow for live tracking. Switch to tap-to-identify? Your opponent will see the switch.':'This computer is slow for live tracking. Switch to tap-to-identify?'}<button type="button" onClick={()=>answerTapOffer('switch')}>Switch</button><button type="button" onClick={()=>answerTapOffer('keep')}>Keep</button></span>:videoOfferShowing?<span data-testid="video-fps-offer">Your computer is struggling with video. Switch to 15 fps to reduce lag?<button type="button" onClick={()=>answerVideoOffer(15)}>Switch</button><button type="button" onClick={()=>answerVideoOffer(30)}>Keep</button></span>:lightHintShowing?<span data-testid="low-light-hint">Camera is slow — add light or turn off auto exposure<button type="button" onClick={()=>setLightHint(false)}>Dismiss</button></span>:softHintShowing?<span data-testid="soft-camera-hint">Camera is out of focus — tap to focus or move closer<button type="button" onClick={()=>setSoftDismissed(true)}>Dismiss</button></span>:undefined}/>
-    {(watch.enabled||activityUi)&&calibrating?<FieldCalibrationControl activity={activityUi} defaultSide={defaultSideFor(phone&&phone.kind!=='desktop'?'phone':'webcam')} video={video} initialCalibration={watch.calibration} placed={watch.placed} format={room.format?.id??room.state.deckChecks.format.id} detectCalibrationCards={async frame=>{const result=await detectCards(await createImageBitmap(frame));if(result.status!=='ready')throw new Error(result.note);return result.cards;}} onSave={grid=>{updateCalibration(grid,true);setCalibrating(false);}} onCancel={()=>{if(watch.calibrationNeeded&&!watch.calibration?.orientation)setDetection(false);setCalibrating(false);}}/>:null}
+    {(watch.enabled||activityUi)&&calibrating?<FieldCalibrationControl activity={activityUi} rotated={rotated} defaultSide={defaultSideFor(phone&&phone.kind!=='desktop'?'phone':'webcam')} video={video} initialCalibration={watch.calibration} placed={watch.placed} format={room.format?.id??room.state.deckChecks.format.id} detectCalibrationCards={async frame=>{const result=await detectCards(await createImageBitmap(frame));if(result.status!=='ready')throw new Error(result.note);return result.cards;}} onSave={grid=>{updateCalibration(grid,true);setCalibrating(false);}} onCancel={()=>{if(watch.calibrationNeeded&&!watch.calibration?.orientation)setDetection(false);setCalibrating(false);}}/>:null}
   </>;
 }

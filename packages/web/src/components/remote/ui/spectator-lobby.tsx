@@ -7,7 +7,7 @@ import { ConnectionState, type RemoteVideoTrack } from "livekit-client";
 import { Bot, Camera, CameraOff, Check, CheckCircle2, CircleDashed, Copy, Crown, LoaderCircle, Plus, ShieldCheck, UserPlus } from "lucide-react";
 import { normalizeRemoteFormat, remoteConfiguredMatchMinutes, type RemoteRoom, type RemoteSeat } from "@yugidraft/shared/remote";
 import { duelFontClasses } from "@/components/duel/fonts";
-import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, sheetButtonClass } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import room_ from "@/components/duel/room-lobby.module.css";
 import { inActivity, remotePath } from "@/lib/activity/runtime";
@@ -23,6 +23,7 @@ import type { RoomController } from "./use-remote-room";
 import r from "./lobby-room.module.css";
 import g from "./activity-greenroom.module.css";
 import v from "./spectator-lobby.module.css";
+import { deckSheetPage } from "./deck-sheet";
 
 const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
 const EMPTY_VIDEO: SpectatorVideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], error: "" };
@@ -170,7 +171,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
 
   return (
     <CameraSafetyProvider slug={room.slug}>
-      <div className={cx(duelFontClasses, sheetPage, g.page, v.shell)} data-testid="spectator-lobby">
+      <div className={cx(duelFontClasses, deckSheetPage, g.page, v.shell)} data-testid="spectator-lobby">
         <header className={g.head}>
           <h1 className={g.title}>Remote table</h1>
           <ul className={cx(g.chips, v.facts)} aria-label="Table settings" data-testid="spectator-facts">

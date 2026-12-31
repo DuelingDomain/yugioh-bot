@@ -30,7 +30,7 @@ export type TrayState = {
   /** "hand": the chosen card is added to the hand, not placed on the board. */
   /** The card this read just added to the board. "Wrong card?" can take it off again. */
   placedRef?: string;
-  intent?: "hand" | "hand-activation"; originId?: string; source?: "deck" | "gy" | "banish"; by?: { cardId: number; name: string };
+  intent?: "hand" | "hand-activation" | "proxy"; originId?: string; source?: "deck" | "gy" | "banish"; by?: { cardId: number; name: string };
 };
 import type { FeedbackSource } from "./recognizer";
 /** `feedback` names how a person chose this card; set only for an explicit choice, so it can be saved as a training sample. */

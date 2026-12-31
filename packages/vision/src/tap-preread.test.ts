@@ -118,7 +118,7 @@ test('Cancelling a background scan during startup preserves the worker for a for
   assert.equal(workers.length, 1);
 });
 
-test('Cancelling background inference drops its result at the worker boundary', async t => {
+test('Cancelling background inference terminates the blocked worker and ignores late replies', async t => {
   const {reader, workers} = mockReader(t);
   const stop = new AbortController();
   const scan = reader.detectCards(frame, {background: true}, stop.signal);
@@ -129,9 +129,10 @@ test('Cancelling background inference drops its result at the worker boundary', 
   await flush();
   assert.equal(worker.messages.at(-1)?.type, 'detect');
   stop.abort();
-  worker.reply('detect', [card]);
   await cancelled;
-  assert.equal(worker.terminated, false);
+  assert.equal(worker.terminated, true);
+  // A late reply from the terminated generation is ignored cleanly.
+  worker.reply('detect', [card]);
 });
 
 test('A cold background peek has a full inference budget after detector and reader startup', async t => {
@@ -154,20 +155,18 @@ test('A cold background peek has a full inference budget after detector and read
   const timedOut = assert.rejects(late, {name: 'TimeoutError'});
   await flush();
   t.mock.timers.tick(3_000);
-  worker.reply('peek', {name: 'Late card'});
   await timedOut;
-  assert.equal(worker.terminated, false);
+  assert.equal(worker.terminated, true);
+  worker.reply('peek', {name: 'Late card'});
   assert.deepEqual(worker.messages.map(message => message.type), ['init', 'prepare', 'peek', 'peek']);
 });
 
-test('A hung background scan releases its lane after the watchdog expires', async t => {
+test('A hung background startup releases its lane after the watchdog expires', async t => {
   const {reader, workers} = mockReader(t);
   const scan = reader.detectCards(frame, {background: true});
   const timedOut = assert.rejects(scan, {name: 'TimeoutError'});
   await flush();
   const [worker] = workers;
-  worker.reply('init', null);
-  await flush();
   t.mock.timers.tick(59_999);
   assert.equal(worker.terminated, false);
   t.mock.timers.tick(1);

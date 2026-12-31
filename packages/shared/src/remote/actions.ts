@@ -41,6 +41,19 @@ export const twinCardSchema = z.strictObject({
 });
 const effectSource = z.strictObject({ cardId: cardId.optional(), cardRef: id.optional(), name: z.string().trim().min(1).max(200).optional() })
   .refine(source=>!!(source.cardId || source.cardRef || source.name), "Identify the effect source");
+/** The size limits of a proxy on a camera feed, relative to a card that fills its zone: never smaller than a readable card. */
+export const REMOTE_PROXY_SCALE = { min: 0.9, max: 1.5 } as const;
+/**
+ * Where a proxy (a card that another player owns) is drawn on its controller's camera feed.
+ * `x`/`y`: the centre of the card in the camera picture (0 to 1 of its width and height); without them the proxy sits on its zone.
+ * `scale`: its size relative to a card that fills its zone. Presentation only: no game rule reads it.
+ */
+export const remoteProxyLayoutSchema = z.strictObject({
+  x: z.number().min(0).max(1).optional(), y: z.number().min(0).max(1).optional(),
+  scale: z.number().min(REMOTE_PROXY_SCALE.min).max(REMOTE_PROXY_SCALE.max).optional(),
+}).refine(layout => (layout.x === undefined) === (layout.y === undefined), "A free position needs x and y")
+  .refine(layout => layout.x !== undefined || layout.scale !== undefined, "An empty placement is a reset: send null");
+export type RemoteProxyLayout = z.infer<typeof remoteProxyLayoutSchema>;
 export const remoteActionEventSchema = z.discriminatedUnion("type", [
   ...remoteMatchActionSchemas,
   z.strictObject({ ...meta, type: z.literal("hand.add"), cardId, source: z.enum(["deck", "gy", "banish", "extra", "field", "unknown"]), by: z.strictObject({cardId, name: z.string().trim().min(1).max(200)}).optional() }),
@@ -98,6 +111,8 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
     fromRef: id.optional(),
     /** The actor gives this card to the seat's field: it shows there as a proxy owned by the actor. */
     give: z.literal(true).optional(),
+    /** Solo practice table only: the player puts a card on the own mat that has no paper card there. It shows as a proxy. */
+    practiceProxy: z.literal(true).optional(),
     originRequestRef: id.optional(),
     /** Explicit copy override, also retained for recorded origin answers. */
     anotherCopy: z.boolean().optional(),
@@ -163,6 +178,12 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...meta, type: z.literal("twin.remove"), seat: remoteSeatSchema, cardRef: id, source: z.literal("auto").optional() }),
   /** Add or remove counters on a card on the field (one generic kind). The count never goes below 0 or above 99, and the card loses them when it leaves the field. */
   z.strictObject({ ...meta, type: z.literal("twin.counters"), seat: remoteSeatSchema, cardRef: id, delta: z.number().int().min(-99).max(99).refine(n => n !== 0, "A counter change needs a step") }),
+  /**
+   * Move or resize a proxy on its controller's camera feed (`seat` holds it). `layout: null` puts it back on its zone at normal size.
+   * Its controller or its owner sends it. Presentation only: no Undo entry, no log line, and it never makes another write stale.
+   * A drop on another zone is a real move (`twin.move`), not this action.
+   */
+  z.strictObject({ ...meta, type: z.literal("twin.layout"), seat: remoteSeatSchema, cardRef: id, layout: remoteProxyLayoutSchema.nullable() }),
   z.strictObject({ ...meta, type: z.literal("log.note"), text: z.string().trim().min(1).max(500) }),
   /** A player chains or responds ("response", "I chain"). Public room signal only: it changes nothing on the board. */
   z.strictObject({ ...meta, type: z.literal("chain.respond") }),
@@ -172,7 +193,7 @@ export const remoteActionEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...meta, type: z.literal("chain.ok") }),
   /** A coin flip or a die roll for a card effect. The server picks `result` (coin: 1 Heads, 2 Tails; die: 1-6) and stores it, so a replay never rolls again. A client sends no result. Public signal only. */
   z.strictObject({ ...meta, type: z.literal("random.roll"), kind: z.enum(["coin", "die"]), result: z.number().int().min(1).max(6).optional() }),
-  z.strictObject({ ...meta, type: z.literal("undo"), targetActionId: id, alsoUndid: z.array(id).min(1).max(2).optional() }),
+  z.strictObject({ ...meta, type: z.literal("undo"), targetActionId: id, alsoUndid: z.array(id).min(1).max(64).optional() }),
   z.strictObject({ ...meta, type: z.literal("player.concede") }),
   /** Quit the match. 1v1: the opponent wins the match. FFA: only this seat leaves for good. It cannot be undone. */
   /** `quitMatch`: the player confirmed "Quit match". It holds in any phase, also when the next game started before the request arrived. */
@@ -227,6 +248,8 @@ export type TwinCard = z.infer<typeof twinCardSchema> & {
   equippedTo?: { seat: number; ref: string };
   /** Server-authored: the seat of the real owner while another player controls the card (Monster Reborn on their Graveyard, Change of Heart). Cleared when it returns. */
   ownerSeat?: number;
+  /** Server-authored: a card the player of a solo practice table added without a paper card. It disappears when it leaves the field. */
+  proxy?: true;
   /** Server-authored: what a face-down card was, kept for its owner while another player controls it. Never shown to anyone else. */
   ownerIdentity?: { cardId?: number; passcode?: number; name?: string; race?: string };
   /** Server-authored: Xyz materials under this card, bottom first (twin refs in zone "material"). */

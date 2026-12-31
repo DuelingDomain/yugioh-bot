@@ -5,14 +5,14 @@ import s from "./remote-ui.module.css";
 import x from "./surrender.module.css";
 
 /** "Surrender this game?" The Cancel button has the focus, so Enter never gives the game up by accident. */
-export function SurrenderConfirm({ open, mode = "game", game, bestOf, seatCount, solo, endsMatch = false, name, busy, onConfirm, onCancel }: {
+export function SurrenderConfirm({ open, mode = "game", game, bestOf, seatCount, solo, practice = false, endsMatch = false, name, busy, onConfirm, onCancel }: {
   open: boolean; /** "game": lose this game. "match": quit the whole match, which cannot be undone. */ mode?: "game" | "match"; /** The game in progress: 1, 2 or 3. */ game: number; bestOf: number; seatCount: number;
-  /** A solo table: the seat whose turn it is gives up, to end the test game. */ solo: boolean; /** This also decides the match: the last needed game of a best of three, or a quit that leaves one player. */ endsMatch?: boolean; /** Who gives up. */ name: string;
+  /** A solo table: the seat whose turn it is gives up, to end the test game. */ solo: boolean; /** One seat: the same dialog ends the practice table. */ practice?: boolean; /** This also decides the match: the last needed game of a best of three, or a quit that leaves one player. */ endsMatch?: boolean; /** Who gives up. */ name: string;
   busy: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
   if (!open) return null;
   const quit = mode === "match";
-  const body = quit ? (seatCount > 2 && !endsMatch ? "You leave the match for good. The others play on without you. This cannot be undone." : "You lose the whole match and your opponent wins. This cannot be undone.")
+  const body = practice ? "The table closes and you go back. You can start a new one at any time." : quit ? (seatCount > 2 && !endsMatch ? "You leave the match for good. The others play on without you. This cannot be undone." : "You lose the whole match and your opponent wins. This cannot be undone.")
     : solo ? `${name} gives up. The test game ends right away.`
     : seatCount > 2 ? "You are out of this game right away. The others play on."
       : bestOf === 3 ? endsMatch ? "You lose this game and the match. Your opponent wins." : "You lose this game. Side decking starts next."
@@ -20,19 +20,19 @@ export function SurrenderConfirm({ open, mode = "game", game, bestOf, seatCount,
   return <div className={x.scrim} data-testid="surrender-scrim">
     <div className={x.dialog} data-layer="surrender" role="alertdialog" aria-modal="true" aria-labelledby="surrender-q" aria-describedby="surrender-d" data-testid="surrender-confirm">
       {bestOf === 3 && !quit ? <p className={x.kicker} data-testid="surrender-game">Game {game} of 3</p> : null}
-      <h2 id="surrender-q" className={x.title}>{quit ? "Quit the match?" : "Surrender this game?"}</h2>
+      <h2 id="surrender-q" className={x.title}>{practice ? "End practice?" : quit ? "Quit the match?" : "Surrender this game?"}</h2>
       <p id="surrender-d" className={x.body}>{body}</p>
       <div className={x.actions}>
         <button type="button" className={s.btn} onClick={onCancel} data-autofocus data-testid="surrender-no">Cancel</button>
-        <button type="button" className={`${s.btn} ${x.yes}`} disabled={busy} onClick={onConfirm} data-testid={quit ? "quit-yes" : "surrender-yes"}>{quit ? "Quit match" : "Surrender"}</button>
+        <button type="button" className={`${s.btn} ${x.yes}`} disabled={busy} onClick={onConfirm} data-testid={quit ? "quit-yes" : "surrender-yes"}>{practice ? "End practice" : quit ? "Quit match" : "Surrender"}</button>
       </div>
     </div>
   </div>;
 }
 
 /** The small menu on my own Deck pile on the virtual field. */
-export function DeckMenu({ open, anchor, deckCards, onView, onSurrender }: {
-  open: boolean; anchor: Rect | null; /** Cards the table holds in my Deck. */ deckCards: number; onView: () => void; onSurrender: () => void;
+export function DeckMenu({ open, anchor, deckCards, practice = false, onView, onSurrender }: {
+  open: boolean; anchor: Rect | null; /** Cards the table holds in my Deck. */ deckCards: number; practice?: boolean; onView: () => void; onSurrender: () => void;
 }) {
   if (!open) return null;
   const width = 190;
@@ -42,7 +42,7 @@ export function DeckMenu({ open, anchor, deckCards, onView, onSurrender }: {
   const bottom = anchor && typeof window !== "undefined" ? Math.max(8, window.innerHeight - anchor.top + 8) : 8;
   return <div className={x.menu} data-layer="deck" role="group" aria-label="Deck actions" style={{ left, bottom, width }} data-testid="deck-menu">
     {deckCards > 0 ? <button type="button" className={x.item} onClick={onView} data-testid="deck-menu-view">View Deck <small>{deckCards}</small></button> : null}
-    <button type="button" className={`${x.item} ${x.bad}`} onClick={onSurrender} data-testid="deck-menu-surrender">Surrender</button>
+    <button type="button" className={`${x.item} ${x.bad}`} onClick={onSurrender} data-testid="deck-menu-surrender">{practice ? "End practice" : "Surrender"}</button>
   </div>;
 }
 

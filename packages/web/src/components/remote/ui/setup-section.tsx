@@ -13,7 +13,8 @@ type SavedDecks = { data?: { decks: { id: number; name: string }[] }; error?: Er
 
 /**
  * The Remote table section of the create screen. The duel type and the Genesys controls are the ones of the Online
- * form, so the creator passes them in; the rest (seats, deck, solo test, Set from Deck) is only for Remote.
+ * form, so the creator passes them in; the rest (seats, deck, solo practice, Set from Deck) is only for Remote.
+ * Solo practice has one seat, no opponent and no clock, so its seats, visibility and match time are not asked.
  */
 export function RemoteSetupSection({ formatControls, seats, onSeats, solo, onSolo, deck, onDeck, showSet, onShowSet, decks, visibility, matchTime, onMatchTime }: {
   formatControls: ReactNode;
@@ -39,6 +40,15 @@ export function RemoteSetupSection({ formatControls, seats, onSeats, solo, onSol
         {formatControls}
         <SheetSelect label="Your deck" value={deck} choices={[empty, ...list.map((item) => ({ value: String(item.id), label: item.name }))]} onChange={onDeck} />
         <div className={styles.wide}>
+          <label className={styles.toggle}>
+            <input type="checkbox" checked={solo} onChange={(event) => onSolo(event.target.checked)} data-testid="create-solo" />
+            <span>
+              Solo practice
+              <small>One seat: only you and your camera. No opponent, no dice and no clock. Always private, and the camera stays on this device.</small>
+            </span>
+          </label>
+        </div>
+        {solo ? null : <><div className={styles.wide}>
           <SheetSegmented label="Seats" value={seats} choices={REMOTE_SEAT_CHOICES} onChange={onSeats} full />
           <p className={cx(ui.hint, styles.below)}>{seats === 2 ? "One against one." : "Free for all."} Others join with the link of the room.</p>
         </div>
@@ -46,16 +56,7 @@ export function RemoteSetupSection({ formatControls, seats, onSeats, solo, onSol
         <div className={styles.wide}>
           <SheetSelect label="Match time" value={String(matchTime)} choices={REMOTE_MATCH_TIME_CHOICES} onChange={value => onMatchTime(Number(value) as RemoteMatchMinutes)} testId="create-match-time" />
           <p className={cx(ui.hint, styles.below)}>{matchTime > 0 ? MATCH_TIME_RULE : "No match timer."}</p>
-        </div>
-        <div className={styles.wide}>
-          <label className={styles.toggle}>
-            <input type="checkbox" checked={solo} onChange={(event) => onSolo(event.target.checked)} data-testid="create-solo" />
-            <span>
-              Solo test with bots
-              <small>One webcam player with {seats - 1} test {seats === 2 ? "opponent" : "opponents"} you control. The camera stays on this device. No video server needed.</small>
-            </span>
-          </label>
-        </div>
+        </div></>}
         <div className={styles.wide}>
           <label className={styles.toggle}>
             <input type="checkbox" checked={showSet} onChange={(event) => onShowSet(event.target.checked)} data-testid="create-show-set" />

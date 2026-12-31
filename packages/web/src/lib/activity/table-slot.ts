@@ -10,7 +10,7 @@ import type { RemoteVisibility, SeatCount } from "@yugidraft/shared/remote";
  * Surrender and Quit match of a running duel. In DuelCam they live in the More menu (M), not as two red buttons in the bar.
  * Each callback opens the table's own confirm dialog (same gates, same flow). Undefined when the player may not use it.
  */
-export type ActivityLeave = { onSurrender?: (el: HTMLElement) => void; onQuit?: (el: HTMLElement) => void };
+export type ActivityLeave = { /** Solo practice: this button ends the table, so it reads "End practice". */ practice?: boolean; onSurrender?: (el: HTMLElement) => void; onQuit?: (el: HTMLElement) => void };
 
 export type ActivityTableSlot = {
   /** This table belongs to the voice channel of this Activity: Leave seat keeps the person here as a spectator. */
@@ -22,7 +22,7 @@ export type ActivityTableSlot = {
   openInvite?: () => Promise<boolean>;
   setSeatCount: (seatCount: SeatCount) => Promise<void>;
   setVisibility: (visibility: RemoteVisibility) => Promise<void>;
-  /** Opens a new solo demo table (the player plays every seat), the same as More → Solo demo. Rejects with a plain message. */
+  /** Opens a new solo practice table (one seat, no opponent), the same as More → Solo practice. Rejects with a plain message. */
   startSoloDemo?: () => Promise<void>;
   /** The person left their seat on purpose (true) or took one (false): a DuelCam open after leaving lets them watch, not sit. */
   rememberWatching: (on: boolean) => void;

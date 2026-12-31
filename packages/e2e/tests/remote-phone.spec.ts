@@ -246,7 +246,7 @@ test("no-camera desktop pairs an unsigned-in mobile, scans a real still and conf
     await expect(mobile.getByTestId("phone-connection")).toContainText(/^Disconnected\b/,{timeout:30_000});
     await page.getByTestId("manual-camera").click();await expect(page.getByTestId("seat-0")).toContainText("No camera (manual)");
     await page.getByTestId("phase-main1").click();await expect(page.getByTestId("phase-main1")).toHaveAttribute("aria-current","step");
-    await page.getByRole("button",{name:"E2E Alice minus 500"}).click();await expect(page.getByTestId("lp-value-0")).toHaveText("7500");
+    await page.locator('[data-lp-seat="0"]').click();await page.getByRole("button",{name:"E2E Alice minus 500"}).click();await expect(page.getByTestId("lp-value-0")).toHaveText("7500");await page.keyboard.press("Escape");
     await page.screenshot({path:`${shots}/desktop-manual.png`});
   }finally{await phone.close();}
 });

@@ -9,8 +9,8 @@ export type RoomMutation = ((proposal:RemoteActionProposal,idempotencyKey?:strin
   whileValid?(proposal:RemoteActionProposal,idempotencyKey:string,stillValid:()=>boolean):Promise<RemoteRoom|null>;
 };
 /** The server's last refusal text for a table action, for notices and the Debug view. */
-let lastActionError:{message:string;at:number;code?:string}|undefined;
-export function noteRemoteActionError(error:unknown){lastActionError={message:error instanceof Error?error.message:String(error),at:Date.now(),code:(error as {code?:string}|null)?.code};}
+let lastActionError:{message:string;at:number;code?:string;status?:number}|undefined;
+export function noteRemoteActionError(error:unknown){const {code,status}=(error??{}) as {code?:string;status?:number};lastActionError={message:error instanceof Error?error.message:String(error),at:Date.now(),code,status};}
 export const remoteActionError=()=>lastActionError;
 /**
  * `remote:changed` only says that a table moved. The GET it used to start returns the same room that `remote:private` already carried

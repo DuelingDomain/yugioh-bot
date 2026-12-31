@@ -1,21 +1,22 @@
-const KEY = "dd-remote-camera:v1";
+import { readDuelcamSetup, updateDuelcamSetup, type SetupUser } from "@/lib/remote/duelcam-setup";
 
-/** The camera this person picked last. Storage can be blocked (private mode), so every access is guarded. */
-export function readSavedCamera(): string {
-  try { return localStorage.getItem(KEY) ?? ""; } catch { return ""; }
+/** The camera this player picked last (saved per player with the rest of the DuelCam setup). */
+export const readSavedCamera = (user?: SetupUser): string => readDuelcamSetup(user).camera?.deviceId ?? "";
+
+export function saveCamera(deviceId: string, user?: SetupUser, label?: string) {
+  updateDuelcamSetup(user, { camera: deviceId ? { deviceId, ...(label ? { label } : {}) } : null });
 }
 
-export function saveCamera(deviceId: string) {
-  try { if (deviceId) localStorage.setItem(KEY, deviceId); else localStorage.removeItem(KEY); } catch { /* not remembered */ }
-}
-
-/** The saved camera, only while it is still plugged in. A gone id would make the camera request fail instead of falling back. */
-export async function savedCameraIfPresent(): Promise<string | undefined> {
-  const id = readSavedCamera();
-  if (!id) return undefined;
+/**
+ * The saved camera, only while it is still plugged in. A gone id would make the camera request fail instead of falling back.
+ * The browser can give the same webcam a new id; then its name finds it.
+ */
+export async function savedCameraIfPresent(user?: SetupUser): Promise<string | undefined> {
+  const saved = readDuelcamSetup(user).camera;
+  if (!saved) return undefined;
   try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    return devices.some(device => device.kind === "videoinput" && device.deviceId === id) ? id : undefined;
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "videoinput" && device.deviceId);
+    return (devices.find(device => device.deviceId === saved.deviceId) ?? devices.find(device => !!saved.label && device.label === saved.label))?.deviceId;
   } catch { return undefined; }
 }
 

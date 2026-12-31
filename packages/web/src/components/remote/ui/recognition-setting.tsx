@@ -1,8 +1,10 @@
 "use client";
 
 import {useSetGuards,SET_GUARD_SETTINGS} from '@/lib/remote/set-card-settings';
-import { useEffect, useId, useState } from "react";
-import { SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
+import { useContext, useEffect, useId, useState } from "react";
+import { createPortal } from "react-dom";
+import { HealthDetailContext } from "./health-pill";
+import { SheetButton } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { CARD_READERS, gpuLossReason, hasBrowserGpu, recognitionCpuReason, RECOGNITION_MODES, retryRecognitionGpu, setCardReader, setRecognitionMode, useRecognitionBackend } from "./recognition-backend";
@@ -11,6 +13,7 @@ import { useVideoHub } from "./video-hub";
 import { REMOTE_RECORDING_NOTICE } from "./retention-notice";
 import s from "./remote-ui.module.css";
 import { ThemedSelect } from "@/components/ui/themed-select";
+import { deckSheetRoot } from "./deck-sheet";
 
 /** Notes already shown on this page: each one is said once. */
 const announced = new Set<string>();
@@ -58,7 +61,7 @@ export function RecognitionSetting({ variant = "sheet" }: { variant?: "sheet" | 
       {readerSwitchAllowed ? <ThemedSelect variant="menu" wide label="Reading model" prefix="Model ·" value={reader} testId="card-reader" choices={readers} onChange={setCardReader} /> : null}
       {readerNote?<span role="status" className={s.backendNote}>{readerNote}</span>:null}</>;
   }
-  return <div className={sheetRoot} style={{ display: "grid", gap: 5 }}>
+  return <div className={deckSheetRoot} style={{ display: "grid", gap: 5 }}>
     <SheetSelect label="Card recognition" value={mode} testId="recognition-mode" describedBy={hintId} compact
       choices={RECOGNITION_MODES.map(item => ({ value: item.value, label: item.label }))}
       onChange={setRecognitionMode} />
@@ -74,7 +77,7 @@ export function CardDetectionSetting() {
   const detection = useCardDetection();
   const hintId = useId();
   if (!detection) return null;
-  return <div className={sheetRoot} style={{ display: "grid", gap: 5 }}>
+  return <div className={deckSheetRoot} style={{ display: "grid", gap: 5 }}>
     <SheetSelect label="Card detection" value={detection.autoDetect ? "auto" : "tap"} testId="card-detection" describedBy={hintId} compact
       choices={[{ value: "auto", label: "Auto-detect" }, { value: "tap", label: "Tap to identify" }]}
       onChange={value => detection.set(value === "auto")} />
@@ -85,6 +88,7 @@ export function CardDetectionSetting() {
 /**
  * Where card recognition runs and the last read time: "GPU · 18 ms" or "CPU · 110 ms".
  * `phoneCamera`: the camera is a phone, but recognition still runs on this computer, so this computer's backend is shown.
+ * Inside a `HealthDetailContext` (the feed) it draws no badge: it fills the tooltip of the health pill.
  */
 export function RecognitionBadge({ phoneCamera = false, bare = false }: { phoneCamera?: boolean; bare?: boolean }) {
   const { mode, backend, ms, note, readerNote } = useRecognitionBackend();
@@ -106,6 +110,18 @@ export function RecognitionBadge({ phoneCamera = false, bare = false }: { phoneC
     note,
     "Change it in the camera menu.",
   ].filter(Boolean).join(" ");
+  // Beside the health pill of a camera, the details go in the pill's tooltip and a problem only colours its dot. The spoken notes stay outside it, because a closed tooltip is not announced.
+  const pill = useContext(HealthDetailContext), warn = !!readerNote || !gpu && mode !== "cpu" && !!note, onWarn = pill?.onWarn;
+  useEffect(() => { onWarn?.(warn); return () => onWarn?.(false); }, [onWarn, warn]);
+  if (pill) return <>
+    {pill.slot ? createPortal(<>
+      <p data-testid="recognition-backend" data-backend={backend ?? "pending"}>{label}</p>
+      <p>{title}</p>
+      {readerNote ? <p>{readerNote}</p> : null}
+    </>, pill.slot) : null}
+    {say ? <span className={s.srOnly} role="status" data-testid="recognition-note">{say}</span> : null}
+    {readerNote ? <span className={s.srOnly} role="status" data-testid="reader-note">{readerNote}</span> : null}
+  </>;
   return <>
     <span className={`${s.backendBadge} ${gpu ? s.backendGpu : ""} ${say ? s.backendWarn : ""}`} title={title} data-testid="recognition-backend" data-backend={backend ?? "pending"}>{label}</span>
     {say ? <span className={s.srOnly} role="status" data-testid="recognition-note">{say}</span> : null}
@@ -118,7 +134,7 @@ export function VideoRateSetting() {
   const hub = useVideoHub();
   const hintId = useId();
   if (!hub.videoRateAvailable) return null;
-  return <div className={sheetRoot} style={{ display: "grid", gap: 5 }}>
+  return <div className={deckSheetRoot} style={{ display: "grid", gap: 5 }}>
     <SheetSelect label="Video to the table" value={String(hub.videoRate)} testId="video-rate" describedBy={hintId} compact
       choices={[{ value: "30", label: "Smooth (30 fps)" }, { value: "15", label: "Lighter (15 fps)" }]}
       onChange={value => hub.setVideoRate(value === "15" ? 15 : 30)} />
@@ -134,5 +150,5 @@ export function RecordingBadge() {
 /** Individually switchable comparison layers for the current Remote Duels testers. */
 export function SetCardSettings(){
   const {guards,set}=useSetGuards();
-  return <details className={sheetRoot}><summary>Set card checks</summary>{SET_GUARD_SETTINGS.map(({key,label})=><label key={key} style={{display:'block',marginTop:8}}><input type="checkbox" checked={guards[key]} onChange={event=>set(key,event.target.checked)}/>{label}</label>)}</details>;
+  return <details className={deckSheetRoot}><summary>Set card checks</summary>{SET_GUARD_SETTINGS.map(({key,label})=><label key={key} style={{display:'block',marginTop:8}}><input type="checkbox" checked={guards[key]} onChange={event=>set(key,event.target.checked)}/>{label}</label>)}</details>;
 }

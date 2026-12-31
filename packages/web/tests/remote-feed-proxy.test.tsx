@@ -21,12 +21,13 @@ it("draws a card another seat gave to this seat as a proxy on this seat's feed w
   const [up, down] = screen.getAllByTestId("feed-proxy");
   expect(screen.getAllByTestId("feed-proxy")).toHaveLength(2);
   expect(up.getAttribute("data-face")).toBe("up");
-  expect(down.getAttribute("data-face")).toBe("down"); expect(down.querySelector("image")).toBeNull();
-  expect(up.querySelector("image")?.getAttribute("href")).toContain("/api/cards/86673403/image");
-  const art = up.querySelector("image")!;
-  expect(art.parentElement?.getAttribute("clip-path")).toMatch(/^url\(#.+\)$/);
+  expect(down.getAttribute("data-face")).toBe("down"); expect(down.querySelector("img")).toBeNull();
+  expect(down.querySelector('[data-testid="proxy-back"]')).not.toBeNull();
+  expect(up.querySelector("img")?.getAttribute("src")).toContain("/api/cards/86673403/image");
   expect(screen.getAllByTestId("feed-proxy-tag").map(node => node.textContent)).toEqual(["Controlled (owned by Seat 1)", "Controlled (owned by Seat 1)"]);
-  expect(screen.getAllByTestId("feed-stats").map(node => node.textContent)).toContain("1800/1000");
+  // The values of a proxy are on the proxy itself, so they move with it. The zone keeps no second label.
+  expect(up.querySelector('[data-testid="feed-stats"]')).toHaveTextContent("1800/1000");
+  expect(screen.getAllByTestId("feed-stats")).toHaveLength(2);
   receiver.unmount();
   view(0, () => calibration);
   expect(screen.queryByTestId("feed-proxy")).toBeNull();
@@ -44,8 +45,8 @@ it("shows the giver their controlled card on the opponent's camera with or witho
     </FeedCardsProvider>
   );
   const fallback = render(view(() => undefined));
-  expect(screen.getByTestId("feed-proxy-fallback").querySelector("li")).toHaveAttribute("title", "Main Monster Zone 4 · Angelechy Seneschal · Controlled (owned by Giver)");
-  expect(screen.getByTestId("feed-proxy-fallback")).toHaveTextContent("Angelechy Seneschal · Controlled (owned by Giver)");
+  expect(screen.getByTestId("feed-proxy")).toHaveTextContent("Controlled (owned by Giver)");
+  expect(screen.getByTestId("proxy-card")).toHaveAttribute("aria-label", expect.stringContaining("Angelechy Seneschal, Main Monster Zone 4"));
   fallback.unmount();
   render(view(() => calibration));
   expect(screen.getByTestId("feed-proxy")).toHaveAttribute("data-zone", "M4");

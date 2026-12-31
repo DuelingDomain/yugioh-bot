@@ -12,13 +12,13 @@
 .step{display:flex;flex-direction:column;gap:8px;padding:12px 14px 14px;border:1px solid var(--line);border-radius:10px;background:rgb(255 255 255/.025)}
 .stepHead{display:flex;align-items:center;gap:9px}
 .stepHead h3{margin:0;font-size:1.06em;font-weight:700;color:var(--ink)}
-.num{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;border:1px solid var(--gold);color:var(--gold-ink);font:700 12px/1 var(--font-duel-display),var(--font-duel-ui),system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.num{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;border:1px solid var(--accent-hi);color:var(--pen-ink);font:700 12px/1 var(--font-duel-display),var(--font-duel-ui),system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .panel p{margin:0;color:var(--ink2);font-size:1em}
 .panel .line{color:var(--ink)}
-.panel .note{font-size:.92em;color:var(--gold-ink)}
+.panel .note{font-size:.92em;color:var(--pen-ink)}
 .panel .note[data-set]{color:var(--ink3)}
-.panel .callout{padding:9px 12px;border:1px solid var(--gold);border-radius:8px;background:rgb(232 185 79/.1);color:var(--gold-ink)}
-.panel .error{padding:9px 12px;border:1px solid rgb(255 143 132/.5);border-radius:8px;background:rgb(255 143 132/.08);color:#ffc2bb}
+.panel .callout{padding:9px 12px;border:1px solid var(--accent-hi);border-radius:8px;background:rgb(var(--accent-rgb)/.1);color:var(--pen-ink)}
+.panel .error{padding:9px 12px;border:1px solid rgb(var(--loss-rgb)/.5);border-radius:8px;background:rgb(var(--loss-rgb)/.08);color:var(--loss)}
 .wide{width:100%}
 
 /* Step 1: the Fit button, an optional Flip, and the one status line under them. */
@@ -33,15 +33,15 @@
 .help>summary::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
 .help[open]>summary::before{transform:rotate(45deg)}
 .help>summary:hover{color:var(--ink)}
-.help>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px;border-radius:4px}
+.help>summary:focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px;border-radius:4px}
 .help p{margin:6px 0 0;padding-left:12px;border-left:1px solid var(--line2);font-size:1em;line-height:1.45}
 
 /* Step 2 */
 .diagram{display:block;width:100%;max-width:260px;height:auto;margin:2px auto 4px}
 
 /* Check zones */
-.check{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid rgb(232 185 79/.6);border-radius:10px;background:rgb(232 185 79/.07)}
-.check strong{color:var(--gold-ink);font-size:1.06em}
+.check{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid rgb(var(--accent-rgb)/.6);border-radius:10px;background:rgb(var(--accent-rgb)/.07)}
+.check strong{color:var(--pen-ink);font-size:1.06em}
 .check p{margin:0;color:var(--ink2)}
 .swap{display:flex;flex-direction:column;gap:8px;padding:9px 12px;border-radius:8px;background:rgb(0 0 0/.22)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
@@ -52,18 +52,18 @@
 .image img{display:block;width:100%;height:auto;border-radius:8px;cursor:crosshair;pointer-events:none;user-select:none;box-shadow:0 0 0 1px var(--line2)}
 .empty{margin:0;padding:24px;border:1px dashed var(--line2);border-radius:10px;color:var(--ink3);text-align:center}
 .grid{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;filter:drop-shadow(0 0 1px rgb(0 0 0/.85))}
-.grid:not([data-pharaoh]) polygon{fill:rgb(255 255 255/.012);stroke:rgb(246 220 154/.82);stroke-width:1;vector-effect:non-scaling-stroke;stroke-linejoin:round}
-.grid:not([data-pharaoh]) text{fill:rgb(255 244 214/.74);font-family:var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-weight:600;letter-spacing:.03em;text-anchor:start;dominant-baseline:hanging;paint-order:stroke;stroke:rgb(8 4 16/.7);stroke-linejoin:round;pointer-events:none}
+.grid:not([data-pharaoh]) polygon{fill:rgb(255 255 255/.012);stroke:rgb(var(--accent-rgb)/.82);stroke-width:1;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.grid:not([data-pharaoh]) text{fill:rgb(var(--ink-rgb)/.74);font-family:var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-weight:600;letter-spacing:.03em;text-anchor:start;dominant-baseline:hanging;paint-order:stroke;stroke:rgb(var(--ground-rgb)/.7);stroke-linejoin:round;pointer-events:none}
 /* The Banished zone is dragged on its own: a layer above the grid's move surface, so only the zone itself takes the pointer. */
 .banishLayer{position:absolute;inset:0;z-index:4;width:100%;height:100%;overflow:visible;pointer-events:none}
 .banished{pointer-events:all;fill:rgb(240 128 170/.2);stroke:rgb(255 170 200/.95);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round;cursor:grab;touch-action:none;outline:none}
 .banished:active{cursor:grabbing}
 .banished:hover,.banished:focus-visible{fill:rgb(240 128 170/.34)}
-.banished:focus-visible{stroke:#fff0c9}
-.grid:not([data-pharaoh]) polygon[data-lit]{fill:rgb(232 185 79/.24);stroke:#fff0c9;stroke-width:2}
-.grid:not([data-pharaoh]) text[data-lit]{fill:#fff0c9;font-weight:700}
-.cardChoice{position:absolute;transform:translate(-50%,-50%);min-height:34px;padding:6px 12px;border:1.5px solid #fff0c9;border-radius:999px;background:rgb(20 13 38/.94);color:#fff0c9;font-size:13px;font-weight:700;white-space:nowrap;z-index:4;cursor:pointer;box-shadow:0 4px 16px rgb(0 0 0/.55)}
-.cardChoice:hover{background:#2a1d4b}
+.banished:focus-visible{stroke:var(--ink)}
+.grid:not([data-pharaoh]) polygon[data-lit]{fill:rgb(var(--accent-rgb)/.24);stroke:var(--ink);stroke-width:2}
+.grid:not([data-pharaoh]) text[data-lit]{fill:var(--ink);font-weight:700}
+.cardChoice{position:absolute;transform:translate(-50%,-50%);min-height:34px;padding:6px 12px;border:1.5px solid var(--ink);border-radius:999px;background:rgb(var(--p2-rgb)/.94);color:var(--ink);font-size:13px;font-weight:700;white-space:nowrap;z-index:4;cursor:pointer;box-shadow:0 4px 16px rgb(0 0 0/.55)}
+.cardChoice:hover{background:var(--p3)}
 
 /* Footer: the note on the left, Cancel and the main Save together on the right. Save comes first in the document so Cancel stays last in the tab order. */
 .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 22px;border-top:1px solid var(--line);background:rgb(0 0 0/.18)}
@@ -109,7 +109,7 @@
 .twoCard>summary::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
 .twoCard[open]>summary::before{transform:rotate(45deg)}
 .twoCard>summary:hover{color:var(--ink)}
-.twoCard>summary:focus-visible{outline:2px solid #8f7aff;outline-offset:2px}
+.twoCard>summary:focus-visible{outline:2px solid var(--accent-hi);outline-offset:2px}
 .twoCardBody{display:flex;flex-direction:column;gap:10px;padding:2px 14px 14px}
 .twoCardBody p{font-size:.92em}
 
@@ -119,22 +119,22 @@
 @media(min-width:901px){[data-activity] .body{grid-template-columns:clamp(260px,27vw,340px) minmax(0,1fr);gap:16px;padding:14px 18px}}
 /* The skinned overlay sits under the move surface; the Banished handle stays on top (z-index 4). */
 [data-activity] .grid[data-pharaoh]{z-index:1;filter:none}
-[data-activity] .primary.primary{background:#6d52f5;border-color:transparent;color:#fff;filter:none}
-[data-activity] .primary.primary:hover:not(:disabled){background:#7b62ff;border-color:transparent}
-[data-activity] .primary.primary:disabled{background:rgb(109 82 245/.28);border-color:transparent;color:rgb(255 255 255/.55)}
-[data-activity] .primary.primary:focus-visible{outline:2px solid #cbbfff;outline-offset:2px}
-[data-activity] .foot{background:rgb(4 7 15/.35);justify-content:flex-end}
-[data-activity] .callout{border-color:rgb(143 122 255/.55);background:rgb(109 82 245/.12);color:#eceaf4}
-[data-activity] .check{border-color:rgb(143 122 255/.45);background:rgb(109 82 245/.07)}
-[data-activity] .check strong{color:#cbbfff}
-[data-activity] .help>summary:focus-visible{outline-color:#8f7aff}
+[data-activity] .primary.primary{background:var(--accent-hi);border-color:transparent;color:#fff;filter:none}
+[data-activity] .primary.primary:hover:not(:disabled){background:var(--accent-hi);border-color:transparent}
+[data-activity] .primary.primary:disabled{background:rgb(var(--accent-rgb)/.28);border-color:transparent;color:rgb(255 255 255/.55)}
+[data-activity] .primary.primary:focus-visible{outline:2px solid var(--pen-ink);outline-offset:2px}
+[data-activity] .foot{background:rgb(var(--ground-rgb)/.35);justify-content:flex-end}
+[data-activity] .callout{border-color:rgb(var(--accent-rgb)/.55);background:rgb(var(--accent-rgb)/.12);color:var(--ink)}
+[data-activity] .check{border-color:rgb(var(--accent-rgb)/.45);background:rgb(var(--accent-rgb)/.07)}
+[data-activity] .check strong{color:var(--pen-ink)}
+[data-activity] .help>summary:focus-visible{outline-color:var(--accent-hi)}
 /* The grid over the mat: lavender-white lines, violet lit cells. The Banished zone stays rose so it reads as its own handle. */
-[data-activity] .grid:not([data-pharaoh]) polygon{stroke:rgb(203 191 255/.82)}
-[data-activity] .grid:not([data-pharaoh]) text{fill:rgb(236 234 244/.8);stroke:rgb(4 7 15/.72)}
-[data-activity] .grid:not([data-pharaoh]) polygon[data-lit]{fill:rgb(143 122 255/.24);stroke:#cbbfff;stroke-width:2}
-[data-activity] .grid:not([data-pharaoh]) text[data-lit]{fill:#cbbfff}
+[data-activity] .grid:not([data-pharaoh]) polygon{stroke:rgb(var(--accent-rgb)/.82)}
+[data-activity] .grid:not([data-pharaoh]) text{fill:rgb(var(--ink-rgb)/.8);stroke:rgb(var(--ground-rgb)/.72)}
+[data-activity] .grid:not([data-pharaoh]) polygon[data-lit]{fill:rgb(var(--accent-rgb)/.24);stroke:var(--pen-ink);stroke-width:2}
+[data-activity] .grid:not([data-pharaoh]) text[data-lit]{fill:var(--pen-ink)}
 [data-activity] .banished:focus-visible{stroke:#fff}
-[data-activity] .cardChoice{border-color:#cbbfff;background:rgb(12 21 40/.94);color:#eceaf4}
-[data-activity] .cardChoice:hover{background:#1a2748}
+[data-activity] .cardChoice{border-color:var(--pen-ink);background:rgb(var(--p2-rgb)/.94);color:var(--ink)}
+[data-activity] .cardChoice:hover{background:var(--p3)}
 @media(max-width:900px){.head{padding:12px 16px 10px}}
 @media(prefers-reduced-motion:reduce){.twoCard>summary::before{transition:none}}

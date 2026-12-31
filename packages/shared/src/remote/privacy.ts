@@ -93,7 +93,7 @@ function projectEvent(event:RemoteEvent,seats:ReadonlySet<number>):RemoteEvent {
  */
 const SPECTATOR_EVENTS:ReadonlySet<string>=new Set(["table.created","table.configured","table.started","table.ended","idle.warning","admin.watching","seat.joined","seat.left","seat.ready","seat.deck","time.called","time.extraTurn","time.result","time.off","time.set",
   "phase.set","phase.advance","turn.end","lp.change","detection.mode","attack.declare","attack.resolve","player.concede","player.leave","match.declare","match.confirm","match.continue","match.first","side.ready","side.unready","side.timeout",
-  "hand.draw","hand.count","twin.place","twin.move","twin.flip","twin.remove","twin.attach","twin.detach","twin.counters","twin.equip","twin.control","monsters.tribute","pile.lift","pile.order","pile.set","effect.activated","card.identified","cards.identified","chain.respond","chain.thinking","chain.ok","random.roll"]);
+  "hand.draw","hand.count","twin.place","twin.move","twin.flip","twin.remove","twin.attach","twin.detach","twin.counters","twin.layout","twin.equip","twin.control","monsters.tribute","pile.lift","pile.order","pile.set","effect.activated","card.identified","cards.identified","chain.respond","chain.thinking","chain.ok","random.roll"]);
 const PUBLIC_ZONE = (card: TwinCard) => card.faceUp !== false && !["hand", "deck", "extra", "departing"].includes(card.zone) ||
   !!card.knownFaceDown && !!card.publicIdentity && remoteFieldZone(card.zone);
 /** Twin refs can hold the card id ("c0-<id>-..."). A ref that is not of a card public now becomes a name with no meaning for one snapshot. */
@@ -134,6 +134,8 @@ function spectatorPosition<T extends RemotePosition>(state:T,refs:SpectatorRefs)
       delete card.cardId; delete card.passcode; delete card.name; delete card.race; delete card.bestMatch; delete card.nameCandidates; delete card.identityConfirmed; delete card.publicIdentity; delete card.knownFaceDown; delete card.setBy;
     }
   }
+  // A placement key holds a twin ref: it gets the same private name as that ref everywhere else in this view.
+  if(next.proxyLayouts)next.proxyLayouts=Object.fromEntries(Object.entries(next.proxyLayouts).map(([key,layout])=>{const cut=key.indexOf(":");return [key.slice(0,cut+1)+refs.hide(key.slice(cut+1)),layout];}));
   const shown=next.identified, on=shown?.cardRef ? next.seats[shown.seat]?.twin.find(card=>card.ref===shown.cardRef) : undefined;
   next.identified=shown && on && PUBLIC_ZONE(on) && !shown.private ? {seat:shown.seat,cardRef:shown.cardRef,cardId:shown.cardId,passcode:shown.passcode,zone:shown.zone,source:shown.source,name:shown.name,addErrors:[]} : null;
   return next;

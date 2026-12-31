@@ -45,6 +45,15 @@ export class HybridPipeline extends RecognitionPipeline {
   }
   private hasFullArt:boolean;
   override setLearning(value:LearningSnapshot) {this.learningState=value;this.current.setLearning(value);}
+  /** Returns the compatibility reason if Hybrid is currently routing reads to the Current (legacy) embedder, or undefined when DuelSight/Light is active. */
+  compatibilityReason(opts?:Pick<RecognizeOptions,'includeFeedback'|'gallery'>):string|undefined {
+    if(this.failed)return 'fallback';
+    if(opts?.includeFeedback)return 'feedback';
+    if(this.hasFullArt)return 'whole-card references';
+    if(this.learningState.references.length||this.learningState.confusions.length)return 'saved corrections';
+    if(opts?.gallery?.some(e=>!e.embedding.modelId))return 'current session gallery';
+    return undefined;
+  }
   override async peek(frame:RGBAImage,opts:PeekOptions):Promise<PeekResult> {
     validateOptions({card:opts.card});if(opts.cards)validateBoard(opts.cards);opts.signal?.throwIfAborted();
     if(opts.card.kind==='face-down')return this.current.peek(frame,opts);
@@ -61,9 +70,7 @@ export class HybridPipeline extends RecognitionPipeline {
     let firstReason='first read below released gate';
     let borderline:string|undefined;
     // Untagged vectors and server learning are in the current model's space. Never compare them to Light or DuelSight.
-    const compatibility=opts.includeFeedback?'feedback':this.hasFullArt?'whole-card references':
-      this.learningState.references.length||this.learningState.confusions.length?'saved corrections':
-      opts.gallery?.some(e=>!e.embedding.modelId)?'current session gallery':undefined;
+    const compatibility=this.compatibilityReason(opts);
     const needsLight=opts.gallery?.some(e=>e.embedding.modelId===lightModel.id);
     try {
       if(!compatibility&&!needsLight) {

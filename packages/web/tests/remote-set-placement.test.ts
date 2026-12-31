@@ -1,4 +1,4 @@
-import {expect, test} from 'vitest';
+import {afterAll, beforeAll, expect, test} from 'vitest';
 import {readFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
 import {
@@ -10,8 +10,13 @@ import {createFieldWatcher, type FieldEvent} from '../../vision/src/field-watche
 import {yugioh} from '../../vision/src/games/yugioh';
 import {createFieldCalibration, fieldMatPoint} from '../../vision/src/field-zones';
 import type {DetectedQuad} from '../../vision/src/types';
+import {setAutoPiles} from '../src/lib/remote/auto-piles';
 import {fieldCameraWriteAllowed,fieldReadingOnly} from '../src/lib/remote/field-proposals';
 import {tappedFieldCard} from '../src/components/remote/ui/model';
+
+// The recorded duels here were played with automatic piles on.
+beforeAll(()=>setAutoPiles(true));
+afterAll(()=>setAutoPiles(undefined));
 
 function rig() {
   let at=0, touched=.3, occluded=true;
