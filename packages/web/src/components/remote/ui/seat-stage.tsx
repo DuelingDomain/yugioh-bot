@@ -15,14 +15,19 @@ import g from "./activity-greenroom.module.css";
 
 export const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
 
+/** Shown to everybody on a seat whose camera stopped in the lobby. */
+export function CameraOffChip({ seat }: { seat: number }) {
+  return <span className={cx(room_.status, g.status, v.off)} data-testid={`camera-off-${seat}`}><CameraOff size={13} strokeWidth={1.7} aria-hidden />Camera off</span>;
+}
+
 /** `focus`: the seat whose tile is larger while that player sets up the camera. */
 export function SeatStage({ count, focus, testId, children }: { count: number; focus?: number; testId: string; children: React.ReactNode }) {
   return <div className={v.box}><div className={v.grid} data-count={count} data-focus={focus} data-testid={testId}>{children}</div></div>;
 }
 
 /** One seat: the picture (or a placeholder) with the name, Hide and Report, and the Ready state under it. */
-export function SeatTile({ index, seat, host, mine = false, live, testId, stageClassName, children }: {
-  index: number; seat: RemoteSeat | undefined; host: boolean; mine?: boolean; live: boolean; testId: string; stageClassName?: string; children: React.ReactNode;
+export function SeatTile({ index, seat, host, mine = false, live, cameraOff = false, testId, stageClassName, children }: {
+  index: number; seat: RemoteSeat | undefined; host: boolean; mine?: boolean; live: boolean; cameraOff?: boolean; testId: string; stageClassName?: string; children: React.ReactNode;
 }) {
   const reportable = !mine && !!seat && !seat.bot && seat.userId != null;
   const name = seat?.displayName ?? "Open seat";
@@ -39,7 +44,7 @@ export function SeatTile({ index, seat, host, mine = false, live, testId, stageC
       </span>
       <span className={v.meta}>
         {reportable && live ? <CameraSafetyControls seat={index} name={name} compact /> : null}
-        {seat
+        {seat && cameraOff ? <CameraOffChip seat={index} /> : seat
           ? <span className={cx(room_.status, seat.ready && room_.statusReady, g.status)}><ReadyIcon size={13} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>
           : <span className={cx(room_.status, g.status)}>{SEAT_NAMES[index]}</span>}
       </span>
@@ -48,12 +53,12 @@ export function SeatTile({ index, seat, host, mine = false, live, testId, stageC
 }
 
 /** What a seat without a picture shows. */
-export function SeatWaiting({ index, seat, manual, cameraReady, connecting }: { index: number; seat: RemoteSeat | undefined; manual: boolean; cameraReady: boolean; connecting: boolean }) {
-  const icon = !seat ? <UserPlus size={22} strokeWidth={1.5} /> : seat.bot ? <Bot size={22} strokeWidth={1.5} /> : manual ? <CameraOff size={22} strokeWidth={1.5} />
+export function SeatWaiting({ index, seat, manual, cameraReady, connecting, off = false }: { index: number; seat: RemoteSeat | undefined; manual: boolean; cameraReady: boolean; connecting: boolean; off?: boolean }) {
+  const icon = !seat ? <UserPlus size={22} strokeWidth={1.5} /> : seat.bot ? <Bot size={22} strokeWidth={1.5} /> : manual || off ? <CameraOff size={22} strokeWidth={1.5} />
     : cameraReady && connecting ? <LoaderCircle size={22} strokeWidth={1.6} className={v.spin} /> : <Camera size={22} strokeWidth={1.5} />;
   return <div className={v.waiting}>
     <span className={v.icon} aria-hidden>{icon}</span>
-    <p className={v.title}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
-    <p className={v.sub}>{!seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : cameraReady ? "Camera is live — waiting for video." : `${seat.displayName} hasn't turned on their camera yet.`}</p>
+    <p className={v.title}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : off ? "Camera off" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
+    <p className={v.sub}>{!seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : off ? `${seat.displayName}'s camera is off.` : cameraReady ? "Camera is live — waiting for video." : `${seat.displayName} hasn't turned on their camera yet.`}</p>
   </div>;
 }

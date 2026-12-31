@@ -28,6 +28,7 @@ import { useVideoHub } from "./video-hub";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { RecognitionSetting } from "./recognition-setting";
 import { SeatStage, SeatTile, SeatWaiting } from "./seat-stage";
+import { camerasKey, type LobbyCameras } from "./camera-heartbeat";
 import { CameraLockControl } from './camera-lock-control';
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
 import { useCameraLock } from '@/lib/remote/use-camera-lock';
@@ -37,7 +38,7 @@ import type { LobbySetup } from "./lobby-checklist";
 import s from "./lobby-camera-preview.module.css";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
-import { PHONE_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
+import { NO_CAMERA_ENABLED, PHONE_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
 import g from "./activity-greenroom.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
@@ -754,7 +755,7 @@ function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, o
 }
 
 /** DuelCam: another seat's tile, with its live camera or what it is waiting for. */
-function OtherSeatTile({ room, index, step }: { room: RemoteRoom; index: number; step?: number }) {
+function OtherSeatTile({ room, index, step, off }: { room: RemoteRoom; index: number; step?: number; off: boolean }) {
   const hub = useVideoHub();
   const safety = useCameraSafety();
   const seat = room.seats.find(item => item.seat === index);
@@ -762,12 +763,12 @@ function OtherSeatTile({ room, index, step }: { room: RemoteRoom; index: number;
   const veiled = person && !!safety?.hidden(index);
   const live = person && !veiled && !!hub.sourceFor(index);
   const manual = !!seat && hub.manual(index);
-  const cameraReady = !manual && (!!seat?.ready || (step ?? 0) >= 2 || hub.phones.some(item => item.seat === index && item.paired));
+  const cameraReady = !manual && !off && (!!seat?.ready || (step ?? 0) >= 2 || hub.phones.some(item => item.seat === index && item.paired));
   const connecting = hub.connection === ConnectionState.Connecting || hub.connection === ConnectionState.Reconnecting;
-  return <SeatTile index={index} seat={seat} host={!!seat && room.createdBy != null && seat.userId === room.createdBy} live={live} testId={`lobby-seat-cam-${index}`}>
+  return <SeatTile index={index} seat={seat} host={!!seat && room.createdBy != null && seat.userId === room.createdBy} live={live} cameraOff={off} testId={`lobby-seat-cam-${index}`}>
     {live ? <SeatFeed seat={index} name={seat!.displayName} remote tile />
       : veiled ? <HiddenFeed seat={index} name={seat!.displayName} />
-      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} />}
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} />}
   </SeatTile>;
 }
 
@@ -809,6 +810,8 @@ export function TournamentCheck({ camera, zones, detection = "tap" }: { camera: 
 export default function LobbyCameraPreview({ room, mode, onModeChange, voiceRecognition = false, onSetup, greenroom = false, stepOf }: { /** The setup step each other seat is on. */ stepOf?: (seat: number) => number | undefined; voiceRecognition?: boolean; room: RemoteRoom; mode: CameraMode; onModeChange: (mode: CameraMode) => void; /** Reports the camera and card check state to the lobby checklist. */ onSetup?: (setup: LobbySetup) => void;
   /** DuelCam Activity: the camera fills a 16:9 stage with a control dock under it (the green room). */ greenroom?: boolean }) {
   const hub = useVideoHub();
+  // Filled by the lobby's camera heartbeat (camera-heartbeat.ts).
+  const cameraOff = useSWR<LobbyCameras>(room.solo ? null : camerasKey(room.slug)).data?.off;
   const [slots, setSlots] = useState<GreenroomSlots>({ live: null, status: null, advanced: null, device: null });
   const detectId = useId();
   const seat = room.mySeat;
@@ -844,11 +847,20 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
 
   // The room can change this from elsewhere (a paired phone, a revoked phone, a reload): follow it.
   // Require `item.paired` so an unpaired cached phone code never forces the switcher back to "phone" when switching away.
-  const serverMode: CameraMode = hub.manual(seat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam";
-  const effectiveMode: CameraMode = !PHONE_CAMERA_ENABLED && mode === "phone" ? "webcam" : mode;
+  const serverMode: CameraMode = NO_CAMERA_ENABLED && hub.manual(seat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam";
+  const hidden = (!PHONE_CAMERA_ENABLED && mode === "phone") || (!NO_CAMERA_ENABLED && mode === "manual");
+  const effectiveMode: CameraMode = hidden ? "webcam" : mode;
   useEffect(() => {
-    if (!PHONE_CAMERA_ENABLED && mode === "phone") onModeChange("webcam");
-  }, [mode, onModeChange]);
+    if (hidden) onModeChange("webcam");
+  }, [hidden, onModeChange]);
+  // A "No camera" choice saved before it was hidden: the seat goes back to the webcam.
+  const staleManual = !NO_CAMERA_ENABLED && hub.manual(seat);
+  useEffect(() => {
+    if (!staleManual) return;
+    void fetch(`/api/remote/${room.slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) })
+      .then(() => hub.refreshPhones()).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [staleManual, room.slug]);
   const last = useRef(serverMode);
   useEffect(() => {
     if (last.current === serverMode) return;
@@ -949,10 +961,10 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       <GreenroomContext.Provider value={slots}>
         <SeatStage count={count} focus={settingUp ? seat : undefined} testId="lobby-seat-stage">
           {(room.solo ? [seat] : Array.from({ length: count }, (_, index) => index)).map(index => index === seat
-            ? <SeatTile key={index} index={index} seat={me} host={!!me && me.userId === room.createdBy} mine live={ownLive} testId={`lobby-seat-cam-${index}`} stageClassName={g.ownStage}>
+            ? <SeatTile key={index} index={index} seat={me} host={!!me && me.userId === room.createdBy} mine live={ownLive} cameraOff={!ownLive && !!cameraOff?.includes(index)} testId={`lobby-seat-cam-${index}`} stageClassName={g.ownStage}>
               <div className={g.stage} data-mode={effectiveMode}>{panel}</div>
             </SeatTile>
-            : <OtherSeatTile key={index} room={room} index={index} step={stepOf?.(index)} />)}
+            : <OtherSeatTile key={index} room={room} index={index} step={stepOf?.(index)} off={!!cameraOff?.includes(index)} />)}
         </SeatStage>
         <CameraDock modes={modes} onSlots={setSlots} detection={detection} device={<RecognitionSetting />} />
       </GreenroomContext.Provider>

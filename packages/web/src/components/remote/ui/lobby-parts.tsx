@@ -7,7 +7,8 @@ import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { isTypingTarget } from "@/lib/typing-target";
 import type { RoomController } from "./use-remote-room";
-import { PHONE_CAMERA_ENABLED } from "./hidden-controls";
+import { NO_CAMERA_ENABLED, PHONE_CAMERA_ENABLED } from "./hidden-controls";
+import { waitingForCameras } from "@/lib/remote/camera-wait";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
 import { useVideoHub } from "./video-hub";
 import type { LobbySetup } from "./lobby-checklist";
@@ -22,7 +23,7 @@ export function CameraStep({ room, voiceRecognition, onSetup, greenroom = false,
 
 function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom, stepOf }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom: boolean; stepOf?: (seat: number) => number | undefined }) {
   const hub = useVideoHub();
-  const [mode, setMode] = useState<CameraMode>(() => hub.manual(room.mySeat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam");
+  const [mode, setMode] = useState<CameraMode>(() => NO_CAMERA_ENABLED && hub.manual(room.mySeat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam");
   return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} stepOf={stepOf} />;
 }
 
@@ -60,21 +61,23 @@ function SpectateButton({ ctl, room, host }: { ctl: RoomController; room: Remote
 }
 
 /** Ready, Start, the hint under them, and Spectate / Leave table / Close table. The website lobby and DuelCam share it. */
-export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = false, canStart, canClose, guests, confirmClose, setConfirmClose, className, greenroom = false, after }: {
-  ctl: RoomController; room: RemoteRoom; host: boolean; voice: boolean; blocked: boolean; cameraMissing?: boolean; canStart: boolean; canClose: boolean; guests: number;
+export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = false, waitingFor = [], canStart, canClose, guests, confirmClose, setConfirmClose, className, greenroom = false, after }: {
+  ctl: RoomController; room: RemoteRoom; host: boolean; voice: boolean; blocked: boolean; cameraMissing?: boolean; /** Players whose camera Start waits for. */ waitingFor?: string[]; canStart: boolean; canClose: boolean; guests: number;
   confirmClose: boolean; setConfirmClose: (on: boolean) => void; className?: string; /** DuelCam: short hints. */ greenroom?: boolean;
   /** DuelCam: a secondary action right under Ready and Start. */ after?: React.ReactNode;
 }) {
   const { operation, busy } = ctl;
   const me = room.seats.find(seat => seat.seat === room.mySeat);
-  const readyDisabled = busy || blocked || cameraMissing;
+  // A player who is ready can always take it back, also without a camera.
+  const readyDisabled = busy || blocked || (cameraMissing && !me?.ready);
+  const cameraWait = room.seats.length === room.seatCount && waitingFor.length ? waitingForCameras(waitingFor) : "";
   const spectate = greenroom && !room.solo && !room.tournamentMatchId && !!me && (voice || (!host && room.visibility === "public"));
   return <div className={cx(r.actions, className)}>
     <div className={r.primary}>
       <SheetButton kind={me?.ready ? "secondary" : "primary"} size="lg" disabled={readyDisabled} data-testid="ready" onClick={() => void operation("ready", { ready: !me?.ready })}>
         {me?.ready ? "Not ready" : <>Ready<CheckCircle2 size={17} strokeWidth={1.6} aria-hidden /></>}
       </SheetButton>
-      {host ? <SheetButton kind={canStart ? "primary" : "secondary"} size="lg" disabled={busy || !canStart} data-testid="start" onClick={() => void operation("start")}>
+      {host ? <SheetButton kind={canStart ? "primary" : "secondary"} size="lg" disabled={busy || !canStart} data-testid="start" title={cameraWait || undefined} onClick={() => void operation("start")}>
         Start table<Swords size={17} strokeWidth={1.6} aria-hidden />
       </SheetButton> : null}
     </div>
@@ -82,7 +85,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
     {blocked ? <p className={r.startHint}>Fix the deck problems, or choose No deck, to get ready.</p>
       : cameraMissing ? <p className={r.startHint}>{PHONE_CAMERA_ENABLED ? "Connect a webcam or phone camera to get ready." : "Connect a webcam to get ready."}</p>
       : !host ? <p className={r.startHint}>Waiting for the host to start the table.</p>
-      : !canStart ? <p className={r.startHint}>{greenroom
+      : !canStart ? <p className={r.startHint} data-testid="start-hint">{cameraWait ? cameraWait : greenroom
         ? room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."
         : room.seats.length < room.seatCount ? "Start unlocks when every seat is filled and ready." : "Start unlocks when every seat is ready."}</p> : null}
     {spectate ? <SpectateButton ctl={ctl} room={room} host={host} /> : null}

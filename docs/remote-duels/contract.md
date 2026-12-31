@@ -227,8 +227,10 @@ All responses use `Cache-Control: private, no-store`. All routes return 404 when
 | `POST /api/remote/[slug]/leave` | none | `RemoteTable`. Lobby only. |
 | `POST /api/remote/[slug]/format` | `{format,rules?,showCardsSetFromDeck?:boolean}` | `RemoteRoom`. Host only, lobby only; clear readiness and revalidate decks. Omitted publicity retains the current setting; nonboolean values are rejected. |
 | `POST /api/remote/[slug]/deck` | `{savedDeckId:number|null,seat?:number}` | `RemoteRoom`. Lobby only; owned saved-deck selection; solo owner may target a bot. |
-| `POST /api/remote/[slug]/ready` | `{ready:boolean}` | `RemoteRoom`. Lobby only. |
-| `POST /api/remote/[slug]/start` | none | `RemoteRoom`. Creator only; all seats ready. |
+| `POST /api/remote/[slug]/ready` | `{ready:boolean}` | `RemoteRoom`. Lobby only. `ready:true` needs a live camera: 409 `CAMERA_REQUIRED` (see Camera gate). |
+| `POST /api/remote/[slug]/start` | none | `RemoteRoom`. Creator only; all seats ready, each human seat with a live camera: 409 `CAMERA_MISSING` names who is missing. |
+| `GET /api/remote/[slug]/cameras` | none | `{on,manual,live,off}`, arrays of seat numbers. Seated players and live spectator slots. |
+| `POST /api/remote/[slug]/cameras` | `{live:boolean}` | Same as GET. Seated players only (404 otherwise). Camera heartbeat; see Camera gate. |
 | `GET /api/remote/[slug]` | optional `?afterSeq=N` | `RemoteRoom`: table metadata + `mySeat`, `state`, `events`. |
 | `POST /api/remote/[slug]/actions` | `{baseSeq:number,action:RemoteAction}` | `RemoteRoom`. `action.actorSeat` must match the session seat or a persisted bot of the session owner's solo table. No separate identity override. |
 | `GET /api/remote/[slug]/connection` | no query parameters | `{token,guildId,seat,expiresAt}`; seated, unexpired table only; 503 if WS secret missing. |
@@ -237,6 +239,19 @@ All responses use `Cache-Control: private, no-store`. All routes return 404 when
 `RemoteRoom` includes table fields, normalized `format`, defaulted `showCardsSetFromDeck:boolean`, `seats`, `mySeat`, viewer-projected `state`, and recent `events`. Only controlled seats include registered `deck` snapshots; other seats expose `deckRegistered:boolean`. List responses strip every deck. Default recent history is the latest 50 events. `afterSeq` returns up to 200 events in ascending order; page until caught up. The state and `lastSeq` are always the latest snapshot, even if event pagination lags. Use the last *returned event's* seq to page history, not snapshot `lastSeq`. Every lifecycle event also advances `lastSeq`.
 
 Errors: `{error,code?}` with 400 malformed/action failure, 401 missing session, 403 actor/turn/owner refusal, 404 missing guild-scoped table or nonmember read, 409 lifecycle/seat/sequence conflict, 503 unavailable provider. `STALE_SEQUENCE` means fetch current state and reconsider the action; do not blindly replay a phase/turn intent. For transport failure, retry the same body/key. The server never accepts stale `baseSeq` for a new action.
+
+## Camera gate
+
+A duel cannot start while a seated player's camera is not set up. This applies to every lobby that is not solo (casual and tournament, website and Activity). Bot seats and solo demo or practice tables are exempt. A rematch starts inside the service and is never held back, and a camera that stops during a duel changes nothing. The code is in `web/src/lib/remote/camera-gate.ts`; the shared service does not know about cameras.
+
+- Each seated browser in a lobby sends `POST .../cameras {live}` when its state changes and every 2.5 s. `live` is true while that browser shows the player's camera picture (its own webcam preview, or the companion's picture as it arrives over table video). A seat is live for 10 s (`CAMERA_GRACE_MS`) after its last `live:true`.
+- A ready player whose camera stays gone for longer than the grace becomes not ready (checked on each heartbeat of any seated player) and the seat shows "Camera off". A short reconnect changes nothing.
+- The Ready and Start buttons send a heartbeat first, then the request. Start is disabled with the reason "Waiting for X's camera." and the server refuses with the same words.
+- The state is in the memory of the one web process. After a restart a ready seat gets a full grace, and the next heartbeat restores it within seconds. A take or a leave of a seat clears that person's state.
+
+What the heartbeat proves: the signed-in seated player's browser said within the last 10 s that it has a camera picture. What it does not prove: a request made by hand can say the same, it does not show that other players receive the video, it does not check that the picture shows the field, and a frozen picture still counts. A live phone camera passes in the same way when phone cameras are offered again.
+
+The no-camera ("manual") choice is hidden: `NO_CAMERA_ENABLED = false` in `hidden-controls.ts`, and a saved manual choice falls back to the webcam. When it is turned on, a seat that chose it passes the gate. The isolated E2E stacks set `REMOTE_CAMERA_GATE=0` because their API-driven tables have no browser camera; the server obeys it only when E2E auth is enabled.
 
 ## Spectators
 
@@ -432,7 +447,7 @@ The phone needs neither models nor WASM inference. Optional phone-local recognit
 
 The seat shows **Phone camera · connected** or **Scan mode**. Opponents follow the twin and log while live video is off. Phone hardware controls are best effort: rear camera preference, available lens labels (including ultra-wide), 1080p preference, torch, manual focus/exposure, wake lock and battery status depend on the browser/device. Quality meters only advise on light/detail; distance/heat are hints, not measured sensors. Backgrounded/locked phones can lose capture and must return to this page.
 
-**No camera (manual)** is an explicit persisted seat mode. LP, phases, undo, typing, desktop voice where available, and public twin editing work without camera permission. Phone LP/phase/undo controls and phone voice/STT are follow-ups; the phone capability is not extended to game or voice access.
+**No camera (manual)** is an explicit persisted seat mode. It is hidden for now (see Camera gate). LP, phases, undo, typing, desktop voice where available, and public twin editing work without camera permission. Phone LP/phase/undo controls and phone voice/STT are follow-ups; the phone capability is not extended to game or voice access.
 
 ### Measured phone latency (2026-11-01)
 

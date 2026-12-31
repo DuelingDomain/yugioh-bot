@@ -15,6 +15,7 @@ import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { SpectatorVideo, type SpectatorVideoSnapshot } from "@/lib/remote/spectator-video";
 import { remoteApi, tabId } from "./api";
 import { CameraSafetyProvider, HiddenFeed, useCameraSafety } from "./camera-safety";
+import type { LobbyCameras } from "./camera-heartbeat";
 import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref } from "./create";
 import { COLORS } from "./model";
 import { SEAT_NAMES, SeatStage, SeatTile, SeatWaiting } from "./seat-stage";
@@ -30,8 +31,8 @@ const noopSub = () => () => undefined;
 export const stopWatching = (slug: string) => fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
 
 /** One seat's live camera preview tile in the spectator lobby. */
-function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, connecting }: {
-  index: number; seat: RemoteSeat | undefined; host: boolean; track: RemoteVideoTrack | undefined; cameraReady: boolean; manual: boolean; connecting: boolean;
+function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, connecting, off }: {
+  index: number; seat: RemoteSeat | undefined; host: boolean; track: RemoteVideoTrack | undefined; cameraReady: boolean; manual: boolean; connecting: boolean; off: boolean;
 }) {
   const safety = useCameraSafety();
   const veiled = !!seat && !seat.bot && seat.userId != null && !!safety?.hidden(index);
@@ -45,12 +46,12 @@ function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, 
   }, [track, veiled]);
 
   const live = !!track && !veiled;
-  return <SeatTile index={index} seat={seat} host={host} live={live} testId={`spectator-cam-${index}`}>
+  return <SeatTile index={index} seat={seat} host={host} live={live} cameraOff={off} testId={`spectator-cam-${index}`}>
     {live ? <>
       <video ref={videoRef} className={v.camVideo} autoPlay playsInline muted aria-label={`${seat?.displayName ?? "Open seat"}'s camera`} />
       <span className={g.liveBadge}><i aria-hidden />Live</span>
     </> : veiled ? <HiddenFeed seat={index} name={seat!.displayName} />
-      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} />}
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} />}
   </SeatTile>;
 }
 
@@ -66,7 +67,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
   const closed = room.status === "ended";
   const open = closed ? 0 : room.seatCount - room.seats.length;
   const joinable = open > 0 && (room.visibility !== "private" || voice);
-  const cameras = useSWR(closed ? null : `remote-cameras:${room.slug}`, () => remoteApi<{ on: number[]; manual: number[] }>(`/${room.slug}/cameras`), { refreshInterval: 5000 }).data;
+  const cameras = useSWR(closed ? null : `remote-cameras:${room.slug}`, () => remoteApi<LobbyCameras>(`/${room.slug}/cameras`), { refreshInterval: 5000 }).data;
   const [copied, setCopied] = useState<"" | "done" | "manual">("");
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState("");
@@ -141,7 +142,8 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                     const seat = room.seats.find(item => item.seat === index);
                     const host = !!seat && room.createdBy != null && seat.userId === room.createdBy;
                     const manual = !!cameras?.manual?.includes(index);
-                    const cameraReady = !manual && (!!seat?.ready || !!cameras?.on?.includes(index));
+                    const off = !!cameras?.off?.includes(index);
+                    const cameraReady = !manual && !off && (!!seat?.ready || !!cameras?.on?.includes(index));
                     const track = snapshot.feeds.find(feed => feed.seat === index)?.video;
                     return (
                       <SpectatorLobbyCamTile
@@ -153,6 +155,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                         cameraReady={cameraReady}
                         manual={manual}
                         connecting={connecting}
+                        off={off}
                       />
                     );
                   })}
@@ -199,8 +202,9 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                     const host = room.createdBy != null && seat.userId === room.createdBy;
                     const manual = !!cameras?.manual?.includes(index);
                     const hasVideo = snapshot.feeds.some(feed => feed.seat === index);
-                    const cameraReady = !manual && (hasVideo || seat.ready || !!cameras?.on?.includes(index));
-                    const Camera_ = manual ? CameraOff : Camera;
+                    const off = !hasVideo && !!cameras?.off?.includes(index);
+                    const cameraReady = !manual && !off && (hasVideo || seat.ready || !!cameras?.on?.includes(index));
+                    const Camera_ = manual || off ? CameraOff : Camera;
                     const Ready = seat.ready ? CheckCircle2 : CircleDashed;
                     return (
                       <li key={index} className={g.seat} data-testid={`spectator-seat-${index}`} data-ready={seat.ready ? "true" : "false"}>
@@ -223,7 +227,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                             {seat.bot ? null : (
                               <span className={cx(v.state, cameraReady && v.on)}>
                                 <Camera_ size={13} strokeWidth={1.7} aria-hidden />
-                                {manual ? "No camera" : cameraReady ? "Camera ready" : "Setting up"}
+                                {manual ? "No camera" : off ? "Camera off" : cameraReady ? "Camera ready" : "Setting up"}
                               </span>
                             )}
                             <span className={cx(room_.status, seat.ready && room_.statusReady, g.status)}>

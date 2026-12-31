@@ -26,7 +26,8 @@ it('shows the history and video disclosure to a casual invite guest',()=>{
  expect(screen.queryByText(/Video is not recorded/)).toBeNull();
 });
 
-it.each([['manual','manual'],['phone','webcam']] as const)('waits for the saved %s camera choice before mounting the preview (%s)',(mode,expected)=>{
+// "No camera" and the phone are hidden, so a saved choice of either falls back to the webcam.
+it.each([['manual','webcam'],['phone','webcam']] as const)('waits for the saved %s camera choice before mounting the preview (%s)',(mode,expected)=>{
  const room={slug:'saved-choice',mySeat:0,createdBy:16,solo:true,seatCount:2,state:{match:{bestOf:1}},seats:[{seat:0,userId:16,displayName:'Smoke',ready:false}]} as RemoteRoom;
  const ctl={operation:vi.fn(),busy:false,realtime:'Connected'} as unknown as RoomController;
  state.hub={rosterReady:false,manual:()=>false,phones:[]};

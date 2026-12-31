@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type RemoteRoom } from "@yugidraft/shared/remote";
 import { AlertTriangle, Bot, Check, CheckCircle2, CircleDashed, Crown, Link2, UserPlus } from "lucide-react";
 import { cx, SheetButton, sheetButtonClass, sheetPage } from "@/components/duel/sheet-ui";
@@ -15,6 +15,9 @@ import { LobbyDeckList } from "./lobby-deck-list";
 import { remoteRetentionNotice } from "./retention-notice";
 import { EMPTY_SETUP, LobbyChecklist, SetupBadge, setupStepOf, useSetupSteps, type LobbySetup } from "./lobby-checklist";
 import r from "./lobby-room.module.css";
+import { useCameraHeartbeat } from "./camera-heartbeat";
+import { CameraOffChip } from "./seat-stage";
+import { NO_CAMERA_ENABLED } from "./hidden-controls";
 import { publicOrigin, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { LobbyRulesForm, useLobbyRules } from "./lobby-rules";
@@ -70,7 +73,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   // Every table plays with physical cards on camera, so the deck is always optional (the server only checks a deck that is seated).
   const blocked = !me?.ready && !!me?.deck?.validation.issues.length;
   const alert = error ?? (deckNote ? `Your deck was not seated: ${deckNote} Pick a deck below.` : saved.error?.message ?? null);
-  const canStart = host && room.seats.length === room.seatCount && room.seats.every(seat => seat.ready);
+  const allReady = host && room.seats.length === room.seatCount && room.seats.every(seat => seat.ready);
   const open = room.seatCount - room.seats.length;
   // The host ends the table for everyone, so it asks first. A tournament table keeps the plain Leave: the match is not the host's to close.
   const [confirmClose, setConfirmClose] = useState(false);
@@ -81,7 +84,15 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   // null until the camera step has reported, so a step 1 is never sent before the saved camera choice has loaded.
   const [reported, setReported] = useState<LobbySetup | null>(null);
   const setup = reported ?? EMPTY_SETUP;
-  const cameraMissing = !room.solo && !me?.ready && !setup.camera;
+  // "No camera" counts only while that choice is offered.
+  const cameraOk = setup.camera && (setup.kind !== "manual" || NO_CAMERA_ENABLED);
+  const cameraMissing = !room.solo && !cameraOk;
+  const { cameras, beat } = useCameraHeartbeat(room, reported === null ? null : cameraOk);
+  // Who Start still waits for. My own camera is what this browser shows; the others are what the server last heard.
+  const waitingFor = !room.solo && cameras?.live ? room.seats.filter(seat => !seat.bot && (seat.seat === room.mySeat ? !cameraOk : !cameras.live.includes(seat.seat))).map(seat => seat.displayName) : [];
+  // Ready and Start send the camera state first, so the server judges the newest one.
+  const gated = useMemo<RoomController>(() => ({ ...ctl, operation: async (...args) => { if (args[0] === "ready" || args[0] === "start") await beat(); return ctl.operation(...args); } }), [ctl, beat]);
+  const canStart = allReady && !waitingFor.length;
   const setupStep = setupStepOf(setup, !!me?.ready);
   const stepOf = useSetupSteps(room, setupStep, reported !== null);
   // Until the player is past the camera, the camera panel sits right under the checklist. It stays put once the camera is on, so nothing jumps.
@@ -90,12 +101,12 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
   // DuelCam: Discord refuses test recording for Activity sessions, so the Activity never says this camera is recorded.
   const recorded = !!room.recordingEnabled && !activity;
   // DuelCam Activity: the green room (big camera stage with its dock, and a slim match panel). The website keeps the layout below.
-  if (activity) return <ActivityLobby ctl={ctl} room={room} activity={activity} tournament={tournament} voiceRecognition={voiceRecognition} rules={rules} decks={decks}
+  if (activity) return <ActivityLobby ctl={gated} room={room} activity={activity} tournament={tournament} voiceRecognition={voiceRecognition} rules={rules} decks={decks}
     reseat={async (seat, id) => { await saved.mutate(); return operation("deck", { savedDeckId: id, seat }); }}
-    alert={alert} host={host} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
+    alert={alert} host={host} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} waitingFor={waitingFor} cameraOff={cameras?.off} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose}
     stepOf={stepOf} onSetup={setReported} />;
-  const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked || cameraMissing} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
-    onReady={next => void operation("ready", { ready: next })} /> : null;
+  const checklist = me ? <LobbyChecklist setup={setup} ready={!!me.ready} blocked={blocked || (cameraMissing && !me.ready)} busy={busy} userId={me.userId ?? null} mySeat={room.mySeat} deckName={me.deck?.name ?? null}
+    onReady={next => void gated.operation("ready", { ready: next })} /> : null;
   return <div className={sheetPage} data-testid="remote-lobby-room">
     <div className={room_.wrap}>
       <header className={room_.head}>
@@ -152,7 +163,8 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
               </span>
               <span className={room_.seatActions}>
                 <span className={cx(room_.status, seat.ready && room_.statusReady)}><Icon size={15} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>
-                {!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={stepOf(seat.seat)} /> : null}
+                {cameras?.off?.includes(seat.seat) ? <CameraOffChip seat={seat.seat} />
+                  : !seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={stepOf(seat.seat)} /> : null}
                 {host && !mine && !seat.bot ? (
                   <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
                     onClick={() => void operation("transfer-host", { seat: seat.seat })}>
@@ -185,7 +197,7 @@ export function RemoteLobbyRoom({ ctl, room, voiceRecognition = false, tournamen
 
 
         <div className={r.side}>
-          <LobbyActions ctl={ctl} room={room} host={host} voice={voice} blocked={blocked} cameraMissing={cameraMissing} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose} />
+          <LobbyActions ctl={gated} room={room} host={host} voice={voice} blocked={blocked} cameraMissing={cameraMissing} waitingFor={waitingFor} canStart={canStart} canClose={canClose} guests={guests} confirmClose={confirmClose} setConfirmClose={setConfirmClose} />
           <LobbyRulesForm ctl={ctl} room={room} rules={rules} host={host} tournament={!!tournament} />
         </div>
       </div>
