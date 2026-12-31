@@ -152,7 +152,7 @@ export function CommandDeckTopHud({
   const activity = useActivityTableSlot();
 
   return (
-    <header className={cd.topHud} data-testid="cd-top-hud">
+    <header className={cd.topHud} data-testid="cd-top-hud" data-viewer={viewer ? "" : undefined}>
       {/* Top-Left Glass Cluster: Status + Timer + 1v1 LP Pills */}
       <div className={cd.hudCluster} data-testid="cd-hud-left">
         {viewer ? <span className={cd.hudBtn} data-testid={viewer.chipTestId} title={health.text}>

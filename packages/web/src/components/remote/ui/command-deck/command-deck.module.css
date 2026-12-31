@@ -990,6 +990,18 @@
 
 .stage[data-cd-layout]:has(.guidedSlot) { padding-top:var(--cd-top-safe); }
 
+/* Too narrow for one row: the top bar takes two, and what hangs under it moves down. A spectator's bar is longer. */
+@container command-deck (max-width: 699px) {
+  .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
+  .cdRoot .topHud > :last-child { margin-left: auto; }
+  .cdRoot .stage { --cd-top-safe: 112px; }
+}
+@container command-deck (max-width: 979px) {
+  .cdRoot .topHud[data-viewer] { flex-wrap: wrap; justify-content: space-between; }
+  .cdRoot .topHud[data-viewer] > :last-child { margin-left: auto; }
+  .cdRoot .topHud[data-viewer] ~ .stage { --cd-top-safe: 112px; }
+}
+
 /* Phone: the HUD takes two rows and the dock spans the screen (its own two rows are in remote-ui.module.css). */
 @media (max-width: 639px) {
   .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
