@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import { ConnectionState, type RemoteVideoTrack } from "livekit-client";
-import { Bot, Camera, CameraOff, Check, CheckCircle2, CircleDashed, Copy, Crown, Plus, ShieldCheck, UserPlus } from "lucide-react";
+import { Bot, Camera, CameraOff, Check, CheckCircle2, CircleDashed, Copy, Crown, Plus, UserPlus } from "lucide-react";
 import { normalizeRemoteFormat, remoteConfiguredMatchMinutes, type RemoteRoom, type RemoteSeat } from "@yugidraft/shared/remote";
 import { duelFontClasses } from "@/components/duel/fonts";
 import { cx, SheetButton, sheetButtonClass } from "@/components/duel/sheet-ui";
@@ -113,7 +113,6 @@ export function SpectatorLobby({ ctl, room, video }: { ctl: RoomController; room
           <ul className={cx(g.chips, v.facts)} aria-label="Table settings" data-testid="spectator-facts">
             {facts.map((fact, idx) => <li key={fact} className={cx(ui.chip, idx === 0 && ui.chipAccent)}>{fact}</li>)}
           </ul>
-          <span className={g.note}><ShieldCheck size={14} strokeWidth={2} aria-hidden />Video is not recorded or saved.</span>
           <div className={g.headActions}>
             <span className={v.badge} data-testid="spectator-badge">Spectator</span>
             {activity ? <activity.Actions variant="sheet" /> : null}
