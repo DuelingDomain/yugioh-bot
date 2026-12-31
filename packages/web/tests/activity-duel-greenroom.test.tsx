@@ -61,7 +61,7 @@ function duel({ activity, source = false, remoteOnly = false, opening = false, p
   const session = { instanceId: "i-1", channelId: "c-1", guildId: "g-1", user: { id: 1, displayName: "Player 1" }, openExternal, openInvite: async () => true, publicOrigin: "https://app.example" } as ActivitySession;
   const slot: ActivityTableSlot = {
     voiceTable: true,
-    Actions: ({ variant, leave }) => <ActivityActions variant={variant} slug={room.slug} voiceTable session={session} leave={leave} />,
+    Actions: ({ variant, leave, hud }) => <ActivityActions variant={variant} hud={hud} slug={room.slug} voiceTable session={session} leave={leave} />,
     setSeatCount: async () => undefined, setVisibility: async () => undefined, rememberWatching: () => undefined,
   };
   return render(<ActivityTableSlotContext.Provider value={slot}><RemoteTableScreen slug={room.slug} hybridEnabled={false} /></ActivityTableSlotContext.Provider>);
@@ -231,6 +231,10 @@ it("keeps the DuelCam duel More menu short: table code with Copy, Open on Duelin
   const writeText = vi.fn(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   duel({ activity: true });
+  // The top bar's "Menu" and the dock's "Duel" are named apart, and Invite has a text label like its neighbours.
+  expect(screen.getByTestId("activity-more")).toHaveAccessibleName("Menu");
+  expect(screen.getByTestId("activity-invite")).toHaveTextContent("Invite");
+  expect(screen.getByTestId("bar-more")).toHaveTextContent("Duel");
   fireEvent.click(screen.getByTestId("activity-more"));
   const menu = screen.getByTestId("activity-menu");
   const slug = within(menu).getByTestId("activity-table-code").textContent?.match(/tap-\d+/)?.[0] ?? "";

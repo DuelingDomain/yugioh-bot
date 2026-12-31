@@ -2698,7 +2698,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} onClick={event => { okNow(); event.currentTarget.blur(); }} title="OK: no response" data-testid="ok-button">OK <kbd>Space</kbd></button>
         {handShown ? <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} ref={handButton} aria-pressed={!!handRow} aria-expanded={!!handRow} onClick={event => { setHandRow(row => row ? null : { seat: handSeat }); event.currentTarget.blur(); }} aria-label="Hand effect" title="Hand effect: activate a card from your hand, such as a hand trap" data-testid="hand-effect-button"><span>Hand<span className={s.hef}> effect</span></span> <kbd>H</kbd></button> : null}
       </div> : null}</>}
-    onSurrender={canSurrender ? el => openLeave("game", el) : undefined} onQuit={canQuit ? el => openLeave("match", el) : undefined} exit={deckExit}
+    onSurrender={canSurrender ? el => openLeave("game", el) : undefined} onQuit={canQuit ? el => openLeave("match", el) : undefined} exit={deckExit} menuLabel={commandDeckUi ? "Duel" : undefined}
     voice={micSection ? { state: micState, muted, onMute: () => setMuted(v => !v), level: voice.level, recognition: voiceRecognition, proposal: !!chip, onOpenSettings: () => openDrawer("settings"), details:
       <VoxSection recognition={voiceRecognition} transcript={shownTranscript} proposal={chip} samples={voiceRecognition ? [...voiceCommands] : []} onConfirm={() => { chip?.run(); setProposal(null); }} onCancel={cancelChip}
         onSample={text => apply(interpret(text, voiceContext()), text, `sample-${Date.now()}`)} /> } : null} />;
