@@ -1,5 +1,5 @@
 import { removeSpectatorVideo } from "@/lib/remote/spectator-server";
-import { notifyRemoteChange, remoteError, remoteJson, remoteRoomForViewer, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
+import { notifyRemoteChange, remoteError, remoteJson, remoteRoomForViewer, remoteTabId, requireRemoteActor, type RemoteRouteContext } from "@/lib/remote-duels";
 import { isOwnerUser } from "@/lib/owner-access";
 export const runtime = "nodejs";
 /**
@@ -17,18 +17,16 @@ export async function POST(request: Request, context: RemoteRouteContext) {
     // Owner (admin) powers come only with a website session, never through the Discord Activity token.
     const owner = actor.source !== "discord_activity" && isOwnerUser(actor.userId);
     const tookSlot = owner && !actor.remote.isSpectating(slug, actor.guildId, actor.userId, now);
-    const view = actor.remote.spectate(slug, actor.guildId, actor.userId, now, { admin: asked && owner, tab: tabId(body?.tab) });
+    const view = actor.remote.spectate(slug, actor.guildId, actor.userId, now, { admin: asked && owner, tab: remoteTabId(body?.tab) });
     if (tookSlot || view.events.some(event => event.at === now && event.action.type === "admin.watching")) await notifyRemoteChange(slug, actor.guildId);
     return remoteJson(remoteRoomForViewer(view, actor.userId));
   } catch (error) { return remoteError(error); }
 }
-/** A tab id is a short token the page makes up; anything else is ignored. */
-const tabId = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value) ? value : undefined;
 export async function DELETE(request: Request, context: RemoteRouteContext) {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params;
-    const tab = tabId(new URL(request.url).searchParams.get("tab"));
+    const tab = remoteTabId(new URL(request.url).searchParams.get("tab"));
     actor.remote.stopSpectating(slug, actor.guildId, actor.userId, Date.now(), tab);
     // Another open tab of this person keeps the slot, and the video with it.
     if (!actor.remote.isSpectating(slug, actor.guildId, actor.userId)) await removeSpectatorVideo(slug, actor.userId);

@@ -707,6 +707,26 @@ export function createRemoteDuelService(db: Database.Database, options: {
         settleAdminWatch(row, now);
       });
     },
+    /**
+     * Spectate from a seat, in a lobby: the seat goes and a spectator slot comes in one transaction. A table that takes no
+     * spectators, a full one, or a leave that would end the table refuses, and the person keeps the seat.
+     */
+    leaveToWatch(slug: string, guildId: string, userId: number, now = Date.now(), options: { handover?: boolean; tab?: string } = {}): RemoteTable {
+      return transaction(() => {
+        let row = load(slug, guildId); const s = member(row, userId);
+        assertOpen(row, now);
+        remoteAssert(row.status === "lobby", "You can spectate only before the table starts.", 409);
+        remoteAssert(!row.tournament_match_id, "You cannot spectate your own tournament match.", 409);
+        assertWatchable(row, false, instanceMember(row, userId, now));
+        remoteAssert(spectatorCount(row, now) < REMOTE_SPECTATOR_CAP, `This table has reached its limit of ${REMOTE_SPECTATOR_CAP} spectators. You keep your seat.`, 409, "SPECTATORS_FULL");
+        vacateLobbySeat(row, s, now, options.handover === true);
+        row = load(slug, guildId);
+        remoteAssert(row.status === "lobby", "You are the only player. You can spectate when another player joins.", 409);
+        db.prepare("insert into remote_spectators(table_id,user_id,last_seen_at) values(?,?,?) on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, now);
+        if (options.tab) db.prepare("insert into remote_spectator_tabs(table_id,user_id,tab_id,last_seen_at) values(?,?,?,?) on conflict(table_id,user_id,tab_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, options.tab, now);
+        return projectRemoteTable(table(loadTable(slug, guildId)));
+      });
+    },
     /** Whether this person holds a live spectator slot now (the route uses it to tell the players that a watch started). */
     isSpectating(slug: string, guildId: string, userId: number, now = Date.now()): boolean {
       const row = loadTable(slug, guildId);

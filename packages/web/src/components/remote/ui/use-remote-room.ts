@@ -206,7 +206,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const operation = useCallback(async (path: string, body: unknown = {}, options: { watch?: boolean } = {}) => {
     setBusy(true); setError("");
     try {
-      await remoteApi(`/${slug}/${path}`, body);
+      await remoteApi(`/${slug}/${path}`, options.watch ? { watch: true, tab: tabId } : body);
       if (path === "seat") activity?.rememberWatching(false);
       // DuelCam: Spectate, and any leave of the voice channel's table, keeps the person at the table as a spectator.
       if (path === "leave" && (options.watch || activity?.voiceTable)) { if (activity?.voiceTable) activity.rememberWatching(true); spectating.current = true; await mutate(); }
