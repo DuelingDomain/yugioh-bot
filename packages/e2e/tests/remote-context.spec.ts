@@ -88,10 +88,13 @@ test("Roll your own dice: the host sets it in the lobby, no dice screen, a playe
     const a = await alice.newPage(); const b = await bob.newPage();
     // The host sets "Roll your own dice" in the lobby; the other player sees it read-only.
     await a.goto(`/duels/remote/${slug}`); await b.goto(`/duels/remote/${slug}`);
+    await a.getByTestId("activity-rules-toggle").click();
     await pickSelect(a, "Who goes first", { value: "own" });
     await a.getByTestId("apply-rules").click();
     await expect(b.getByTestId("room-first-player-chip")).toBeVisible();
+    await b.getByTestId("activity-rules-toggle").click();
     await expect(b.getByRole("combobox", { name: "Who goes first", exact: true })).toBeDisabled();
+    await b.getByTestId("activity-rules-close").click();
     for (const api of [alice.request, bob.request]) {
       const decks = (await (await api.get("/api/decks")).json()).decks as { id: number }[];
       expect((await api.post(`${path}/deck`, { data: { savedDeckId: decks[0]!.id } })).ok()).toBe(true);

@@ -157,6 +157,21 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     device:createRemotePhoneToken("device",claimsFor(p,p.device_expires_at),secret()) };
 }
 
+/**
+ * Who a webcam companion speaks for, for its setup-status report: the device token of its camera, or the unused link it
+ * still holds before Start camera. It redeems nothing. One small query, so a report every few seconds stays cheap.
+ */
+export function companionSeat(slug: string, token: unknown) {
+  const device = typeof token === "string" ? verifyRemotePhoneToken("device", token, secret()) : null;
+  const claims = device ?? (typeof token === "string" ? verifyRemotePhoneToken("pair", token, secret()) : null);
+  const db = database(); const now = Date.now();
+  const p = claims?.slug === slug ? db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND slug=? AND revoked=0").get(claims.id, slug) as Pair | undefined : undefined;
+  const expires = p && (device ? p.device_expires_at : p.expires_at);
+  if (!p || p.kind !== "desktop" || !expires || expires <= now || !!p.used_at !== !!device || JSON.stringify(claimsFor(p, expires)) !== JSON.stringify(claims)
+    || !isRemoteDuelAccount(db, p.user_id)) { invalid(); throw new Error("unreachable"); }
+  return { userId: p.user_id, seat: p.seat, guildId: p.guild_id, pairId: p.id };
+}
+
 export function cameraModes(room:RemoteRoom) {
   const rows=database().prepare("SELECT seat,user_id,mode FROM remote_phone_modes WHERE slug=?").all(room.slug) as {seat:number;user_id:number;mode:string}[];
   return rows.filter(p=>room.seats.some(s=>s.seat===p.seat&&s.userId===p.user_id)).map(p=>({seat:p.seat,mode:p.mode}));

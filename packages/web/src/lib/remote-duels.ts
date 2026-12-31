@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createRemoteDuelService, TournamentRemoteError } from "@yugidraft/shared/services";
-import { remoteActionSchema, remoteAssert, remoteBestOfSchema, type RemoteTable, type RemoteRevealedHand, type RemoteFirstPlayerMode, RemoteDuelError, type SeatCount } from "@yugidraft/shared/remote";
+import { remoteActionSchema, remoteAssert, remoteBestOfSchema, type RemoteTable, type RemoteRoom, type RemoteRevealedHand, type RemoteFirstPlayerMode, RemoteDuelError, type SeatCount } from "@yugidraft/shared/remote";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
 import { isOwnerUser } from "@yugidraft/shared/access/owner-access";
 import { signedTransport } from "@yugidraft/shared/internal-auth";
@@ -8,6 +8,8 @@ import { errorResponseBody, log } from "@yugidraft/shared/observability";
 import { requireWebAccess } from "./web-access";
 import { getDb } from "./db";
 import { broadcaster } from "./notify";
+import { assertReadyCamera, assertStartCameras, forgetCamera } from "./remote/camera-gate";
+import { NO_CAMERA_ENABLED } from "@/components/remote/ui/hidden-controls";
 import { readSmallJsonObject } from "./read-small-body";
 
 export const remoteDuelsEnabled = () => process.env.REMOTE_DUELS === "1";
@@ -86,14 +88,26 @@ export async function notifyRemoteChange(slug: string, guildId: string) {
   if (!result.ok) log("warn", "Remote broadcast unavailable", { status: result.status });
 }
 export type RemoteRouteContext = { params: Promise<{ slug: string }> };
+/** A tab id is a short token the page makes up; anything else is ignored. */
+export const remoteTabId = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value) ? value : undefined;
+
+/** Seats that saved "No camera". Read only while that choice is offered; it counts for nothing else. */
+export async function manualSeats(slug: string, guildId: string): Promise<number[]> {
+  if (!NO_CAMERA_ENABLED) return [];
+  const { cameraModes } = await import("./remote/phone-server");
+  const { cameraSeats } = await import("./remote/camera-gate");
+  return cameraModes({ slug, seats: cameraSeats(slug, guildId) } as unknown as RemoteRoom).filter(item => item.mode === "manual").map(item => item.seat);
+}
 export async function remoteMutation(request: Request, context: RemoteRouteContext, operation: "seat" | "leave" | "close" | "ready" | "start" | "actions" | "deck" | "format" | "activity" | "rematch" | "lobby" | "transfer-host") {
   const started=performance.now(),timings:string[]=[];
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params;
-    const keys = { rematch: ["answer"], lobby: [], seat: ["seat"], "transfer-host": ["seat"], leave: [], close: [], activity: [], ready: ["ready"], start: [], actions: ["baseSeq", "action"], deck: ["savedDeckId", "seat"], format: ["format", "bestOf", "rules", "showCardsSetFromDeck", "revealedHand", "firstPlayer", "matchTimeMinutes"] };
+    const keys = { rematch: ["answer"], lobby: [], seat: ["seat"], "transfer-host": ["seat"], leave: ["watch", "tab"], close: [], activity: [], ready: ["ready"], start: [], actions: ["baseSeq", "action"], deck: ["savedDeckId", "seat"], format: ["format", "bestOf", "rules", "showCardsSetFromDeck", "revealedHand", "firstPlayer", "matchTimeMinutes"] };
     // Empty bodies are accepted for the bodyless operations.
-    const body = operation === "leave" || operation === "close" || operation === "start" || operation === "activity" || operation === "lobby" ? {} : await remoteBody(request, keys[operation]);
+    const body: Record<string, unknown> = operation === "close" || operation === "start" || operation === "activity" || operation === "lobby" ? {}
+      : operation === "leave" ? await readSmallJsonObject(request, 8192) ?? {} : await remoteBody(request, keys[operation]);
+    if (operation === "leave") remoteAssert(Object.keys(body).every(key => keys.leave.includes(key)), "Invalid JSON object or unexpected fields");
     // A website session at a DuelCam voice-channel table: its Activity check-ins stop counting (no stale seat release).
     if (actor.source !== "discord_activity") actor.remote.seenFromWebsite(slug, actor.guildId, actor.userId);
     let result;
@@ -112,6 +126,7 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
         remoteAssert(body.seat === undefined || (typeof body.seat === "number" && Number.isInteger(body.seat) && body.seat >= 0 && body.seat <= 3), "Invalid seat");
         result = actor.remote.selectDeck(slug, actor.guildId, actor.userId, { savedDeckId: body.savedDeckId as number | null, seat: body.seat as number | undefined }); break;
       case "seat":
+        forgetCamera(slug, actor.userId);
         remoteAssert(body.seat === undefined || (typeof body.seat === "number" && Number.isInteger(body.seat) && body.seat >= 0 && body.seat <= 3), "Invalid seat");
         result = actor.remote.join(slug, actor.guildId, actor.userId, actor.displayName, body.seat as number | undefined); break;
       case "transfer-host":
@@ -121,14 +136,23 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
         remoteAssert(body.answer === "request" || body.answer === "accept" || body.answer === "decline", "Invalid rematch answer");
         result = actor.remote.rematch(slug, actor.guildId, actor.userId, body.answer); break;
       case "lobby": result = actor.remote.returnToLobby(slug, actor.guildId, actor.userId); break;
-      case "leave": result = actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { handover: actor.source === "discord_activity" }); break;
+      // `watch` (Spectate): the seat and the spectator slot change together, or neither does.
+      case "leave": {
+        const handover = actor.source === "discord_activity";
+        result = body.watch === true ? actor.remote.leaveToWatch(slug, actor.guildId, actor.userId, Date.now(), { handover, tab: remoteTabId(body.tab) })
+          : actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { handover });
+        forgetCamera(slug, actor.userId); break;
+      }
       // The host ends the lobby table: no handover, also in a voice channel.
       case "close": result = actor.remote.leave(slug, actor.guildId, actor.userId, Date.now(), { hostOnly: true }); break;
       // Presence only: nothing changed for other viewers, so skip the phone cleanup and the broadcast.
       case "activity": return remoteJson(actor.remote.touch(slug, actor.guildId, actor.userId));
       case "ready": remoteAssert(typeof body.ready === "boolean", "Invalid readiness");
+        if (body.ready) assertReadyCamera(slug, actor.guildId, actor.userId, await manualSeats(slug, actor.guildId));
         result = actor.remote.ready(slug, actor.guildId, actor.userId, body.ready); break;
-      case "start": result = actor.remote.start(slug, actor.guildId, actor.userId); break;
+      // A rematch starts inside the service, not here: a running match is never held back by a camera.
+      case "start": assertStartCameras(slug, actor.guildId, actor.userId, await manualSeats(slug, actor.guildId));
+        result = actor.remote.start(slug, actor.guildId, actor.userId); break;
       case "actions": {
         const action = remoteActionSchema.safeParse(body.action); remoteAssert(action.success, "Invalid action");
         remoteAssert(typeof body.baseSeq === "number" && Number.isSafeInteger(body.baseSeq) && body.baseSeq >= 0, "Invalid base sequence");

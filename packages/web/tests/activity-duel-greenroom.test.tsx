@@ -61,7 +61,7 @@ function duel({ activity, source = false, remoteOnly = false, opening = false, p
   const session = { instanceId: "i-1", channelId: "c-1", guildId: "g-1", user: { id: 1, displayName: "Player 1" }, openExternal, openInvite: async () => true, publicOrigin: "https://app.example" } as ActivitySession;
   const slot: ActivityTableSlot = {
     voiceTable: true,
-    Actions: ({ variant, leave }) => <ActivityActions variant={variant} slug={room.slug} voiceTable session={session} leave={leave} />,
+    Actions: ({ variant, leave, hud }) => <ActivityActions variant={variant} hud={hud} slug={room.slug} voiceTable session={session} leave={leave} />,
     setSeatCount: async () => undefined, setVisibility: async () => undefined, rememberWatching: () => undefined,
   };
   return render(<ActivityTableSlotContext.Provider value={slot}><RemoteTableScreen slug={room.slug} hybridEnabled={false} /></ActivityTableSlotContext.Provider>);
@@ -231,6 +231,10 @@ it("keeps the DuelCam duel More menu short: table code with Copy, Open on Duelin
   const writeText = vi.fn(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   duel({ activity: true });
+  // The top bar's "Menu" and the dock's "Duel" are named apart, and Invite has a text label like its neighbours.
+  expect(screen.getByTestId("activity-more")).toHaveAccessibleName("Menu");
+  expect(screen.getByTestId("activity-invite")).toHaveTextContent("Invite");
+  expect(screen.getByTestId("bar-more")).toHaveTextContent("Duel");
   fireEvent.click(screen.getByTestId("activity-more"));
   const menu = screen.getByTestId("activity-menu");
   const slug = within(menu).getByTestId("activity-table-code").textContent?.match(/tap-\d+/)?.[0] ?? "";
@@ -259,7 +263,9 @@ it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overla
   const cards = screen.getByTestId("settings-cards");
   expect(within(cards).getByTestId("settings-card-camera")).toHaveTextContent("Camera Source");
   const cameraPairing = within(screen.getByTestId("settings-card-camera")).getByTestId("phone-pairing");
-  expect(cameraPairing).toHaveTextContent(/Webcam.*Manual/);
+  expect(cameraPairing).toHaveTextContent("Webcam");
+  // "No camera" is hidden (NO_CAMERA_ENABLED): a seated player needs a camera.
+  expect(cameraPairing).not.toHaveTextContent(/Manual/);
   expect(cameraPairing).not.toHaveTextContent(/Phone/i);
   expect(within(cards).getByTestId("settings-card-playmat")).toHaveTextContent("Playmat Setup");
   expect(within(screen.getByTestId("settings-card-playmat")).getByTestId("zone-grid-adjust")).toHaveTextContent("Set up zones");
@@ -281,7 +287,7 @@ it("keeps the website Settings drawer as before in the Classic fallback", () => 
   expect(screen.getByTestId("camera-switch")).toBeInTheDocument();
   expect(screen.queryByTestId("board-switch")).toBeNull();
   expect(screen.getByTestId("card-detection")).toBeInTheDocument();
-  expect(within(screen.getByTestId("camera-source")).getByTestId("phone-pairing")).toHaveTextContent("No camera (manual)");
+  expect(within(screen.getByTestId("camera-source")).getByTestId("phone-pairing")).not.toHaveTextContent("No camera (manual)");
 });
 
 it("keeps the website duel screen as before in the Classic fallback", () => {

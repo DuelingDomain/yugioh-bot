@@ -1815,6 +1815,27 @@ describe("solo remote tables", () => {
     expect(ygoModule.parseCommand({ text: "next phase", actorSeat: 3, state })).toBeNull();
   });
 
+  it("moves a seated player to the spectators in one step, and keeps the seat when that is refused", () => {
+    const { service, users, db } = setup();
+    const t = Date.now();
+    const make = (visibility?: "public") => service.create({ guildId: "g", userId: users[0], displayName: "A", gameId: "ygo", seatCount: 2 as SeatCount, visibility }, t).slug;
+    const closed = make();
+    service.join(closed, "g", users[1], "B", undefined, t);
+    expect(() => service.leaveToWatch(closed, "g", users[1], t + 1)).toThrow("This table is private");
+    const slug = make("public");
+    expect(() => service.leaveToWatch(slug, "g", users[0], t + 1)).toThrow("only player");
+    service.join(slug, "g", users[1], "B", undefined, t + 1);
+    // The host of an ordinary table cannot: leaving would close it.
+    expect(() => service.leaveToWatch(slug, "g", users[0], t + 2)).toThrow("only player");
+    const watchers = Array.from({ length: 10 }, (_, n) => seedUser(db, `w${n}`).userId);
+    for (const watcher of watchers) service.spectate(slug, "g", watcher, t + 2);
+    expect(() => service.leaveToWatch(slug, "g", users[1], t + 3)).toThrow("You keep your seat");
+    expect(service.get(slug, "g", users[1]).mySeat).toBe(1);
+    service.stopSpectating(slug, "g", watchers[0]!, t + 4);
+    expect(service.leaveToWatch(slug, "g", users[1], t + 5, { tab: "tab-one-aaaa" }).seats).toHaveLength(1);
+    expect(service.isSpectating(slug, "g", users[1], t + 6)).toBe(true);
+  });
+
   it("lets an owner-list admin spectate a private table with a visible badge; others and actions stay closed", () => {
     const { service, users, db } = setup();
     vi.stubEnv("OWNER_USER_IDS", String(users[3]));

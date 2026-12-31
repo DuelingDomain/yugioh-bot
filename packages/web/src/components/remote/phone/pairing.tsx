@@ -5,7 +5,7 @@ import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { Icon } from "../ui/icons";
 import { useVideoHub } from "../ui/video-hub";
 import { companionCameraMode, useCompanionCamera } from "../ui/companion-camera";
-import { PHONE_CAMERA_ENABLED } from "../ui/hidden-controls";
+import { NO_CAMERA_ENABLED, PHONE_CAMERA_ENABLED } from "../ui/hidden-controls";
 import s from "./phone.module.css";
 /** `short` (DuelCam Settings card): one-word labels Webcam | Phone | Manual and Stop; the card header shows the status. Names and testids stay. */
 export function PhonePairing({room,short=false}:{room:RemoteRoom;short?:boolean}){
@@ -25,14 +25,14 @@ export function PhonePairing({room,short=false}:{room:RemoteRoom;short?:boolean}
   async function issue(){if(!PHONE_CAMERA_ENABLED)return;setBusy(true);setError("");try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"POST",headers:{"content-type":"application/json"},body:"{}"});const data=await response.json();if(!response.ok)throw new Error(data.error);setPair(data);setNow(Date.now());setOpen(true);await hub.refreshPhones();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   async function revoke(){setBusy(true);setError("");try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"DELETE"});if(!response.ok)throw new Error((await response.json()).error);setPair(null);setOpen(false);hub.clearPhoneScan("Phone pairing revoked");await hub.refreshPhones();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   async function manual(){setBusy(true);setError("");try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"manual"})});if(!response.ok)throw new Error((await response.json()).error);await hub.disableCamera();await hub.refreshPhones();if(!room.solo)await hub.receivePhone();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  const mode=hub.manual(room.mySeat)?"manual":PHONE_CAMERA_ENABLED&&phone?"phone":"webcam";
+  const mode=NO_CAMERA_ENABLED&&hub.manual(room.mySeat)?"manual":PHONE_CAMERA_ENABLED&&phone?"phone":"webcam";
   const webcamLabel=companion?"Webcam (browser)":"Use webcam";
   const pick=(id:string,label:string,icon:"cam"|"phone"|"hand",on:()=>void,extra?:Record<string,string>,shown=label)=><button type="button" role="radio" aria-checked={mode===id} className={`${s.cbtn} ${s.mode} ${mode===id?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={on} aria-label={label} title={label} {...extra}><Icon name={icon} /><span data-lbl>{shown}</span></button>;
   return <div className={s.pairing} data-testid="phone-pairing" data-short={short||undefined} onClick={e=>e.stopPropagation()}>
     <div className={s.modes} role="radiogroup" aria-label="Camera source">
       {pick("webcam",webcamLabel,"cam",companion?()=>{if(!browser.pair)void browser.open();}:()=>{setBusy(true);setError("");void hub.useWebcam().finally(()=>setBusy(false));},{"data-testid":"webcam-camera"},short?"Webcam":webcamLabel)}
       {PHONE_CAMERA_ENABLED?<button ref={trigger} type="button" role="radio" aria-checked={mode==="phone"} className={`${s.cbtn} ${s.mode} ${mode==="phone"?s.modeOn:""}`} disabled={busy||room.status==="ended"} onClick={()=>void issue()} data-testid="pair-phone" aria-label={pairLabel} title={pairLabel}><Icon name="phone" /><span data-lbl>{short?"Phone":pairLabel}</span></button>:null}
-      {pick("manual","No camera (manual)","hand",()=>void manual(),{"data-testid":"manual-camera"},short?"Manual":"No camera (manual)")}
+      {NO_CAMERA_ENABLED?pick("manual","No camera (manual)","hand",()=>void manual(),{"data-testid":"manual-camera"},short?"Manual":"No camera (manual)"):null}
     </div>
     {phone?<button type="button" className={s.cbtn} disabled={busy} onClick={()=>void revoke()} data-testid="revoke-phone" aria-label="Revoke phone" title="Revoke phone"><Icon name="x" /><span data-lbl>Revoke phone</span></button>:null}
     {phone?.paired&&!short?<span className={s.paired}>Phone paired</span>:null}

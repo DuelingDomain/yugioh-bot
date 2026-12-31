@@ -57,6 +57,16 @@ const replayRebuilds = new WeakMap<Database.Database, Map<string, Promise<Remote
 type EventRow = { seq: number; idempotency_key: string; actor_seat: number | null; user_id: number | null; action_json: string; created_at: number; effects_json: string | null; messages_json: string | null; facts_hash: string | null };
 type EventMessage = { seat: number; text: string };
 
+const presenceKey = Symbol.for("yugidraft.remote-lobby-presence");
+/** The lobby presence times of one database, shared by every service on it (Next.js can load this module more than once). */
+function presenceOf(db: Database.Database): Map<string, Map<number, number>> {
+  const root = globalThis as typeof globalThis & { [presenceKey]?: WeakMap<Database.Database, Map<string, Map<number, number>>> };
+  const all = root[presenceKey] ??= new WeakMap();
+  let times = all.get(db);
+  if (!times) all.set(db, times = new Map());
+  return times;
+}
+
 /** All writes serialize through BEGIN IMMEDIATE; a successful return is already committed. */
 export function createRemoteDuelService(db: Database.Database, options: {
   dataDirectory?: string; openFormats?: readonly string[];
@@ -480,6 +490,37 @@ export function createRemoteDuelService(db: Database.Database, options: {
   const instanceMember = (row: Pick<TableRow, "id" | "discord_instance_id">, userId: number, now = Date.now()) =>
     voiceTable(row) && !!db.prepare("select 1 from remote_instance_members where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS);
   /**
+   * When each seated player of a voice-channel lobby was last seen here: their lobby poll or their Activity check-in. In the
+   * memory of this process, so after a restart or an outage nobody is absent before they had the full time again: a seat
+   * that was not seen yet starts its clock at the first look.
+   */
+  const presence = presenceOf(db);
+  /**
+   * The one cleanup of absent seats, for the lobby poll and the Activity check-in. In a voice-channel lobby, a seated person
+   * who was silent for REMOTE_SPECTATOR_SLOT_MS (Discord closed, the red leave button, a lost connection) loses the seat as
+   * if they left: the host passes on, the last one ends the table. A check-in that is stored and recent also keeps the seat.
+   * `callerId`: who is here now. Returns the users who lost their seat. Call inside a transaction.
+   */
+  function sweepAbsentSeats(row: Row, callerId: number, now: number): number[] {
+    if (!voiceTable(row) || row.status !== "lobby" || idleExpired(row, now)) { presence.delete(row.slug); return []; }
+    const seated = seats(row).flatMap(s => s.bot || s.userId === null ? [] : [s.userId]);
+    const seen = presence.get(row.slug) ?? new Map<number, number>();
+    presence.set(row.slug, seen);
+    for (const id of seen.keys()) if (!seated.includes(id)) seen.delete(id);
+    if (seated.includes(callerId)) seen.set(callerId, now);
+    const freed: number[] = [];
+    for (const userId of seated) {
+      const at = seen.get(userId);
+      if (at === undefined) { seen.set(userId, now); continue; }
+      if (userId === callerId || now - at < REMOTE_SPECTATOR_SLOT_MS || instanceMember(row, userId, now)) continue;
+      const current = load(row.slug, row.guild_id);
+      if (current.status !== "lobby") break;
+      const seat = seats(current).find(item => item.userId === userId);
+      if (seat) { vacateLobbySeat(current, seat, now, true); seen.delete(userId); freed.push(userId); }
+    }
+    return freed;
+  }
+  /**
    * A seated player leaves a lobby. The host closes the table for everyone; a guest frees the seat. A DuelCam voice-channel
    * table belongs to the channel, not to its host: when the host leaves and another person sits there, that person becomes the
    * host and the lobby stays (`handover`: an Activity leave or a lost Activity seat; a website Close table still closes it).
@@ -487,6 +528,7 @@ export function createRemoteDuelService(db: Database.Database, options: {
    */
   function vacateLobbySeat(row: Row, s: RemoteSeat, now: number, handover: boolean) {
     const userId = s.userId!;
+    presence.get(row.slug)?.delete(userId);
     const heir = handover && voiceTable(row) && row.created_by === userId ? seats(row).find(other => !other.bot && other.userId !== null && other.userId !== userId) : undefined;
     if (heir) db.prepare("update remote_tables set created_by=? where id=?").run(heir.userId, row.id);
     if (row.created_by === userId && !heir) {
@@ -718,6 +760,26 @@ export function createRemoteDuelService(db: Database.Database, options: {
         settleAdminWatch(row, now);
       });
     },
+    /**
+     * Spectate from a seat, in a lobby: the seat goes and a spectator slot comes in one transaction. A table that takes no
+     * spectators, a full one, or a leave that would end the table refuses, and the person keeps the seat.
+     */
+    leaveToWatch(slug: string, guildId: string, userId: number, now = Date.now(), options: { handover?: boolean; tab?: string } = {}): RemoteTable {
+      return transaction(() => {
+        let row = load(slug, guildId); const s = member(row, userId);
+        assertOpen(row, now);
+        remoteAssert(row.status === "lobby", "You can spectate only before the table starts.", 409);
+        remoteAssert(!row.tournament_match_id, "You cannot spectate your own tournament match.", 409);
+        assertWatchable(row, false, instanceMember(row, userId, now));
+        remoteAssert(spectatorCount(row, now) < REMOTE_SPECTATOR_CAP, `This table has reached its limit of ${REMOTE_SPECTATOR_CAP} spectators. You keep your seat.`, 409, "SPECTATORS_FULL");
+        vacateLobbySeat(row, s, now, options.handover === true);
+        row = load(slug, guildId);
+        remoteAssert(row.status === "lobby", "You are the only player. You can spectate when another player joins.", 409);
+        db.prepare("insert into remote_spectators(table_id,user_id,last_seen_at) values(?,?,?) on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, now);
+        if (options.tab) db.prepare("insert into remote_spectator_tabs(table_id,user_id,tab_id,last_seen_at) values(?,?,?,?) on conflict(table_id,user_id,tab_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, options.tab, now);
+        return projectRemoteTable(table(loadTable(slug, guildId)));
+      });
+    },
     /** Whether this person holds a live spectator slot now (the route uses it to tell the players that a watch started). */
     isSpectating(slug: string, guildId: string, userId: number, now = Date.now()): boolean {
       const row = loadTable(slug, guildId);
@@ -776,6 +838,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(seat !== undefined && Number.isInteger(seat) && seat >= 0 && seat < row.seat_count && !occupied.includes(seat), "Seat is unavailable", 409, "SEAT_UNAVAILABLE");
         const display = name(displayName);
         db.prepare("insert into remote_seats(table_id,seat,user_id,display_name) values(?,?,?,?)").run(row.id, seat, userId, display);
+        // A new seat starts its own clock.
+        presence.get(row.slug)?.delete(userId);
         releaseSpectator(row, userId, now);
         append(row, { type: "seat.joined", seat, userId }, now, userId, seat);
         return room(load(slug, guildId), userId);
@@ -797,9 +861,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
     },
     /**
      * DuelCam presence: a verified member of the table's voice-channel Activity checks in (every Activity open and a 20 s
-     * heartbeat). That person may watch the table even when it is private. In a lobby, a seated member who has not checked in
-     * for REMOTE_SPECTATOR_SLOT_MS (the spectator slot rule: Discord closed, the red leave button, a lost connection) loses the
-     * seat as if they left (host passes on, the last one ends the table). A running duel keeps every seat; `away` names them.
+     * heartbeat). That person may watch the table even when it is private. The check-in also runs the lobby's cleanup of
+     * absent seats (see sweepAbsentSeats). A running duel keeps every seat; `away` names who stopped checking in.
      */
     instancePresence(slug: string, guildId: string, userId: number, now = Date.now(), options: { admit?: boolean } = {}): { away: string[] } {
       return transaction(() => {
@@ -807,16 +870,31 @@ export function createRemoteDuelService(db: Database.Database, options: {
         remoteAssert(voiceTable(row), "Remote table not found", 404, "REMOTE_NOT_FOUND");
         // `admit: false`: a person kept out of a private table. Their open still frees absent seats, but gives them no access.
         if (options.admit !== false) db.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) values(?,?,?) on conflict(table_id,user_id) do update set last_seen_at=excluded.last_seen_at").run(row.id, userId, now);
-        const gone = () => (db.prepare(`select s.seat,s.user_id from remote_seats s join remote_instance_members m on m.table_id=s.table_id and m.user_id=s.user_id
-          where s.table_id=? and m.last_seen_at<=? order by s.seat`).all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { seat: number; user_id: number }[]);
-        if (row.status === "lobby" && !idleExpired(row, now)) for (const absent of gone()) {
-          row = load(slug, guildId); if (row.status !== "lobby") break;
-          const seat = seats(row).find(item => item.userId === absent.user_id); if (seat) vacateLobbySeat(row, seat, now, true);
-        }
+        sweepAbsentSeats(row, userId, now);
         row = load(slug, guildId);
         if (row.status !== "active") return { away: [] };
-        return { away: gone().map(absent => seats(row).find(item => item.userId === absent.user_id)?.displayName ?? "A player") };
+        const gone = db.prepare(`select s.seat,s.user_id from remote_seats s join remote_instance_members m on m.table_id=s.table_id and m.user_id=s.user_id
+          where s.table_id=? and m.last_seen_at<=? order by s.seat`).all(row.id, now - REMOTE_SPECTATOR_SLOT_MS) as { seat: number; user_id: number }[];
+        return { away: gone.map(absent => seats(row).find(item => item.userId === absent.user_id)?.displayName ?? "A player") };
       });
+    },
+    /**
+     * A lobby poll of a seated player or a live spectator (website or Activity): it notes that they are here and runs the
+     * same cleanup, so a closed Discord frees its seat without any Discord check. Returns who lost their seat.
+     */
+    lobbyPolled(slug: string, guildId: string, userId: number, now = Date.now()): number[] {
+      const row = load(slug, guildId);
+      if (!voiceTable(row) || row.status !== "lobby") { presence.delete(slug); return []; }
+      const here = seats(row).some(s => s.userId === userId)
+        || !!db.prepare("select 1 from remote_spectators where table_id=? and user_id=? and last_seen_at>?").get(row.id, userId, now - REMOTE_SPECTATOR_SLOT_MS);
+      if (!here) return [];
+      const seen = presence.get(slug);
+      // Nothing to free in most polls: note the time without a write transaction.
+      if (seen && !seats(row).some(s => !s.bot && s.userId !== null && s.userId !== userId && now - (seen.get(s.userId) ?? -Infinity) >= REMOTE_SPECTATOR_SLOT_MS)) {
+        if (seats(row).some(s => s.userId === userId)) seen.set(userId, now);
+        return [];
+      }
+      return transaction(() => sweepAbsentSeats(load(slug, guildId), userId, now));
     },
     /**
      * A seated player's Activity session read this table (voice-channel, solo or code-joined). The member row lets their

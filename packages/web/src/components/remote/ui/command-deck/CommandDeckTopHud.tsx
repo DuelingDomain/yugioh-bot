@@ -215,7 +215,7 @@ export function CommandDeckTopHud({
 
       {/* Top-Right Glass Cluster: [Focus | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
       <div className={cd.hudCluster} data-testid="cd-hud-right">
-        <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles">Players ···</summary><div className={cd.seatActionsPanel} data-cd-seat-actions="" /></details>
+        <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles" title="Player camera, hand and piles">Players<Icon name="chev" className={cd.chevDown} /></summary><div className={cd.seatActionsPanel} data-cd-seat-actions="" /></details>
         {layout1v1 ? (
           <div className={cd.layoutSeg} role="group" aria-label="Camera layout" data-testid="cd-layout-toggle">
             <button
@@ -266,7 +266,7 @@ export function CommandDeckTopHud({
             onClick={give.onGive}
           >
             <Icon name="swap" />
-            <span>Give Card</span>
+            <span className={cd.actionLabel}>Give Card</span>
           </button>
         ) : null}
 
@@ -282,7 +282,7 @@ export function CommandDeckTopHud({
             onClick={zones.onToggle}
           >
             <Icon name="grid" />
-            <span>Zones</span>
+            <span className={cd.actionLabel}>Zones</span>
             <kbd>G</kbd>
             <span className={cd.hudZoneDot} aria-hidden="true" />
           </button>
@@ -313,7 +313,7 @@ export function CommandDeckTopHud({
               event.stopPropagation();
             }
           }}>
-            <summary className={cd.hudBtn} aria-label="More table actions" title="More table actions">•••</summary>
+            <summary className={cd.hudBtn} aria-label="More table actions" title="Give Card and Zones"><Icon name="sliders" /></summary>
             <div className={cd.morePanel}>
               {give ? <button type="button" className={cd.hudBtn} aria-pressed={give.active} onClick={give.onGive}>Give Card</button> : null}
               {zones ? <button type="button" className={cd.hudBtn} aria-pressed={zones.on} onClick={zones.onToggle}>Zones</button> : null}
@@ -321,7 +321,7 @@ export function CommandDeckTopHud({
           </details>
         ) : null}
 
-        {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} /> : null}
+        {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} hud={{ row: cd.hudActions, button: cd.hudBtn, label: cd.actionLabel }} /> : null}
 
         {viewer ? viewer.end : <button
           type="button"

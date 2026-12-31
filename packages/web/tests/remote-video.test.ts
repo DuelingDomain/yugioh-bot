@@ -13,11 +13,17 @@ vi.mock("livekit-client", () => ({
     handlers = new Map<string, Function[]>();
     constructor() { media.rooms.push(this); }
     emit(event: string,...args: unknown[]) { for(const fn of this.handlers.get(event)??[])fn(...args); }
-    localParticipant = { publishData: media.publish, connectionQuality: "excellent", publishTrack: vi.fn(async () => {}), setMicrophoneEnabled: vi.fn(async () => {}) };
+    localParticipant = { publishData: media.publish, connectionQuality: "excellent", publishTrack: vi.fn(async () => {}), unpublishTrack: vi.fn(async () => {}), setMicrophoneEnabled: vi.fn(async () => {}) };
     on(event: string,fn: Function) { this.handlers.set(event,[...(this.handlers.get(event)??[]),fn]);return this; }
     off() { return this; }
     async connect() { this.state = "connected"; }
     async disconnect() { this.state = "disconnected"; }
+  },
+  LocalVideoTrack: class {
+    sender = { getParameters: () => ({ encodings: [{ rid: "q" }, { rid: "f" }] as Record<string, unknown>[] }), setParameters: vi.fn(async (_parameters: unknown) => {}) };
+    simulcastCodecs = new Map(); isMuted = false;
+    constructor(public mediaStreamTrack: unknown) {}
+    on() {} stop() {} async restart() {} async getDeviceId() { return "camera-a"; }
   },
   createLocalVideoTrack: async () => ({ mediaStreamTrack: media.raw, stop: media.stop, restart: media.restart,
     async restartTrack(options: unknown) { await this.restart(options); },
@@ -273,4 +279,48 @@ it("drops a reader guess with card id 0 instead of failing the video", async () 
     expect(recognize).toHaveBeenCalledOnce();
     expect(video.getSnapshot().error).toBeFalsy();
   } finally { await video.stop(); video.dispose(); }
+});
+
+it("shows the lobby preview to the table as a copy, small until the start, with no second publish", async () => {
+  const video = await connected(); await video.stop();
+  video.setLobby(true);
+  await video.connect("", false);
+  const room = media.rooms.at(-1), publication = { source: "camera", isDesired: false, isSubscribed: true, setSubscribed: vi.fn(), setVideoQuality: vi.fn() };
+  const peer = { identity: "remote-user-2", metadata: JSON.stringify({ guildId: "g", tableId: "t", seat: 1, userId: 2 }), trackPublications: new Map([["cam", publication]]), getTrackPublication: () => publication };
+  video.setMembers([{ seat: 0, userId: 1 }, { seat: 1, userId: 2 }]); room.remoteParticipants.set(peer.identity, peer); room.emit("ParticipantConnected");
+  expect(publication.setVideoQuality).toHaveBeenLastCalledWith(0);
+  expect(video.getSnapshot().watching).toBe(true);
+  const copy = { stop: vi.fn(), readyState: "live", contentHint: "", getSettings: () => ({}) };
+  const preview = { readyState: "live", getSettings: () => ({ deviceId: "camera-a" }), clone: () => copy } as unknown as MediaStreamTrack;
+  room.localParticipant.publishTrack.mockClear();
+  const queued = video.shareCamera(preview);
+  await Promise.all([queued, video.shareCamera(null)]);
+  expect(room.localParticipant.publishTrack).not.toHaveBeenCalled();
+  await video.shareCamera(preview); await video.shareCamera(preview);
+  expect(room.localParticipant.publishTrack).toHaveBeenCalledOnce();
+  expect(room.localParticipant.publishTrack.mock.calls[0]).toMatchObject([{ mediaStreamTrack: copy }, { videoEncoding: { maxFramerate: 15 } }]);
+  expect(video.getSnapshot().watching).toBe(false);
+  const camera = video.getSnapshot().feeds.find(feed => feed.seat === 0)!.video as unknown as { sender: { setParameters: ReturnType<typeof vi.fn> } };
+  video.setLobby(false);
+  await vi.waitFor(() => expect(camera.sender.setParameters).toHaveBeenCalled());
+  expect(camera.sender.setParameters.mock.calls[0]![0]).toMatchObject({ encodings: [{ maxFramerate: 30 }, { maxFramerate: 30 }] });
+  expect(publication.setVideoQuality).toHaveBeenLastCalledWith(2);
+  expect(room.localParticipant.publishTrack).toHaveBeenCalledOnce();
+  const stopping = video.shareCamera(null);
+  expect(copy.stop).toHaveBeenCalledOnce();
+  await stopping;
+  expect(room.localParticipant.unpublishTrack).toHaveBeenCalled();
+  await video.stop(); video.dispose();
+});
+
+it("keeps a table camera request made during the lobby receive-only join", async () => {
+  const video = await connected();
+  await video.stop();
+  const receive = video.connect("", false);
+  const capture = video.connect("camera-a");
+  await Promise.all([receive, capture]);
+  expect(video.getSnapshot().watching).toBe(false);
+  expect(video.getSnapshot().feeds.find(feed => feed.seat === 0)?.video).toBeTruthy();
+  await video.stop();
+  video.dispose();
 });

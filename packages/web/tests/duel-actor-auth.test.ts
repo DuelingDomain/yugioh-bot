@@ -286,6 +286,9 @@ describe("remote duel API foundation", () => {
     expect((await read(request(`/${room.slug}`), context)).status).toBe(404);
     const { POST: join } = await import("../app/api/remote/[slug]/seat/route");
     expect((await join(request(`/${room.slug}/seat`, { seat: 1 }), context)).status).toBe(200);
+    // Ready and Start need each player's camera heartbeat (tests/remote-camera-gate.test.ts).
+    const { reportCamera } = await import("../src/lib/remote/camera-gate");
+    reportCamera(room.slug, guest, true); reportCamera(room.slug, userId, true);
     const { POST: ready } = await import("../app/api/remote/[slug]/ready/route");
     expect((await ready(request("/ready",{ready:true}),context)).status).toBe(200);
     const { POST: select } = await import("../app/api/remote/[slug]/deck/route");

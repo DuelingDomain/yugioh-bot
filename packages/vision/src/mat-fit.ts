@@ -910,8 +910,9 @@ function fitZoomed(image:RGBAImage,options:MatFitOptions,zoom:number,start:numbe
   // The seven columns run across the picture, or down it on a sideways mat.
   const sideways=options.playerSide==='left'||options.playerSide==='right';
   const pitch=(sideways?length(a,d)+length(b,c):length(a,b)+length(c,d))/2*FIELD_ZONE_PITCH;
+  const limit=Math.max(SECOND_LOOK_LIMIT_MS,options.budgetMs??0);
   const same=SECOND_LOOKS.some(room=>{
-    if(performance.now()-start>SECOND_LOOK_LIMIT_MS)return false;
+    if(performance.now()-start>limit)return false;
     const check=fitPart(image,options,around(result.corners!,image,room),performance.now());
     return [check.corners,check.flipped?.corners].some(grid=>grid?.every((p,i)=>length(p,result.corners![i])<.35*pitch));
   });

@@ -6,6 +6,8 @@ import { claimDevice, followPair, forgetDevice, previewLink, readCameraId, readD
 import { holdWebLock, workerInterval } from "@/lib/remote/keep-alive";
 import { ThemedSelect } from "@/components/ui/themed-select";
 import { duelFontClasses } from "@/components/duel/fonts";
+import { useCompanionReport } from "../ui/setup-help/companion-report";
+import type { CamState } from "@/lib/remote/setup-help";
 import s from "./desktop-camera.module.css";
 
 /** What the page shows. The first five follow the camera; the rest are page modes. */
@@ -197,6 +199,23 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   // An error that is neither a camera problem nor a refused link: show it with Try again.
   const failed = mode === "camera" && !problem && !state.expired && !!state.error && !state.busy && !live;
   const stage: DesktopStage = mode !== "camera" ? mode : problem ?? (live ? "connected" : "connecting");
+
+  // Setup status for the table: what this page sees, as one closed-list value. A live picture over a weak link reads "slow".
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!live) { setSlow(false); return; }
+    return workerInterval(() => setSlow(!!cameraRef.current?.slow), 4000);
+  }, [live]);
+  const tableCam: CamState | null = mode === "confirm" ? "page-open" : mode === "linkerror" ? "link-error" : mode !== "camera" ? null
+    : state.problem === "denied" ? "blocked" : state.problem === "busy" ? "in-use" : state.problem === "none" ? "no-camera"
+    : live ? (slow ? "slow" : "sending") : state.asking ? "permission" : failed ? "no-connection" : "connecting";
+  const tableToken = () => {
+    // An unused camera link proves the seat before Start; after that only the device token does (the link is used up).
+    if (confirm) return confirm.token;
+    if (mode === "linkerror") return linkRef.current;
+    try { return sessionStorage.getItem(`remote-phone:${slugRef.current}`) ?? ""; } catch { return ""; }
+  };
+  useCompanionReport(slug, tableCam, tableToken);
 
   const retry = useCallback(() => {
     if (paired) void cameraRef.current?.setCamera(cameraRef.current.getSnapshot().deviceId);

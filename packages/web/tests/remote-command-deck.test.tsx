@@ -364,7 +364,7 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
     // The website deck has a way back: in the More menu during a duel, in the top bar after it.
     expect(screen.queryByTestId("table-duels-link")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^More:/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Duel actions:/ }));
     expect(screen.getByTestId("more-duels-link")).toHaveAttribute("href", "/duels");
     cleanup();
     renderActivityTable({ ...makeRoom(2), status: "ended" }, false);

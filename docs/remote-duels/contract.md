@@ -254,11 +254,13 @@ All responses use `Cache-Control: private, no-store`. All routes return 404 when
 | `POST /api/remote` | `{gameId:'ygo',seatCount:2|3|4,solo?:boolean,format?:string,rules?:Partial<DuelSettings>,showCardsSetFromDeck?:boolean}` | `201 RemoteRoom`, creator seat 0; solo fills the remaining seats with bots. Nonboolean solo or showCardsSetFromDeck is rejected; omitted publicity defaults ON. |
 | `GET /api/remote?scope=mine|open` | default mine | `{tables:RemoteTable[]}`; max 100. Open means unfilled lobbies. |
 | `POST /api/remote/[slug]/seat` | `{seat?:0|1|2|3}`; omitted seat selects first available | `RemoteRoom`. Repeated join by same user returns their existing seat. |
-| `POST /api/remote/[slug]/leave` | none | `RemoteTable`. Lobby only. |
+| `POST /api/remote/[slug]/leave` | none, or `{watch:true,tab?}` | `RemoteTable`. Lobby only. `watch:true` leaves the seat and takes a spectator slot in one transaction (see Spectators). |
 | `POST /api/remote/[slug]/format` | `{format,rules?,showCardsSetFromDeck?:boolean}` | `RemoteRoom`. Host only, lobby only; clear readiness and revalidate decks. Omitted publicity retains the current setting; nonboolean values are rejected. |
 | `POST /api/remote/[slug]/deck` | `{savedDeckId:number|null,seat?:number}` | `RemoteRoom`. Lobby only; owned saved-deck selection; solo owner may target a bot. |
-| `POST /api/remote/[slug]/ready` | `{ready:boolean}` | `RemoteRoom`. Lobby only. |
-| `POST /api/remote/[slug]/start` | none | `RemoteRoom`. Creator only; all seats ready. |
+| `POST /api/remote/[slug]/ready` | `{ready:boolean}` | `RemoteRoom`. Lobby only. `ready:true` needs a live camera: 409 `CAMERA_REQUIRED` (see Camera gate). |
+| `POST /api/remote/[slug]/start` | none | `RemoteRoom`. Creator only; all seats ready, each human seat with a live camera: 409 `CAMERA_MISSING` names who is missing. |
+| `GET /api/remote/[slug]/cameras` | none | `{manual,live,off}` (arrays of seat numbers) and `setup` (see Lobby setup status). Seated players and live spectator slots. |
+| `POST /api/remote/[slug]/cameras` | `{live:boolean,tab?,hidden?:boolean}` | Same as GET. Seated players only (404 otherwise). Camera heartbeat; see Camera gate. |
 | `POST /api/remote/[slug]/rematch` | `{answer:'request'|'accept'|'decline'}` | `RemoteRoom` with `rematch`. Seated players after a finished casual match. |
 | `POST /api/remote/[slug]/lobby` | none | `RemoteRoom` with `rematch.lobby` and `rematch.slug`. "Return to lobby"; see After a match. |
 | `GET /api/remote/[slug]` | optional `?afterSeq=N` | `RemoteRoom`: table metadata + `mySeat`, `state`, `events`. |
@@ -270,7 +272,62 @@ All responses use `Cache-Control: private, no-store`. All routes return 404 when
 
 Errors: `{error,code?}` with 400 malformed/action failure, 401 missing session, 403 actor/turn/owner refusal, 404 missing guild-scoped table or nonmember read, 409 lifecycle/seat/sequence conflict, 503 unavailable provider. `STALE_SEQUENCE` means fetch current state and reconsider the action; do not blindly replay a phase/turn intent. For transport failure, retry the same body/key. The server never accepts stale `baseSeq` for a new action.
 
+## Camera gate
+
+A duel cannot start while a seated player's camera is not set up. This applies to every lobby that is not solo (casual and tournament, website and Activity). Bot seats and solo demo or practice tables are exempt. A rematch starts inside the service and is never held back, and a camera that stops during a duel changes nothing. The code is in `web/src/lib/remote/camera-gate.ts`; the shared service does not know about cameras.
+
+- Each seated browser in a lobby sends `POST .../cameras {live,tab,hidden}` when its state changes, when the page goes to the background or returns, and every 2.5 s from a worker timer (the browser does not slow it in a hidden tab). `live` is true while that browser shows the player's camera picture (its own webcam preview, or the companion's picture as it arrives over table video) and the player's setup status has no camera fault. A picture that is blocked, in use, lost or frozen (judged on a visible page only) does not count. The same rule makes the status, the checklist and the heartbeat agree.
+- A fault report from the webcam page (`link-error`, `blocked`, `in-use`, `no-camera`, `no-connection`, `closed`) overrules the heartbeat at once. A report lasts 10 s (`CAMERA_GRACE_MS`), or 90 s (`CAMERA_HIDDEN_GRACE_MS`) when the page said it was hidden, in case the worker timer is not allowed.
+- `live:false` from the tab that reported the picture is a loss: Ready and Start are refused at once. A page that closes or reloads sends it too.
+- A player who is already ready stays ready for 10 s after a loss. A camera that stays gone longer makes them not ready (checked on each heartbeat of any seated player) and the seat shows "Camera off". A short reconnect changes nothing, but the host cannot start during it.
+- A failed camera roster request (5xx or 429) keeps the last roster, so it does not drop the picture of a tab that cannot ask again.
+- The Ready and Start buttons send a heartbeat first, then the request. Start is disabled with the reason "Waiting for X's camera." and the server refuses with the same words.
+- The state is in the memory of the one web process. After a restart a ready seat gets a full grace, and the next heartbeat restores it within seconds. A take or a leave of a seat clears that person's state.
+
+What the heartbeat proves: the signed-in seated player's browser said within the last 10 s (90 s for a hidden page) that it has a camera picture. What it does not prove: a request made by hand can say the same, it does not show that other players receive the video, it does not check that the picture shows the field, and a picture that freezes in a hidden page still counts. A live phone camera passes in the same way when phone cameras are offered again.
+
+The no-camera ("manual") choice is hidden: `NO_CAMERA_ENABLED = false` in `hidden-controls.ts`, and a saved manual choice falls back to the webcam. When it is turned on, a seat that chose it passes the gate. The isolated E2E stacks set `REMOTE_CAMERA_GATE=0` because their API-driven tables have no browser camera; the server obeys it only when E2E auth is enabled.
+
+## Lobby setup status (first-time setup)
+
+Everybody at a lobby table sees which setup step each seated player is on, and what is wrong. It is automatic: there is no help button and no message between players (they talk in voice or chat). It is display only: in memory of the one web process, never saved, not game state, no game event and no WebSocket message. Code: `web/src/lib/remote/setup-help.ts` (closed lists and rules, client-safe), `setup-help-server.ts` (memory), `components/remote/ui/setup-help/`.
+
+**Steps:** everybody reads the three steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera`, `Camera check`, `Deck and Ready`. The lobby coach (the player's own steps) and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `deck | ready` are step 3.
+
+**What is shared:** a step, a problem, a browser family (`chrome|edge|firefox|safari|other`), a webcam-page state, a long-wait flag and whole minutes on the step. No free text, device name, deck name, error text or IP address. The writer's seat always comes from the session or the camera token, never from the body. All values are checked against the lists in `setup-help.ts`.
+
+| Route | Body / answer | Who |
+|---|---|---|
+| `POST /api/remote/[slug]/setup` | `{at,problem}`. | Seated player, lobby, not solo. `403 SETUP_NOT_SEATED`, `409 SETUP_OVER`. |
+| `POST /api/remote/[slug]/phone/connect` | `{report,cam,browser,tab}` → `{ok}`. `report` is the seat's device token or its unused desktop pair token; `tab` is a random number for one page load, never shown to anybody. The webcam page sends it on a change, and every 10 s (every 20 s while it sends video). | The webcam page of that seat. |
+| `GET /api/remote/[slug]/phone` | Adds `help: {seat,step,problem,long,minutes,cam,browser}[]` (`[]` for a non-seated reader). The lobby's existing 1.5 s poll carries it. | Seated players. |
+| `GET /api/remote/[slug]/cameras` | `setup: {seat,step,problem,long,minutes}[]`. The spectator lobby polls it every 2 s. A camera that the gate reads as stopped never reads as fine here: it shows "Camera stopped". | Seated players and live spectator slots. |
+
+**Stands out:** a fault that waiting cannot fix (blocked, in use, no camera, no connection, link expired or unreadable, tab closed, picture stopped, camera stopped) shows at once. A permission question or a slow link shows as a warning. The server sets `long` after 45 s on one step and problem (aim 90 s, deck and Ready 120 s), so the clocks of the players' PCs do not matter.
+
+**Limit:** 40 writes per player per 10 s (`429 SETUP_RATE_LIMIT`).
+
+**Which report wins:** a reloaded or second webcam page can report late, so a `closed` report counts only when no newer page has reported, and while one page sends video no other page's fault counts. Live video therefore takes over from an old fault within 20 s. the lobby report and the webcam-page report grow old on their own (lobby 150 s, webcam page 30 s; its one-time `closed` report 3 min). A camera failure from the webcam page (`link-error`, `blocked`, `in-use`, `no-camera`, `no-connection`, `closed`) wins over a lobby that still reads Aim or Ready. A lobby that reaches a live picture after `closed` wins over it. While the webcam page reports a permission or camera problem, the lobby's empty camera stage shows that problem. On the website the lobby's own camera preview reports the problem.
+
+**Where it shows:** once per player, on their seat row (players and spectators); the player reads their own in the coach above the camera tiles. The camera tile of that seat then says only that there is no picture.
+
+**Lifetime:** a seat's state goes away when the player is Ready, leaves the seat, or the table is no longer in the lobby, and 3 minutes after the player's last write (a Ready player's one-time `closed` report stays). A web restart drops all of it; the clients send it again.
+
+## Lobby screen and lobby video
+
+The website and the DuelCam Activity show the same lobby (`green-room-lobby.tsx`): one camera tile per seat, the player's steps, the seats, Ready, Start and Spectate. Spectators see the same tiles.
+
+**Video in the lobby.** A table that is not solo joins table video in the lobby. Website players explicitly choose Share camera before other players and spectators can see their webcam, even if the browser already has permission. Stop sharing revokes the video copy immediately. A seated player’s shared webcam preview is published to the table as a copy of the preview track (`RemoteVideo.shareCamera`), so the browser opens one camera and the publication stays at the start: the capture does not stop. The access rules are the table's rules (the same `/livekit` route and tokens).
+
+**Lobby profile** (`CAMERA_PUBLISH.lobby`, for weak PCs): the sender runs at 15 fps and every receiver asks for the low layer (640×360). Dynacast stops the other layers, and all layers when nobody watches. At the start the sender goes back to the player's frame rate and receivers ask for the top layer. There is no new publish. The encoder health watches do not run while every layer is stopped or while the table is in the lobby (send health).
+
+**Known gap: a website webcam does not show in an Activity without WebRTC** (lobby and table). Such an Activity gets video from the `/remote-video` relay only, and only the phone or browser camera page publishes there; a website webcam publishes to LiveKit. The tile then says "Camera is on" and "It does not show in Discord.", and the camera gate counts the camera as live (the gate uses the sender's own heartbeat). Idea for a safe fix: let a seated website player also publish to the relay, with a new short-lived publisher token that only the web server mints for that seat (same seat and slot checks as `checkPhoneActive`, one publisher per seat, the same frame limits), and only while the relay reports a viewer, so a weak PC does not encode twice for nobody.
+
 ## Spectators
+
+A seated player in a casual lobby can press **Spectate** (website and Activity; not the website host, not a solo or tournament table). `POST .../leave {watch:true}` leaves the seat and takes a slot in one transaction: at the cap it replies 409 `SPECTATORS_FULL` and the player keeps the seat and reads why. The only seated player cannot do it. On a private table without a voice channel the button is disabled with "Private table: no spectators."
+
+In a voice-channel lobby, a page close or a reload keeps the seat. The seat is freed by an explicit leave, or when the player is silent for 90 s (`REMOTE_SPECTATOR_SLOT_MS`): no lobby poll (`GET /api/remote/[slug]`, `.../cameras`) and no recent Activity check-in. One cleanup in the shared service (`sweepAbsentSeats`) runs on both the lobby poll of anybody at the table and the Activity presence check-in, so it needs no Discord check. The times are in the memory of the web process: a seat that was not seen since the start of the process (a restart, an outage) starts its 90 s at the first look. A hidden page passes: its slowest timer runs once a minute. The host passes on; the last player ends the table. After the start no seat is freed.
 
 The room creator picks Private (default, `REMOTE_DEFAULT_VISIBILITY`) or Public at creation. Solo tables are always private, and tables from before this setting stay private. The setting does not change after creation. Public tables appear in `GET /api/remote?scope=open`, also when active or full. Private tables open only with the invite link, for a seat.
 
@@ -436,7 +493,7 @@ The harness owns only its isolated web/WS processes and fixture SQLite/catalog; 
 
 A seated desktop may pair a phone in the lobby or table with **Use phone as camera**. `POST /api/remote/[slug]/phone` requires the normal desktop session and returns a local QR URL `/duels/remote/[slug]/cam?pair=<token>`, an eight-character short code and `expiresAt`. Pair tokens use the existing derived-key HMAC token format with purpose `remote-phone-pair`, 128-bit random ID, immutable `{slug,guildId,userId,seat}` and a **five-minute** expiry. Short codes use 40 random bits, are stored as SHA-256 hashes and share the same expiry/one-use row. Redemption is a single conditional SQLite update, so simultaneous QR/code requests have one winner. GET/link previews do not consume it. Re-pair atomically revokes the previous invitation/device for that owner.
 
-The camera shell is outside the authenticated app layout. Only that GET path and `POST .../phone/connect` bypass session middleware. The latter accepts exactly one of `{pair}`, `{code}`, `{device}`, with an 8-KiB body cap. Pair/code attempts are throttled to 30 per table/client bucket per five minutes; a trusted reverse proxy must sanitize forwarding headers. Invalid, expired, replayed, wrong-table and revoked credentials return the same 401. No game, catalog, socket-room or controller endpoint accepts these capabilities.
+The camera shell is outside the authenticated app layout. Only that GET path and `POST .../phone/connect` bypass session middleware. The latter accepts exactly one of `{pair}`, `{code}`, `{device}` (or a setup `{report,…}`, see Lobby setup status), with an 8-KiB body cap. Pair/code attempts are throttled to 30 per table/client bucket per five minutes; a trusted reverse proxy must sanitize forwarding headers. Invalid, expired, replayed, wrong-table and revoked credentials return the same 401. No game, catalog, socket-room or controller endpoint accepts these capabilities.
 
 Successful redemption returns a separate `remote-phone-device` capability, bound to the same pair/table/user/seat, held in phone **sessionStorage** for at most 12 hours. The query token is removed from browser history. The device capability can renew only camera credentials, checking persisted revocation, membership, seat, table status and idle age every time. The phone checks every 20 seconds and renews before terminal reconnect. Reloading resumes the device and camera/scan mode within the same browser session; scan controls wait for a desktop ready acknowledgment. The page sends no camera frames to HTTP or storage.
 
@@ -464,7 +521,7 @@ The phone needs neither models nor WASM inference. Optional phone-local recognit
 
 The seat shows **Phone camera · connected** or **Scan mode**. Opponents follow the twin and log while live video is off. Phone hardware controls are best effort: rear camera preference, available lens labels (including ultra-wide), 1080p preference, torch, manual focus/exposure, wake lock and battery status depend on the browser/device. Quality meters only advise on light/detail; distance/heat are hints, not measured sensors. Backgrounded/locked phones can lose capture and must return to this page.
 
-**No camera (manual)** is an explicit persisted seat mode. LP, phases, undo, typing, desktop voice where available, and public twin editing work without camera permission. Phone LP/phase/undo controls and phone voice/STT are follow-ups; the phone capability is not extended to game or voice access.
+**No camera (manual)** is an explicit persisted seat mode. It is hidden for now (see Camera gate). LP, phases, undo, typing, desktop voice where available, and public twin editing work without camera permission. Phone LP/phase/undo controls and phone voice/STT are follow-ups; the phone capability is not extended to game or voice access.
 
 ### Measured phone latency (2026-11-01)
 

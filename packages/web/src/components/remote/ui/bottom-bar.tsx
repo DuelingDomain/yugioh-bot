@@ -24,7 +24,7 @@ export type BarVoice = {
  * History, Back and whose turn it is. Centre: only the ONE shared phase track (the turn player's). Right: the signals, More,
  * the mic and the violet Pass turn. Surrender and Quit match are in More, never beside OK.
  */
-export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, onSurrender, onQuit, exit, practice = false, activity }: {
+export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, onSurrender, onQuit, exit, menuLabel, practice = false, activity }: {
   players: Player[]; turnSeat: number; turn: number; phase: string; canAct: boolean; nextSeat: number; passHot: boolean;
   /** The turn is mine (never true on a solo test table, where one person plays every seat). */ mine: boolean; turnIn: boolean;
   /** The phase before this one in this turn (`previousYgoPhase`), or null on the first phase. */ backTo: string | null;
@@ -32,6 +32,7 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
   onPass: () => void; /** The table measures this bar (--dockh on a phone). */ dockRef?: React.Ref<HTMLDivElement>; undo: ComponentProps<typeof UndoSection>; center?: ReactNode;
   /** Null when there is no mic control (a spectator, or voice is not available at this table). */ voice: BarVoice | null;
   /** Surrender and Quit match (the existing confirm flow, same gates). Each is undefined when the player may not use it. */ onSurrender?: (el: HTMLElement) => void; onQuit?: (el: HTMLElement) => void;
+  /** The Command Deck names this menu ("Duel"), so it is not taken for the top bar's menu. Without it: the plain dots. */ menuLabel?: string;
   /** Website Command Deck: the way back to Duels (or to the tournament). A plain link: the seat stays, the same as the Classic logo. */ exit?: { href: string; label: string };
   /** Solo practice: one seat. Pass turn leads to the player's own next turn, and the Surrender button ends the practice. */ practice?: boolean;
   /** DuelCam: the shared phase track in the dock. `canPhase` gates its clicks; `onPhase` goes forward or asks before going back. */
@@ -78,8 +79,9 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
     aria-label={backTo ? `Back to ${PHASE_LONG[backTo] ?? backTo}` : "No earlier phase"} title={backTo ? `Back to ${PHASE_LONG[backTo] ?? backTo}` : "No earlier phase"}>
     <span aria-hidden="true">◀</span> Back</button>;
   const moreLabel = practice ? "More: end practice and table actions" : activity ? "More: surrender and table actions" : "More: undo, signals, surrender";
-  const moreButton = <button type="button" ref={moreBtn} className={`${s.bmoreBtn} ${more ? s.on : ""}`} aria-haspopup="true" aria-expanded={more} aria-controls="bar-more-panel" aria-label={moreLabel} title={activity ? moreLabel : undefined} data-testid="bar-more"
-    onClick={() => setMore(v => !v)}><Icon name="dots" /></button>;
+  const menuName = menuLabel ? moreLabel.replace(/^More/, `${menuLabel} actions`) : moreLabel;
+  const moreButton = <button type="button" ref={moreBtn} className={`${s.bmoreBtn} ${menuLabel ? s.bmoreNamed : ""} ${more ? s.on : ""}`} aria-haspopup="true" aria-expanded={more} aria-controls="bar-more-panel" aria-label={menuName} title={activity ? menuName : undefined} data-testid="bar-more"
+    onClick={() => setMore(v => !v)}>{menuLabel ? <><Icon name="flag" /><span>{menuLabel}</span></> : <Icon name="dots" />}</button>;
   const nextName = practice ? `Your turn ${turn + 1}` : next?.name ?? "";
   const passTitle = canAct && practice ? `Pass turn: your turn ${turn + 1} starts` : canAct ? `Pass turn to ${next?.name ?? "the next player"}` : turnSeat < 0 ? "No player has the turn yet" : mine ? "You cannot pass the turn now" : `It is ${current?.name ?? "another player"}'s turn`;
   const voiceControl = <>

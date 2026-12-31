@@ -1,4 +1,4 @@
-.shell { width: 100%; }
+.shell { min-width: 0; } /* no width: the page's negative margin must reach both sides */
 .facts { list-style: none; padding: 0; }
 .badge {
   flex: none; padding: 3px 10px; border-radius: 999px;
@@ -6,41 +6,9 @@
   color: var(--pen-ink); font: 700 12px/1.2 var(--font-duel-ui), system-ui, sans-serif; white-space: nowrap;
 }
 
-/* ---------- live camera grid (left stage) ---------- */
+/* ---------- live camera stage (left; the tiles are in seat-stage.module.css) ---------- */
 .camSection { gap: 12px; }
-.camGrid {
-  display: grid; flex: 1; min-height: 0; gap: 12px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: center;
-}
-.camTile {
-  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
-  border: 1px solid var(--duel-rule-lo); border-radius: 12px;
-  background: linear-gradient(180deg, rgb(var(--p2-rgb)/0.72), rgb(var(--p0-rgb)/0.92));
-  box-shadow: 0 24px 60px -30px rgb(0 0 0 / 0.85);
-}
-.camTile[data-live="true"] { border-color: rgb(var(--ok-rgb)/0.35); }
-.camTileEmpty { border-style: dashed; opacity: 0.78; }
-.camStage {
-  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
-  background: radial-gradient(80% 90% at 50% 40%, var(--duel-panel-3) 0%, var(--duel-ground) 75%);
-  display: grid; place-items: center;
-}
 .camVideo { width: 100%; height: 100%; object-fit: contain; display: block; background: var(--duel-ground); }
-.camEmpty { display: grid; justify-items: center; gap: 6px; padding: 18px; text-align: center; }
-.camEmptyIcon {
-  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px;
-  border: 1px solid rgb(var(--accent-rgb)/0.32); background: var(--duel-pen-soft); color: var(--duel-pen-ink);
-}
-.camEmptyTitle { margin: 0; color: var(--duel-ink); font-size: 15px; font-weight: 450; }
-.camEmptySub { margin: 0; color: var(--duel-ink-3); font-size: 12.5px; max-width: 28ch; line-height: 1.4; }
-.camBar {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 8px 12px; border-top: 1px solid var(--duel-rule-lo); background: rgb(var(--p0-rgb)/0.72);
-}
-.camWho { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.camName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--duel-ink); font-size: 13.5px; font-weight: 500; }
-.camMeta { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 
 .closedCard {
   display: grid; place-items: center; align-content: center; gap: 6px; flex: 1; min-height: 260px; padding: 28px;
@@ -67,9 +35,3 @@
 .state { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--duel-ink-3); white-space: nowrap; }
 .on { color: var(--ok); }
 .actions { display: grid; justify-items: center; gap: 8px; }
-.spin { animation: spin 0.9s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
-
-@media (max-width: 780px) {
-  .camGrid { grid-template-columns: minmax(0, 1fr); }
-}

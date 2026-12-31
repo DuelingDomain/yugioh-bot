@@ -42,7 +42,6 @@ it("renders the DuelCam green room with the deck and the rules collapsed", async
   activityLobby();
   await act(async () => undefined);
   expect(screen.getByTestId("remote-lobby-room")).toHaveAttribute("data-greenroom");
-  expect(screen.queryByTestId("lobby-checklist")).toBeNull();
   expect(screen.getByTestId("activity-video-note")).toHaveTextContent("Video is not recorded or saved.");
   expect(screen.queryByText(/kept with no time limit/)).toBeNull();
   expect(screen.queryByText(/The table keeps a copy of the deck/)).toBeNull();
@@ -79,10 +78,46 @@ it("renders the DuelCam green room with the deck and the rules collapsed", async
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByTestId("activity-rules-dialog")).toBeNull();
 
-  // Ready and Start stay at the bottom of the panel; a host alone has no Leave seat.
+  // Ready and Start stay at the bottom of the panel; there is no separate Leave seat.
   expect(screen.getByTestId("ready")).toBeVisible();
   expect(screen.getByTestId("start")).toBeDisabled();
+  // A host alone has nobody to hand the table to, so Spectate says why it is off.
+  expect(screen.getByTestId("spectate")).toBeDisabled();
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("You are the only player.");
+});
+
+it("lets a seated player give up the seat to watch, by button or S, and warns a host first", async () => {
+  vi.mocked(ctl.operation).mockClear();
+  const two = { ...room, seats: [...room.seats, { seat: 1, userId: 17, bot: false, displayName: "Guest", ready: false }] } as unknown as RemoteRoom;
+  const view = (mySeat: number) => <ActivityTableSlotContext.Provider value={slot}><RemoteLobbyRoom room={{ ...two, mySeat }} ctl={ctl} /></ActivityTableSlotContext.Provider>;
+  const { rerender } = render(view(1));
+  await act(async () => undefined);
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("Give up your seat and watch.");
   expect(screen.queryByTestId("leave-seat")).toBeNull();
+  await act(async () => { fireEvent.keyDown(document.body, { key: "s" }); });
+  expect(ctl.operation).toHaveBeenCalledWith("leave", {}, { watch: true });
+
+  // The host hands the table on: the hint names the heir, and S only moves focus to the button.
+  vi.mocked(ctl.operation).mockClear();
+  rerender(view(0));
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("Guest becomes the host.");
+  await act(async () => { fireEvent.keyDown(document.body, { key: "s" }); });
+  expect(ctl.operation).not.toHaveBeenCalled();
+  expect(screen.getByTestId("spectate")).toHaveFocus();
+
+  // A reload or a short disconnect keeps the seat: leaving the page sends no "leave" (the voice channel's presence decides).
+  window.dispatchEvent(new Event("pagehide"));
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/leave"))).toEqual([]);
+
+  // The website lobby has Spectate for a guest too; a private table says why it cannot.
+  cleanup();
+  const web = (visibility: string) => <RemoteLobbyRoom room={{ ...two, mySeat: 1, visibility } as RemoteRoom} ctl={ctl} />;
+  const page = render(web("public"));
+  await act(async () => undefined);
+  expect(screen.getByTestId("spectate")).toBeEnabled();
+  page.rerender(web("private"));
+  expect(screen.getByTestId("spectate")).toBeDisabled();
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("Private table: no spectators.");
 });
 
 it("opens a seated deck with problems at once", async () => {
@@ -195,16 +230,22 @@ it("hides Solo practice once another player sits down", async () => {
   expect(screen.getByTestId("activity-lobby-footer")).toBeInTheDocument();
 });
 
-it("keeps the website lobby unchanged", async () => {
+it("gives the website the same screen, with its own links and notice", async () => {
   render(<RemoteLobbyRoom room={room} ctl={ctl} />);
   await act(async () => undefined);
-  expect(screen.getByTestId("remote-lobby-room")).not.toHaveAttribute("data-greenroom");
-  expect(screen.getByTestId("lobby-checklist")).toBeInTheDocument();
+  expect(screen.getByTestId("remote-lobby-room")).toHaveAttribute("data-greenroom");
+  expect(screen.getByTestId("activity-camera-dock")).toBeVisible();
+  expect(screen.getByTestId("lobby-seat-cam-1")).toBeInTheDocument();
+  expect(screen.getByTestId("copy-invite")).toBeVisible();
   expect(screen.getByText("Remote match history and board-state replays are kept with no time limit by default. Video is not recorded.")).toBeVisible();
+  // Deck and rules open from the same rows as in the Activity.
+  fireEvent.click(screen.getByTestId("activity-deck-toggle"));
   expect(screen.getByTestId("deck-list-step")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("activity-rules-toggle"));
   expect(screen.getByTestId("apply-rules")).toBeInTheDocument();
-  expect(screen.queryByTestId("activity-deck-toggle")).toBeNull();
-  expect(screen.queryByTestId("activity-camera-dock")).toBeNull();
+  // No Discord parts.
+  expect(screen.queryByTestId("activity-video-note")).toBeNull();
+  expect(screen.queryByTestId("activity-seat-invite-1")).toBeNull();
   expect(screen.queryByTestId("lobby-solo-demo")).toBeNull();
   expect(screen.queryByTestId("activity-lobby-footer")).toBeNull();
 });
@@ -221,7 +262,7 @@ it("lets the voice-table host close the table from the header, after a confirmat
 
 it("shows a spectator every seat, live camera slots, the table facts and both ways in", async () => {
   const watched = { ...room, mySeat: -1, visibility: "public", format: undefined, spectatorCount: 2 } as unknown as RemoteRoom;
-  render(<SpectatorLobby ctl={ctl} room={watched} />);
+  render(<SpectatorLobby ctl={ctl} room={watched} video={null} />);
   await act(async () => undefined);
   expect(screen.getByTestId("spectator-facts")).toHaveTextContent("1v1");
   expect(screen.getByTestId("spectator-facts")).toHaveTextContent("2 watching");
