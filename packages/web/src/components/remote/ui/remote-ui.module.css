@@ -2436,6 +2436,9 @@
 @media (hover:none) { .app[data-command-deck] [data-cd-pip] .fctl:not(.fctlOn) { display:none; } }
 .app[data-command-deck] [data-cd-hints] .firstHint { position:static; transform:none; max-width:100%; }
 .app[data-command-deck] :is([data-cd-hero], [data-cd-frame="split"]:not([data-cd-stacked])) .fctl { margin-bottom:var(--cd-dock-inset,0px); }
+/* A full-stage camera runs under the top bar and the dock: the attack target list, the direct attack hint and the proxy chips stay clear of both. */
+.app[data-command-deck] :is([data-cd-hero], [data-cd-frame="split"]:not([data-cd-stacked])) .wclist.wctargets { top:calc(var(--cd-top-safe,60px) + 8px); max-height:calc(100% - var(--cd-top-safe,60px) - var(--cd-dock-inset,0px) - 16px); }
+.app[data-command-deck] :is([data-cd-hero], [data-cd-frame="split"]:not([data-cd-stacked])) .feedGutter { bottom:calc(var(--cd-dock-inset,0px) + 8px); }
 .app[data-command-deck] [data-cd-hints]:has([data-testid="stage-zone-prompt"]) .firstHint { display:none; }
 .app[data-command-deck]:has([data-testid="stage-zone-prompt"]) [data-testid="calibrate-zones-callout"] { display:none; }
 .app[data-command-deck] .seatActions { padding:10px; border-bottom:1px solid var(--line); min-width:0; }

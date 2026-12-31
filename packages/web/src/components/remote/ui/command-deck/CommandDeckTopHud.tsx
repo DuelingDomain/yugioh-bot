@@ -73,7 +73,7 @@ function HudLpPill({ seat }: { seat: HudLpSeat }) {
   };
 
   if (seat.readOnly) return (
-    <span className={cd.lpPill} data-testid={`lp-pill-${seat.seat}`} data-turn={seat.turn ? "true" : undefined}>
+    <span className={cd.lpPill} data-testid={`lp-pill-${seat.seat}`} data-lp-seat={seat.seat} data-turn={seat.turn ? "true" : undefined}>
       <span className={cd.lpPipDot} style={{ "--c": seat.color } as CSSProperties} />
       <span className={cd.lpText}>
         <span className={cd.lpName}>{seat.name}</span>
@@ -92,6 +92,7 @@ function HudLpPill({ seat }: { seat: HudLpSeat }) {
         type="button"
         className={cd.lpPill}
         data-testid={`lp-pill-${seat.seat}`}
+        data-lp-seat={seat.seat}
         data-turn={seat.turn ? "true" : undefined}
         aria-current={seat.turn ? "true" : undefined}
         data-direct={directive ? "true" : undefined}
@@ -105,7 +106,7 @@ function HudLpPill({ seat }: { seat: HudLpSeat }) {
         <span className={cd.lpPipDot} style={{ "--c": seat.color } as CSSProperties} />
         <span className={cd.lpText}>
           <span className={cd.lpName}>{seat.name}</span>
-          <span className={cd.lpValue} data-low={seat.lp < 2500 ? "true" : undefined}>
+          <span className={cd.lpValue} data-testid={`lp-value-${seat.seat}`} data-low={seat.lp < 2500 ? "true" : undefined}>
             {seat.lp.toLocaleString()}
           </span>
         </span>

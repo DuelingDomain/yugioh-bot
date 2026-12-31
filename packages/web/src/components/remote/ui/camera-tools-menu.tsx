@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FeedbackPreference } from "@/components/settings/vision-feedback-setting";
@@ -79,7 +80,10 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   const who = you ? "my" : `${name}'s`;
   const seatLive = !!hub.sourceFor(seat);
   const activityUi = !!useActivityTableSlot() || inActivity();
+  // On the Command Deck my camera tools sit in the closed "Players" panel, so the answer to S and Shift+R also shows on the stage.
+  const deckSlot = you && (rescanBusy || (tapOwn && tapState === "ready")) && typeof document !== "undefined" ? document.querySelector("[data-cd-watcher-status]") : null;
   return <>
+    {deckSlot ? createPortal(<span role="status" data-cd-rescan="" data-testid="cd-rescan-state">{rescanLabel}</span>, deckSlot) : null}
     <div className={s.toolsBar}>
       {you ? <button type="button" className={`${s.toolsBtn} ${s.rescanBtn}`} data-testid={`rescan-${seat}`} aria-keyshortcuts="S Shift+R" aria-label="Rescan field" aria-busy={rescanBusy || undefined} disabled={!canScan}
         title={canScan ? `Rescan field: ${tapOwn ? "read the cards on the mat again" : "read every card on the mat again"} (S or Shift+R)` : rescanBusy ? "Rescanning the field…" : "Rescan needs the camera on and the duel live (S or Shift+R)"}

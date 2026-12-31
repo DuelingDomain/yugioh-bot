@@ -379,6 +379,7 @@
 .stageHints:empty { display: none; }
 .watcherSlot { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .watcherSlot:empty { display: none; }
+.watcherSlot > [data-cd-rescan] { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--cd-border-strong); background: var(--cd-glass-strong); color: var(--cd-ink); font-size: 12px; font-weight: 700; }
 .stageHints > * { pointer-events: auto; }
 
 /* ============ Stage Layouts ============ */
