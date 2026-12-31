@@ -22,6 +22,11 @@ const bothView = (context: BrowserContext) => context.addInitScript(() => {
 const detectionAdvanced = (page: Page, lobby = false) => page.getByTestId(lobby ? "lobby-detection-advanced" : "detection-advanced").locator("summary").click();
 test.beforeEach(async ({ context }) => { await bothView(context); });
 // The open pages send actions too (camera, detection mode), so a hand-made action retries once the table moved on (409 STALE_SEQUENCE).
+/** The Command Deck keeps each player's hand, piles, camera tools and card list under "Players". */
+const playersPanel = async (page: Page, open = true) => {
+  const summary = page.getByLabel("Player camera, hand and piles");
+  if (await summary.evaluate(el => (el.parentElement as HTMLDetailsElement).open) !== open) await summary.click();
+};
 async function postAction(request: APIRequestContext, path: string, action: Record<string, unknown>) {
   for (let attempt = 0; ; attempt++) {
     const { lastSeq } = await (await request.get(path)).json();
@@ -131,15 +136,16 @@ test.describe("remote duels screen, solo", () => {
     expect(activation.action.respondsTo).toBe(opponent.id);
     expect(activated.state.seats[0].knownHand).toContainEqual(expect.objectContaining({ cardId: 5318639 }));
 
-    const graveyard = page.getByTestId("field-0").locator('[data-zone="gy"]');
-    await expect(graveyard).toHaveAttribute("aria-label", /top card Mystical Space Typhoon/);
+    await playersPanel(page);
+    const graveyard = page.getByTestId("seat-pile-0-graveyard");
+    await expect(graveyard).toHaveAttribute("title", /top: Mystical Space Typhoon/);
     const settled = (await room()).state.seats[0];
     expect(settled.handCount).toBe(before - 1);
     expect(settled.knownHand ?? []).toHaveLength(0);
     // The auto-Graveyard toast has the same single Undo as the bar.
     await expect(page.getByTestId("toasts")).toContainText("Mystical Space Typhoon → GY", { timeout: 15_000 });
     await page.getByTestId("auto-gy-undo").click();
-    await expect(graveyard).not.toHaveAttribute("aria-label", /top card Mystical Space Typhoon/);
+    await expect(graveyard).not.toHaveAttribute("title", /top: Mystical Space Typhoon/);
     const undone = await room();
     expect(undone.state.seats[0].handCount).toBe(before);
     expect(undone.state.seats[0].knownHand ?? []).toHaveLength(0);
@@ -199,6 +205,10 @@ test.describe("remote duels screen, solo", () => {
     await expect(rescan).toBeDisabled();
     await page.getByTestId("camera-on-feed").click();
     await expect(rescan).toBeEnabled({ timeout: 30_000 });
+    await page.keyboard.press("s");
+    await expect(page.getByTestId("cd-rescan-state")).toHaveText("Rescanning…");
+    await expect(page.getByTestId("cd-rescan-state")).toHaveCount(0, { timeout: 15_000 });
+    await playersPanel(page);
     for (const run of [() => rescan.click(), () => page.keyboard.press("Shift+R"), () => page.keyboard.press("s")]) {
       await run();
       await expect(label).toHaveText("Rescanning…");
@@ -253,6 +263,8 @@ test.describe("remote duels screen, solo", () => {
         getSnapshot: () => ({ status: "watching", tracks: field.tracks, pileTouchedAt: { GY: field.touch }, metrics: {} }),
         confirm() {}, dismiss() {}, forget() {}, resetBaselines() {}, scanNow() {}, setCalibration() {}, start() {}, dispose() {}, subscribe: () => () => {}, subscribeState: () => () => {},
       };
+      // The camera follows the Graveyard and Banished only when this browser opts in.
+      localStorage.setItem("dd-remote-auto-piles", "1");
       const calibration = { version: 1, layout: 3, corners: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], orientation: { playerSide: "top", mirrored: false } };
       localStorage.setItem("dd-field-watcher:v1:900000000000000001:101:0", JSON.stringify({ enabled: true, calibration, placed: true }));
     });
@@ -266,7 +278,7 @@ test.describe("remote duels screen, solo", () => {
     const arrival = await page.evaluate(() => ({ firstSeen: performance.now(), origin: performance.timeOrigin }));
     await act({ type: "twin.move", cardRef: "played", zone: "graveyard", source: "auto", faceUp: true,
       cam: { by: "camera", seenAt: Math.round(arrival.origin + arrival.firstSeen - 500), sentAt: Math.round(arrival.origin + arrival.firstSeen + 1) } });
-    await expect(page.getByTestId("field-0").locator('[data-zone="gy"]')).toHaveAttribute("aria-label", /top card Mystical Space Typhoon/);
+    await expect(page.getByTestId("seat-pile-0-graveyard")).toHaveAttribute("title", /top: Mystical Space Typhoon/);
 
     const unread = (id: string, firstSeen?: number) => page.evaluate(([id, firstSeen]) => {
       const w = window as unknown as { __pileReader: { tracks: unknown[]; touch: number }; __e2eField: { handle: (event: unknown) => void } };
@@ -348,10 +360,10 @@ test.describe("remote duels screen, solo", () => {
     await expect(page.getByTestId("remote-table")).toBeVisible();
     await expect(page.getByTestId("remote-table")).toHaveAttribute("data-mode", "1v1");
     await shot(page, "1v1-1920-initial");
-    // The turn player's phase boxes sit in the player's panel under the camera. The one slim bar (turn, Undo, Pass turn) sits at the bottom of the table.
-    const [feedBox, phaseBox, railBox, seatBox] = await Promise.all([page.getByTestId("feed-box-0").boundingBox(), page.getByTestId("phase-main1").boundingBox(), page.getByTestId("rail").boundingBox(), page.getByTestId("seat-0").boundingBox()]);
-    expect(phaseBox!.y).toBeGreaterThanOrEqual(feedBox!.y + feedBox!.height - 1);
-    expect(railBox!.y).toBeGreaterThan(seatBox!.y + seatBox!.height - 1);
+    // The phases, Undo and Pass turn are in the one dock at the bottom of the table.
+    await expect(page.getByTestId("rail").getByTestId("phase-main1")).toBeVisible();
+    const railBox = (await page.getByTestId("rail").boundingBox())!;
+    expect(railBox.y).toBeGreaterThan(page.viewportSize()!.height / 2);
     await page.getByTestId("phase-main1").click();
     await expect(page.getByTestId("phase-main1")).toHaveAttribute("aria-current", "step");
     await expect(page.getByTestId("banner")).toBeVisible();
@@ -359,11 +371,11 @@ test.describe("remote duels screen, solo", () => {
     // The LP total opens the quick LP popover; the step buttons are in it.
     await page.locator('[data-lp-seat="0"]').click();
     await page.getByRole("button", { name: "E2E Alice minus 500" }).click();
-    await expect(lp).toContainText(String(before - 500));
+    await expect(lp).toContainText((before - 500).toLocaleString("en-US"));
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("undo")).toBeEnabled();
     await page.keyboard.press("Control+z");
-    await expect(lp).toContainText(String(before));
+    await expect(lp).toContainText(before.toLocaleString("en-US"));
     await page.getByTestId("log-button").click();
     await expect(page.getByTestId("log-drawer")).toBeVisible();
     await page.keyboard.press("Escape");
@@ -1293,6 +1305,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
       await attacker.addInitScript(id => { try { localStorage.setItem(`dd-remote-webcam-only:v1:${id}`, "1"); } catch { /* storage blocked */ } }, 101 + turn);
       const page = await attacker.newPage(); await page.goto(`/duels/remote/${slug}`);
       await expect(page.getByTestId(`fwrap-${other}`)).toBeHidden();
+      await playersPanel(page);
       await page.getByTestId(`wc-cards-${turn}`).getByRole("button").first().focus(); await page.keyboard.press("Enter");
       await page.getByRole("button", { name: "Attack from here" }).click();
       const targets = page.getByTestId(`wc-cards-${other}`); await expect(targets).toBeVisible(); await expect(targets).toHaveAttribute("data-targets", "true"); await expect(page.getByTestId(`direct-hint-${other}`)).toBeVisible();
@@ -1303,7 +1316,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
       const pendingTarget = async () => (await (await attacker.request.get(`/api/remote/${slug}`)).json()).state.attack?.targetCardRef;
       await expect(async () => {
         if (await pendingTarget() === `seat${other}`) return;
-        if (await targets.getAttribute("data-targets") !== "true") { await page.getByTestId(`wc-cards-${turn}`).getByRole("button").first().focus(); await page.keyboard.press("Enter"); await page.getByRole("button", { name: "Attack from here" }).click(); }
+        if (await targets.getAttribute("data-targets") !== "true") { await playersPanel(page); await page.getByTestId(`wc-cards-${turn}`).getByRole("button").first().focus(); await page.keyboard.press("Enter"); await page.getByRole("button", { name: "Attack from here" }).click(); }
         await targets.getByRole("button", { name: /Origin fixture 1/ }).click();
         await expect.poll(pendingTarget, { timeout: 12_000 }).toBe(`seat${other}`);
       }).toPass({ timeout: 100_000 });
@@ -1320,6 +1333,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
       const slug = await startTwoPlayerTable(alice.request, bob.request);
       const page = await alice.newPage(); await page.goto(`/duels/remote/${slug}`);
       const rescan = page.getByTestId("field-rescan-1");
+      await playersPanel(page);
       await page.getByTestId("camera-tools-1").click();
       await expect(rescan).toBeVisible(); await expect(page.getByTestId("field-rescan-0")).toHaveCount(0);
       await rescan.click();
@@ -1455,14 +1469,15 @@ test.describe("remote duels screen, moving cards by hand", () => {
     for (const [w, h] of SHOTS ? [[1920, 1080], [1366, 768], [360, 700]] : []) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300); await shot(page, `banish-zone-${w}`); }
   });
 
-  test("one card seen twice: both copies get a 2x badge and no merge line asks; the copies stay (they can be real)", async ({ page, context }) => {
+  test("one card seen twice: no merge line asks; both copies stay in the card list (they can be real)", async ({ page, context }) => {
     const slug = await soloTable(context.request, 2); const room = await seed(context, slug);
     // A second Mystical Space Typhoon in another Spell/Trap Zone, seen at once with the first (copy proof): the same public card twice on one field.
     const before = await room() as unknown as { lastSeq: number };
     const placed = await context.request.post(`/api/remote/${slug}/actions`, { data: { baseSeq: before.lastSeq, action: { idempotencyKey: crypto.randomUUID(), type: "twin.place", source: "auto", copyProof: { simultaneousQuads: 2, at: Date.now() }, actorSeat: 0, seat: 0, zone: "spell-trap", card: { ref: "mst2", cardId: 5318639, name: "Mystical Space Typhoon", slot: 3, faceUp: true, position: "attack" } } } });
     expect(placed.status(), await placed.text()).toBe(200);
     await page.goto(`/duels/remote/${slug}`);
-    await expect(page.getByTestId("field-0").getByTestId("dup-badge")).toHaveText(["2\u00d7", "2\u00d7"]);
+    await playersPanel(page);
+    await expect(page.getByTestId("wc-cards-0").getByRole("button", { name: /Mystical Space Typhoon/ })).toHaveCount(2);
     // Simultaneous physical copies are kept: the table no longer shows the Merge / Two copies line.
     await expect(page.getByTestId("dup-banner-0")).toHaveCount(0);
     expect((await room()).state.seats[0].twin.filter(card => card.zone === "spell-trap")).toHaveLength(2);
@@ -1681,13 +1696,13 @@ test.describe("remote duels screen, two players on LiveKit", () => {
       const before = Number((await lp(b).textContent())?.replace(/\D/g, ""));
       await a.locator('[data-lp-seat="0"]').click();
       await a.getByRole("button", { name: "E2E Alice minus 500" }).click();
-      await expect(lp(a)).toContainText(String(before - 500));
+      await expect(lp(a)).toContainText((before - 500).toLocaleString("en-US"));
       await a.keyboard.press("Escape");
-      await expect(lp(b)).toContainText(String(before - 500));
+      await expect(lp(b)).toContainText((before - 500).toLocaleString("en-US"));
       await expect(a.getByTestId("undo")).toBeEnabled();
       await a.getByTestId("undo").click();
-      await expect(lp(a)).toContainText(String(before));
-      await expect(lp(b)).toContainText(String(before));
+      await expect(lp(a)).toContainText(before.toLocaleString("en-US"));
+      await expect(lp(b)).toContainText(before.toLocaleString("en-US"));
       await shot(b, "two-players-undo");
     } finally { await Promise.allSettled([alice.close(), bob.close()]); }
   });
@@ -3224,35 +3239,33 @@ test.describe("remote duels screen, card logic", () => {
 test.describe("remote duels screen, Auto-detect off", () => {
   test.beforeEach(async ({ context }) => { await authenticatePlayer(context.request, { userId: 101 }, process.env.E2E_AUTH_SECRET!, process.env.E2E_REMOTE_UI_URL!); });
 
-  test("with Auto-detect off my feed says so and why, fits at every size, and Advanced switches it back", async ({ page, context }) => {
+  test("with Auto-detect off my table says so and why, fits at every size, and Advanced switches it back", async ({ page, context }) => {
     await fakeCamera(page, "16:9");
     await page.addInitScript(() => { localStorage.setItem("dd-remote-tap-offer:v1:101", "switch"); localStorage.setItem("dd-remote-tap-reason:v1:101", "slow"); });
     const slug = await soloTable(context.request, 2);
     await page.goto(`/duels/remote/${slug}`);
     await page.getByTestId("camera-on-feed").click();
-    const banner = page.getByTestId("tap-off-banner");
-    await expect(banner).toContainText("Auto-detect off — cards are read only when you tap", { timeout: 30_000 });
-    await expect(banner).toContainText("Switched because this computer looked slow");
-    for (const [width, height] of [[1920, 1080], [2560, 1440], [1366, 768]] as const) {
+    const status = page.getByTestId("field-watcher-status");
+    await expect(status).toHaveText("Auto-detect off", { timeout: 30_000 });
+    await status.hover();
+    await expect(page.getByTestId("field-watcher-details")).toContainText("Switched because this computer looked slow");
+    for (const [width, height] of [[1920, 1080], [2560, 1440], [1366, 768], [390, 844]] as const) {
       await page.setViewportSize({ width, height }); await page.waitForTimeout(250);
       await shot(page, `auto-detect-off-${width}`);
-      const box = await banner.boundingBox(), video = await page.getByTestId("feed-box-0").boundingBox();
-      // The strip sits under the video, inside the screen and two lines tall at most: it never covers a card a tap has to reach.
-      expect(box && video && box.y >= video.y + video.height - 1 && box.x >= 0 && box.x + box.width <= width && box.height <= 48, `${width}x${height} strip under video`).toBe(true);
+      const box = (await status.boundingBox())!, hud = (await page.getByTestId("cd-top-hud").boundingBox())!;
+      expect(box.x >= 0 && box.x + box.width <= width && box.y >= hud.y + hud.height - 1, `${width}x${height} pill below the top bar`).toBe(true);
     }
-    await page.getByTestId("feed-box-0").hover();
-    await expect(page.getByTestId("zone-grid-adjust")).toHaveCount(0);
-    // Tap mode: a tap near the top of the feed is the only way to read a card, so it must reach the feed and start a read.
     await page.setViewportSize({ width: 1366, height: 768 }); await page.waitForTimeout(250);
-    const video = (await page.getByTestId("feed-box-0").boundingBox())!, x = video.x + video.width * 0.85, y = video.y + 60;
-    expect(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('[data-testid="feed-box-0"]'), [x, y]), "tap target is the feed").toBe(true);
-    await page.mouse.click(x, y);
+    // Tap mode: a tap on a card is the only way to read it. With my camera on the big stage a tap starts a read.
+    await page.getByTestId("cd-pip-swap").click(); await page.waitForTimeout(600);
+    const video = (await page.getByTestId("feed-box-0").boundingBox())!;
+    await page.mouse.click(video.x + video.width * 0.7, video.y + video.height * 0.4);
     await expect(page.locator('[data-testid="reticle"], [data-testid="recognition-tray"], [role="status"]:has-text("Reading card")')).not.toHaveCount(0, { timeout: 10_000 });
     await page.keyboard.press("Escape");
     await page.getByTestId("feed-box-0").hover();
     await detectionAdvanced(page);
     await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
-    await expect(banner).toHaveCount(0);
+    await expect(status).not.toHaveText("Auto-detect off");
     expect(await page.evaluate(() => localStorage.getItem("dd-remote-tap-offer:v1:101"))).toBe("keep");
   });
   test("other seats see a tap-mode card list, with LP and piles kept, until Auto-detect resumes", async ({ browser }) => {
