@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { watchVideoFrames } from "@/lib/remote/video-protocol";
 import type {RemoteFieldCard,TwinCard} from '@yugidraft/shared/remote';
 import {hitTrackedCards} from '@/lib/remote/field-track-cache';
@@ -8,6 +9,7 @@ import { sameObservedCard } from "./model";
 import { loadCards, warmCardArt } from "./catalog";
 import { Icon } from "./icons";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
+import { StageHintSlot } from "./command-deck/stage-hint-slot";
 import type { Rect } from "./popup";
 import { attachOwnFeed, detachOwnFeed, detectCards, type BoardRead, type Peek } from "./recognizer";
 import { hitTest, neighbour, readableCards, toFeedCards, type FeedCard, type Pt } from "./quads";
@@ -153,6 +155,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
   const backs = useFieldBacks(seat);
   const peerVision = usePeerVision(seat);
   // A remote camera this viewer hid (Hide or Report) shows nothing: the video is not attached, so no frame of it reaches the screen.
+  const hintSlot = useContext(StageHintSlot);
   const safety = useCameraSafety(), veiled = !you && !!safetyControls && !!safety?.hidden(seat);
   const source = veiled ? null : hub.sourceFor(seat);
   const video = useRef<HTMLVideoElement>(null); const wrap = useRef<HTMLDivElement>(null); const cam = useRef<HTMLDivElement>(null); const holder = useRef<HTMLDivElement>(null);
@@ -686,7 +689,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
       {tip && tipContent && !frozen ? <div className={s.peek2} ref={tipBox} data-testid="hover-tip" style={{ left: tip.left, top: tip.top, transform: tip.flip ? "translateX(calc(-100% - 28px))" : undefined }} aria-hidden="true">
         <b>{tipContent.label}</b>{tipContent.detail ? <em>{tipContent.detail}</em> : null}{tipContent.hint && tip.wide ? <span className={s.peekKey} data-testid="hover-tip-key"><kbd>E</kbd>{tipContent.hint}</span> : null}</div> : null}
       {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} visible={(gridOn && !tapSeat) || !!openZones?.length} rotated={rotated} openZones={openZones} onControlsEnter={calmHover} /> : null}
-      {source && !frozen && you ? <FirstRunHint camRef={cam} /> : null}
+      {source && !frozen && you ? hintSlot ? createPortal(<FirstRunHint camRef={cam} />, hintSlot) : <FirstRunHint camRef={cam} /> : null}
       <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} frozen={isFrozen} rotated={rotated} onProxyEnter={calmHover} />
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} rotated={rotated} /> : null}
       {source && !frozen && liveHover && box ? <svg className={s.quads} style={boxStyle} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="live-hover-quads">

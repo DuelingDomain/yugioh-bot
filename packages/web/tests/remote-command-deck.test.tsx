@@ -301,6 +301,8 @@ describe("Command Deck integration in RemoteTableScreen", () => {
 
     // Opponent is hero, self (seat 0) is PiP; Swap flips them.
     expect(screen.getByTestId("cd-self-pip")).toHaveAttribute("data-cd-pip", "0");
+    // Hints and setup prompts of the small self-view have their own place on the stage.
+    expect(screen.getByTestId("cd-stage-hints")).toHaveAttribute("data-corner", "br");
     fireEvent.click(screen.getByTestId("cd-pip-swap"));
     expect(screen.getByTestId("cd-self-pip")).toHaveAttribute("data-cd-pip", "1");
 

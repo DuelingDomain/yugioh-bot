@@ -359,6 +359,26 @@
   pointer-events: auto;
 }
 
+/* First-run hint and setup prompts of your camera, clear of the self-view and the HUD: under the top HUD, or above the dock when the self-view is at the top. */
+.stageHints {
+  position: absolute;
+  top: var(--cd-top-safe);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--cd-z-top-hud) - 2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+.stageHints[data-corner="tl"],
+.stageHints[data-corner="tr"] { top: auto; bottom: 84px; }
+.stageHints:empty { display: none; }
+.stageHints > * { pointer-events: auto; }
+
 /* ============ Stage Layouts ============ */
 .stage {
   position: relative;
@@ -932,3 +952,21 @@
 @media (prefers-reduced-motion:reduce) { .cdRoot .stage { animation:none; } }
 
 .stage[data-cd-layout]:has(.guidedSlot) { padding-top:var(--cd-top-safe); }
+
+/* Phone: the HUD takes two rows and the dock spans the screen (its own two rows are in remote-ui.module.css). */
+@media (max-width: 639px) {
+  .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
+  .cdRoot .topHud > :last-child { margin-left: auto; }
+  .cdRoot .dockWrap { left: 8px; right: 8px; bottom: 8px; transform: none; width: auto; max-width: none; padding: 0; }
+  .cdRoot .seatActionsPanel { position: fixed; top: 112px; left: 8px; right: 8px; width: auto; max-width: none; }
+  .cdRoot .stageHints { top: 112px; }
+  .cdRoot .stageHints[data-corner="tl"],
+  .cdRoot .stageHints[data-corner="tr"] { top: auto; bottom: 132px; }
+  /* A phone has no free bottom corner: with the self-view at the bottom, card notices sit under the HUD and take the hints' place. */
+  .cdRoot[data-pip-corner^="b"] .notices { justify-content: flex-start; align-items: center; padding-top: 108px; }
+  .cdRoot[data-pip-corner^="b"]:has(.notices [data-count]:not([data-count="0"])) .stageHints { display: none; }
+}
+/* A self-view in the bottom-left corner: the card notices move to the right. */
+@media (min-width: 640px) {
+  .cdRoot[data-pip-corner="bl"] .notices { align-items: flex-end; }
+}

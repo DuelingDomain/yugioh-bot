@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Player } from "../chrome";
 import { SelfCamPip } from "./SelfCamPip";
+import { StageHintSlot } from "./stage-hint-slot";
 import type { PipPrefs } from "./pip-state";
 import s from "../remote-ui.module.css";
 import cd from "./command-deck.module.css";
@@ -60,6 +61,7 @@ export function CommandDeckStage({
     return () => observer.disconnect();
   }, [stageRef]);
   const [swapped, setSwapped] = useState(false);
+  const [hintSlot, setHintSlot] = useState<HTMLDivElement | null>(null);
   const [spotlightSeat, setSpotlightSeat] = useState<number | null>(null);
 
   const seatCount = seatIds.length;
@@ -148,17 +150,17 @@ export function CommandDeckStage({
         ) : null}
 
         {stageOverlays}
+        {(is1v1 && !fieldOpen) || layoutMode === "practice" ? <div ref={setHintSlot} className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints" /> : null}
 
         {layoutMode === "practice" ? (
           <div className={cd.heroSlot} data-cd-hero={seatIds[0]}>
-            {seatIds.map(seat => renderSeat(seat))}
+            <StageHintSlot.Provider value={hintSlot}>{seatIds.map(seat => renderSeat(seat))}</StageHintSlot.Provider>
           </div>
         ) : is1v1 ? (
           // Stable keyed wrappers keep each SeatPanel and live video attached across every layout.
-          seatIds.map((seat, index) => (
-            <SelfCamPip
-              key={seat}
-              mode={fieldOpen ? "classic" : layoutMode === "1v1-split" ? "split" : seat === heroSeat1v1 ? "hero" : "pip"}
+          seatIds.map((seat, index) => { const mode = fieldOpen ? "classic" : layoutMode === "1v1-split" ? "split" : seat === heroSeat1v1 ? "hero" : "pip"; return (
+            <StageHintSlot.Provider key={seat} value={mode === "pip" || mode === "hero" ? hintSlot : null}><SelfCamPip
+              mode={mode}
               splitIndex={index}
               stageRef={stageRef}
               prefs={pipPrefs}
@@ -173,8 +175,8 @@ export function CommandDeckStage({
               label={nameOf(seat)}
             >
               {renderSeat(seat)}
-            </SelfCamPip>
-          ))
+            </SelfCamPip></StageHintSlot.Provider>
+          ); })
         ) : activeSpotlight !== null ? (
           <>
             {renderTileWithSpotlight(activeSpotlight)}

@@ -85,6 +85,7 @@ export function SelfCamPip({
   const pipRef = useRef<HTMLDivElement>(null);
   const [stageRect, setStageRect] = useState<PipStageRect>({ width: 1280, height: 720 });
   const [topSafe, setTopSafe] = useState(64);
+  const [dock, setDock] = useState({ safe: 82, width: 800 });
   const [expanded, setExpanded] = useState(false);
   const [ghost, setGhost] = useState(false);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -100,12 +101,19 @@ export function SelfCamPip({
     if (!el) return;
     const table = el.closest('[data-testid="remote-table"]');
     const hud = table?.querySelector<HTMLElement>('[data-testid="cd-top-hud"]');
+    const bar = table?.querySelector<HTMLElement>('[data-testid="cd-dock-wrap"]');
     const measure = () => {
       const rect = el.getBoundingClientRect();
       const width = rect.width || el.clientWidth || 1280;
       const height = rect.height || el.clientHeight || 720;
       const hudRect = hud?.getBoundingClientRect();
       setTopSafe(hudRect?.height ? Math.max(16, hudRect.bottom - rect.top + 10) : 64);
+      // The dock is one row on a desktop and two on a phone: keep the self-view above the height it has.
+      const barRect = bar?.getBoundingClientRect();
+      if (barRect?.height) {
+        const next = { safe: Math.round(rect.bottom - barRect.top + 8), width: Math.round(barRect.width) };
+        setDock(prev => (prev.safe === next.safe && prev.width === next.width ? prev : next));
+      }
       setStageRect(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
     };
     measure();
@@ -116,6 +124,7 @@ export function SelfCamPip({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     if (hud) ro.observe(hud);
+    if (bar) ro.observe(bar);
     return () => ro.disconnect();
   }, [stageRef, mode]);
 
@@ -179,7 +188,7 @@ export function SelfCamPip({
   // Expand never makes a hand-resized frame smaller.
   const expandedWidth = Math.max(baseWidth, Math.min(PIP_EXPANDED_MAX_WIDTH, Math.max(320, Math.round(stageRect.width * 0.38))));
   const desiredWidth = expanded ? expandedWidth : baseWidth;
-  const dockSafeBottom = desiredWidth + 16 > (stageRect.width - 800) / 2 ? 82 : 16;
+  const dockSafeBottom = desiredWidth + 16 > (stageRect.width - dock.width) / 2 ? dock.safe : 16;
   const bounds = computePipBounds(stageRect, dockSafeBottom);
   bounds.top = topSafe;
   // The HUD and dock can leave less room than the preferred width, especially on a short stage.
@@ -341,10 +350,13 @@ export function SelfCamPip({
   };
 
   const splitWidth = Math.max(1, (stageRect.width - 32) / 2);
+  // A phone stacks the two cameras above the dock; side by side they would be two slivers.
+  const stacked = stageRect.width < 640;
+  const stackHeight = Math.max(1, (stageRect.height - topSafe - dock.safe - 8) / 2);
   const frame = mode === "pip"
     ? { width: activeWidth, height: activeHeight, x: pos.x, y: pos.y }
     : mode === "split"
-      ? { width: splitWidth, height: Math.max(1, stageRect.height - topSafe - 10), x: 12 + splitIndex * (splitWidth + 8), y: topSafe }
+      ? stacked ? { width: Math.max(1, stageRect.width - 24), height: stackHeight, x: 12, y: topSafe + splitIndex * (stackHeight + 8) } : { width: splitWidth, height: Math.max(1, stageRect.height - topSafe - 10), x: 12 + splitIndex * (splitWidth + 8), y: topSafe }
       : { width: stageRect.width, height: stageRect.height, x: 0, y: 0 };
 
   return (
@@ -359,6 +371,7 @@ export function SelfCamPip({
       data-cd-split-seat={mode === "split" ? seat : undefined}
       data-cd-pip={mode === "pip" ? seat : undefined}
       data-corner={prefs.corner}
+      data-cd-stacked={mode === "split" && stacked ? "" : undefined}
       data-expanded={expanded ? "true" : undefined}
       data-dragging={dragPos !== null ? "true" : undefined}
       data-resizing={resizeWidth !== null ? "true" : undefined}

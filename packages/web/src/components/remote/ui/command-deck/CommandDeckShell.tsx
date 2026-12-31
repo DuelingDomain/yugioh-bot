@@ -50,6 +50,8 @@ export function CommandDeckShell({
       const frame = root.getBoundingClientRect();
       const meets = !!box?.width && box.left - frame.left < NOTICE_LEFT + NOTICE_WIDTH + NOTICE_GAP;
       root.style.setProperty("--cd-notice-bottom", `${meets ? Math.ceil(frame.bottom - box!.top) + NOTICE_GAP : NOTICE_LEFT}px`);
+      // The dock lies over the bottom of a full camera: that camera's own controls stay above it.
+      root.style.setProperty("--cd-dock-inset", `${box?.height ? Math.ceil(frame.bottom - box.top) : 0}px`);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -93,7 +95,7 @@ export function CommandDeckShell({
   const is1v1 = stage.seatIds.length === 2 && !stage.practice;
 
   return (
-    <div ref={rootRef} className={stage.fieldOpen ? s.shell : cd.cdRoot} data-command-deck={stage.fieldOpen ? undefined : ""} data-testid={stage.fieldOpen ? "classic-field-shell" : "command-deck-shell"}>
+    <div ref={rootRef} className={stage.fieldOpen ? s.shell : cd.cdRoot} data-command-deck={stage.fieldOpen ? undefined : ""} data-pip-corner={stage.fieldOpen ? undefined : pipPrefs.corner} data-testid={stage.fieldOpen ? "classic-field-shell" : "command-deck-shell"}>
       {departureSlot}
       {stage.fieldOpen ? classicTop : <CommandDeckTopHud
         {...topHud}

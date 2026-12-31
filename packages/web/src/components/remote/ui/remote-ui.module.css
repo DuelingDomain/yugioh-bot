@@ -1557,6 +1557,8 @@
 @media (prefers-reduced-motion:reduce){.pile{animation:none}.pileArt{transition:none}}
 
 .zgcontrols{position:absolute;z-index:4;pointer-events:auto;max-height:calc(100% - 48px);overflow:auto}
+.zgstage{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;padding:6px;border-radius:14px;border:1px solid var(--line2);background:rgb(11 7 22);box-shadow:0 8px 24px rgb(0 0 0/.5)}
+.zgstage .fzbtn{height:32px}
 /* Narrow feeds: the status chips wrap to two rows, so the side picker starts below them and never covers the zone labels' chips. */
 @media (max-width:480px){.zgcontrols{top:62px!important}}
 
@@ -2441,6 +2443,12 @@
 .app[data-command-deck] .seat :is(.camq,.camsel,.dwarn) { display:none; }
 .app[data-command-deck] [data-cd-pip] .nofeed { padding:36px 8px 10px; font-size:12px; gap:8px; }
 .app[data-command-deck] [data-cd-pip] .nofeed > .ic { width:22px; height:22px; }
+/* The small self-view keeps its picture clear: camera controls are in Settings, hints are on the stage. */
+.app[data-command-deck] [data-cd-pip] .fctl:not(.fctlOn) { display:none; }
+.app[data-command-deck] [data-cd-hints] .firstHint { position:static; transform:none; max-width:100%; }
+.app[data-command-deck] :is([data-cd-hero], [data-cd-frame="split"]:not([data-cd-stacked])) .fctl { margin-bottom:var(--cd-dock-inset,0px); }
+.app[data-command-deck] [data-cd-hints]:has([data-testid="stage-zone-prompt"]) .firstHint { display:none; }
+.app[data-command-deck]:has([data-testid="stage-zone-prompt"]) [data-testid="calibrate-zones-callout"] { display:none; }
 .app[data-command-deck] .seatActions { padding:10px; border-bottom:1px solid var(--line); min-width:0; }
 .app[data-command-deck] .seatActions h3 { margin:0 0 8px; font-size:14px; }
 .app[data-command-deck] .seatActions .toolsBar { position:static; display:flex; margin-bottom:8px; }
@@ -2468,6 +2476,14 @@
 .app[data-command-deck] .bar .bsig { overflow:visible; }
 .app[data-command-deck] .bar .bsig [aria-haspopup=menu] { width:auto; padding:0 9px; gap:5px; font-size:12px; }
 .app[data-command-deck] .bar .bsig kbd { display:inline; }
+/* Phone: the shared two-row bar (phases, then More and Pass); the deck's one-row flex above must not flatten it. */
+@media (max-width:900px){
+  .app[data-command-deck] .bar { height:auto; display:grid; gap:6px 8px; padding:6px 8px; }
+  .app[data-command-deck] .bar .dpanel:not([data-open]) { display:none; }
+  .app[data-command-deck] .bar .ptshared { grid-template-columns:repeat(6,minmax(0,1fr)); width:100%; }
+  .app[data-command-deck] .bar .ubtn { width:auto; height:44px; }
+  .app[data-command-deck] .bar :is(.pback,.pass) { height:44px; }
+}
 .app[data-command-deck] .bar [data-testid="hand-effect-button"] { display:none; }
 .app[data-command-deck] .bar .dmore > .bmoreBtn { height:30px; width:28px; }
 .app[data-command-deck] .bar .pconfirm { bottom:calc(100% + 8px); }
@@ -2484,3 +2500,5 @@
 .app.app[data-command-deck] .bar .ubtn { padding:0 8px; }
 .app.app[data-command-deck] .bar .ubtn kbd { display:inline-block; }
 .app.app[data-command-deck][data-drawer="log"] .drawer.drawer { bottom:auto; }
+.zgstage [data-testid="field-orientation"]{flex-direction:row;align-items:center;gap:8px}
+.zgstage .fzbtn{font-size:12px}
