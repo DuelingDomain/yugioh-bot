@@ -77,8 +77,12 @@ export class PhoneCamera {
       if(topic!==PHONE_TOPIC || bytes.byteLength>12_000 || !isOwner) return;
       try{this.onPhoneMessage(JSON.parse(new TextDecoder().decode(bytes)),"livekit");}catch{/* Malformed packets are ignored. */}
     });
-    this.room.on(RoomEvent.ParticipantConnected,()=>void this.status());
+    this.room.on(RoomEvent.ParticipantConnected,()=>{
+      void this.status();
+      if(this.options.desktop && this.state.mode==="video" && this.camera && this.lkConnected() && this.hasLiveKitViewer())void this.publish().catch(()=>undefined);
+    });
     this.room.on(RoomEvent.ParticipantDisconnected,p=>{
+      if(this.options.desktop && this.camera && !this.hasLiveKitViewer())void this.unpublishIdle().catch(()=>undefined);
       if(!this.owner(p))return;
       this.lkOwnerReady=false;if(this.ownerVia==="livekit")this.ownerVia=undefined;
       if(!this.wsOwnerReady){this.cancelScan();this.patch({ownerReady:false,note:"Desktop disconnected. Open the table there to resume scanning."});}
@@ -138,6 +142,11 @@ export class PhoneCamera {
     return this.room.state===ConnectionState.Disconnected?"Reconnecting…":this.room.state;
   }
   private lkConnected(){return this.room.state===ConnectionState.Connected;}
+  /** Someone in the room who can watch this camera over WebRTC: any participant that is not a camera companion. */
+  private hasLiveKitViewer(){
+    for(const p of this.room.remoteParticipants.values())if(!p.identity.startsWith("remote-phone-"))return true;
+    return false;
+  }
   /** Where the owner listens now; undefined: not known, send on every open transport. */
   private ownerTransport():Transport|undefined{
     const ready=(t:Transport)=>t==="ws"?this.wsOwnerReady && !!this.wsPublisher?.connected:this.lkOwnerReady && this.lkConnected();
@@ -320,14 +329,27 @@ export class PhoneCamera {
       this.ringTimer=setInterval(()=>void this.bufferFrame().catch(()=>undefined),200);
     }
     if(this.meter)clearInterval(this.meter);
-    this.meter=setInterval(()=>{if(this.video?.videoWidth)this.patch(frameQuality(this.video,this.video.videoWidth,this.video.videoHeight));},1200);
+    // Only the phone page shows the light and sharpness meters, and each sample is a canvas readback.
+    if(!this.options.desktop)this.meter=setInterval(()=>{if(this.video?.videoWidth)this.patch(frameQuality(this.video,this.video.videoWidth,this.video.videoHeight));},1200);
   }
   /** Publish steps run one after the other, so the encoder fallback and a camera or mode change never publish twice. */
   private queued<T>(work:()=>Promise<T>):Promise<T>{const next=this.publishQueue.then(work);this.publishQueue=next.catch(()=>undefined);return next;}
   private publish(){return this.queued(()=>this.publishNow());}
+  /** Takes the companion's LiveKit copy down when the last viewer left. The webcam and the relay keep running. */
+  private unpublishIdle(){
+    return this.queued(async()=>{
+      const camera=this.camera,participant=this.room.localParticipant;
+      // A viewer can come back while an earlier publish step still runs.
+      if(!camera || this.hasLiveKitViewer())return;
+      this.stopEncoderWatch?.();this.stopEncoderWatch=undefined;
+      if(participant.getTrackPublication(Track.Source.Camera))await participant.unpublishTrack(camera,false);
+    });
+  }
   private async publishNow(){
     const camera=this.camera,participant=this.room.localParticipant;
     if(!camera || participant.getTrackPublication(Track.Source.Camera))return;
+    // The companion also sends over the relay: without a LiveKit viewer, this second encode and upload only slows a weak PC or link.
+    if(this.options.desktop && !this.hasLiveKitViewer())return;
     const base={name:"field-cam",source:Track.Source.Camera,simulcast:false};
     if(!this.options.desktop){await participant.publishTrack(camera,{...base,videoCodec:"vp8",videoEncoding:{maxBitrate:3_000_000,maxFramerate:15},degradationPreference:"maintain-resolution"});return;}
     // Low delay: hardware H.264 where the browser has it, and frame rate before resolution. The VP8 backup keeps the same cap.
@@ -372,7 +394,8 @@ export class PhoneCamera {
     if(this.video){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;}
     this.patch({stream:null});
   }
-  // LiveKit publishes only while joined; a later join publishes the camera (ConnectionStateChanged). The relay gets it from startCamera.
+  // LiveKit publishes only while joined (and, on the desktop, watched); a later join publishes the camera (ConnectionStateChanged,
+  // ParticipantConnected). The relay gets it from startCamera.
   async setCamera(deviceId:string){this.patch({error:"",problem:""});try{await this.stopCamera();await this.startCamera(deviceId);if(this.state.mode==="video" && this.lkConnected())await this.publish();}catch(e){this.patch({error:e instanceof Error?e.message:"Camera unavailable",problem:cameraProblemOf(e)});}}
   async setMode(mode:"video"|"scan"){
     sessionStorage.setItem(`${this.storageKey}:mode`,mode);
