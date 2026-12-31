@@ -32,6 +32,11 @@ export const CAMERA_PUBLISH = {
   mid: { width: 960, height: 540, maxBitrate: 700_000 },
   /** The layer every receiver asks for, seated or spectating. Adaptive stream is off, so a small tile never picks a lower layer. */
   receiverLayer: VideoQuality.HIGH,
+  /**
+   * Before the table starts: every receiver asks for the low layer and the sender runs at 15 fps. Dynacast then stops the other layers, so a
+   * weak PC encodes 640×360 only (nothing when nobody watches). The capture and the publication do not change, so the start has no break.
+   */
+  lobby: { receiverLayer: VideoQuality.LOW, rate: 15 },
   /** The encoder must have made a frame within this time, else the camera is published again as `fallbackCodec`. */
   encoderCheckMs: 5000,
 } as const;
@@ -63,6 +68,13 @@ export function cameraPublishOptions(codec: string = canEncodeH264() ? CAMERA_PU
 }
 
 export const sendersOf = (camera: LocalVideoTrack) => [camera.sender, ...[...camera.simulcastCodecs.values()].map(codec => codec.sender)].filter((sender): sender is RTCRtpSender => !!sender);
+
+/** False only when the server stopped every layer (dynacast: nobody watches). Then an encoder makes no frames and is not at fault. */
+export function anyLayerActive(camera: LocalVideoTrack): boolean {
+  try {
+    return sendersOf(camera).some(sender => (sender.getParameters().encodings ?? [{}]).some(encoding => (encoding as RTCRtpEncodingParameters).active !== false));
+  } catch { return true; }
+}
 
 /** Frames the encoders of this camera made so far, over all layers and codecs. */
 export async function framesEncoded(camera: LocalVideoTrack): Promise<number> {
@@ -153,7 +165,7 @@ export function watchEncoder(participant: LocalParticipant, camera: LocalVideoTr
     checks++;
     try {
       const ready = hooks.connected() && publisherConnected(participant) && !camera.isMuted && !camera.mediaStreamTrack.muted
-        && camera.mediaStreamTrack.readyState === "live" && !!camera.sender;
+        && camera.mediaStreamTrack.readyState === "live" && !!camera.sender && anyLayerActive(camera);
       if (ready) {
         counted++;
         if (await framesEncoded(camera) > 0) return;

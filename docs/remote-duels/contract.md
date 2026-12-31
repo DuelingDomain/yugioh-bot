@@ -286,7 +286,7 @@ The no-camera ("manual") choice is hidden: `NO_CAMERA_ENABLED = false` in `hidde
 
 Everybody at a lobby table sees which setup step each seated player is on, and what is wrong. It is automatic: there is no help button and no message between players (they talk in voice or chat). It is display only: in memory of the one web process, never saved, not game state, no game event and no WebSocket message. Code: `web/src/lib/remote/setup-help.ts` (closed lists and rules, client-safe), `setup-help-server.ts` (memory), `components/remote/ui/setup-help/`.
 
-**Steps:** everybody reads the three steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera`, `Camera check`, `Deck and Ready`. The website checklist, the Activity coach and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `deck | ready` are step 3. The DuelCam Activity lobby also guides the player's own steps; the website keeps its checklist.
+**Steps:** everybody reads the three steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera`, `Camera check`, `Deck and Ready`. The lobby coach (the player's own steps) and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `deck | ready` are step 3.
 
 **What is shared:** a step, a problem, a browser family (`chrome|edge|firefox|safari|other`), a webcam-page state, a long-wait flag and whole minutes on the step. No free text, device name, deck name, error text or IP address. The writer's seat always comes from the session or the camera token, never from the body. All values are checked against the lists in `setup-help.ts`.
 
@@ -303,9 +303,19 @@ Everybody at a lobby table sees which setup step each seated player is on, and w
 
 **Which report wins:** a reloaded or second webcam page can report late, so a `closed` report counts only when no newer page has reported, and while one page sends video no other page's fault counts. Live video therefore takes over from an old fault within 20 s. the lobby report and the webcam-page report grow old on their own (lobby 150 s, webcam page 30 s; its one-time `closed` report 3 min). A camera failure from the webcam page (`link-error`, `blocked`, `in-use`, `no-camera`, `no-connection`, `closed`) wins over a lobby that still reads Aim or Ready. A lobby that reaches a live picture after `closed` wins over it. While the webcam page reports a permission or camera problem, the lobby's empty camera stage shows that problem. On the website the lobby's own camera preview reports the problem.
 
-**Where it shows:** once per player, on their seat row (both lobbies, players and spectators); the player reads their own in the checklist (website) or the coach (Activity). The camera tile of that seat then says only that there is no picture. The website lobby does not join table video by itself (a camera preview stays on its owner's screen), so there the tile of another seat with a live camera says "Camera is on" and "Video does not show in this lobby."
+**Where it shows:** once per player, on their seat row (players and spectators); the player reads their own in the coach above the camera tiles. The camera tile of that seat then says only that there is no picture.
 
 **Lifetime:** a seat's state goes away when the player is Ready, leaves the seat, or the table is no longer in the lobby, and 3 minutes after the player's last write (a Ready player's one-time `closed` report stays). A web restart drops all of it; the clients send it again.
+
+## Lobby screen and lobby video
+
+The website and the DuelCam Activity show the same lobby (`green-room-lobby.tsx`): one camera tile per seat, the player's steps, the seats, Ready, Start and Spectate. Spectators see the same tiles.
+
+**Video in the lobby.** A table that is not solo joins table video in the lobby. Website players explicitly choose Share camera before other players and spectators can see their webcam, even if the browser already has permission. Stop sharing revokes the video copy immediately. A seated player’s shared webcam preview is published to the table as a copy of the preview track (`RemoteVideo.shareCamera`), so the browser opens one camera and the publication stays at the start: the capture does not stop. The access rules are the table's rules (the same `/livekit` route and tokens).
+
+**Lobby profile** (`CAMERA_PUBLISH.lobby`, for weak PCs): the sender runs at 15 fps and every receiver asks for the low layer (640×360). Dynacast stops the other layers, and all layers when nobody watches. At the start the sender goes back to the player's frame rate and receivers ask for the top layer. There is no new publish. The encoder health watches do not run while every layer is stopped or while the table is in the lobby (send health).
+
+**Known gap: a website webcam does not show in an Activity without WebRTC** (lobby and table). Such an Activity gets video from the `/remote-video` relay only, and only the phone or browser camera page publishes there; a website webcam publishes to LiveKit. The tile then says "Camera is on" and "It does not show in Discord.", and the camera gate counts the camera as live (the gate uses the sender's own heartbeat). Idea for a safe fix: let a seated website player also publish to the relay, with a new short-lived publisher token that only the web server mints for that seat (same seat and slot checks as `checkPhoneActive`, one publisher per seat, the same frame limits), and only while the relay reports a viewer, so a weak PC does not encode twice for nobody.
 
 ## Spectators
 

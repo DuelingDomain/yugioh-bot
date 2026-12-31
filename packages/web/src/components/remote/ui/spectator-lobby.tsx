@@ -12,7 +12,7 @@ import ui from "@/components/duel/sheet-ui.module.css";
 import room_ from "@/components/duel/room-lobby.module.css";
 import { inActivity, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
-import { SpectatorVideo, type SpectatorVideoSnapshot } from "@/lib/remote/spectator-video";
+import type { SpectatorVideo, SpectatorVideoSnapshot } from "@/lib/remote/spectator-video";
 import { stopWatching } from "@/lib/remote/spectator-slot";
 import { useNoPicture } from "./no-picture";
 import { remoteApi } from "./api";
@@ -20,7 +20,7 @@ import { CameraSafetyProvider, HiddenFeed, useCameraSafety } from "./camera-safe
 import type { LobbyCameras } from "./camera-heartbeat";
 import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref } from "./create";
 import { COLORS } from "./model";
-import { SEAT_NAMES, SeatStage, SeatTile, SeatWaiting } from "./seat-stage";
+import { NOT_IN_DISCORD, SEAT_NAMES, SeatStage, SeatTile, SeatWaiting } from "./seat-stage";
 import type { RoomController } from "./use-remote-room";
 import { seenStatus, SetupStatusCard } from "./setup-help/seat-status";
 import r from "./lobby-room.module.css";
@@ -52,13 +52,14 @@ function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, 
   const live = !!track && !veiled;
   const name = seat?.displayName ?? "Open seat";
   const reportable = !!seat && !seat.bot && seat.userId != null;
-  const waiting = useNoPicture(video, snapshot, index, name, !track && !veiled && reportable && cameraReady && !snapshot.needsClick);
+  const unshown = video?.unrelayed?.(index) ? NOT_IN_DISCORD : "";
+  const waiting = useNoPicture(video, snapshot, index, name, !track && !veiled && reportable && cameraReady && !snapshot.needsClick && !unshown);
   return <SeatTile index={index} seat={seat} host={host} live={live} cameraOff={off} testId={`spectator-cam-${index}`}>
     {live ? <>
       <video ref={videoRef} className={v.camVideo} autoPlay playsInline muted aria-label={`${name}'s camera`} />
       <span className={g.liveBadge}><i aria-hidden />Live</span>
     </> : veiled ? <HiddenFeed seat={index} name={name} />
-      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} told={told}
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} told={told} unshown={unshown}
           problem={waiting.problem} onRetry={waiting.retry} retryTestId={`spectator-picture-retry-${index}`} />}
   </SeatTile>;
 }
@@ -67,7 +68,7 @@ function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, 
  * A watcher's green room before the table starts: live camera previews of the players setting up on the left,
  * and the seats, table settings, and actions on the right — matching the players' lobby view.
  */
-export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: RemoteRoom }) {
+export function SpectatorLobby({ ctl, room, video }: { ctl: RoomController; room: RemoteRoom; /** The page owns the connection, so it stays through the start. */ video: SpectatorVideo | null }) {
   const router = useRouter();
   // DuelCam: the voice channel's table offers its open seats to the channel, private too (the channel is its invite).
   const activity = useActivityTableSlot();
@@ -80,18 +81,6 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState("");
 
-  // Connect receive-only video so spectators see players' cameras live as they set up in the lobby.
-  const membersKey = JSON.stringify(room.seats.map(({ seat, userId }) => ({ seat, userId })));
-  const [video, setVideo] = useState<SpectatorVideo | null>(null);
-  useEffect(() => {
-    if (closed) { setVideo(null); return; }
-    const instance = new SpectatorVideo({ slug: room.slug, guildId: room.guildId, members: JSON.parse(membersKey) });
-    setVideo(instance);
-    void instance.connect();
-    return () => { instance.dispose(); setVideo(null); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room.slug, room.guildId, closed]);
-  useEffect(() => { video?.setMembers(JSON.parse(membersKey)); }, [video, membersKey]);
   const snapshot = useSyncExternalStore(video?.subscribe ?? noopSub, video?.getSnapshot ?? (() => EMPTY_VIDEO), () => EMPTY_VIDEO);
 
   const copy = async () => { try { await navigator.clipboard.writeText(room.slug); setCopied("done"); } catch { setCopied("manual"); } };

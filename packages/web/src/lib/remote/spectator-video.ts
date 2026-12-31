@@ -63,7 +63,7 @@ export class SpectatorVideo {
   private listeners = new Set<() => void>();
   private snapshot: SpectatorVideoSnapshot = { connection: ConnectionState.Disconnected, feeds: [], error: "" };
   private closed = false;
-  private layer = spectatorLayer();
+  private layer: VideoQuality = spectatorLayer();
   private lanes: Record<Lane, { attempts: number; timer?: ReturnType<typeof setTimeout>; error: string }> = { room: { attempts: 0, error: "" }, relay: { attempts: 0, error: "" } };
   /** One slot renewal for both transports. */
   private renewal?: Promise<unknown>;
@@ -172,6 +172,14 @@ export class SpectatorVideo {
     return feed?.video.attachedElements.find((element): element is HTMLVideoElement => (element as HTMLVideoElement).videoWidth > 0);
   }
   setMembers(members: VideoMember[]) { this.options.members = members; this.sync(); }
+  /** True where video comes over the relay only and that seat sends nothing to it (a website webcam, seen from Discord). */
+  unrelayed(seat: number): boolean { return this.wsMode && !!this.wsViewer?.connected && !this.wsViewer.publisher(seat); }
+  /** Before the start a spectator asks for the small layer, like a player (`CAMERA_PUBLISH.lobby`). */
+  setLobby(lobby: boolean) {
+    const layer = lobby ? CAMERA_PUBLISH.lobby.receiverLayer : spectatorLayer();
+    if (layer === this.layer) return;
+    this.layer = layer; this.sync();
+  }
   private patch(value: Partial<SpectatorVideoSnapshot>) {
     if (this.closed) return;
     this.snapshot = { ...this.snapshot, ...value }; for (const listener of this.listeners) listener();

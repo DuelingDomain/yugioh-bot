@@ -19,7 +19,11 @@ const bothView = (context: BrowserContext) => context.addInitScript(() => {
     if (localStorage.getItem(key) === null) localStorage.setItem(key, "0");
   }
 });
-const detectionAdvanced = (page: Page, lobby = false) => page.getByTestId(lobby ? "lobby-detection-advanced" : "detection-advanced").locator("summary").click();
+const detectionAdvanced = (page: Page) => page.getByTestId("detection-advanced").locator("summary").click();
+/** The lobby's camera settings are behind Settings under the camera tiles (website and Activity). Opens it when it is closed. */
+async function lobbySettings(page: Page) {
+  if (!await page.getByTestId("activity-advanced-pop").count()) await page.getByTestId("activity-advanced").click();
+}
 test.beforeEach(async ({ context }) => { await bothView(context); });
 // The open pages send actions too (camera, detection mode), so a hand-made action retries once the table moved on (409 STALE_SEQUENCE).
 async function postAction(request: APIRequestContext, path: string, action: Record<string, unknown>) {
@@ -969,6 +973,7 @@ test.describe("remote lobby camera step", () => {
     await expect(preview).toBeVisible();
     const video = page.getByTestId("lobby-cam-video");
     await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.videoWidth > 0 && !el.paused)).toBe(true);
+    await lobbySettings(page);
     const lock = page.getByTestId('camera-lock'), toggle = lock.getByRole('button', { name: 'Camera lock', exact: true });
     // Next dev compiles during this step. A main-thread stall over the 1.5 s check keeps auto, so retry with Re-lock as a player does. A camera that cannot lock still fails here.
     await expect(async () => {
@@ -1037,7 +1042,7 @@ test.describe("remote lobby camera step", () => {
 
   });
 
-  test("the setup checklist: steps tick off, the host sees who is on which step, it can be hidden and stays hidden, and auto-detect is an optional line", async ({ browser }) => {
+  test("the lobby steps: the player's own step moves on, the other seat shows where its player is, and auto-detect is in Settings", async ({ browser }) => {
     test.setTimeout(150_000);
     const url = process.env.E2E_REMOTE_UI_URL!;
     const alice = await browser.newContext({ baseURL: url, viewport: { width: 1440, height: 900 }, permissions: ["camera", "microphone"] });
@@ -1061,56 +1066,41 @@ test.describe("remote lobby camera step", () => {
         const answer = () => void route.fulfill({ status: 404, body: "" });
         if (release404) answer(); else held.push(answer);
       });
-      for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("lobby-checklist")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 90_000 });
+      for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("setup-coach")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 90_000 });
       // Bob has not turned his camera on: step 1 is where he is, and the host sees it.
-      await expect(b.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "current");
+      await expect(b.getByTestId("setup-coach")).toContainText("Step 1 of 3");
       await expect(a.getByTestId("setup-status-1")).toContainText("Step 1 of 3: Camera", { timeout: 30_000 });
-      await sizes(b, "lobby-checklist-1-camera");
-      // Alice's camera shows video: step 1 is done and she is on step 2. Tap mode starts without a zone grid.
+      await sizes(b, "lobby-steps-1-camera");
+      // Even with browser permission, sharing requires an explicit choice in this room.
+      const share = a.getByTestId("lobby-cam-start");
+      await expect(share).toHaveText("Share camera");
+      await share.click();
+      await a.getByTestId("lobby-cam-stop").click();
+      await expect(share).toBeVisible();
+      await share.click();
+      // Alice's camera shows video: she is on step 2. Tap mode starts without a zone grid.
       await expect.poll(() => a.getByTestId("lobby-cam-video").evaluate((el: HTMLVideoElement) => el.videoWidth > 0)).toBe(true);
-      await expect(a.getByTestId("lobby-step-1")).toHaveAttribute("data-state", "done");
-      await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "current");
-      // The open current step closes on a click and opens again on the next.
-      await expect(a.getByTestId("lobby-checklist-body")).toHaveAttribute("data-step", "2");
-      await a.getByTestId("lobby-step-2").click();
-      await expect(a.getByTestId("lobby-checklist-body")).toHaveCount(0);
-      await a.getByTestId("lobby-step-2").click();
-      await expect(a.getByTestId("lobby-checklist-body")).toHaveAttribute("data-step", "2");
+      await expect(a.getByTestId("setup-coach")).toContainText("Step 2 of 3");
+      await lobbySettings(a);
       await expect(a.getByTestId("lobby-cam-advanced")).toHaveCount(0);
-      await expect(a.getByTestId("lobby-cam-zone-chip")).toHaveCount(0);
-      await sizes(a, "lobby-checklist-2-camera-check");
-      // Without a card reader the check is skipped, and step 2 counts as done.
-      await expect.poll(() => held.length).toBeGreaterThan(0);
-      release404 = true;
-      for (const release of held) release();
-      await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
-      await a.getByTestId("lobby-checklist-advanced").click();
-      await expect(a.getByTestId("lobby-detection-advanced")).toHaveAttribute("open", "");
       await a.getByRole("checkbox", { name: "Auto-detect cards" }).check();
       await expect(a.getByTestId("lobby-cam-advanced")).not.toHaveAttribute("open", "");
-      await a.getByTestId("lobby-checklist-advanced").click();
-      await expect(a.getByTestId("lobby-cam-advanced")).toHaveAttribute("open", "");
+      await a.getByTestId("lobby-cam-advanced").locator("summary").click();
       // The zone setup inside it reads as optional: no "Recommended" badge, no primary Calibrate button.
       await expect(a.getByTestId("lobby-cam-zones")).not.toContainText("Recommended");
       await expect(a.getByTestId("lobby-cam-zones")).toContainText("optional", { ignoreCase: true });
-      await sizes(a, "lobby-checklist-zones-optional");
-      // The camera step is done, so step 3 is next. Ready ticks it, and every old control still works.
-      await expect(a.getByTestId("lobby-step-2")).toHaveAttribute("data-state", "done");
-      await expect(a.getByTestId("lobby-step-3")).toHaveAttribute("data-state", "current");
-      await sizes(a, "lobby-checklist-3-deck-ready");
+      await sizes(a, "lobby-steps-zones-optional");
+      await a.keyboard.press("Escape");
+      // Without a card reader the check is skipped, so step 3 is next.
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      release404 = true;
+      for (const release of held) release();
+      await expect(a.getByTestId("setup-coach")).toContainText("Step 3 of 3");
+      await sizes(a, "lobby-steps-3-deck-ready");
       await a.getByTestId("ready").click();
-      await expect(a.getByTestId("lobby-checklist-count")).toHaveText("All 3 steps done");
+      await expect(a.getByTestId("setup-coach")).toHaveAttribute("data-step", "done");
       await expect(b.getByTestId("lobby-seat-0")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
-      await sizes(a, "lobby-checklist-done");
-      // Hide the steps: one click, remembered on this device across a reload.
-      await a.getByTestId("lobby-checklist-toggle").click();
-      await expect(a.getByTestId("lobby-step-1")).toHaveCount(0);
-      await a.reload();
-      await expect(a.getByTestId("lobby-checklist-toggle")).toContainText("Show steps");
-      await expect(a.getByTestId("lobby-step-1")).toHaveCount(0);
-      await sizes(a, "lobby-checklist-hidden");
-      await a.getByTestId("lobby-checklist-toggle").click();
-      await expect(a.getByTestId("lobby-step-1")).toBeVisible();
+      await sizes(a, "lobby-steps-done");
     } finally { await alice.close(); await bob.close(); }
   });
 
@@ -1118,7 +1108,7 @@ test.describe("remote lobby camera step", () => {
     const created = await context.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, solo: true } });
     const slug = (await created.json()).slug as string;
     await page.goto(`/duels/remote/${slug}`);
-    await detectionAdvanced(page, true);
+    await lobbySettings(page);
     await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
     await page.getByTestId("lobby-cam-advanced").locator("summary").click();
     const zones = page.getByTestId("lobby-cam-zones");
@@ -1157,6 +1147,7 @@ test.describe("remote lobby camera step", () => {
     expect(Math.abs((await cellWidth("M3")) - m3Wide)).toBeLessThan(2);
     await view.getByTestId("lobby-zones-view-done").click();
     await expect(view).toBeHidden();
+    await lobbySettings(page);
     await expect(zones).toHaveAttribute("data-state", "done");
     await shot(page, "lobby-zones-done");
     // The lobby grid, in 0..1 units. The table must draw the very same cells from the saved record.
@@ -1564,7 +1555,8 @@ test.describe("Remote Duel on the Duels screens (flag on)", () => {
     await page.getByTestId("create-room").click();
     await expect(page).toHaveURL(/\/duels\/remote\/[^/]+$/);
     await expect(page.getByTestId("remote-lobby-room")).toBeVisible();
-    // The deck list step is the default path: the paste box is open, and Skip for now closes it so the room stays usable without a list.
+    // The deck row opens on the deck list step: the paste box is open, and Skip for now closes it so the room stays usable without a list.
+    await page.getByTestId("activity-deck-toggle").click();
     await expect(page.getByTestId("deck-list-text")).toBeVisible();
     await page.getByTestId("deck-list-toggle").click();
     await expect(page.getByTestId("deck-list-text")).toBeHidden();
@@ -3452,6 +3444,7 @@ test.describe("remote duels screen, match timer", () => {
       const [a, b] = await Promise.all([alice.newPage(), bob.newPage()]);
       await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`)]);
       await expect(a.getByTestId("room-match-time-chip")).toContainText("40 min");
+      await a.getByTestId("activity-rules-toggle").click();
       await pickSelect(a, "Match time", { value: "30" });
       await expect(a.getByTestId("room-match-time")).toHaveValue("30");
       const [savedRules] = await Promise.all([
@@ -3461,9 +3454,11 @@ test.describe("remote duels screen, match timer", () => {
       expect(savedRules.ok(), await savedRules.text()).toBe(true);
       await expect(a.getByTestId("room-match-time-chip")).toContainText("30 min");
       await expect(b.getByTestId("room-match-time-chip")).toContainText("30 min", { timeout: 15_000 });
+      await b.getByTestId("activity-rules-toggle").click();
       await expect(b.getByTestId("room-match-time-readonly")).toContainText("30 min");
       await expect(b.getByTestId("room-match-time")).toHaveCount(0);
       await shot(a, "match-timer-lobby-host"); await shot(b, "match-timer-lobby-guest");
+      await b.getByTestId("activity-rules-close").click();
       for (const api of [alice.request, bob.request]) {
         const decks = (await (await api.get("/api/decks")).json()).decks as { id: number }[];
         expect((await api.post(`${path}/deck`, { data: { savedDeckId: decks[0]!.id } })).ok()).toBe(true);

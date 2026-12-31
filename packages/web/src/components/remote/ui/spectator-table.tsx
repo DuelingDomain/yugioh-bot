@@ -64,9 +64,29 @@ const SPECTATOR_WEBCAM_KEY = "dd-remote-spectator-webcam-only";
 const MIN_RATIO = 4 / 3;
 /** The page of a person who watches. It mounts no camera, no field watcher and no voice; a card reader loads only for a click on a camera (`useSpectatorRead`). */
 export function SpectatorScreen({ ctl, room }: { ctl: RoomController; room: RemoteRoom }) {
+  const match = matchOf(room);
+  // Between games the players side deck behind a full screen: a spectator gets no cameras then, and the connection closes with them.
+  const video = useSpectatorVideo(room, room.status === "ended" || (match.phase === "siding" && !!match.siding && room.status === "active"));
   // A table closed before it started has nothing to watch: the lobby page says so and offers the next step.
-  if (room.status === "lobby" || (room.status === "ended" && room.startedAt === null)) return <SpectatorLobby ctl={ctl} room={room} />;
-  return <SpectatorTable room={room} />;
+  if (room.status === "lobby" || (room.status === "ended" && room.startedAt === null)) return <SpectatorLobby ctl={ctl} room={room} video={video} />;
+  return <SpectatorTable room={room} video={video} />;
+}
+
+/** One receive-only connection for the page. It stays through the start, so the pictures do not break. */
+function useSpectatorVideo(room: RemoteRoom, off: boolean) {
+  const members = JSON.stringify(room.seats.map(({ seat, userId }) => ({ seat, userId })));
+  const [video, setVideo] = useState<SpectatorVideo | null>(null);
+  useEffect(() => {
+    if (off) return;
+    const controller = new SpectatorVideo({ slug: room.slug, guildId: room.guildId, members: JSON.parse(members) });
+    setVideo(controller); void controller.connect();
+    return () => { controller.dispose(); setVideo(null); };
+    // The roster has its own effect: a change must keep the connection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.slug, room.guildId, off]);
+  useEffect(() => { video?.setMembers(JSON.parse(members)); }, [video, members]);
+  useEffect(() => { video?.setLobby?.(room.status === "lobby"); }, [video, room.status]);
+  return video;
 }
 
 function SpectatorVisionChip({ video, seat, name }: { video: SpectatorVideo; seat: number; name: string }) {
@@ -121,7 +141,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   </div>;
 }
 
-function SpectatorTable({ room }: { room: RemoteRoom }) {
+function SpectatorTable({ room, video }: { room: RemoteRoom; video: SpectatorVideo | null }) {
   const layers = useLayers();
   const activity = useActivityTableSlot();
   const [webcamChoice, setWebcamOnlyState] = useState(true);
@@ -142,24 +162,11 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   // During the opening die roll nobody has the turn yet: the roll screen says who chooses.
   const opening = match.phase === "duel" && match.opening && (match.opening.chosenSeat === undefined || match.opening.auto) && !state.ended && room.status === "active" ? match.opening : null;
   const turnSeat = (match.opening && match.opening.chosenSeat === undefined || remoteOwnFirstPending(match)) && match.phase === "duel" ? -1 : state.turnSeat;
-  const members = JSON.stringify(room.seats.map(({ seat, userId }) => ({ seat, userId })));
-  // Between games the players side deck behind a full screen: a spectator gets no cameras then, and the connection closes with them.
   const siding = match.phase === "siding" && !!match.siding && room.status === "active";
   const covered = ended || siding;
   // A drawer or card popup under the full screen would keep its focus: close them when it opens.
   useEffect(() => { if (covered) layers.close(); }, [covered]); // eslint-disable-line react-hooks/exhaustive-deps
   const leave = () => { void stopWatching(room.slug); remoteNavigate("/duels"); };
-  // One connection for the page. It ends with the table and while the players side deck.
-  const [video, setVideo] = useState<SpectatorVideo | null>(null);
-  useEffect(() => {
-    if (ended || siding) return;
-    const controller = new SpectatorVideo({ slug: room.slug, guildId: room.guildId, members: JSON.parse(members) });
-    setVideo(controller); void controller.connect();
-    return () => { controller.dispose(); setVideo(null); };
-    // The roster has its own effect: a change must keep the connection.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room.slug, room.guildId, ended, siding]);
-  useEffect(() => { video?.setMembers(JSON.parse(members)); }, [video, members]);
   const noVideo = { subscribe: () => () => undefined, snapshot: { connection: ConnectionState.Disconnected, feeds: [], error: "" } as ReturnType<SpectatorVideo["getSnapshot"]> };
   const snapshot = useSyncExternalStore(video?.subscribe ?? noVideo.subscribe, video?.getSnapshot ?? (() => noVideo.snapshot), () => noVideo.snapshot);
   const online = snapshot.connection === ConnectionState.Connected;

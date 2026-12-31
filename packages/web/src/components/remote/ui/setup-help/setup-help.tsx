@@ -6,7 +6,7 @@ import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { cameraFailed, inOrder, isHardProblem, lobbySetup, resolveSetup, type CamState, type LobbyInput, type SetupNow, type SetupView } from "@/lib/remote/setup-help";
 import { workerInterval } from "@/lib/remote/keep-alive";
 import { rosterAge } from "../roster-age";
-import type { LobbySetup } from "../lobby-checklist";
+import type { LobbySetup } from "../lobby-setup";
 import { companionCameraMode } from "../companion-camera";
 import { useVideoHub } from "../video-hub";
 import c from "./setup-help.module.css";
@@ -41,9 +41,8 @@ const store = (storage: () => Storage, name: string) => { try { storage().setIte
 const busyTarget = (target: EventTarget | null) => (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || !!target.closest("[role=listbox]")))
   || !!document.querySelector('[role="alertdialog"],[role="dialog"]');
 
-export function SetupHelpProvider({ room, setup, coached = false, onCameraFault, children }: {
+export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
   room: RemoteRoom; /** What the camera step reported; null before that. */ setup: LobbySetup | null;
-  /** The lobby shows my own steps with `<SetupCoach />` (the Activity). The website keeps its checklist. */ coached?: boolean;
   /** My status says the camera cannot be used. The lobby then reports no camera, so the gate and the status agree. */ onCameraFault?: (fault: boolean) => void;
   children: ReactNode;
 }) {
@@ -128,7 +127,7 @@ export function SetupHelpProvider({ room, setup, coached = false, onCameraFault,
 
   // Hotkey of the coach: N is the next or skip button.
   const keys = useRef({ now, active: false, skip });
-  keys.current = { now, active: coached && known && !ready, skip };
+  keys.current = { now, active: known && !ready, skip };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const at = keys.current;
@@ -142,6 +141,6 @@ export function SetupHelpProvider({ room, setup, coached = false, onCameraFault,
   const value: SetupHelp = { room, views: enabled ? views : [], returning, skip, mine: known ? { now, view, ready, manual, live, local: !!setup?.local } : null };
   // The real button of the present step gets a ring (see the CSS): it is the one clear next action.
   return <Context.Provider value={value}>
-    <div className={c.host} data-setup-next={coached && known && !ready && (now.step === "open" || now.step === "ready") ? now.step : undefined}>{children}</div>
+    <div className={c.host} data-setup-next={known && !ready && (now.step === "open" || now.step === "ready") ? now.step : undefined}>{children}</div>
   </Context.Provider>;
 }

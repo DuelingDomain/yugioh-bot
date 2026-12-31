@@ -15,7 +15,6 @@ const { noteRosterRead } = await import("@/components/remote/ui/roster-age");
 const { SetupHelpProvider } = await import("@/components/remote/ui/setup-help/setup-help");
 const { SetupCoach } = await import("@/components/remote/ui/setup-help/setup-coach");
 const { SeatSetupStatus } = await import("@/components/remote/ui/setup-help/seat-status");
-const { LobbyChecklist, EMPTY_SETUP } = await import("@/components/remote/ui/lobby-checklist");
 
 const sent: unknown[] = [];
 const faults: boolean[] = [];
@@ -30,7 +29,7 @@ const room = (ready = false) => ({ slug: "ABC123", solo: false, status: "lobby",
   { seat: 0, userId: 101, displayName: "Yugi", ready, deck: null }, { seat: 1, userId: 102, displayName: "Kaiba", ready: false, deck: null },
 ] }) as unknown as RemoteRoom;
 const onFault = (fault: boolean) => { faults.push(fault); };
-const view = (camera: boolean, cardCheck: boolean, ready = false) => <SetupHelpProvider room={room(ready)} setup={{ kind: "webcam", camera, cardCheck }} coached onCameraFault={onFault}>
+const view = (camera: boolean, cardCheck: boolean, ready = false) => <SetupHelpProvider room={room(ready)} setup={{ kind: "webcam", camera, cardCheck }} onCameraFault={onFault}>
   <SetupCoach />
   <SeatSetupStatus seat={1} />
 </SetupHelpProvider>;
@@ -103,8 +102,4 @@ it("walks a new player from the webcam page to Ready, and shows the other seat's
   expect(card().textContent).toContain("They must show a face-up card to the camera.");
   expect(card().getAttribute("data-tone")).toBe("wait");
   expect(card().textContent).toContain("Step 2 of 3: Camera check");
-  // The website checklist, which the player reads about themselves, names the same three steps.
-  cleanup();
-  render(<LobbyChecklist setup={EMPTY_SETUP} ready={false} blocked={false} busy={false} userId={101} mySeat={0} deckName={null} onReady={() => undefined} />);
-  expect([1, 2, 3].map(n => screen.getByTestId(`lobby-step-${n}`).querySelector("b")!.textContent)).toEqual(["Camera", "Camera check", "Deck and Ready"]);
 });

@@ -1,8 +1,8 @@
 import { DesktopPhoneLink } from "./phone-desktop";
 import type { PhoneReading, PhoneScan } from "./phone-protocol";
 import {
-  ConnectionState, Room, RoomEvent, Track, TrackEvent, createLocalVideoTrack,
-  type ConnectionQuality, type LocalVideoTrack, type RemoteVideoTrack, type RemoteAudioTrack,
+  ConnectionState, Room, RoomEvent, Track, TrackEvent, createLocalVideoTrack, LocalVideoTrack,
+  type ConnectionQuality, type RemoteVideoTrack, type RemoteAudioTrack,
 } from "livekit-client";
 import {
   participantSeat, RecognitionChannel, RescanChannel, SpectatorReadResponder, SPECTATOR_READ_TOPIC, RECOGNITION_TOPIC, PENDING_TOPIC, RESCAN_TOPIC, NO_ANSWER, type RescanResult, type RescanReply,
@@ -10,7 +10,7 @@ import {
 } from "./video-protocol";
 import {FieldTrackCache,FIELD_BACKS_TOPIC,FIELD_TRACKS_TOPIC,emptyBacks} from './field-track-cache';
 import type {RemoteFieldTracks} from '@yugidraft/shared/remote';
-import { FIELD_CAMERA } from "@/components/remote/ui/camera-choice";
+import { FIELD_CAMERA, FIELD_CAMERA_CONSTRAINTS } from "@/components/remote/ui/camera-choice";
 import { RemoteVoice } from "./voice";
 import { REMOTE_TABLE_TALK } from "./table-talk";
 import { keepCameraAuto, optimizeRecognitionCapture, releaseCameraLock } from './camera-lock';
@@ -52,7 +52,7 @@ class WsPhoneRoom {
 export type VideoFeed = { seat: number; video?: LocalVideoTrack | RemoteVideoTrack; audio?: RemoteAudioTrack; quality: ConnectionQuality; muted: boolean; phone?: boolean; mode?: string };
 export type VideoSnapshot = {
   connection: ConnectionState; feeds: VideoFeed[]; devices: MediaDeviceInfo[];
-  cameraId: string; microphone: boolean; error: string; /** The signal link dropped and the SDK is trying to resume it. */ signalLost?: boolean; /** The browser encoder stayed CPU limited for 20 s while the page was visible. Only tells; nothing changes by itself. */ cpuConstrained?: boolean; /** Frames per second sent for my webcam. */ videoRate: VideoRate; /** The camera could not be published again after the encoder failed: opponents see nothing, the local capture still runs. */ sendFailed?: boolean; result?: { fromSeat: number; message: RecognitionResult };
+  cameraId: string; microphone: boolean; error: string; /** Joined to see the other seats only: this browser publishes no camera. */ watching?: boolean; /** The signal link dropped and the SDK is trying to resume it. */ signalLost?: boolean; /** The browser encoder stayed CPU limited for 20 s while the page was visible. Only tells; nothing changes by itself. */ cpuConstrained?: boolean; /** Frames per second sent for my webcam. */ videoRate: VideoRate; /** The camera could not be published again after the encoder failed: opponents see nothing, the local capture still runs. */ sendFailed?: boolean; result?: { fromSeat: number; message: RecognitionResult };
 };
 /** @yugidraft/vision integration point: crop/recognize on this unprocessed local capture track.
  * Honor signal; return at most five candidates, with the reader's tier, within 10 seconds. No frames enter the data channel.
@@ -71,6 +71,12 @@ export class RemoteVideo {
   private spectatorReads?: SpectatorReadResponder;
   private scans = new AbortController();
   private listeners = new Set<() => void>();
+  /** The table has not started: see `CAMERA_PUBLISH.lobby`. */
+  private lobby = false;
+  /** The lobby preview's track that the published camera is a copy of (`shareCamera`). */
+  private shareGeneration = 0;
+  private sharedFrom?: MediaStreamTrack;
+  private sharing: Promise<unknown> = Promise.resolve();
   private epoch = 0;
   private starting = false;
   private closed = false;
@@ -231,7 +237,7 @@ export class RemoteVideo {
           : publication.source === Track.Source.Camera);
         if (publication.isDesired !== allowed) publication.setSubscribed(allowed);
         // Every player asks for the top layer, as a spectator does: freeze, peek and Read all need the full frame. Adaptive stream is off, so a small tile never picks a lower one.
-        if (allowed && !this.pinned.has(publication)) { publication.setVideoQuality(CAMERA_PUBLISH.receiverLayer); if (publication.isSubscribed) this.pinned.add(publication); }
+        if (allowed && !this.pinned.has(publication)) { publication.setVideoQuality(this.lobby ? CAMERA_PUBLISH.lobby.receiverLayer : CAMERA_PUBLISH.receiverLayer); if (publication.isSubscribed) this.pinned.add(publication); }
       }
       if (seat === undefined) continue;
       feeds.push({ seat, phone: phoneSeat !== undefined, mode: phoneSeat !== undefined ? this.phone.mode(participant) : undefined, video: camera?.track?.kind === Track.Kind.Video && this.phone.mode(participant) !== "scan" ? camera.videoTrack : undefined,
@@ -363,14 +369,28 @@ export class RemoteVideo {
     this.preparing = { track, promise };
     return promise;
   }
+  private receiveJoin?: Promise<void>;
   async connect(deviceId = this.snapshot.cameraId, capture = true) {
+    // Start may arrive before the lobby's receive-only join has finished.
+    if (capture && this.receiveJoin) {
+      const epoch = this.epoch;
+      await this.receiveJoin;
+      if (this.closed || this.epoch !== epoch || this.camera) return;
+    }
+    if (this.starting) return;
+    const join = this.joinRoom(deviceId, capture);
+    if (!capture) this.receiveJoin = join;
+    try { await join; }
+    finally { if (this.receiveJoin === join) this.receiveJoin = undefined; }
+  }
+  private async joinRoom(deviceId: string, capture: boolean) {
     // No WebRTC (verified Discord Activity): receive the table over the relay. An own webcam is published by the camera companion there.
     if (this.wsMode) return this.connectWs();
     if (this.closed || this.starting) return;
     this.starting = true; const epoch = ++this.epoch;
     this.patch({ error: "", connection: ConnectionState.Connecting });
     try {
-      const previous = this.camera; this.camera = undefined; this.readyTrack = undefined; this.preparing = undefined; this.cameraGone();
+      const previous = this.camera; this.camera = undefined; this.sharedFrom = undefined; this.readyTrack = undefined; this.preparing = undefined; this.cameraGone();
       await this.stopCamera(previous); await this.room.disconnect();
       const response = await fetch(`/api/remote/${encodeURIComponent(this.options.slug)}/livekit${capture ? "" : "?receive=1"}`, { method: "POST", cache: "no-store" });
       const credentials = await response.json();
@@ -381,71 +401,127 @@ export class RemoteVideo {
       await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false });
       if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
       if (capture) {
-      const camera = await createLocalVideoTrack({ deviceId: deviceId ? { exact: deviceId } : undefined,
-        facingMode: "environment", resolution: FIELD_CAMERA });
-      if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); await this.room.disconnect(); return; }
-      this.camera = camera;
-      // SDK restarts (unmute, device change, foreground recovery) must release the old UVC controls first.
-      // LiveKit's public restartTrack, unmute and foreground recovery all use this
-      // protected SDK boundary. Preserve isUnmuting so replacement capture is enabled.
-      const sdkCamera = camera as unknown as { restart(constraints?: MediaTrackConstraints, isUnmuting?: boolean): Promise<unknown> };
-      const restart = sdkCamera.restart.bind(camera), mute = camera.mute?.bind(camera);
-      let restarting = 0;
-      sdkCamera.restart = async (constraints, isUnmuting) => {
-        const epoch = this.epoch;
-        const current = () => !this.closed && epoch === this.epoch && this.camera === camera;
-        this.readyTrack = undefined; this.preparing = undefined; this.sync();
-        await releaseCameraLock(camera.mediaStreamTrack);
-        if (!current()) return;
-        restarting++;
-        try {
-          for (let attempt = 0; attempt < 2; attempt++) {
-            try {
-              await restart(constraints, isUnmuting);
-              if (!current()) { await this.stopCamera(camera); return; }
-              await this.prepareCamera(camera);
-              return camera;
-            } catch {
-              if (!current()) { await this.stopCamera(camera); return; }
-            }
-          }
-          // LiveKit can stop the old track before acquisition fails. Reopen the default
-          // camera in that case; skip format optimization and keep this capture on auto.
-          await releaseCameraLock(camera.mediaStreamTrack);
-          if (!current()) return;
-          if (camera.mediaStreamTrack.readyState === 'ended') await restart(FIELD_CAMERA, isUnmuting);
-          if (!current()) { await this.stopCamera(camera); return; }
-          const track = camera.mediaStreamTrack;
-          if (track.readyState === 'ended') throw new Error('The camera is unavailable. Reconnect it and try again.');
-          await keepCameraAuto(track);
-          if (!current()) { await this.stopCamera(camera); return; }
-          this.preparing = undefined; this.readyTrack = track;
-          this.patch({ cameraId: await camera.getDeviceId() ?? '' });
-          this.fail(new Error('Camera restart failed. Card reading is on with the camera on auto.')); this.sync();
-          return camera;
-        } finally { restarting--; }
-      };
-      if (mute) camera.mute = async () => {
-        this.readyTrack = undefined; this.preparing = undefined; this.sync();
-        await releaseCameraLock(camera.mediaStreamTrack);
-        return mute();
-      };
-      camera.on(TrackEvent.Restarted, () => {
-        if (this.camera === camera && !restarting) void this.prepareCamera(camera).catch(() => camera.restartTrack().catch(error => this.fail(error)));
-      });
-      await this.prepareCamera(camera);
-      if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); return; }
-      if (camera.mediaStreamTrack.readyState === 'ended') throw new Error('The camera stopped before it could be shared. Try again.');
-      await this.publishCamera(camera);
-      if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); await this.room.disconnect(); return; }
+        const camera = await createLocalVideoTrack({ deviceId: deviceId ? { exact: deviceId } : undefined,
+          facingMode: "environment", resolution: FIELD_CAMERA });
+        if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); await this.room.disconnect(); return; }
+        if (!await this.useCamera(camera, epoch)) { await this.room.disconnect(); return; }
       }
       this.openChannels();
-      this.patch({ connection: this.room.state, microphone: false }); this.sync(); if (REMOTE_TABLE_TALK) void this.voice.start(); await this.refreshDevices();
+      this.patch({ connection: this.room.state, microphone: false, watching: !capture }); this.sync(); if (REMOTE_TABLE_TALK) void this.voice.start(); await this.refreshDevices();
     } catch (error) {
       await this.stopCamera(this.camera); this.camera = undefined; this.readyTrack = undefined; await this.voice.stop(); await this.room.disconnect();
       if (epoch === this.epoch) { this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false }); this.fail(error); }
     } finally { this.starting = false; }
   }
+  /** Takes a new capture as this player's camera and publishes it. False: it was replaced or closed while it started, and is stopped. */
+  private async useCamera(camera: LocalVideoTrack, epoch: number): Promise<boolean> {
+    this.camera = camera;
+    // SDK restarts (unmute, device change, foreground recovery) must release the old UVC controls first.
+    // LiveKit's public restartTrack, unmute and foreground recovery all use this
+    // protected SDK boundary. Preserve isUnmuting so replacement capture is enabled.
+    const sdkCamera = camera as unknown as { restart(constraints?: MediaTrackConstraints, isUnmuting?: boolean): Promise<unknown> };
+    const restart = sdkCamera.restart.bind(camera), mute = camera.mute?.bind(camera);
+    let restarting = 0;
+    sdkCamera.restart = async (constraints, isUnmuting) => {
+      const epoch = this.epoch;
+      const current = () => !this.closed && epoch === this.epoch && this.camera === camera;
+      this.readyTrack = undefined; this.preparing = undefined; this.sync();
+      await releaseCameraLock(camera.mediaStreamTrack);
+      if (!current()) return;
+      restarting++;
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            await restart(constraints, isUnmuting);
+            if (!current()) { await this.stopCamera(camera); return; }
+            await this.prepareCamera(camera);
+            return camera;
+          } catch {
+            if (!current()) { await this.stopCamera(camera); return; }
+          }
+        }
+        // LiveKit can stop the old track before acquisition fails. Reopen the default
+        // camera in that case; skip format optimization and keep this capture on auto.
+        await releaseCameraLock(camera.mediaStreamTrack);
+        if (!current()) return;
+        if (camera.mediaStreamTrack.readyState === 'ended') await restart(FIELD_CAMERA, isUnmuting);
+        if (!current()) { await this.stopCamera(camera); return; }
+        const track = camera.mediaStreamTrack;
+        if (track.readyState === 'ended') throw new Error('The camera is unavailable. Reconnect it and try again.');
+        await keepCameraAuto(track);
+        if (!current()) { await this.stopCamera(camera); return; }
+        this.preparing = undefined; this.readyTrack = track;
+        this.patch({ cameraId: await camera.getDeviceId() ?? '' });
+        this.fail(new Error('Camera restart failed. Card reading is on with the camera on auto.')); this.sync();
+        return camera;
+      } finally { restarting--; }
+    };
+    if (mute) camera.mute = async () => {
+      this.readyTrack = undefined; this.preparing = undefined; this.sync();
+      await releaseCameraLock(camera.mediaStreamTrack);
+      return mute();
+    };
+    camera.on(TrackEvent.Restarted, () => {
+      if (this.camera === camera && !restarting) void this.prepareCamera(camera).catch(() => camera.restartTrack().catch(error => this.fail(error)));
+    });
+    await this.prepareCamera(camera);
+    if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); return false; }
+    if (camera.mediaStreamTrack.readyState === 'ended') throw new Error('The camera stopped before it could be shared. Try again.');
+    await this.publishCamera(camera);
+    if (this.closed || epoch !== this.epoch) { await this.stopCamera(camera); return false; }
+    return true;
+  }
+  /**
+   * Publishes a copy of the lobby preview's track, so the table sees this camera before the start and keeps it after: the copy
+   * outlives the preview and the browser opens no second camera. Only while connected. null: stop showing it.
+   */
+  shareCamera(source: MediaStreamTrack | null): Promise<void> {
+    if (this.wsMode) return Promise.resolve();
+    if (!source) {
+      // Revoke the clone before any pending SDK publish or unpublish can delay Stop.
+      ++this.shareGeneration;
+      if (this.sharedFrom) this.camera?.mediaStreamTrack.stop();
+    }
+    const generation = this.shareGeneration;
+    const run = this.sharing.then(() => source ? this.publishShared(source, generation) : this.unshare());
+    return (this.sharing = run.catch(error => this.fail(error))) as Promise<void>;
+  }
+  private async publishShared(source: MediaStreamTrack, generation: number) {
+    if (generation !== this.shareGeneration) return;
+    if (this.closed || this.room.state !== ConnectionState.Connected || source.readyState !== "live") return;
+    if (this.camera && this.sharedFrom === source) return;
+    if (this.camera) await this.suspendCamera();
+    if (generation !== this.shareGeneration || this.closed) return;
+    const deviceId = source.getSettings().deviceId;
+    // Not "user provided": the SDK may then restart or replace it like a capture of its own.
+    const camera = new LocalVideoTrack(source.clone(), { ...FIELD_CAMERA_CONSTRAINTS, deviceId: deviceId ? { exact: deviceId } : undefined }, false);
+    this.sharedFrom = source;
+    try {
+      if (!await this.useCamera(camera, this.epoch)) return;
+      this.patch({ watching: false, cameraId: deviceId ?? "" }); this.sync();
+    } catch (error) {
+      if (this.camera === camera) { this.camera = undefined; this.readyTrack = undefined; this.preparing = undefined; }
+      await this.stopCamera(camera);
+      this.sync();
+      throw error;
+    }
+  }
+  private async unshare() {
+    if (!this.sharedFrom) return;
+    this.sharedFrom = undefined;
+    await this.suspendCamera();
+    this.patch({ watching: true });
+  }
+  /** Before the start the table sends and asks for a small picture; at the start the same publication goes to full size. */
+  setLobby(lobby: boolean) {
+    if (lobby === this.lobby) return;
+    this.lobby = lobby;
+    this.pinned = new WeakSet();
+    this.sync();
+    const camera = this.camera;
+    if (camera) void this.serial(async () => { if (!this.closed && this.camera === camera && this.codec) await this.applyRate(camera); });
+  }
+  private sendRate(): VideoRate { return this.lobby ? CAMERA_PUBLISH.lobby.rate : this.snapshot.videoRate; }
   /** The read channels of a connected table: recognition between seats and spectator reads. The LiveKit room and the relay both use it. */
   private openChannels() {
     this.scans = new AbortController();
@@ -519,7 +595,7 @@ export class RemoteVideo {
     return this.serial(async () => {
       if (here()) return;
       this.cameraGone();
-      const used = this.snapshot.videoRate;
+      const used = this.sendRate();
       const codec = await publishCamera(this.room.localParticipant, camera, () => this.closed, undefined, used);
       if (here()) return;
       this.codec = codec; this.sentRate = used;
@@ -531,7 +607,7 @@ export class RemoteVideo {
         this.stopCpuWatch = watchCpuLimit(camera, () => { if (!here()) this.patch({ cpuConstrained: true }); }, () => { this.stopCpuWatch = undefined; });
       });
       // The player may have changed the rate while the publish ran: read it again now.
-      if (this.snapshot.videoRate !== used) await this.applyRate(camera);
+      if (this.sendRate() !== used) await this.applyRate(camera);
       else this.watchEncoder(camera);
     });
   }
@@ -544,10 +620,11 @@ export class RemoteVideo {
     const participant = this.room.localParticipant, here = () => this.closed || this.camera !== camera;
     // Smooth video under load: slows card vision while the encoder is CPU limited and resets the encoder in place if the limit stays. Never republishes.
     this.stopHealthWatch?.();
-    this.stopHealthWatch = watchSendHealth(camera, { gone: here, rate: () => this.snapshot.videoRate, run: work => this.serial(work), readerGeneration: recognitionGeneration });
+    // Not in the lobby: dynacast stops layers there, which is not an encoder under load.
+    this.stopHealthWatch = this.lobby ? undefined : watchSendHealth(camera, { gone: here, rate: () => this.sendRate(), run: work => this.serial(work), readerGeneration: recognitionGeneration });
     this.stopEncoderWatch = watchEncoder(participant, camera, this.codec, {
       closed: here, connected: () => this.room.state === ConnectionState.Connected,
-      rate: () => (this.rateRead = this.snapshot.videoRate),
+      rate: () => (this.rateRead = this.sendRate()),
       run: work => this.serial(work),
       republished: () => {
         this.codec = CAMERA_PUBLISH.fallbackCodec; this.sentRate = this.rateRead;
@@ -570,7 +647,7 @@ export class RemoteVideo {
       // A second click waits in the queue; by then the first retry may have worked, and good video must stay.
       if (this.closed || this.camera !== camera || !this.snapshot.sendFailed) return;
       this.patch({ error: "" });
-      const rate = this.snapshot.videoRate;
+      const rate = this.sendRate();
       try {
         await republishAsFallback(this.room.localParticipant, camera, () => this.closed || this.camera !== camera, rate);
         if (this.closed || this.camera !== camera) return;
@@ -588,7 +665,7 @@ export class RemoteVideo {
     if (!camera) return;
     await this.serial(async () => {
       // After a publish in flight: `codec` is set by then, and the rate is read again.
-      if (this.closed || this.camera !== camera || !this.codec || this.sentRate === this.snapshot.videoRate) return;
+      if (this.closed || this.camera !== camera || !this.codec || this.sentRate === this.sendRate()) return;
       await this.applyRate(camera);
     });
   }
@@ -596,7 +673,7 @@ export class RemoteVideo {
   private async applyRate(camera: LocalVideoTrack) {
     // The watches belong to the old rate: the CPU flag starts again and the encoder check waits for the change.
     this.endWatches();
-    const rate = this.snapshot.videoRate;
+    const rate = this.sendRate();
     try {
       const how = await applyCameraRate(this.room.localParticipant, camera, this.codec, rate, () => this.closed || this.camera !== camera);
       this.sentRate = rate;
@@ -676,8 +753,15 @@ export class RemoteVideo {
   }
   async suspendCamera() {
     const camera = this.camera; this.camera = undefined; this.readyTrack = undefined; this.cameraGone();
-    if (camera) { await releaseCameraLock(camera.mediaStreamTrack); await this.room.localParticipant.unpublishTrack(camera); camera.stop(); }
-    this.sync();
+    try {
+      if (camera) {
+        await releaseCameraLock(camera.mediaStreamTrack);
+        await this.room.localParticipant.unpublishTrack(camera);
+      }
+    } finally {
+      camera?.stop();
+      this.sync();
+    }
   }
   async selectCamera(deviceId: string) {
     const camera = this.camera; const epoch = this.epoch;

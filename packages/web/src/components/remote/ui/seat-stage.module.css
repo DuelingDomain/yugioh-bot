@@ -28,7 +28,8 @@
 }
 .title { margin: 0; color: var(--duel-ink); font-size: 15px; font-weight: 450; }
 .sub { margin: 0; color: var(--duel-ink-3); font-size: 12.5px; max-width: 28ch; line-height: 1.4; }
-@container (max-height: 200px) { .sub { display: none; } }
+/* The reason why this screen has no picture of a camera that is on stays in short frames. */
+@container (max-height: 200px) { .sub:not(.keep) { display: none; } }
 @container (max-height: 120px) { .icon { display: none; } }
 
 /* One row always: the desktop sizes below count on the bar's height. */
@@ -48,6 +49,8 @@
 /* A narrow tile: Hide and Report are icons (their names stay in the label and the tooltip); a very narrow one shows the Ready state as its icon. */
 @container seat (max-width: 420px) { .meta > [role="group"] > button > span, .meta > [role="group"] > button > kbd { display: none; } }
 @container seat (max-width: 280px) { .meta > span:last-child:has(svg) { gap: 0; padding-inline: 4px; font-size: 0; } .bar { padding-left: 8px; } }
+/* The smallest tiles (4-way in a short frame): the name before "You" and the crown, which the seat list also shows. */
+@container seat (max-width: 160px) { .you, .who > .crown { display: none; } }
 .off.off { border-color: rgb(228 90 77 / 0.45); color: #ff8f84; }
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

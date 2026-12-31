@@ -14,6 +14,8 @@ import v from "./seat-stage.module.css";
 import g from "./activity-greenroom.module.css";
 
 export const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
+/** A Discord Activity without WebRTC gets the relay only, and a website webcam does not send there. */
+export const NOT_IN_DISCORD = "It does not show in Discord.";
 
 /** Shown to everybody on a seat whose camera stopped in the lobby. */
 export function CameraOffChip({ seat }: { seat: number }) {
@@ -53,21 +55,21 @@ export function SeatTile({ index, seat, host, mine = false, live, cameraOff = fa
 }
 
 /** What a seat without a picture shows. */
-export function SeatWaiting({ index, seat, manual, cameraReady, connecting, off = false, told = false, unshared = false, problem = "", onRetry, retryTestId }: {
+export function SeatWaiting({ index, seat, manual, cameraReady, connecting, off = false, told = false, unshown = "", problem = "", onRetry, retryTestId }: {
   index: number; seat: RemoteSeat | undefined; manual: boolean; cameraReady: boolean; connecting: boolean; off?: boolean;
   /** This player's setup status is on screen: the tile says only that there is no picture, so the two never disagree. */ told?: boolean;
-  /** This screen has not joined table video (website lobby: a camera preview stays on its owner's screen). */ unshared?: boolean;
+  /** Why this screen cannot show a camera that works. */ unshown?: string;
   /** Why the picture will not come by itself (spectators), with a Try again button. */
   problem?: string; onRetry?: () => void; retryTestId?: string;
 }) {
   const icon = !seat ? <UserPlus size={22} strokeWidth={1.5} /> : seat.bot ? <Bot size={22} strokeWidth={1.5} /> : manual || off ? <CameraOff size={22} strokeWidth={1.5} />
     : cameraReady && connecting && !problem ? <LoaderCircle size={22} strokeWidth={1.6} className={v.spin} /> : <Camera size={22} strokeWidth={1.5} />;
   // The camera works but this screen cannot show it: say so, and never "no camera" or an endless "connecting".
-  const onElsewhere = unshared && !!seat && !seat.bot && !manual && !off && !problem && cameraReady;
+  const onElsewhere = !!unshown && !!seat && !seat.bot && !manual && !off && !problem && cameraReady;
   return <div className={v.waiting}>
     <span className={v.icon} aria-hidden>{icon}</span>
     <p className={v.title}>{!seat ? "Open seat" : seat.bot ? "Test opponent" : manual ? "No camera" : onElsewhere ? "Camera is on" : problem ? "No video yet" : off ? "Camera off" : told ? "No picture yet" : cameraReady ? "Connecting to camera…" : "Setting up camera…"}</p>
-    {told && seat && !problem && !onElsewhere ? null : <p className={v.sub}>{onElsewhere ? "Video does not show in this lobby." : !seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : problem ? problem : off ? `${seat.displayName}'s camera is off.` : cameraReady ? "Camera is live — waiting for video." : `${seat.displayName} hasn't turned on their camera yet.`}</p>}
+    {told && seat && !problem && !onElsewhere ? null : <p className={cx(v.sub, onElsewhere && v.keep)}>{onElsewhere ? unshown : !seat ? `${SEAT_NAMES[index]} is open.` : seat.bot ? "No camera for test opponent." : manual ? "Playing without a camera." : problem ? problem : off ? `${seat.displayName}'s camera is off.` : cameraReady ? "Camera is live — waiting for video." : `${seat.displayName} hasn't turned on their camera yet.`}</p>}
     {problem ? <SheetButton size="sm" kind="secondary" data-testid={retryTestId} onClick={onRetry}>Try again</SheetButton> : null}
   </div>;
 }

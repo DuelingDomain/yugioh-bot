@@ -980,8 +980,8 @@
 }
 
 /* Disable expensive GPU readback backdrop-filter passes over live duel boards in Balanced & Performance modes. */
-:global([data-quality="balanced"]) *,
-:global([data-quality="performance"]) * {
+.liveDot *,
+.liveDot * {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }

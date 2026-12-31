@@ -11,20 +11,20 @@ import { NO_CAMERA_ENABLED, PHONE_CAMERA_ENABLED } from "./hidden-controls";
 import { waitingForCameras } from "@/lib/remote/camera-wait";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
 import { useVideoHub } from "./video-hub";
-import type { LobbySetup } from "./lobby-checklist";
+import type { LobbySetup } from "./lobby-setup";
 import r from "./lobby-room.module.css";
 
 /** The camera step. It mounts only after the room's saved camera choice has loaded, so no camera starts by mistake. */
-export function CameraStep({ room, voiceRecognition, onSetup, greenroom = false }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom?: boolean }) {
+export function CameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
   if (!hub.rosterReady) return <p className={ui.hint} role="status" data-testid="lobby-camera-loading">Loading camera choice…</p>;
-  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} />;
+  return <ReadyCameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
-function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void; greenroom: boolean }) {
+function ReadyCameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
   const [mode, setMode] = useState<CameraMode>(() => NO_CAMERA_ENABLED && hub.manual(room.mySeat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam");
-  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} />;
+  return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
 /**
@@ -60,10 +60,10 @@ function SpectateButton({ ctl, room, host, closed }: { ctl: RoomController; room
   </div>;
 }
 
-/** Ready, Start, the hint under them, and Spectate / Leave table / Close table. The website lobby and DuelCam share it. */
-export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = false, waitingFor = [], canStart, canClose, guests, confirmClose, setConfirmClose, className, greenroom = false, after }: {
+/** Ready, Start, the hint under them, and Spectate / Leave table / Close table. */
+export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = false, waitingFor = [], canStart, canClose, guests, confirmClose, setConfirmClose, className, after }: {
   ctl: RoomController; room: RemoteRoom; host: boolean; voice: boolean; blocked: boolean; cameraMissing?: boolean; /** Players whose camera Start waits for. */ waitingFor?: string[]; canStart: boolean; canClose: boolean; guests: number;
-  confirmClose: boolean; setConfirmClose: (on: boolean) => void; className?: string; /** DuelCam: short hints. */ greenroom?: boolean;
+  confirmClose: boolean; setConfirmClose: (on: boolean) => void; className?: string;
   /** DuelCam: a secondary action right under Ready and Start. */ after?: React.ReactNode;
 }) {
   const { operation, busy } = ctl;
@@ -88,9 +88,8 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
     {blocked ? <p className={r.startHint}>Fix the deck problems, or choose No deck, to get ready.</p>
       : cameraMissing ? <p className={r.startHint}>{me?.ready ? "Your camera stopped. Reconnect it to stay ready." : PHONE_CAMERA_ENABLED ? "Connect a webcam or phone camera to get ready." : "Connect a webcam to get ready."}</p>
       : !host ? <p className={r.startHint}>Waiting for the host to start the table.</p>
-      : !canStart ? <p className={r.startHint} data-testid="start-hint">{cameraWait ? cameraWait : greenroom
-        ? room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."
-        : room.seats.length < room.seatCount ? "Start unlocks when every seat is filled and ready." : "Start unlocks when every seat is ready."}</p> : null}
+      : !canStart ? <p className={r.startHint} data-testid="start-hint">{cameraWait ? cameraWait
+        : room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."}</p> : null}
     {spectate ? <SpectateButton ctl={ctl} room={room} host={host} closed={noSpectators} /> : null}
     <div className={r.leaveZone}>
       {canClose && confirmClose

@@ -1,4 +1,4 @@
-.shell { width: 100%; }
+.shell { min-width: 0; } /* no width: the page's negative margin must reach both sides */
 .facts { list-style: none; padding: 0; }
 .badge {
   flex: none; padding: 3px 10px; border-radius: 999px;
