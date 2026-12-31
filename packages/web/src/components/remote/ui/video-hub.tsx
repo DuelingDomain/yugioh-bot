@@ -160,6 +160,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const rosterReady = roster.data !== undefined || !!roster.error;
   const phones = roster.data?.phones ?? [];
   const phoneWanted = phones.some(p => p.seat === room.mySeat);
+  const phonePaired = phones.some(p => p.seat === room.mySeat && p.paired);
   // In the Activity without a camera permission, the camera of a solo table comes through table video (the browser companion).
   const companion = companionCameraMode();
   const localOnly = solo && !phoneWanted && !companion;
@@ -287,9 +288,12 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const [shared, setShared] = useState<MediaStreamTrack | null>(null);
   const shareLobbyCamera = useCallback((track: MediaStreamTrack | null) => { if (roomRef.current.status === "lobby") setShared(track); }, []);
   useEffect(() => {
-    if (!controller || !inLobby || solo || phoneWanted || (shared && snap.connection !== ConnectionState.Connected)) return;
+    if (!controller || !inLobby || solo) return;
+    // A paired phone or webcam companion is this seat's camera: the copy of this page's webcam goes.
+    if (phonePaired) { void controller.shareCamera?.(null); return; }
+    if (phoneWanted || (shared && snap.connection !== ConnectionState.Connected)) return;
     void controller.shareCamera?.(shared);
-  }, [controller, shared, snap.connection, snap.watching, inLobby, solo, phoneWanted]);
+  }, [controller, shared, snap.connection, snap.watching, inLobby, solo, phoneWanted, phonePaired]);
   useEffect(() => { if(phoneScan && !phones.some(p=>p.id===phoneScan.pairId))setPhoneScan(null); },[rosterKey,phoneScan]);
   useEffect(() => () => { ++localEpoch.current; const media = localRef.current; localRef.current = null; if (media) void Promise.all(media.getVideoTracks().map(releaseCameraLock)).then(() => media.getTracks().forEach(t => t.stop())); disposeRecognizer(); }, []);
 
