@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import useSWR from "swr";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
-import type { RemoteRoom } from "@yugidraft/shared/remote";
+import type { LocalCamera } from "@/lib/remote/setup-help";
+import { LOBBY_STEPS } from "@/lib/remote/setup-steps";
 import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import c from "./lobby-checklist.module.css";
 
 /** What the camera step knows about this player's camera. The lobby keeps it and the checklist reads it. */
-export type LobbySetup = { kind: "webcam" | "phone" | "manual"; camera: boolean; cardCheck: boolean; /** The card check cannot run on this device, so it counts as passed. */ cardSkipped?: boolean };
+export type LobbySetup = { kind: "webcam" | "phone" | "manual"; camera: boolean; cardCheck: boolean; /** The card check cannot run on this device, so it counts as passed. */ cardSkipped?: boolean; /** What the webcam preview in this lobby is doing or why it failed; the setup status tells the table. */ local?: LocalCamera | null };
 export const EMPTY_SETUP: LobbySetup = { kind: "webcam", camera: false, cardCheck: false };
 
 /** The step a player is on: 1 camera, 2 camera check, 3 deck and Ready. 4 means every step is done. */
@@ -17,30 +17,6 @@ export function setupStepOf(setup: LobbySetup, ready: boolean) {
 }
 /** A step is done once its own condition holds. Ready does not need the first two, so they show their own state. */
 const doneOf = (setup: LobbySetup, ready: boolean) => [setup.camera, setup.camera && setup.cardCheck, ready];
-
-/**
- * Sends this player's step to the table and reads the others'. Display only: nothing here changes the game.
- * `send` stays false until the camera step has reported, so a step 1 is never sent before the camera choice has loaded.
- * The others' steps come in the lobby's phone-roster poll (the hub's SWR key), so this adds no poll of its own.
- */
-export function useSetupSteps(room: RemoteRoom, step: number, send = true) {
-  const slug = room.slug, enabled = !room.solo && room.mySeat >= 0;
-  useEffect(() => {
-    if (!enabled || !send || step > 3) return;
-    const post = () => { void fetch(`/api/remote/${slug}/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ step }) }).catch(() => undefined); };
-    post();
-    const timer = window.setInterval(post, 45_000);
-    return () => window.clearInterval(timer);
-  }, [slug, enabled, send, step]);
-  const { data } = useSWR<{ setup?: { seat: number; step: number }[] }>(enabled ? `remote-phones:${slug}` : null);
-  return (seat: number) => data?.setup?.find(item => item.seat === seat)?.step;
-}
-
-/** "2/3" beside a seat that is not ready: the step that player is on. */
-export function SetupBadge({ seat, step }: { seat: number; step?: number }) {
-  if (!step || step > 3) return null;
-  return <span className={c.badge} data-testid={`lobby-setup-${seat}`} title={`This player is on step ${step} of 3`}>Setup {step}/3</span>;
-}
 
 const storageKey = (userId: number | null) => `dd-lobby-checklist:v1:${userId ?? "guest"}`;
 /** The player's choice to hide the steps, kept on this device. A returning player hides them once. */
@@ -82,19 +58,20 @@ export function LobbyChecklist({ setup, ready, blocked, busy, userId, mySeat, de
     done[1] ? (manual ? "Not needed" : setup.cardSkipped ? "Skipped on this device" : "Camera sees your cards") : "Hold a card up to the camera",
     ready ? "You are ready" : deckName ? `Deck: ${deckName}` : "Pick a deck, then press Ready",
   ];
-  const titles = ["Camera", "Camera check", "Deck and Ready"];
 
-  return <section className={c.card} aria-label="Setup steps" data-testid="lobby-checklist" data-hidden={hidden || undefined} data-complete={count === 3 || undefined}>
+  const total = LOBBY_STEPS.length;
+
+  return <section className={c.card} aria-label="Setup steps" data-testid="lobby-checklist" data-hidden={hidden || undefined} data-complete={count === total || undefined}>
     <header className={c.head}>
       <h2 className={c.title}>Get ready</h2>
-      <span className={c.count} data-testid="lobby-checklist-count" role="status">{count === 3 ? "All 3 steps done" : `${count} of 3 steps done`}</span>
+      <span className={c.count} data-testid="lobby-checklist-count" role="status">{count === total ? `All ${total} steps done` : `${count} of ${total} steps done`}</span>
       <span className={c.pips} aria-hidden>{done.map((ok, i) => <i key={i} data-ok={ok || undefined} />)}</span>
       <SheetButton size="sm" kind="quiet" className={c.toggle} aria-expanded={!hidden} data-testid="lobby-checklist-toggle" onClick={() => setHidden(!hidden)}>
         {hidden ? <>Show steps<ChevronDown size={14} strokeWidth={1.8} aria-hidden /></> : <>Hide steps<ChevronUp size={14} strokeWidth={1.8} aria-hidden /></>}
       </SheetButton>
     </header>
     {hidden ? null : <>
-      <ol className={c.steps}>{titles.map((title, i) => {
+      <ol className={c.steps}>{LOBBY_STEPS.map((title, i) => {
         const n = (i + 1) as 1 | 2 | 3;
         return <li key={n}>
           <button type="button" className={c.step} data-state={done[i] ? "done" : n === current ? "current" : "todo"} data-selected={shown === n || undefined}

@@ -54,6 +54,8 @@ export function watchVideoFrames(video: HTMLVideoElement, update: (frozen: boole
       const count = video.getVideoPlaybackQuality?.().totalVideoFrames ?? 0;
       if (count > frames) { frames = count; health.frame(performance.now()); }
     }
+    // A hidden tab is not judged: a browser can stop decoding there, and the picture is not stalled.
+    if (typeof document !== "undefined" && document.hidden) health.frame(performance.now());
     update(health.frozen(performance.now()));
   }, 250);
   return () => { closed = true; clearInterval(timer); if (frameId !== undefined) video.cancelVideoFrameCallback(frameId); };

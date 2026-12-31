@@ -38,7 +38,6 @@
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* "Setup 2/3" beside a seat that is not ready. */
-.badge { display: inline-flex; align-items: center; padding: 2px 8px; border: 1px solid rgb(155 126 255 / 0.4); border-radius: 99px; background: var(--duel-pen-soft); color: var(--duel-pen-ink); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 @media (max-width: 720px) {
   /* Title and Hide steps stay on the first row; the count sits under them. */

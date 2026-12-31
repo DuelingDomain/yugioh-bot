@@ -22,6 +22,7 @@ import { createOwnTable, remoteFormatName, remoteMatchTimeLabel, remoteTableHref
 import { COLORS } from "./model";
 import { SEAT_NAMES, SeatStage, SeatTile, SeatWaiting } from "./seat-stage";
 import type { RoomController } from "./use-remote-room";
+import { seenStatus, SetupStatusCard } from "./setup-help/seat-status";
 import r from "./lobby-room.module.css";
 import g from "./activity-greenroom.module.css";
 import v from "./spectator-lobby.module.css";
@@ -32,8 +33,9 @@ const noopSub = () => () => undefined;
 export { stopWatching };
 
 /** One seat's live camera preview tile in the spectator lobby. */
-function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, connecting, off, video, snapshot }: {
+function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, connecting, off, told, video, snapshot }: {
   index: number; seat: RemoteSeat | undefined; host: boolean; track: RemoteVideoTrack | undefined; cameraReady: boolean; manual: boolean; connecting: boolean; off: boolean;
+  /** The seat list says this player's step, so the tile does not guess one. */ told: boolean;
   video: SpectatorVideo | null; snapshot: SpectatorVideoSnapshot;
 }) {
   const safety = useCameraSafety();
@@ -56,7 +58,7 @@ function SpectatorLobbyCamTile({ index, seat, host, track, cameraReady, manual, 
       <video ref={videoRef} className={v.camVideo} autoPlay playsInline muted aria-label={`${name}'s camera`} />
       <span className={g.liveBadge}><i aria-hidden />Live</span>
     </> : veiled ? <HiddenFeed seat={index} name={name} />
-      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off}
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} told={told}
           problem={waiting.problem} onRetry={waiting.retry} retryTestId={`spectator-picture-retry-${index}`} />}
   </SeatTile>;
 }
@@ -73,7 +75,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
   const closed = room.status === "ended";
   const open = closed ? 0 : room.seatCount - room.seats.length;
   const joinable = open > 0 && (room.visibility !== "private" || voice);
-  const cameras = useSWR(closed ? null : `remote-cameras:${room.slug}`, () => remoteApi<LobbyCameras>(`/${room.slug}/cameras`), { refreshInterval: 5000 }).data;
+  const cameras = useSWR(closed ? null : `remote-cameras:${room.slug}`, () => remoteApi<LobbyCameras>(`/${room.slug}/cameras`), { refreshInterval: 2000, dedupingInterval: 1000 }).data;
   const [copied, setCopied] = useState<"" | "done" | "manual">("");
   const [creating, setCreating] = useState(false);
   const [problem, setProblem] = useState("");
@@ -149,7 +151,8 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                     const host = !!seat && room.createdBy != null && seat.userId === room.createdBy;
                     const manual = !!cameras?.manual?.includes(index);
                     const off = !!cameras?.off?.includes(index);
-                    const cameraReady = !manual && !off && (!!seat?.ready || !!cameras?.on?.includes(index));
+                    const cameraReady = !manual && !off && (!!seat?.ready || !!cameras?.live?.includes(index));
+                    const told = !seat?.ready && !!cameras?.setup?.some(item => item.seat === index);
                     const track = snapshot.feeds.find(feed => feed.seat === index)?.video;
                     return (
                       <SpectatorLobbyCamTile
@@ -162,6 +165,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                         manual={manual}
                         connecting={connecting}
                         off={off}
+                        told={told}
                         video={video}
                         snapshot={snapshot}
                       />
@@ -211,8 +215,10 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                     const manual = !!cameras?.manual?.includes(index);
                     const hasVideo = snapshot.feeds.some(feed => feed.seat === index);
                     const off = !hasVideo && !!cameras?.off?.includes(index);
-                    const cameraReady = !manual && !off && (hasVideo || seat.ready || !!cameras?.on?.includes(index));
+                    const cameraReady = !manual && !off && (hasVideo || seat.ready || !!cameras?.live?.includes(index));
                     const Camera_ = manual || off ? CameraOff : Camera;
+                    const found = seat.ready ? undefined : cameras?.setup?.find(item => item.seat === index);
+                    const status = found && seenStatus(found, hasVideo);
                     const Ready = seat.ready ? CheckCircle2 : CircleDashed;
                     return (
                       <li key={index} className={g.seat} data-testid={`spectator-seat-${index}`} data-ready={seat.ready ? "true" : "false"}>
@@ -232,7 +238,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                             </span>
                           </span>
                           <span className={g.seatState}>
-                            {seat.bot ? null : (
+                            {seat.bot || status ? null : (
                               <span className={cx(v.state, cameraReady && v.on)}>
                                 <Camera_ size={13} strokeWidth={1.7} aria-hidden />
                                 {manual ? "No camera" : off ? "Camera off" : cameraReady ? "Camera ready" : "Setting up"}
@@ -243,6 +249,7 @@ export function SpectatorLobby({ ctl, room }: { ctl: RoomController; room: Remot
                             </span>
                           </span>
                         </div>
+                        {status ? <SetupStatusCard item={status} /> : null}
                       </li>
                     );
                   })}

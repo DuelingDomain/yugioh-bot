@@ -94,6 +94,21 @@ it("marks missing frames frozen at three seconds and recovers on the next frame"
   expect(health.frozen(3100)).toBe(true);
   health.frame(3200);
   expect(health.frozen(3201)).toBe(false);
+  // A hidden page can stop decoding, so it is not judged: its picture never reads frozen there.
+  const { watchVideoFrames } = await import("../src/lib/remote/video-protocol");
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  vi.stubGlobal("document", { hidden: true });
+  const seen: boolean[] = [];
+  const stop = watchVideoFrames({ getVideoPlaybackQuality: () => ({ totalVideoFrames: 0 }) } as unknown as HTMLVideoElement, frozen => seen.push(frozen));
+  vi.advanceTimersByTime(10_000);
+  vi.stubGlobal("document", { hidden: false });
+  vi.advanceTimersByTime(2_000);
+  expect(seen).not.toContain(true);
+  vi.advanceTimersByTime(2_000);
+  expect(seen.at(-1)).toBe(true);
+  stop();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it("binds media to authenticated seat metadata rather than names or track labels", async () => {

@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef } from "react";
 import useSWR from "swr";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { workerInterval } from "@/lib/remote/keep-alive";
+import type { SetupStatus } from "@/lib/remote/setup-help";
 import { remoteApi, tabId } from "./api";
 
 /** The lobby's camera state of each seat (GET and POST /api/remote/[slug]/cameras). */
-export type LobbyCameras = { on: number[]; manual: number[]; live: number[]; off: number[] };
+export type LobbyCameras = { manual: number[]; live: number[]; off: number[]; setup: SetupStatus[] };
 export const camerasKey = (slug: string) => `remote-cameras:${slug}`;
 const BEAT_MS = 2500;
 

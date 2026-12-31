@@ -14,10 +14,12 @@ import { COLORS } from "./model";
 import type { RoomController } from "./use-remote-room";
 import { remoteFormatName, remoteMatchTimeLabel } from "./create";
 import { LobbyDeckList } from "./lobby-deck-list";
-import { SetupBadge, type LobbySetup } from "./lobby-checklist";
+import type { LobbySetup } from "./lobby-checklist";
+import { SetupHelpProvider } from "./setup-help/setup-help";
+import { SetupCoach } from "./setup-help/setup-coach";
+import { SeatCameraOff, SeatSetupStatus } from "./setup-help/seat-status";
 import { LobbyRulesForm, type LobbyRules } from "./lobby-rules";
 import { CameraStep, LobbyActions } from "./lobby-parts";
-import { CameraOffChip } from "./seat-stage";
 import r from "./lobby-room.module.css";
 import g from "./activity-greenroom.module.css";
 
@@ -57,8 +59,8 @@ function VoiceWatchSetting({ activity, room, host, busy }: { activity: ActivityT
 }
 
 /** One seat card of the match panel. An editable seat has one Deck row that opens the deck picker and the deck list step. */
-function SeatCard({ room, seat, mine, host, editable, decks, busy, step, cameraOff, operation, reseat }: {
-  room: RemoteRoom; seat: RemoteSeat; mine: boolean; host: boolean; editable: boolean; decks: SavedDeck[]; busy: boolean; step?: number; cameraOff: boolean;
+function SeatCard({ room, seat, mine, host, editable, decks, busy, cameraOff, operation, reseat }: {
+  room: RemoteRoom; seat: RemoteSeat; mine: boolean; host: boolean; editable: boolean; decks: SavedDeck[]; busy: boolean; cameraOff: boolean;
   operation: RoomController["operation"]; reseat: (seat: number, savedDeckId: number) => Promise<unknown>;
 }) {
   const issues = seat.deck?.validation.issues.length ?? 0;
@@ -84,15 +86,16 @@ function SeatCard({ room, seat, mine, host, editable, decks, busy, step, cameraO
       </span>
       <span className={g.seatState}>
         <span className={cx(room_.status, seat.ready && room_.statusReady, g.status)}><Icon size={14} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>
-        {cameraOff ? <CameraOffChip seat={seat.seat} /> : !seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={step} /> : null}
+        {cameraOff && !mine ? <SeatCameraOff seat={seat.seat} ready={!!seat.ready} /> : null}
+        {host && !mine && !seat.bot ? (
+          <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
+            onClick={() => void operation("transfer-host", { seat: seat.seat })}>
+            <Crown size={13} strokeWidth={1.8} aria-hidden />Make host
+          </SheetButton>
+        ) : null}
       </span>
     </div>
-    {host && !mine && !seat.bot ? <div className={g.seatActions}>
-      <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
-        onClick={() => void operation("transfer-host", { seat: seat.seat })}>
-        <Crown size={13} strokeWidth={1.8} aria-hidden />Make host
-      </SheetButton>
-    </div> : null}
+    {!seat.ready && !mine && !seat.bot ? <SeatSetupStatus seat={seat.seat} /> : null}
     {editable ? <>
       <button type="button" className={g.deckToggle} aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)}
         data-testid={mine ? "activity-deck-toggle" : `activity-deck-toggle-${seat.seat}`} data-issues={issues ? "true" : undefined}>
@@ -150,11 +153,11 @@ function RulesDialog({ onClose, children }: { onClose: () => void; children: Rea
  * DuelCam Activity lobby, the "green room": a compact header, the big 16:9 camera stage with its dock on the left, and a
  * slim match panel on the right (seats, the Deck row, the Match rules bar, Ready and Start). One column on small frames.
  */
-export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognition, rules, decks, reseat, alert, host, blocked, cameraMissing = false, waitingFor, canStart, cameraOff, canClose, guests, confirmClose, setConfirmClose, stepOf, onSetup }: {
+export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognition, rules, decks, reseat, alert, host, blocked, cameraMissing = false, waitingFor, canStart, cameraOff, canClose, guests, confirmClose, setConfirmClose, setup, onSetup, onCameraFault }: {
   ctl: RoomController; room: RemoteRoom; activity: ActivityTableSlot; tournament: RemoteTournamentLink | null; voiceRecognition: boolean; rules: LobbyRules;
   decks: SavedDeck[]; reseat: (seat: number, savedDeckId: number) => Promise<unknown>; alert: string | null;
   host: boolean; blocked: boolean; cameraMissing?: boolean; canStart: boolean; waitingFor?: string[]; /** Seats whose camera stopped. */ cameraOff?: number[]; canClose: boolean; guests: number; confirmClose: boolean; setConfirmClose: (on: boolean) => void;
-  stepOf: (seat: number) => number | undefined; onSetup: (setup: LobbySetup) => void;
+  setup: LobbySetup | null; onSetup: (setup: LobbySetup) => void; onCameraFault: (fault: boolean) => void;
 }) {
   const { busy, operation } = ctl;
   const voice = activity.voiceTable;
@@ -164,7 +167,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
   const bestOf = room.bestOf ?? room.state.match?.bestOf ?? 1;
   const summary = [room.solo ? null : room.visibility === "private" ? "Private" : "Public", `Bo${bestOf}`,
     savedMatchTime > 0 ? remoteMatchTimeLabel(savedMatchTime) : "No timer", `${current.settings.startingLP} LP`].filter(Boolean).join(" · ");
-  return <div className={cx(sheetPage, g.page)} data-testid="remote-lobby-room" data-greenroom="">
+  return <SetupHelpProvider room={room} setup={setup} coached onCameraFault={onCameraFault}><div className={cx(sheetPage, g.page)} data-testid="remote-lobby-room" data-greenroom="">
     <header className={g.head}>
       <h1 className={g.title}>{room.solo ? "Solo demo" : "Remote table"}</h1>
       <p className={g.chips}>
@@ -187,7 +190,8 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
 
     <div className={g.grid}>
       <section className={g.room} aria-label="Field camera">
-        <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom stepOf={stepOf} />
+        <SetupCoach />
+        <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom />
       </section>
 
       <aside className={g.panel} aria-label="Match">
@@ -205,7 +209,7 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
               </div>
             </li>;
             const mine = seat.seat === room.mySeat;
-            return <SeatCard key={index} room={room} seat={seat} mine={mine} host={host} editable={room.solo || mine} decks={decks} busy={busy} step={stepOf(seat.seat)} cameraOff={!!cameraOff?.includes(seat.seat)} operation={operation} reseat={reseat} />;
+            return <SeatCard key={index} room={room} seat={seat} mine={mine} host={host} editable={room.solo || mine} decks={decks} busy={busy} cameraOff={!!cameraOff?.includes(seat.seat)} operation={operation} reseat={reseat} />;
           })}</ul>
           <button type="button" className={g.rulesBar} aria-haspopup="dialog" aria-expanded={rulesOpen} onClick={() => setRulesOpen(true)} data-testid="activity-rules-toggle">
             <SlidersHorizontal size={15} strokeWidth={1.6} aria-hidden />
@@ -227,5 +231,5 @@ export function ActivityLobby({ ctl, room, activity, tournament, voiceRecognitio
       {ACTIVITY_DISCLAIMER}
       {" "}<a href={PRIVACY_URL}>Privacy</a>{" · "}<a href={TERMS_URL}>Terms</a>
     </footer>
-  </div>;
+  </div></SetupHelpProvider>;
 }

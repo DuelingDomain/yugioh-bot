@@ -31,6 +31,13 @@ export function reportCamera(slug: string, userId: number, live: boolean, from: 
   all.set(key, beat);
   for (const [other, entry] of all) if (now - (entry.liveAt ?? entry.seenAt) > FORGET_MS) all.delete(other);
 }
+/** The webcam page said that it has no picture: the same as "not live" from every tab. */
+export function cameraLost(slug: string, userId: number, now = Date.now()): void {
+  const beat = beats().get(keyOf(slug, userId));
+  if (!beat) return;
+  if (live(slug, userId, now)) beat.liveAt = now;
+  beat.tabs.clear();
+}
 /** A person who takes or gives up a seat starts with no camera. */
 export function forgetCamera(slug: string, userId: number): void { beats().delete(keyOf(slug, userId)); }
 
