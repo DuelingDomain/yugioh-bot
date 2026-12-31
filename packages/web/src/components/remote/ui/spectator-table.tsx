@@ -9,6 +9,8 @@ import { ConnectionState } from "livekit-client";
 import { duelFontClasses } from "@/components/duel/fonts";
 import { SpectatorVideo } from "@/lib/remote/spectator-video";
 import { publicTrackedTwin } from "@/lib/remote/field-track-cache";
+import { useSpectatorRead } from "./spectator-read";
+import { useNoPicture } from "./no-picture";
 import { watchVideoFrames } from "@/lib/remote/video-protocol";
 import { useCardInfo, warmCardArt } from "./catalog";
 import { HandStrip } from "./hand-ui";
@@ -60,7 +62,7 @@ const SPECTATOR_WEBCAM_KEY = "dd-remote-spectator-webcam-only";
 
 /** A camera narrower than this is shown inside a 4:3 frame, so a portrait camera does not shrink every panel. */
 const MIN_RATIO = 4 / 3;
-/** The page of a person who watches. It mounts no camera, no card reader, no field watcher and no voice. */
+/** The page of a person who watches. It mounts no camera, no field watcher and no voice; a card reader loads only for a click on a camera (`useSpectatorRead`). */
 export function SpectatorScreen({ ctl, room }: { ctl: RoomController; room: RemoteRoom }) {
   // A table closed before it started has nothing to watch: the lobby page says so and offers the next step.
   if (room.status === "lobby" || (room.status === "ended" && room.startedAt === null)) return <SpectatorLobby ctl={ctl} room={room} />;
@@ -82,6 +84,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
   const veiled = reportable && !!safety?.hidden(seat);
   const track = veiled ? undefined : snapshot.feeds.find(feed => feed.seat === seat)?.video;
   const element = useRef<HTMLVideoElement>(null);
+  const waiting = useNoPicture(video, snapshot, seat, name, !track && !veiled && reportable && (online || !stopped));
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
   useEffect(() => { onRatio(seat, ratio); }, [seat, ratio, onRatio]);
   useEffect(() => {
@@ -108,7 +111,8 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
       {track ? <div className={s.feedTagRow}><SpectatorVisionChip video={video} seat={seat} name={name} /></div> : null}
       <div className={s.fcam} style={{ cursor: "default" }} onClick={click} data-pip-cam={seat} data-pip-name={name}>
         {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
-          <Icon name="camoff" /><span>{online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…"}</span></div>}
+          <Icon name="camoff" /><span>{waiting.problem || (online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…")}
+            {waiting.problem ? <button type="button" className={v.retry} data-testid={`spectator-picture-retry-${seat}`} onClick={event => { event.stopPropagation(); waiting.retry(); }}>Try again</button> : null}</span></div>}
         {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} /> : null}
         {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} tap={tap} /> : null}
       </div>
@@ -214,7 +218,8 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     setSubject({ from: "camera", cardId: card.cardId, seat, name: card.name, notInDecklist: null, addErrors: [], via: "field" });
     setPopAt({ anchor: { left: box.left, right: box.right, top: box.top, bottom: box.bottom }, feed: null }); layers.open("card");
   };
-  // A read of a card on a camera, asked of the player who owns that feed: the same reader and the same answer a seated player gets.
+  // A read of a card on a camera: the feed owner's answer, else a read of the shown picture in this browser.
+  const readCamera = useSpectatorRead();
   const [readNote, setReadNote] = useState("");
   const readSeq = useRef(0);
   useEffect(() => { if (!readNote || readNote.startsWith("Reading")) return; const timer = setTimeout(() => setReadNote(""), 4500); return () => clearTimeout(timer); }, [readNote]);
@@ -223,12 +228,11 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     const seq = ++readSeq.current;
     setReadNote(`Reading the card on ${name(seat)}'s camera…`);
     try {
-      const answer = await video.requestRead(seat, x, y);
-      if (seq !== readSeq.current) return;
-      const top = answer.candidates[0];
-      if (!top) { setReadNote(answer.faceDown ? "That card is face down." : `${name(seat)}'s reader found no card there.`); return; }
+      const read = await readCamera({ video, room, seat, name: name(seat), x, y, onStatus: text => { if (seq === readSeq.current) setReadNote(text); } });
+      if (seq !== readSeq.current || !read) return;
+      if ("note" in read) { setReadNote(read.note); return; }
       setReadNote("");
-      setSubject({ from: "camera", cardId: top.cardId, seat, name: top.name, notInDecklist: null, addErrors: [], via: "field", tier: answer.tier, ...(answer.covered ? { covered: true } : {}) });
+      setSubject({ from: "camera", seat, notInDecklist: null, addErrors: [], via: "field", ...read.card });
       setPopAt({ anchor, feed }); layers.open("card");
     } catch (error) { if (seq === readSeq.current) setReadNote(error instanceof Error ? error.message : "Could not read that card."); }
   };
@@ -243,7 +247,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
       const key = !zone ? null : zone === "FIELD" ? "f" : zone.startsWith("EMZ") ? `e${zone.slice(-1)}` : /^[MS][1-5]$/.test(zone) ? zone.toLowerCase() : null;
       card = key ? cellsFor(twin, extraZones)[key as ZoneKey]?.card : undefined;
     }
-    // A card the table holds face down opens nothing. Anything else the board does not name is read by the feed owner.
+    // A card the table holds face down opens nothing. Anything else the board does not name is read from the camera.
     if (card && card.faceUp === false) { setReadNote("That card is face down."); return; }
     if (card && cardCode(card)) show(seat, card, anchor, feed);
     else void readFromOwner(seat, x, y, anchor, feed);

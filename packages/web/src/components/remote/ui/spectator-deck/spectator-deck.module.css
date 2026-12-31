@@ -107,6 +107,9 @@
 
 .frame{position:relative;flex:none;container-type:size;height:min(calc(100cqh - var(--chrome)),calc((100cqw - 2px) / var(--r)));background:#05030b;overflow:hidden}
 .deck .frame :global([data-testid^="camera-show-"]){min-height:40px;padding:0 16px}
+/* No picture for this camera: its Try again is a normal button here (gold is only for what is active). */
+.deck .frame :global([data-testid^="spectator-picture-retry-"]){display:block;min-height:40px;margin:8px auto 0;padding:0 16px;border:1px solid var(--edge2);border-radius:8px;background:var(--glass-strong);color:var(--text);font-weight:600}
+.deck .frame :global([data-testid^="spectator-picture-retry-"]):hover{background:var(--hover);border-color:var(--primary-line)}
 .frame > div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;width:auto;min-width:0;min-height:0;margin:0}
 /* The picture box has the camera's own shape, so the overlays on it line up with the video. */
 .frame > div > [data-testid^="feed-"]{flex:none;align-self:center;width:min(100cqw,calc(100cqh * var(--vr)));height:auto;aspect-ratio:var(--vr);max-width:none;max-height:none;border:0;border-radius:0}
