@@ -1026,6 +1026,11 @@
 @media (prefers-reduced-motion:reduce) { .cdRoot .stage { animation:none; } }
 
 .stage[data-cd-layout]:has(.guidedSlot) { padding-top:var(--cd-top-safe); }
+/* Guided practice owns the top of the stage. Keep the watcher and notices above the dock. */
+.cdRoot .stage:has(.guidedSlot) .stageHints {
+  top: auto;
+  bottom: calc(var(--cd-dock-inset, 66px) + 10px);
+}
 
 /* Multiplayer LP totals can fill a row even on tablets. */
 .cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud { flex-wrap: wrap; justify-content: space-between; }

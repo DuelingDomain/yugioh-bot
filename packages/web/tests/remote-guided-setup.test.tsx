@@ -264,19 +264,26 @@ describe("GuidedSetupCoach", () => {
   });
 });
 
-describe("ActivityLaunchPad first-boot guided setup routing", () => {
-  it("routes a new user into 1-seat Solo Practice with ?guided=1&returnTo=<channelTable>", async () => {
-    navMocks.askInstance.mockResolvedValue({ table: { slug: "chan-table" } });
+describe("ActivityLaunchPad channel routing", () => {
+  it("opens the same channel lobby on first launch and relaunch with setup unfinished", async () => {
+    const answer = { table: { slug: "chan-table", status: "lobby" } };
+    navMocks.askInstance.mockResolvedValue(answer);
     navMocks.createPracticeTable.mockResolvedValue({ slug: "solo-setup-1" });
+    for (const launch of [1, 2]) {
+      const view = render(<ActivityLaunchPad />);
+      await waitFor(() => expect(navMocks.replace).toHaveBeenCalledTimes(launch));
+      expect(navMocks.replace).toHaveBeenLastCalledWith("/discord/remote/chan-table");
+      expect(navMocks.mutate).toHaveBeenCalledWith("activity:presence", answer, { revalidate: false });
+      view.unmount();
+    }
+    expect(navMocks.createPracticeTable).not.toHaveBeenCalled();
+  });
 
+  it("keeps an active channel duel instead of creating a practice session", async () => {
+    navMocks.askInstance.mockResolvedValue({ table: { slug: "running", status: "active" } });
     render(<ActivityLaunchPad />);
-
-    await waitFor(() => {
-      expect(navMocks.createPracticeTable).toHaveBeenCalledTimes(1);
-      expect(navMocks.replace).toHaveBeenCalledWith(
-        "/discord/remote/solo-setup-1?guided=1&returnTo=%2Fdiscord%2Fremote%2Fchan-table",
-      );
-    });
+    await waitFor(() => expect(navMocks.replace).toHaveBeenCalledWith("/discord/remote/running"));
+    expect(navMocks.createPracticeTable).not.toHaveBeenCalled();
   });
 
   it("routes a returning user straight to the voice channel table with zero friction", async () => {
