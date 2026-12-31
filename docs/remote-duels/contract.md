@@ -292,7 +292,7 @@ The no-camera ("manual") choice is hidden: `NO_CAMERA_ENABLED = false` in `hidde
 
 Everybody at a lobby table sees which setup step each seated player is on, and what is wrong. It is automatic: there is no help button and no message between players (they talk in voice or chat). It is display only: in memory of the one web process, never saved, not game state, no game event and no WebSocket message. Code: `web/src/lib/remote/setup-help.ts` (closed lists and rules, client-safe), `setup-help-server.ts` (memory), `components/remote/ui/setup-help/`.
 
-**Steps:** everybody reads the three steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera`, `Camera check`, `Deck and Ready`. The lobby coach (the player's own steps) and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `deck | ready` are step 3.
+**Steps:** everybody reads the two steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera` and `Camera check`. The lobby coach (the player's own steps) and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `ready` means both are done. A deck is not a step. At `ready` with no problem the coach and the seat status go away.
 
 **What is shared:** a step, a problem, a browser family (`chrome|edge|firefox|safari|other`), a webcam-page state, a long-wait flag and whole minutes on the step. No free text, device name, deck name, error text or IP address. The writer's seat always comes from the session or the camera token, never from the body. All values are checked against the lists in `setup-help.ts`.
 

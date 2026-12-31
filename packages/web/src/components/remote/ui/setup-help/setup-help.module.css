@@ -23,7 +23,7 @@
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .coach .note { margin: 0; color: var(--duel-pen-ink); font-size: 13px; line-height: 1.45; }
 .coach[data-tone="bad"] { border-color: var(--duel-loss); }
-.coach .track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.coach .track { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .track li { display: grid; gap: 4px; min-width: 0; color: var(--duel-ink-3); font-size: 12px; }
 .bar { height: 4px; border-radius: 4px; background: rgb(239 231 213 / 0.12); }
 .track li[data-state="done"] .bar { background: var(--duel-ok); }
@@ -32,10 +32,6 @@
 .stepName { display: flex; align-items: center; gap: 4px; overflow: hidden; white-space: nowrap; }
 .stepName svg { flex: none; color: var(--duel-ok); }
 
-.done { display: flex; align-items: center; gap: 12px; border-color: rgb(134 207 161 / 0.4); background: var(--duel-ok-soft); }
-.done p { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 0; color: var(--duel-ink-2); font-size: 14px; }
-.done b { color: var(--duel-ink); font-weight: 500; }
-.doneMark { display: grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--duel-ok); color: #06140c; }
 
 /* ---------- another player's setup, on their seat (players and spectators) ---------- */
 /* grid-column: the website's seat card is a two-column grid. minmax(0, 1fr): a long line wraps and never widens the card. */

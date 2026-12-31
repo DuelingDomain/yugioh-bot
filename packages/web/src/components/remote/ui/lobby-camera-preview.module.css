@@ -67,7 +67,6 @@
 /* A click on the picture opens the large check. */
 .view[data-expandable]{cursor:zoom-in}
 .viewTools{position:absolute;right:8px;top:8px;z-index:3;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.rotateCorner{position:absolute;right:8px;top:8px;z-index:3}
 .expand{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:99px;border:1px solid var(--duel-rule);background:rgb(var(--p0-rgb)/.78);color:var(--duel-ink);font-size:12px;letter-spacing:.04em;cursor:pointer}
 .expand:hover{border-color:var(--duel-chain)}
 .expand:focus-visible{outline:2px solid var(--duel-chain);outline-offset:2px}

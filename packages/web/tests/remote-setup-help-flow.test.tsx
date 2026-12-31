@@ -77,19 +77,18 @@ it("walks a new player from the webcam page to Ready, and shows the other seat's
   ui.rerender(view(true, false));
   expect(faults.at(-1)).toBe(false);
   await act(async () => { fireEvent.click(screen.getByTestId("setup-next")); });
-  expect(step()).toBe("deck");
-  await act(async () => { fireEvent.keyDown(document.body, { key: "n" }); });
-  expect(step()).toBe("ready");
+  // Both steps done: no third step, the card goes away.
+  expect(screen.queryByTestId("setup-coach")).toBeNull();
   expect(sent).toContainEqual({ at: "ready", problem: null });
   ui.rerender(view(true, false, true));
-  expect(step()).toBe("done");
+  expect(screen.queryByTestId("setup-coach")).toBeNull();
   expect(localStorage.getItem("dd-setup-help:v1:101")).toBe("1");
 
   // The other seat: the step, then a fault with what they must do, then a long wait.
   const card = () => screen.getByTestId("setup-status-1");
   state.help = [other({})];
   ui.rerender(view(true, false, true));
-  expect(card().textContent).toContain("Step 1 of 3: Camera");
+  expect(card().textContent).toContain("Step 1 of 2: Camera");
   expect(card().getAttribute("data-tone")).toBe("ok");
   state.help = [other({ problem: "blocked" })];
   ui.rerender(view(true, false, true));
@@ -101,5 +100,5 @@ it("walks a new player from the webcam page to Ready, and shows the other seat's
   expect(card().textContent).toContain("No change for 2 min");
   expect(card().textContent).toContain("They must show a face-up card to the camera.");
   expect(card().getAttribute("data-tone")).toBe("wait");
-  expect(card().textContent).toContain("Step 2 of 3: Camera check");
+  expect(card().textContent).toContain("Step 2 of 2: Camera check");
 });

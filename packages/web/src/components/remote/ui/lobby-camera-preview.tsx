@@ -26,6 +26,8 @@ import { markDuelcamSetupCompleted, readDuelcamSetup, updateDuelcamSetup, useDue
 import { turnPoint, useFeedRotation } from "@/lib/remote/feed-rotation";
 import { ZonesNudge } from "./zones-nudge";
 import { RotateFeedButton } from "./rotate-feed-button";
+import { ZonesToggle } from "./zones-toggle";
+import { useGridPreference } from "@/lib/remote/zone-grid";
 import { cardReaderInstalled, detectCards, prewarmRecognizer } from "./recognizer";
 import { readableCards, toFeedCards } from "./quads";
 import { useVideoHub } from "./video-hub";
@@ -116,6 +118,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
   const [phonePlaced,setPhonePlaced]=useState(false);
   const setupUser=room?setupUserOf(room):undefined,{setup}=useDuelcamSetup(setupUser);
   const own=!!room&&!remote,rotation=useFeedRotation(setupUser,own?cameraKey:undefined);
+  const [zonesOn]=useGridPreference(setupUser,true);
   /** A detected grid on the picture that is not saved yet. */
   const [draft,setDraft]=useState<FieldCalibration|null>(null);
   const [calibrating,setCalibrating]=useState(false);
@@ -156,7 +159,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
     <p className={g.tileNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note}</p>
   </div>;
   if (!source || !room) return null;
-  const shownGrid = room && (autoDetect || draft) ? <PreviewGrid calibration={draft ?? calibration} guess={!!draft} format={formatOf(room)} kind={camKind} ratio={ratio} activity rotated={rotation.rotated} /> : null;
+  const shownGrid = room && (draft || autoDetect && (!own || zonesOn || calibrating)) ? <PreviewGrid calibration={draft ?? calibration} guess={!!draft} format={formatOf(room)} kind={camKind} ratio={ratio} activity rotated={rotation.rotated} /> : null;
   const nudge = own ? <ZonesNudge key={cameraKey} compact video={() => video.current} side={defaultSideFor(camKind)} saved={phonePlaced} skipped={setup.playsWithoutZones} rotation={rotation} draft={draft} onDraft={setDraft}
     onConfirm={confirmZones} onAdjust={() => setCalibrating(true)} onSkip={goWithoutZones} /> : null;
   const editor = own && calibrating ? <FieldCalibrationControl activity rotated={rotation.rotated} defaultSide={defaultSideFor(camKind)} video={video.current} format={formatOf(room)} initialCalibration={draft ?? calibration} placed={phonePlaced || !!draft} detectCalibrationCards={calibrationCards}
@@ -170,7 +173,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
       {shownGrid}
-      <RotateFeedButton rotation={rotation} className={s.rotateCorner} />
+      <div className={s.viewTools}><RotateFeedButton rotation={rotation} />{own && autoDetect ? <ZonesToggle playerId={setupUser} /> : null}</div>
       <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? ` · ${sourceName}` : ""}</span>
     </div>
     <DockSlot name="status"><p className={g.readNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note || "Click a card on the stage to test the reader."}</p>{nudge}</DockSlot>
@@ -212,6 +215,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
   /** The open camera is the one the player saved before. */
   const [knownCamera, setKnownCamera] = useState(false);
   const [draft, setDraft] = useState<FieldCalibration | null>(null);
+  const [zonesOn] = useGridPreference(setupUserOf(room), true);
   const [outlines, setOutlines] = useState<Point[][]>([]);
   const [calibrating, setCalibrating] = useState(false);
   // The large check view (live feed + grid), opened by Expand, a click on the picture, or a saved calibration.
@@ -411,7 +415,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
         data-expandable={live || undefined} onClick={live ? () => setChecking(true) : undefined}>
         <video ref={attach} className={cx(s.video, g.video)} style={rotation.style} autoPlay muted playsInline data-testid="lobby-cam-video" data-pip-cam={live ? "lobby" : undefined}
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setSize({ w: el.videoWidth, h: el.videoHeight }); }} />
-        {live&&(draft||autoDetect&&(calibrated||layoutChanged))?<PreviewGrid calibration={draft??calibration} format={formatOf(room)} kind="webcam" rotated={rotation.rotated} guess={!!draft||!calibrated} ratio={ratio} activity/>:null}
+        {live&&(draft||autoDetect&&(calibrated||layoutChanged)&&(zonesOn||calibrating))?<PreviewGrid calibration={draft??calibration} format={formatOf(room)} kind="webcam" rotated={rotation.rotated} guess={!!draft||!calibrated} ratio={ratio} activity/>:null}
         {outlines.length ? <svg className={s.outlines} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
           {outlines.map((quad, i) => <polygon key={i} points={quad.map(at => { const p = rotation.point(at); return `${p.x},${p.y}`; }).join(" ")} />)}
         </svg> : null}
@@ -431,7 +435,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
           setAsked(false); setLive(false); setOutlines([]);
           void release();
         }}>Stop sharing</button> : null}
-        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} /><button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
+        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} />{autoDetect && (draft || calibrated || layoutChanged) ? <ZonesToggle playerId={setupUserOf(room)} /> : null}<button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
         {live ? <span className={g.liveBadge} title={`${size.w}×${size.h}`}><i aria-hidden />Live<span className={g.liveSource}> · Webcam</span></span> : null}
       </div>;
   const nudge = <ZonesNudge key={cameraId} compact video={() => video.current} side={defaultSideFor("webcam")} saved={placed && !layoutChanged} check={layoutChanged} skipped={setup.playsWithoutZones} rotation={rotation}
