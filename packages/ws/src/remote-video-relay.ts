@@ -39,9 +39,12 @@ export type RemoteVideoRelayOptions = {
   path?: string;
   authTimeoutMs?: number;
   heartbeatMs?: number;
-  /** Delta frames are skipped for a viewer whose send buffer is above this. Keyframes and config frames still go. */
+  /**
+   * Delta frames are skipped for a viewer whose send buffer is above this. Keyframes still go, until the buffer is above four
+   * times this. Config frames always go.
+   */
   backpressureBytes?: number;
-  /** A viewer whose send buffer is above this is dropped: it cannot keep up even with keyframes. */
+  /** A viewer whose send buffer is above this is dropped at the next send. */
   maxBufferedBytes?: number;
   maxViewersPerRoom?: number;
   /** Least time between two keyframe requests to one publisher. */
@@ -68,6 +71,10 @@ type IncomingData = { topic: string; toSeat?: number; payload?: unknown };
 const ALL_SEATS = [0, 1, 2, 3];
 const TOPIC = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const MAX_AUTH_BYTES = 4096;
+/** Above this multiple of `backpressureBytes`, keyframes are skipped too: large frames only deepen the backlog. */
+const KEYFRAME_BACKPRESSURE_FACTOR = 4;
+/** A slow viewer asks a camera for a keyframe less often than a new viewer: the extra keyframes cost every viewer. */
+const BACKPRESSURE_KEYFRAME_INTERVAL_MS = 2000;
 
 function pathOf(url: string | undefined) {
   try { return new URL(url ?? "/", "http://relay.invalid").pathname; } catch { return ""; }
@@ -150,9 +157,9 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     const frame = dataFrame(pub.seat, { topic: REMOTE_VIDEO_PHONE_TOPIC, fromSeat: viewer.claims.seat, fromUserId: viewer.claims.userId, fromRole: "server", payload: { type: "ready" } });
     if (frame) send(pub.ws, frame);
   }
-  function requestKeyframe(pub: Publisher) {
+  function requestKeyframe(pub: Publisher, minIntervalMs = keyframeRequestIntervalMs) {
     const now = Date.now();
-    if (pub.mode !== "video" || now - pub.lastKeyframeRequest < keyframeRequestIntervalMs) return;
+    if (pub.mode !== "video" || now - pub.lastKeyframeRequest < minIntervalMs) return;
     pub.lastKeyframeRequest = now;
     const frame = dataFrame(REMOTE_VIDEO_ROOM_SEAT, { topic: REMOTE_VIDEO_CONTROL_TOPIC, fromSeat: null, fromRole: "server", payload: { type: "keyframe-request" } });
     if (frame) send(pub.ws, frame);
@@ -210,13 +217,18 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     for (const viewer of pub.room.viewers) {
       // Scan mode is the owner's private card reader: no other player and no spectator sees it.
       if (pub.mode === "scan" && !isOwner(pub, viewer)) continue;
-      if (key) { if (send(viewer.ws, buf)) viewer.waiting.delete(pub.seat); continue; }
+      if (key) {
+        // Badly backed up: it resumes on a later keyframe, once its buffer drained.
+        if (viewer.ws.bufferedAmount > backpressureBytes * KEYFRAME_BACKPRESSURE_FACTOR) viewer.waiting.add(pub.seat);
+        else if (send(viewer.ws, buf)) viewer.waiting.delete(pub.seat);
+        continue;
+      }
       if (config) { send(viewer.ws, buf); viewer.waiting.add(pub.seat); continue; }
       if (viewer.waiting.has(pub.seat)) continue;
       if (viewer.ws.bufferedAmount > backpressureBytes) {
         // A skipped delta breaks the chain: skip the rest until the next keyframe.
         viewer.waiting.add(pub.seat);
-        requestKeyframe(pub);
+        requestKeyframe(pub, Math.max(keyframeRequestIntervalMs, BACKPRESSURE_KEYFRAME_INTERVAL_MS));
         continue;
       }
       send(viewer.ws, buf);
