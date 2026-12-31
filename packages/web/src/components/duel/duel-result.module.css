@@ -299,10 +299,10 @@
 }
 /* Draw and everything else: ivory, level. */
 .word[data-kind="calm"] .ink {
-  background-image: linear-gradient(180deg, #ffffff 0%, #e6dfcf 40%, #a9a290 100%);
+  background-image: linear-gradient(180deg, var(--calm-1, #ffffff) 0%, var(--calm-2, #e6dfcf) 40%, var(--calm-3, #a9a290) 100%);
 }
 .word[data-kind="calm"] .piece {
-  filter: drop-shadow(0 0 0.05em rgb(200 196 184 / 0.3));
+  filter: drop-shadow(0 0 0.05em rgb(var(--calm-glow-rgb, 200 196 184) / 0.3));
 }
 
 /* ---- Scores: one tray ---------------------------------------------------- */
@@ -454,7 +454,7 @@
   text-shadow: 0 0 0.5em rgb(228 90 77 / 0.45);
 }
 .score[data-winner="true"]:not([data-out="true"]) .scoreLp b {
-  color: #fff6dc;
+  color: var(--result-win-ink, #fff6dc);
 }
 .lpUnit {
   font-style: normal;

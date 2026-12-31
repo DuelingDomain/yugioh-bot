@@ -21,7 +21,8 @@
   --solid-edge: #2b3759;
 
   /* Text */
-  --ink: #eceaf4;
+  --deck-ink: #eceaf4;
+  --ink: var(--deck-ink);
   --ink-rgb: 236 234 244;
   --ink2: #b8bccd;
   --ink3: #868ca3;
@@ -59,6 +60,8 @@
 /* The shared match-sheet chrome (lobby, result, siding, opening roll) in the same tokens. `.sheet.sheet` beats the defaults of those modules. */
 .sheet { composes: theme; }
 .sheet.sheet, .sheet.sheet * {
+  /* The duel result sheet, shared with the online duel, has its own cream text. */
+  --ink: var(--deck-ink); --result-win-ink: var(--deck-ink); --calm-1: #fff; --calm-2: var(--deck-ink); --calm-3: var(--ink3); --calm-glow-rgb: var(--border-rgb);
   --duel-ground: var(--ground); --duel-panel: var(--p0); --duel-panel-2: var(--p1); --duel-panel-3: var(--p2);
   --duel-ink: var(--ink); --duel-ink-2: var(--ink2); --duel-ink-3: var(--ink3);
   --duel-rule-rgb: var(--border-rgb); --duel-rule: var(--line2); --duel-rule-hi: rgb(var(--border-rgb) / .45); --duel-rule-lo: var(--line);
