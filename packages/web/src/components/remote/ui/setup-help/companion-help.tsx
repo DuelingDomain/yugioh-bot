@@ -5,6 +5,7 @@ import { browserFamily, isHardProblem, resolveSetup, stuckAfterMs, tipText, type
 import { workerInterval } from "@/lib/remote/keep-alive";
 import s from "../../desktop-camera/desktop-camera.module.css";
 import c from "./setup-help.module.css";
+import { useTipFocus } from "./use-tip-focus";
 
 type Help = { asked: boolean; others: boolean; tip: { ref: number; id: TipId; from: string; at: number } | null };
 const NONE: Help = { asked: false, others: false, tip: null };
@@ -67,15 +68,16 @@ export function CompanionHelp({ slug, cam, token }: { slug: string; /** Null: no
     return () => document.removeEventListener("keydown", onKey);
   }, [report]);
 
+  const box = useTipFocus(tip ? tip.ref : null, () => document.querySelector<HTMLElement>('[data-testid="companion-ask"]'));
   if (!tip && !offer) return null;
   return <div className={c.companion} data-testid="companion-help">
-    {tip ? <>
+    {tip ? <div className={c.companionBox} ref={box} tabIndex={-1} role="group" aria-label={`Tip from ${tip.from}`}>
       <p className={c.companionTip} role="status" data-testid="companion-tip"><b>Tip from {tip.from}</b>{tipText(tip.id, browser)}</p>
-      <div className={c.companionRow}>
+      <div key={tip.ref} className={c.companionRow}>
         <button type="button" className={s.secondary} onClick={() => void report({ reply: "fixed", of: tip.ref })} data-testid="companion-tip-fixed">Fixed <kbd>1</kbd></button>
         <button type="button" className={s.secondary} onClick={() => void report({ reply: "stuck", of: tip.ref })} data-testid="companion-tip-stuck">Still stuck <kbd>2</kbd></button>
       </div>
-    </> : null}
+    </div> : null}
     {offer ? <>
       {help.asked && !tip ? <p className={c.companionNote} role="status">Your table can see where you are. Talk to them in Discord voice.</p> : null}
       <button type="button" className={s.secondary} aria-pressed={help.asked} onClick={() => void report({ ask: !help.asked })} data-testid="companion-ask">

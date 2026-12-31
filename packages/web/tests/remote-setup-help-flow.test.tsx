@@ -56,8 +56,21 @@ it("walks a new player from the webcam page to Ready, and lets them help the oth
   expect(screen.getByTestId("setup-tip").textContent).toContain("Tip from Kaiba");
   await act(async () => { fireEvent.keyDown(document.body, { key: "1" }); });
   expect(sent).toContainEqual({ reply: "fixed", of: 7 });
+  // A newer tip replaces it while Fixed has the focus: the focus stays on the tip, and the old button answers nothing.
+  const old = screen.getByTestId("setup-tip-fixed");
+  old.focus();
+  state.help = [{ ...state.help[0]!, tip: { ...state.help[0]!.tip!, ref: 8 } }];
+  ui.rerender(view(true, false));
+  expect(document.activeElement).toBe(screen.getByTestId("setup-tip"));
+  await act(async () => { fireEvent.click(old); });
+  expect(sent).not.toContainEqual({ reply: "fixed", of: 8 });
+  await act(async () => { fireEvent.click(screen.getByTestId("setup-tip-fixed")); });
+  expect(sent).toContainEqual({ reply: "fixed", of: 8 });
+  // The tip goes away while it has the focus: the focus moves to the help button.
+  screen.getByTestId("setup-tip-fixed").focus();
   state.help = [];
   ui.rerender(view(true, false));
+  expect(document.activeElement).toBe(screen.getByTestId("setup-help"));
   await act(async () => { fireEvent.click(screen.getByTestId("setup-next")); });
   expect(step()).toBe("deck");
   await act(async () => { fireEvent.keyDown(document.body, { key: "n" }); });

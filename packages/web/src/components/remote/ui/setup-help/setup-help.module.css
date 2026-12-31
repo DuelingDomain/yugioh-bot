@@ -49,6 +49,8 @@
 /* The tip on my step. */
 .tip { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--duel-pen); border-radius: 8px; background: var(--duel-pen-soft); }
 .tip p { display: grid; gap: 4px; margin: 0; color: var(--duel-ink); font-size: 14px; line-height: 1.45; }
+.tip:focus { outline: none; }
+.tip:focus-visible, .companionBox:focus-visible { outline: 2px solid var(--duel-ink, var(--ink)); outline-offset: 2px; }
 .tip p b { color: var(--duel-pen-ink); font-size: 12px; font-weight: 500; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .end { margin-left: auto; }
@@ -89,7 +91,8 @@
 
 /* ---------- the webcam page (its own tokens) ---------- */
 .companion { display: grid; justify-items: start; gap: 8px; }
-.companionTip, .companionRow { justify-self: stretch; }
+.companionBox, .companionTip, .companionRow { justify-self: stretch; }
+.companionBox { display: grid; gap: 8px; }
 @media (max-width: 480px) { .companion { justify-items: stretch; } }
 .companion:empty { display: none; }
 .companionTip { display: grid; gap: 4px; margin: 0; padding: 12px 16px; border: 1px solid var(--accent); border-radius: 10px; background: rgb(124 92 240 / 0.16); color: var(--ink); font-size: 14px; line-height: 1.45; }

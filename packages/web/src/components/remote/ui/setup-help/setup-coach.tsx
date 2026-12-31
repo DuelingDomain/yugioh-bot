@@ -6,6 +6,7 @@ import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { OPTIONAL_STEPS, ownText, SETUP_STEPS, statusText, stepIndex, STEP_SHORT, STEP_TITLE, tipText } from "@/lib/remote/setup-help";
 import { useSetupHelp, type SetupHelp } from "./setup-help";
+import { useTipFocus } from "./use-tip-focus";
 import c from "./setup-help.module.css";
 
 const STEPS = SETUP_STEPS.length;
@@ -42,11 +43,14 @@ function Tip({ help }: { help: SetupHelp }) {
   const [problem, setProblem] = useState("");
   // The sender is the seat and the user together: a new person in that seat is not the sender.
   const name = help.room.seats.find(seat => seat.seat === tip?.fromSeat && seat.userId === tip.fromUserId)?.displayName;
+  const shown = tip && !tip.reply && name ? tip.ref : null;
+  const box = useTipFocus(shown, () => document.querySelector<HTMLElement>('[data-testid="setup-help"]'));
+  useEffect(() => setProblem(""), [shown]);
   if (!tip || tip.reply || !name) return null;
   const run = (action: Parameters<SetupHelp["send"]>[0]) => void help.send(action).then(setProblem);
-  return <div className={c.tip} data-testid="setup-tip">
+  return <div className={c.tip} ref={box} tabIndex={-1} role="group" aria-label={`Tip from ${name}`} data-testid="setup-tip">
     <p role="status"><b>Tip from {name}</b>{tipText(tip.id, help.mine?.view?.browser ?? null)}</p>
-    <div className={c.row}>
+    <div key={tip.ref} className={c.row}>
       <SheetButton kind="primary" onClick={() => run({ reply: "fixed", of: tip.ref })} data-testid="setup-tip-fixed">Fixed <Key>1</Key></SheetButton>
       <SheetButton onClick={() => run({ reply: "stuck", of: tip.ref })} data-testid="setup-tip-stuck">Still stuck <Key>2</Key></SheetButton>
       <SheetButton kind="quiet" className={c.end} onClick={() => run({ mute: tip.fromSeat })} data-testid="setup-tip-mute">Stop tips from {name}</SheetButton>
@@ -108,7 +112,7 @@ export function SetupCoach() {
       </div>
       {asked ? <p className={c.note} role="status" data-testid="setup-asked">The others can see your setup. Talk to them in voice chat.</p>
         : stuck && help.others ? <p className={c.note} role="status" data-testid="setup-stuck">Stuck? Press I need help. The others can see your step.</p> : null}
-      <Tip key={view?.tip?.ref} help={help} />
+      <Tip help={help} />
       {view?.hasMutes ? <p className={c.note}>Tips from a player are off. <button type="button" className={c.link} onClick={() => void help.send({ mute: null })}>Allow tips again</button></p> : null}
       {full ? <ol className={c.track} aria-label="Setup steps">{SETUP_STEPS.map((step, i) => {
         const state = i < index ? "done" : i === index ? "current" : "todo";
