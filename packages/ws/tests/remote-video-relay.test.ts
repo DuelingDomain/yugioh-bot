@@ -318,6 +318,31 @@ describe("remote video relay frames", () => {
     expect(await videoPayloads()).toEqual([[0x05], [0xd7]]);
   });
 
+  it("sends a combined config keyframe also to a badly backed-up viewer", async () => {
+    const { url, relay } = await setup();
+    const pub = await publisher(url);
+    const before = new Set(relay.wss.clients);
+    const view = await viewer(url, viewerToken({ userId: 20, seat: null }));
+    const serverSide = [...relay.wss.clients].find(ws => !before.has(ws))!;
+    let buffered = 0;
+    Object.defineProperty(serverSide, "bufferedAmount", { configurable: true, get: () => buffered });
+    const received = async () => (await view.client.drain()).filter(f => f.type === RemoteVideoType.VIDEO).map(f => [f.flags, ...f.payload]);
+
+    // An H.264 description, then a change to a stream with the config in-band.
+    pub.client.send(video(CONFIG, bytes(0xc0)));
+    pub.client.send(video(KEY, bytes(0x01)));
+    expect(await received()).toEqual([[CONFIG, 0xc0], [KEY, 0x01]]);
+    buffered = 600_000;
+    pub.client.send(video(CONFIG | KEY, bytes(0x02)));
+    pub.client.send(video(0, bytes(0xd1)));
+    pub.client.send(video(KEY, bytes(0x03)));
+    expect(await received()).toEqual([[CONFIG | KEY, 0x02]]);
+    buffered = 0;
+    pub.client.send(video(0, bytes(0xd2)));
+    pub.client.send(video(KEY, bytes(0x04)));
+    expect(await received()).toEqual([[KEY, 0x04]]);
+  });
+
   it("replaces an older publisher on the same seat", async () => {
     const { url } = await setup();
     const old = await publisher(url);

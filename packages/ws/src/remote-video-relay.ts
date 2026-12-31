@@ -41,7 +41,7 @@ export type RemoteVideoRelayOptions = {
   heartbeatMs?: number;
   /**
    * Delta frames are skipped for a viewer whose send buffer is above this. Keyframes still go, until the buffer is above four
-   * times this. Config frames always go.
+   * times this. Frames with the config flag (also a keyframe) always go.
    */
   backpressureBytes?: number;
   /** A viewer whose send buffer is above this is dropped at the next send. */
@@ -218,8 +218,9 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
       // Scan mode is the owner's private card reader: no other player and no spectator sees it.
       if (pub.mode === "scan" && !isOwner(pub, viewer)) continue;
       if (key) {
-        // Badly backed up: it resumes on a later keyframe, once its buffer drained.
-        if (viewer.ws.bufferedAmount > backpressureBytes * KEYFRAME_BACKPRESSURE_FACTOR) viewer.waiting.add(pub.seat);
+        // Badly backed up: it resumes on a later keyframe, once its buffer drained. A keyframe with the config flag always
+        // goes: it resets the viewer's decoder once, and later keyframes do not carry that reset.
+        if (!config && viewer.ws.bufferedAmount > backpressureBytes * KEYFRAME_BACKPRESSURE_FACTOR) viewer.waiting.add(pub.seat);
         else if (send(viewer.ws, buf)) viewer.waiting.delete(pub.seat);
         continue;
       }
