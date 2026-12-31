@@ -84,14 +84,14 @@ function SeatCard({ room, seat, mine, host, editable, decks, busy, step, operati
       <span className={g.seatState}>
         <span className={cx(room_.status, seat.ready && room_.statusReady, g.status)}><Icon size={14} strokeWidth={1.7} aria-hidden />{seat.ready ? "Ready" : "Not ready"}</span>
         {!seat.ready && !mine && !seat.bot ? <SetupBadge seat={seat.seat} step={step} /> : null}
-        {host && !mine && !seat.bot ? (
-          <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
-            onClick={() => void operation("transfer-host", { seat: seat.seat })}>
-            <Crown size={13} strokeWidth={1.8} aria-hidden />Make host
-          </SheetButton>
-        ) : null}
       </span>
     </div>
+    {host && !mine && !seat.bot ? <div className={g.seatActions}>
+      <SheetButton size="sm" kind="quiet" disabled={busy} title="Transfer host to this player" data-testid={`transfer-host-${seat.seat}`}
+        onClick={() => void operation("transfer-host", { seat: seat.seat })}>
+        <Crown size={13} strokeWidth={1.8} aria-hidden />Make host
+      </SheetButton>
+    </div> : null}
     {editable ? <>
       <button type="button" className={g.deckToggle} aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)}
         data-testid={mine ? "activity-deck-toggle" : `activity-deck-toggle-${seat.seat}`} data-issues={issues ? "true" : undefined}>

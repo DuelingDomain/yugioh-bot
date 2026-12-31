@@ -7,7 +7,7 @@
 .tile {
   --line2: rgb(167 139 255 / 0.36); --pen: #a78bff; --p0: #0d0819; --p3: #2a1d4b; --ink: #f1ead9; --ink2: #d4cbbd; --ink3: #aaa1ba;
   --gold: #e8b94f; --loss: #ff8f84; --lossd: #e45a4d;
-  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden; container: seat / inline-size;
   border: 1px solid var(--duel-rule-lo); border-radius: 12px;
   background: linear-gradient(180deg, rgb(16 26 46 / 0.72), rgb(8 13 24 / 0.92));
   box-shadow: 0 24px 60px -30px rgb(0 0 0 / 0.85);
@@ -31,17 +31,23 @@
 @container (max-height: 200px) { .sub { display: none; } }
 @container (max-height: 120px) { .icon { display: none; } }
 
+/* One row always: the desktop sizes below count on the bar's height. */
 .bar {
-  display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 4px 8px 4px 16px;
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 4px 8px 4px 16px;
   border-top: 1px solid var(--duel-rule-lo); background: rgb(6 11 22 / 0.72);
 }
-.who { display: inline-flex; flex: 1 1 96px; align-items: center; gap: 8px; min-width: 0; }
+.who { display: inline-flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--duel-ink); font-size: 14px; font-weight: 500; }
 .you { flex: none; color: var(--duel-ink-3); font-size: 12px; }
 .crown { flex: none; color: #e8c067; }
 .meta { display: inline-flex; flex: none; align-items: center; gap: 8px; }
 .meta > [role="group"] { display: inline-flex; gap: 4px; }
+.meta > [role="group"] > button { min-height: 32px; min-width: 32px; }
+@media (pointer: coarse) { .meta > [role="group"] > button { min-height: 40px; min-width: 40px; } }
+/* A narrow tile: Hide and Report are icons (their names stay in the label and the tooltip); a very narrow one shows the Ready state as its icon. */
+@container seat (max-width: 420px) { .meta > [role="group"] > button > span, .meta > [role="group"] > button > kbd { display: none; } }
+@container seat (max-width: 280px) { .meta > span:last-child { gap: 0; padding-inline: 4px; font-size: 0; } .bar { padding-left: 8px; } }
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
