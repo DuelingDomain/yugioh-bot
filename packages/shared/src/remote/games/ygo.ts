@@ -3,7 +3,7 @@ import { applyRemoteGive, applyRemoteHand, HAND_ACTIVATION_FALLBACK_MS, HAND_ACT
 import { rememberRemoteAction, undoRemoteAction } from "../undo.js";
 import { ensureRemoteMatch, finishRemoteGame, initialRemoteMatch, reduceRemoteMatch, remoteActionLocksOwnFirst, remoteFirstPending, remoteOwnFirstPending, syncRemoteSideStart } from "../match.js";
 import { REMOTE_EXTRA_TURNS } from "../match-contract.js";
-import { isRemoteTimerEdit, remoteConfiguredMatchMinutes, remoteTimeLpLeaders, remoteTimeTurn } from "../match-clock.js";
+import { isRemoteTimerEdit, pauseRemoteMatchClock, remoteConfiguredMatchMinutes, remoteTimeLpLeaders, remoteTimeTurn } from "../match-clock.js";
 import { remoteActionEventSchema, remoteActionSchema, remoteActivationKey, remoteActivationNotice, remoteAssert, remoteOrderedPileContains, remoteSummonKinds, type RemoteAction, type TwinCard } from "../actions.js";
 import type { GameModule, RemoteSeatState, RemoteState } from "../types.js";
 import { resolveAttack } from "../attack-resolver.js";
@@ -205,7 +205,7 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
       const entry = state.undoHistory?.find(item => item.actionId === action.targetActionId);
       remoteAssert(entry && isRemoteTimerEdit(entry.action), "Undo is unavailable during siding", 409, "UNDO_UNAVAILABLE");
     }
-    if (!context?.replay || context.undoVersion === 1) return undoRemoteAction(state, action, fieldDeparturesOn);
+    if (!context?.replay || context.undoVersion === 1) return undoRemoteAction(state, action, fieldDeparturesOn, !context?.replay || context.matchTimerPause === 1);
     // Preserve the semantics of already accepted legacy events, including cross-seat undo.
     const undo = state.undo;
     remoteAssert(undo && undo.actionId === action.targetActionId && at - undo.at <= 5000, "Undo expired or action is no longer the latest reversible action", 409, "UNDO_UNAVAILABLE");
@@ -906,6 +906,32 @@ function reduce(state: RemoteState, input: RemoteAction, context?: RemoteReducti
   rememberRemoteAction(state, next, remembered, correctedFallbackId ?? linkedHandActivation?.actionId, handKnownId);
   return next;
 }
+/** A table without a running game never has a running timer. This repairs tables saved before the pause rule. */
+function pauseIdleClock(state: RemoteState): RemoteState {
+  const match = state.match, clock = match?.clock;
+  if (!clock || match.phase === "duel") return state;
+  // Before the pause rule a casual game had its own timer: the time call of a finished game does not carry over.
+  if (!state.tournament && match.phase !== "done" && clock.called && !clock.result && clock.offAt === undefined) {
+    const fresh = { ...clock };
+    delete fresh.called; delete fresh.startedAt; delete fresh.remainingMs;
+    return { ...state, match: { ...match, clock: fresh } };
+  }
+  if (clock.startedAt === undefined) return state;
+  return { ...state, match: { ...match, clock: pauseRemoteMatchClock(clock, match.games.at(-1)?.endedAt ?? state.updatedAt) } };
+}
+
+/** The match timer runs only while a game is played: it stops when the game ends and continues when the next duel phase starts. */
+function reduceWithPausedClock(input: RemoteState, action: RemoteAction, context?: RemoteReductionContext): RemoteState {
+  if (context?.replay && context.matchTimerPause !== 1) return reduce(input, action, context);
+  const state = pauseIdleClock(input);
+  const next = reduce(state, action, context);
+  if (next === state) return input;
+  const match = next.match, clock = match?.clock;
+  if (!clock || match.phase === "duel" || clock.startedAt === undefined) return next;
+  const stoppedAt = state.match?.phase === "duel" ? action.at ?? next.updatedAt : match.games.at(-1)?.endedAt ?? next.updatedAt;
+  return { ...next, match: { ...match, clock: pauseRemoteMatchClock(clock, stoppedAt) } };
+}
+
 export const ygoModule: GameModule = {
   id: "ygo", name: "Yu-Gi-Oh!", phases, seatsAllowed: [2, 3, 4],
   resources: [{ id: "lp", name: "LP", start: 8000, min: 0, loseAtZero: true }], zones,
@@ -914,5 +940,5 @@ export const ygoModule: GameModule = {
     return { gameId: "ygo", seatCount, ...(tournament ? { tournament: true } : {}), detection: {}, match: initialRemoteMatch(seatCount, bestOf), phase: "draw", turn: 1, turnSeat: firstSeat, battleEntered: false, startedSeats: [firstSeat],
       seats: Array.from({ length: seatCount }, (_, seat) => ({ seat, resources: { lp: 8000 }, eliminated: false, twin: [], knownHand: [] })),
       ended: false, winnerSeat: null, attack: null, identified: null, deckChecks: initialDeckChecks(), showCardsSetFromDeck: true, revealedHand: "until-played", updatedAt: 0, undo: null };
-  }, reduce, parseCommand: parseRemoteCommand, resolveAttack,
+  }, reduce: reduceWithPausedClock, parseCommand: parseRemoteCommand, resolveAttack,
 };

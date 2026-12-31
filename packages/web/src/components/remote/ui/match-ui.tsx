@@ -153,7 +153,7 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
       </ul>
 
       {tournamentResult}
-      {!final && match.clock ? <div><MatchTimer match={match} turn={room.state.turn} tournament={room.state.tournament} /> {matchTimeControl}</div> : null}
+      {!final && match.clock ? <div className={s.matchTimer} data-testid="result-match-timer"><span>Match timer</span><MatchTimer match={match} turn={room.state.turn} />{matchTimeControl}</div> : null}
       {error ? <p className={s.resultError} role="alert" data-testid="match-error">{error}</p> : null}
       {final && rematch && mySeat >= 0 ? <RematchPanel room={room} mySeat={mySeat} name={name} busy={rematch.busy} onAnswer={rematch.onAnswer} /> : null}
       <div className={resultStyles.actions} data-count={final || undo ? 2 : 1}>
@@ -245,7 +245,7 @@ export function declareChoices(seats: { seat: number; name: string; out?: boolea
 }
 
 /**
- * Between two games. A countdown (3:00, or 5:00 with a deck list), Ready and the Ready state of the other players. With a deck list
+ * Between two games. The siding clock (3:00), Ready and the Ready state of the other players; the match timer is paused. With a deck list
  * the player can also swap cards between Main, Extra and Side like the simulator. When every player is Ready or the clock ends, the
  * next game starts. The loser of the last game chooses who goes first.
  */
@@ -406,13 +406,13 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
   const countdown = startLeft !== null
     ? <div className={s.startCount} role="timer" aria-label="Next game starts in" data-testid="siding-countdown"><span>Next game starts in</span><b>{startLeft}</b></div> : null;
   const timer = <div className={s.timer} data-danger={danger ? "true" : undefined} role="timer" aria-label="Time left to side deck" data-testid="siding-timer">
-    <span className={s.timerCap}>{waitsForOthers ? "Game starts in" : "Time left"}</span>
+    <span className={s.timerCap}>{waitsForOthers ? "Game starts in" : "Side decking time"}</span>
     <b className={s.timerNum}>{waitsForOthers ? clock(Math.max(0, finalLeft)) : clockText}</b>
     {mixed ? <span className={s.timerNote} data-testid="siding-mixed">{deck ? "Players without a deck list have 2 minutes less." : "Players with a deck list have 2 more minutes."}</span> : null}
     <span className={s.timerBar} aria-hidden="true"><i style={{ width: `${Math.max(0, Math.min(100, (left / total) * 100))}%` }} /></span>
   </div>;
   const matchTimer = match.clock || matchTimeControl
-    ? <div><MatchTimer match={match} turn={room.state.turn} tournament={room.state.tournament} /> {matchTimeControl}</div> : null;
+    ? <div className={s.matchTimer} data-testid="siding-match-timer"><span>Match timer</span><MatchTimer match={match} turn={room.state.turn} />{matchTimeControl}</div> : null;
 
   if (!deck) {
     return <div ref={rootRef} className={cx(sheetRoot, s.sidingRoot, s.plainRoot)} role="dialog" aria-modal="true" aria-label="Side decking" tabIndex={-1} data-testid="siding" data-deck="false" data-readonly={readOnly ? "true" : undefined}>
@@ -457,11 +457,11 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
       </div>
       <div className={betweenStyles.chips}>
         {score ? <span className={betweenStyles.chip}>Score <b>{score}</b></span> : null}
-        <span className={betweenStyles.chip} data-tone="gold">Starts in <b>{clockText}</b></span>
+        <span className={betweenStyles.chip} data-tone="gold">Side decking <b>{clockText}</b></span>
         {matchTimer}
       </div>
     </header>
-    <div className={betweenStyles.body}>
+    <div className={cx(betweenStyles.body, s.sidingBody)}>
       <div className={betweenStyles.deck}>
         <Section title="Main" count={plan.counts.main} target={`keep ${current.main.length} cards`} tone={plan.counts.main === current.main.length ? undefined : "bad"} empty="No Main Deck cards.">{[...mainCards, ...incoming("main")]}</Section>
         <Section title="Extra" count={plan.counts.extra} target={`keep ${current.extra.length} cards`} tone={plan.counts.extra === current.extra.length ? undefined : "bad"} hint="Only Extra Deck monsters come into the Extra Deck." empty="No Extra Deck cards.">{[...extraCards, ...incoming("extra")]}</Section>

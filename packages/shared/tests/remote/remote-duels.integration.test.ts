@@ -9,7 +9,7 @@ import { migrate } from "../../src/db/index.js";
 import { migratedMemoryDatabase } from "../helpers/memory-database.js";
 import { seedIdentity, seedUser } from "../helpers/identity.js";
 import { createRemoteDuelService } from "../../src/services/remote-duels.js";
-import { getRemoteGame, resolveAttack, ygoModule, remoteActionSchema, projectRemoteState, projectRemoteSpectator, pendingRemoteHandActivations, remoteActivationLimit, type GameModule, type SeatCount, type RemoteAction, type RemoteActionProposal } from "../../src/remote/index.js";
+import { getRemoteGame, resolveAttack, ygoModule, remoteActionSchema, projectRemoteState, projectRemoteSpectator, pendingRemoteHandActivations, remoteActivationLimit, REMOTE_SIDE_MS, type GameModule, type SeatCount, type RemoteAction, type RemoteActionProposal } from "../../src/remote/index.js";
 import { remoteUndoLabel } from "../../src/remote/undo.js";
 import { readRemoteState } from "../../src/remote/storage.js";
 import { applyRemoteOpening } from "../../src/remote/match.js";
@@ -173,9 +173,9 @@ describe("remote match timer", () => {
     t.act(turn(), { type: "phase.set", phase: "end" }, deadline + 5);
     t.act(turn(), { type: "phase.advance" }, deadline + 6);
     const winnerSeat = tied ? null : 0;
-    // A casual game ends alone on time: the match goes on to siding and the next game, with no match result.
-    expect(t.room).toMatchObject({ status: "active", state: { turn: 4, match: { phase: "result", games: [{ winnerSeat, reason: "timeout" }] } } });
-    expect(t.room.events.filter(event => event.action.type === "time.result")).toEqual([]);
+    // One timer for the match: the time rules end the match, also in a best-of-three.
+    expect(t.room).toMatchObject({ status: "ended", state: { turn: 4, match: { phase: "done", winnerSeat, games: [{ winnerSeat, reason: "timeout" }] } } });
+    expect(t.room.events.find(event => event.action.type === "time.result")?.action).toMatchObject({ reason: "lp", winnerSeat });
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
@@ -232,7 +232,8 @@ describe("remote match timer", () => {
     expect(t.service.replay(t.room.slug, "g", t.users[1])).toEqual(t.refresh(1).state);
 
     const restored = t.act(0, { type: "undo", targetActionId: set.id }, 2_007);
-    expect(restored.state.match.clock).toEqual({ minutes: 50, tie: "draw", startedAt: 2_003 });
+    // 1 ms of the old timer was used before the game ended. The result screen (2004 to 2006) used no time.
+    expect(restored.state.match.clock).toEqual({ minutes: 50, tie: "draw", startedAt: 2_005 });
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
   });
 
@@ -297,42 +298,51 @@ describe("remote match timer", () => {
     expect(ygoModule.reduce(state, { type: "time.set", minutes: 10, actorSeat: 0, idempotencyKey: "set" })).toBe(state);
   });
 
-  it("pauses the match timer in siding and gives the next game the full time", () => {
+  it("pauses the one match timer between games and continues it from the time that is left", () => {
     const t = timedTable(2, 3);
     t.start();
-    const deadline = 2_003 + 50 * 60_000;
+    const duration = 50 * 60_000, deadline = 2_003 + duration;
     t.keepAlive(deadline - 20_000);
-    t.act(1, { type: "player.concede" }, deadline - 15_000);
-    // The result screen does not run out the old game's time either.
-    expect(t.service.sweepMatchTime(deadline - 14_500)).toEqual([]);
-    t.act(0, { type: "match.continue" }, deadline - 14_000);
-    expect(t.room.state.match.clock?.startedAt).toBeUndefined();
+    const concede = t.act(1, { type: "player.concede" }, deadline - 15_000).events.at(-1)!;
+    expect(t.room.state.match.clock).toEqual({ minutes: 50, tie: "draw", remainingMs: 15_000 });
+    // Neither the result screen nor siding uses time, and the sweep never fires while the timer is paused.
     expect(t.service.sweepMatchTime(deadline)).toEqual([]);
-    expect(t.refresh().state.match.clock?.called).toBeUndefined();
-    t.act(0, { type: "side.ready", seat: 0 }, deadline - 10_000);
-    t.act(1, { type: "side.ready", seat: 1 }, deadline - 9_000);
+    t.act(1, { type: "undo", targetActionId: concede.id }, deadline + 1_000);
+    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { startedAt: deadline + 1_000 + 15_000 - duration } });
+    t.act(1, { type: "player.concede" }, deadline + 6_000);
+    expect(t.room.state.match.clock?.remainingMs).toBe(10_000);
+    t.act(0, { type: "match.continue" }, deadline + 60_000);
+    expect(t.room.state.match.siding?.deadline).toBe(deadline + 60_000 + REMOTE_SIDE_MS);
+    expect(t.service.sweepMatchTime(deadline + 90_000)).toEqual([]);
+    t.act(0, { type: "side.ready", seat: 0 }, deadline + 100_000);
+    t.act(1, { type: "side.ready", seat: 1 }, deadline + 101_000);
     const startAt = t.room.state.match.siding!.startAt!;
     t.act(0, { type: "side.timeout" }, startAt);
-    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 50, startedAt: startAt } });
-    const second = startAt + 50 * 60_000;
-    t.keepAlive(second - 1);
+    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 50, startedAt: startAt + 10_000 - duration } });
+    const second = startAt + 10_000;
     expect(t.service.sweepMatchTime(second - 1)).toEqual([]);
     expect(t.service.sweepMatchTime(second)).toHaveLength(1);
     expect(t.refresh().state.match.clock?.called).toMatchObject({ turn: 1, seat: 1 });
+    // A game that ends after time was called also ends the match; it restores no time.
     t.act(0, { type: "player.concede" }, second + 1);
-    // Time called in game 2 decides nothing by itself: the concede ends that game at one game each, and the match goes on.
-    expect(t.room).toMatchObject({ status: "active", state: { match: { phase: "result", clock: { called: { turn: 1 } } } } });
-    expect(t.room.state.match.games.map(game => game.winnerSeat)).toEqual([0, 1]);
-    expect(t.room.events.filter(event => event.action.type === "time.result")).toEqual([]);
-    t.act(0, { type: "match.continue" }, second + 2_000);
-    expect(t.room.state.match.clock).toEqual({ minutes: 50, tie: "draw" });
-    const third = second + 60_000;
-    t.act(0, { type: "side.ready", seat: 0 }, third - 2_000);
-    t.act(1, { type: "side.ready", seat: 1 }, third - 1_000);
-    t.act(0, { type: "side.timeout" }, t.room.state.match.siding!.startAt!);
-    expect(t.room.state.match).toMatchObject({ phase: "duel", clock: { minutes: 50, startedAt: expect.any(Number) } });
-    expect(t.room.state.match.clock?.called).toBeUndefined();
+    expect(t.room).toMatchObject({ status: "ended", state: { match: { phase: "done", winnerSeat: null, clock: { remainingMs: 0 } } } });
+    expect(t.room.events.find(event => event.action.type === "time.result")?.action).toMatchObject({ reason: "game-ended", winnerSeat: null });
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.refresh(0).state);
+  });
+
+  it("replays old per-game timer events to their old result", () => {
+    const old = { replay: true, undoVersion: 1, matchFlowVersion: 2, matchTimerEdits: 1, sharedSideClock: 1, matchTimerReset: 1 } as const;
+    let state = ygoModule.initialState({ seatCount: 2, firstSeat: 0, bestOf: 3 });
+    state.match.clock = { minutes: 50, tie: "draw", startedAt: 1_000 };
+    let serial = 0;
+    const step = (input: Record<string, unknown>, at: number) => state = ygoModule.reduce(state, remoteActionSchema.parse({ actorSeat: 0, idempotencyKey: `old-${++serial}`, at, ...input }), old);
+    step({ type: "player.concede", actorSeat: 1 }, 2_000);
+    step({ type: "match.continue" }, 3_000);
+    expect(state.match.clock).toEqual({ minutes: 50, tie: "draw" });
+    step({ type: "side.ready", seat: 0 }, 4_000);
+    step({ type: "side.ready", actorSeat: 1, seat: 1 }, 5_000);
+    step({ type: "side.timeout" }, state.match.siding!.startAt!);
+    expect(state.match).toMatchObject({ phase: "duel", clock: { minutes: 50, startedAt: state.updatedAt } });
   });
 
   it("settles expired time before an FFA account deletion in a game", () => {
@@ -344,8 +354,8 @@ describe("remote match timer", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(deadline);
     try { deleteUserAccount(t.db, t.users[1]); }
     finally { clock.mockRestore(); }
-    // Time is called in that game and the game ends with the deletion; the match is not decided, so it goes to the result screen.
-    expect(t.refresh(0)).toMatchObject({ status: "active", state: { match: { phase: "result", games: [{ winnerSeat: 0 }], clock: { called: { turn: 1 } } } } });
+    // Time is called in that game and the game ends with the deletion, so the time rules end the match.
+    expect(t.refresh(0)).toMatchObject({ status: "ended", state: { match: { phase: "done", winnerSeat: 0, games: [{ winnerSeat: 0 }], clock: { called: { turn: 1 } } } } });
     expect(t.service.replay(t.room.slug, "g", t.users[0])).toEqual(t.room.state);
   });
 });
@@ -2140,7 +2150,7 @@ describe("remote foundation", () => {
     expect(room.status).toBe("active");
     const concessionId = room.state.undo!.actionId;
     act({ type: "match.continue", actorSeat: 1 }, 3010);
-    expect(room.state.match.siding).toEqual({ deadline: 303010, seatDeadlines: { 0: 303010, 1: 303010 }, ready: [], extendedFor: [0] });
+    expect(room.state.match.siding).toEqual({ deadline: 183010, seatDeadlines: { 0: 183010, 1: 183010 }, ready: [], extendedFor: [] });
     const before = room.state.deckChecks.registrations[0]!.deck;
     const deckChanges = { main: [41, ...before.main.slice(1)], extra: [101], side: [1] };
     expect(() => act({ type: "side.swap", deckChanges: { ...deckChanges, main: [42, ...before.main.slice(1)] } }, 3011)).toThrow(/same cards/i);
@@ -2158,33 +2168,33 @@ describe("remote foundation", () => {
     expect(service.replay(room.slug, "g", users[0])).toEqual(room.state);
     act({ type: "side.ready", seat: 0 }, 3014);
     act({ type: "side.unready", seat: 0 }, 3015);
-    // One clock for the table: the 3-minute mark of the seat without a deck list ends nothing.
-    expect(service.sweepIdle(183010).map(t => t.slug)).not.toContain(room.slug);
+    // One clock for the table: nothing ends before the 3-minute mark.
+    expect(service.sweepIdle(183009).map(t => t.slug)).not.toContain(room.slug);
     room = service.get(room.slug, "g", users[0]);
     expect(room.state.match.siding!.ready).toEqual([]);
-    act({ type: "side.ready", actorSeat: 1, seat: 1 }, 183011);
+    act({ type: "side.ready", actorSeat: 1, seat: 1 }, 4000);
     expect(room.state.match.siding).toMatchObject({ ready: [1] });
     expect(room.state.match.siding).not.toHaveProperty("startAt");
     const unchangedSeq = room.lastSeq, unchangedAt = room.lastEventAt;
-    room = service.act(room.slug, "g", users[0], { baseSeq: 0, action: { type: "side.timeout", actorSeat: 0, idempotencyKey: "stale-timeout-noop" } }, 183011);
+    room = service.act(room.slug, "g", users[0], { baseSeq: 0, action: { type: "side.timeout", actorSeat: 0, idempotencyKey: "stale-timeout-noop" } }, 4000);
     expect(room.lastSeq).toBe(unchangedSeq);
     expect(room.lastEventAt).toBe(unchangedAt);
-    act({ type: "match.first", actorSeat: 1, seatGoesFirst: 0 }, 183012);
-    act({ type: "side.ready", seat: 0 }, 183013);
-    expect(room.state.match.siding).toMatchObject({ ready: [1, 0], startAt: 188013 });
-    expect(service.sweepIdle(188012).map(t => t.slug)).not.toContain(room.slug);
-    expect(service.sweepIdle(188013).map(t => t.slug)).toContain(room.slug);
+    act({ type: "match.first", actorSeat: 1, seatGoesFirst: 0 }, 4001);
+    act({ type: "side.ready", seat: 0 }, 4002);
+    expect(room.state.match.siding).toMatchObject({ ready: [1, 0], startAt: 9002 });
+    expect(service.sweepIdle(9001).map(t => t.slug)).not.toContain(room.slug);
+    expect(service.sweepIdle(9002).map(t => t.slug)).toContain(room.slug);
     room = service.get(room.slug, "g", users[0]);
     expect(room.state).toMatchObject({ phase: "draw", turn: 1, turnSeat: 0, attack: null, identified: null, ended: false });
     expect(room.state.seats.every(s => !s.eliminated && !s.twin.length && s.resources.lp === 8000)).toBe(true);
     expect(room.state.deckChecks.instances).toEqual([]);
     expect(room.state.deckChecks.flags).toEqual([]);
     expect(room.state.deckChecks.registrations[0]!.deck).toEqual(deckChanges);
-    expect(() => act({ type: "undo", targetActionId: concessionId }, 188014)).toThrow(/undo/i);
+    expect(() => act({ type: "undo", targetActionId: concessionId }, 9003)).toThrow(/undo/i);
     expect(service.replay(room.slug, "g", users[0])).toEqual(room.state);
-    act({ type: "match.declare", winnerSeat: null }, 188015);
-    act({ type: "match.confirm", actorSeat: 1, declarationId: room.state.match.pendingResult!.id, accept: true }, 188016);
-    act({ type: "match.continue" }, 188017);
+    act({ type: "match.declare", winnerSeat: null }, 9004);
+    act({ type: "match.confirm", actorSeat: 1, declarationId: room.state.match.pendingResult!.id, accept: true }, 9005);
+    act({ type: "match.continue" }, 9006);
     const staleSeq = room.lastSeq;
     room = service.act(room.slug, "g", users[0], { baseSeq: 0, action: { type: "side.timeout", actorSeat: 0, idempotencyKey: "stale-timeout-due" } }, 488017);
     expect(room.lastSeq).toBe(staleSeq + 1);
@@ -4454,15 +4464,14 @@ it("rebuilds tournament rules from table.created before an opponent changes LP t
 it("a quit between games of a tournament match is a forfeit that finalizes by itself, without a game score", async () => {
   const t = await tournamentResultSession("single_elim", 3);
   try {
-    // A tournament table keeps one timer for the whole match: siding does not pause it and game 2 does not restart it, so game 2 is the game that gets Turn 0 at the old deadline.
+    // A tournament table pauses its one match timer between games, the same as a casual table.
     const clock = t.room.state.match.clock!;
     expect(clock.minutes).toBeGreaterThan(0);
     t.act(1,{type:"player.concede"}); t.act(1,{type:"match.continue"});
-    expect(t.refresh().state.match).toMatchObject({phase:"siding",clock:{startedAt:clock.startedAt}});
-    const end = clock.startedAt! + clock.minutes*60_000;
-    for (let at = t.room.lastEventAt + 300_000; at < end; at += 300_000) t.remote.touch(t.room.slug,"g",t.two.userId,at);
-    expect(t.remote.sweepMatchTime(end)).toHaveLength(1);
-    expect(t.refresh().state.match).toMatchObject({phase:"duel",clock:{startedAt:clock.startedAt,called:{at:end,turn:1}}});
+    const paused = t.refresh().state.match;
+    expect(paused.clock?.startedAt).toBeUndefined();
+    expect(paused.clock?.remainingMs).toBe(clock.startedAt! + clock.minutes*60_000 - paused.games[0].endedAt);
+    expect(t.remote.sweepMatchTime(clock.startedAt! + clock.minutes*60_000)).toEqual([]);
   } finally {vi.unstubAllEnvs();}
   const s = await tournamentResultSession("single_elim", 3);
   try {

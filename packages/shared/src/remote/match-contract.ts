@@ -17,6 +17,8 @@ export type RemoteMatchClock = {
   configuredMinutes?: RemoteMatchMinutes;
   tie: "draw";
   startedAt?: number;
+  /** Set while the timer is paused between games (`startedAt` is then absent): the time that is left when the next game starts. */
+  remainingMs?: number;
   offAt?: number;
   called?: { at: number; turn: number | null; seat: number | null };
   result?: RemoteMatchTimeResult;

@@ -62,6 +62,8 @@
 .panel .timerNum { font-size: clamp(52px, 4.6vw, 72px); }
 .panel .timer { padding: 8px 12px 10px; }
 .readyRows { grid-template-columns: minmax(0, 1fr); }
+/* The paused match timer, labelled so it is not read as the siding clock. */
+.matchTimer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-width: 0; color: var(--duel-ink-3, var(--ink-3)); font-size: 13px; }
 .firstLine { margin: 0; color: var(--duel-ink-2); font-size: 14px; }
 .buttons { display: grid; gap: 8px; }
 .buttons > * { width: 100%; }
@@ -101,6 +103,10 @@
   .sidingRoot .panel > :first-child { margin-top: 10px; }
   .sidingRoot .panel > * + * { margin-top: 8px; }
   .sidingRoot .panel > .sticky { margin: 8px 0 0; }
+  /* The siding clock is the main clock: it comes before the deck. */
+  .sidingRoot .sidingBody { display: flex; flex-direction: column; }
+  .sidingRoot .sidingBody > *, .sidingRoot .panel > * { flex: none; }
+  .sidingRoot .panel > .timer { order: -1; margin-top: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .pendingDot { animation: none; } }
 

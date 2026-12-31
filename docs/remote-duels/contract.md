@@ -148,6 +148,16 @@ Matching uses only the actor's and living opponents' `monster`/`extra-monster` t
 
 The speech/UI adapter shows a **quick pick** for `ambiguous`, then confirmation of the chosen proposal; `unique` offers **one-tap confirm**. Only a confirmed proposal gets a new `idempotencyKey` and is submitted through the existing action endpoint with the current `baseSeq`. The resolver never executes or persists anything. Turn/phase rules and authoritative validation still run in `reduce`/the service; resolve again after a board update or `STALE_SEQUENCE`. Keep the raw utterance and nickname context in memory; events contain only the confirmed action.
 
+## Match timer and siding clock
+
+One match timer runs for the whole match (`state.match.clock`, default 50 minutes). Casual and tournament tables follow the same rule.
+
+- The timer runs only while a game is played. When a game ends it pauses: `startedAt` is removed and `remainingMs` holds the time that is left. The result screen, siding and the first-player choice use no time. It continues from `remainingMs` when the next game's duel phase starts. `remoteMatchDeadline` returns nothing while paused, and the server sweep looks only at tables whose match phase is `duel`.
+- Undo of a game end continues the timer from the paused time. Undo of a `time.set` / `time.off` keeps pauses out of the old timer. A `time.set` while paused gives a fresh timer that starts with the next game; `time.off` while paused keeps the used time, so Undo can bring it back.
+- The time rules apply to the match. When time runs out the turn in play is Turn 0 and three extra turns follow. A game that ends after the time call also ends the match (`time.result`) and restores no time.
+- Siding has its own clock: 3 minutes for the whole table, with or without deck lists.
+- Events carry `matchTimerPause: 1` and `sharedSideClock: 2`. Older events keep their old result: `matchTimerReset: 1` (a casual table gave every game the full time) and the 5-minute siding clock for deck lists. A table that was live during the change continues with the new rule at its next action; a casual table already in siding has no saved time, so its next game gets the full time.
+
 ## Effect sources, face-down cards and searches
 
 The host sets **Cards Set from Deck are shown to all** (`showCardsSetFromDeck:boolean`, default **true**) in the create form or lobby Rules. The same option controls cards searched from Deck to hand. It is a separate table option, independent of format/banlist rules; changing it is host-only, lobby-only, and clears human readiness. **ON:** the chosen or shown identity is public. **OFF:** strict tables retain private choices and explicit reveals/announcements. Candidate lists remain controller-only in both modes. Ordinary face-down cards do not become public.
