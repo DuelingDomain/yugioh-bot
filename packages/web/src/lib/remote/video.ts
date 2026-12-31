@@ -24,6 +24,7 @@ import { PEER_PREVIEW_TOPIC, peerPreviews, releasePeerPreviewTransport, setPeerP
 import { recognitionGeneration } from '@/components/remote/ui/recognition-backend';
 import { PHONE_TOPIC } from "./phone-protocol";
 import { REMOTE_VIDEO_ROOM_SEAT } from "@yugidraft/shared/ws/remote-video-protocol";
+import { TableLink } from "./table-link";
 import { WsVideoViewer, isWebRtcAvailable, unwrapDataBytes, wrapDataBytes, type WsVideoData, type WsVideoViewerState } from "./ws-video-viewer";
 
 /**
@@ -83,7 +84,7 @@ export class RemoteVideo {
   private epoch = 0;
   private starting = false;
   private closed = false;
-  private pagehide = () => { this.closeWs(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
+  private pagehide = () => { this.closeWs(); this.closeLink(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
   private fieldTracks=new FieldTrackCache();
   /** Rescan requests between seats. Data channel only: no game action, so baseSeq never moves. */
   private rescan: RescanChannel;
@@ -104,6 +105,8 @@ export class RemoteVideo {
    */
   private readonly wsMode = typeof window !== "undefined" && !isWebRtcAvailable();
   private wsViewer?: WsVideoViewer;
+  /** The website's way to the players and spectators without WebRTC, open while the LiveKit room is. */
+  private link?: TableLink;
   private wsPhoneRoom?: WsPhoneRoom;
   /** Seats with a relay camera, and the phone identity each was announced with to the phone link. */
   private wsSeats = new Map<number, string | undefined>();
@@ -115,6 +118,7 @@ export class RemoteVideo {
       const member = this.options.members.find(p => p.seat === destination && p.userId !== null);
       if (!member || !this.live()) throw new Error("That player is not connected");
       if (this.wsViewer) { await this.wsSend(RESCAN_TOPIC, new TextEncoder().encode(JSON.stringify(message)), destination); return; }
+      if (this.link?.peers.has(destination)) { this.linkSend(RESCAN_TOPIC, new TextEncoder().encode(JSON.stringify(message)), destination); return; }
       await this.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(message)), { reliable: true, topic: RESCAN_TOPIC, destinationIdentities: [`remote-user-${member.userId}`] });
     }, from => this.options.onRescan?.(from) ?? "off");
     // Send leave immediately. The Disconnected handler owns camera stop after resetting its controls.
@@ -138,6 +142,8 @@ export class RemoteVideo {
     this.room.on(RoomEvent.SignalReconnecting, () => this.patch({ signalLost: true }));
     this.room.on(RoomEvent.SignalConnected, () => this.patch({ signalLost: false }));
     this.room.on(RoomEvent.ConnectionStateChanged, connection => {
+      if (connection === ConnectionState.Connected) this.openLink();
+      else if (connection === ConnectionState.Disconnected) this.closeLink();
       this.patch({ connection, ...(connection === ConnectionState.Connected ? { signalLost: false } : {}) }); this.sync();
       if (connection === ConnectionState.Connected) setPeerPreviewTransport(this.sendPreview);
       else releasePeerPreviewTransport(this.sendPreview);
@@ -182,6 +188,25 @@ export class RemoteVideo {
       else if (topic === RECOGNITION_TOPIC) void this.channel.receive(from, value).catch(error => this.fail(error));
     } catch { /* Invalid data is ignored, never executed or persisted. */ }
   }
+  private openLink() {
+    if (this.link || this.closed) return;
+    this.link = new TableLink({
+      slug: this.options.slug,
+      // The relay stamps the sender's seat, so the same checks hold as for a viewer's message.
+      onData: message => this.receiveWs({ topic: message.topic, fromSeat: message.fromSeat ?? null, fromUserId: message.fromUserId, fromRole: message.fromRole, payload: message.payload }),
+      // A player without WebRTC came or went: the reader chip goes again.
+      onPeers: () => { this.visionSent = undefined; },
+      // The lobby shows small tiles, like its LiveKit layer. The lighter video rate starts one step down.
+      floorTier: () => this.lobby ? 2 : this.snapshot.videoRate === 15 ? 1 : 0,
+    });
+  }
+  private closeLink() { this.link?.dispose(); this.link = undefined; }
+  /** A copy of a data message for the players without WebRTC: one of them, or all when there is no destination. */
+  private linkSend(topic: string, bytes: Uint8Array, destination?: number) {
+    const peers = this.link?.peers;
+    if (!peers?.size || (destination !== undefined && !peers.has(destination))) return;
+    this.link!.send(topic, wrapDataBytes(bytes), destination);
+  }
   /** True while table video is up: the LiveKit room, or the WebSocket relay in a verified Discord Activity. */
   private live() { return this.wsMode ? !!this.wsViewer?.connected : this.room.state === ConnectionState.Connected; }
   /**
@@ -212,7 +237,7 @@ export class RemoteVideo {
     this.receiveData(from, message.topic, bytes);
   }
   /** Board previews of my own changes go out to everyone at the table (players and spectators), reliable, one tiny packet each. */
-  private sendPreview = (bytes: Uint8Array<ArrayBuffer>) => { if (this.wsViewer) { void this.wsSend(PEER_PREVIEW_TOPIC, bytes).catch(() => undefined); return; } void this.room.localParticipant.publishData(bytes, { reliable: true, topic: PEER_PREVIEW_TOPIC }).catch(() => undefined); };
+  private sendPreview = (bytes: Uint8Array<ArrayBuffer>) => { if (this.wsViewer) { void this.wsSend(PEER_PREVIEW_TOPIC, bytes).catch(() => undefined); return; } this.linkSend(PEER_PREVIEW_TOPIC, bytes); void this.room.localParticipant.publishData(bytes, { reliable: true, topic: PEER_PREVIEW_TOPIC }).catch(() => undefined); };
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   getSnapshot = () => this.snapshot;
   /** Raw camera capture, before any SFU encoding, available at its actual native resolution. */
@@ -230,6 +255,7 @@ export class RemoteVideo {
     // LiveKit mutes a camera whose restart failed and keeps the dead track published.
     const dead = this.camera;
     if (dead?.isMuted && dead.mediaStreamTrack.readyState === 'ended' && !this.restarting.get(dead)) { this.loseCamera(dead); return; }
+    this.link?.setCamera(this.camera && !this.camera.isMuted ? this.camera.mediaStreamTrack : undefined);
     const feeds: VideoFeed[] = [];
     const local = this.room.localParticipant;
     if (this.camera && this.room.state !== ConnectionState.Disconnected) feeds.push({ seat: this.options.seat, video: this.camera, quality: local.connectionQuality, muted: this.camera.isMuted });
@@ -529,7 +555,7 @@ export class RemoteVideo {
     if (!source) {
       // Revoke the clone before any pending SDK publish or unpublish can delay Stop.
       ++this.shareGeneration;
-      if (this.sharedFrom) this.camera?.mediaStreamTrack.stop();
+      if (this.sharedFrom) { this.camera?.mediaStreamTrack.stop(); this.link?.setCamera(undefined); }
     }
     const generation = this.shareGeneration;
     const run = this.sharing.then(() => source ? this.publishShared(source, generation) : this.unshare());
@@ -615,6 +641,8 @@ export class RemoteVideo {
       if (!identity && !seated.length) return;
       // The relay never gives player data to spectators: seat 255 is every other seated player.
       if (this.wsViewer) { await this.wsSend(announcement ? PENDING_TOPIC : RECOGNITION_TOPIC, bytes, identity ? destination : undefined); return; }
+      this.linkSend(announcement ? PENDING_TOPIC : RECOGNITION_TOPIC, bytes, identity ? destination : undefined);
+      if (identity && this.link?.peers.has(destination!)) return;
       await this.room.localParticipant.publishData(bytes, { reliable: true, topic: announcement ? PENDING_TOPIC : RECOGNITION_TOPIC,
         destinationIdentities: identity ? [identity] : seated });
     }, answer, (message, fromSeat) => this.patch({ result: { fromSeat, message } }), Date.now,
@@ -783,7 +811,10 @@ export class RemoteVideo {
       if (this.closed || !this.live()) return;
       // Room wide: spectators see it too. It is the same public summary the player sees on their own feed. (The relay gives it to players only.)
       if (this.wsViewer) await this.wsSend(PEER_VISION_TOPIC, encodePeerVision(next));
-      else await this.room.localParticipant.publishData(encodePeerVision(next), { reliable: true, topic: PEER_VISION_TOPIC });
+      else {
+        this.linkSend(PEER_VISION_TOPIC, encodePeerVision(next));
+        await this.room.localParticipant.publishData(encodePeerVision(next), { reliable: true, topic: PEER_VISION_TOPIC });
+      }
       this.visionSent = next; this.visionAt = now;
     } catch { /* A chip is not worth an error: the next tick tries again. */ }
     finally { this.visionBusy = false; }
@@ -802,6 +833,8 @@ export class RemoteVideo {
   }
   async suspendCamera() {
     const camera = this.camera; this.camera = undefined; this.readyTrack = undefined; this.cameraGone();
+    // Off for the players without WebRTC at once: the relay copy reads a clone, so it does not wait for the unpublish.
+    this.link?.setCamera(undefined);
     if (this.snapshot.captureLost) this.patch({ captureLost: false });
     try {
       if (camera) {
@@ -847,13 +880,14 @@ export class RemoteVideo {
     if(bytes.byteLength>8192)throw new Error('Field snapshot is too large');
     // Over the relay both messages go to the other seated players only (seat 255): it never gives player data to spectators.
     if(this.wsViewer)await this.wsSend(FIELD_TRACKS_TOPIC,bytes);
-    else await this.room.localParticipant.publishData(bytes,{reliable:true,topic:FIELD_TRACKS_TOPIC});
+    else{this.linkSend(FIELD_TRACKS_TOPIC,bytes);await this.room.localParticipant.publishData(bytes,{reliable:true,topic:FIELD_TRACKS_TOPIC});}
     // The field watcher sends again each second, so a player who joins or reloads has the outlines within a second. An empty list clears them.
     const seated=this.options.members.flatMap(p=>p.userId!==null&&p.seat!==this.options.seat?[`remote-user-${p.userId}`]:[]);
     if(!seated.length||(!backs?.length&&!this.backsSent))return;
     this.backsSent=!!backs?.length;
     const backsBytes=new TextEncoder().encode(JSON.stringify({type:'field.tracks',cards:[],backs:backs??[]}));
     if(this.wsViewer){await this.wsSend(FIELD_BACKS_TOPIC,backsBytes);return;}
+    this.linkSend(FIELD_BACKS_TOPIC,backsBytes);
     await this.room.localParticipant.publishData(backsBytes,{reliable:true,topic:FIELD_BACKS_TOPIC,destinationIdentities:seated});
   }
   /** Asks another seat's client to run its own Scan field. Resolves with its answer, or `limited` / `unavailable`. */
@@ -868,7 +902,7 @@ export class RemoteVideo {
     this.phone.reset();
     this.fieldTracks.clear();
     ++this.epoch; this.channel?.close(); this.channel = undefined; this.scans.abort();
-    this.closeWs();
+    this.closeWs(); this.closeLink();
     await this.stopCamera(this.camera); this.camera = undefined; this.readyTrack = undefined; await this.voice.stop(); await this.room.disconnect();
     this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false, result: undefined, captureLost: false });
   }

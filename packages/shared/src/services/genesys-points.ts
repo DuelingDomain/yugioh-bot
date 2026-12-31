@@ -14,6 +14,10 @@ const VERIFIED_LISTS: ReadonlyArray<{ effectiveDate: string; hash: string }> = [
   // 785 cards: + Magnificent Maestros (23, legal 2026-11-13) and Glorious Victors (12, legal 2026-12-04)
   // initial points; no existing card changed (tests/fixtures/genesys-official-2026-12-04.json).
   { effectiveDate: "2026-12-04", hash: "367e49001bc467eb79adeda306547a8401a4f14f51ffd26fa71b860c0a2f46fb" },
+  // 785 cards: only Lightning Crash changed, 20 to 30 (tests/fixtures/genesys-official-2026-12-20.json).
+  // Checked against https://www.yugioh-card.com/en/genesys/ on 2026-12-31 by an automated agent, not by a
+  // person (decision delegated by the owner). The date is our estimate: Konami gives none.
+  { effectiveDate: "2026-12-20", hash: "8b2e6fbbb817d407353a94abb63110420041507394224bd0af3ac99abecb1d49" },
 ];
 /** Effective date of the newest verified official list. */
 export const GENESYS_LIST_EFFECTIVE_DATE = VERIFIED_LISTS[VERIFIED_LISTS.length - 1].effectiveDate;

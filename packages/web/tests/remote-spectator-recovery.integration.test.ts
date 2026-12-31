@@ -39,7 +39,7 @@ it("a spectator gets the video, gets it back after a lapsed slot, and stays out 
   const { slug } = service.create({ guildId: "g", userId: 101, displayName: "Alice", gameId: "ygo", seatCount: 2, visibility: "public" });
 
   const http = createServer();
-  const relay = attachRemoteVideoRelay(http, { secret: "watch-test", canRead: claims => canReadRemote(db, claims), checkPhoneActive: () => true, heartbeatMs: 100 });
+  const relay = attachRemoteVideoRelay(http, { secret: "watch-test", canRead: claims => canReadRemote(db, claims), checkPhoneActive: () => true, canPublish: () => false, heartbeatMs: 100 });
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
   cleanup.push(async () => { await relay.close(); http.close(); });
 

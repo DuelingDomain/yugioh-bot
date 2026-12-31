@@ -12,6 +12,9 @@ import {
  * Normally 1280×720 at 20 fps and 850 kbit/s; a slow PC or uplink steps down (see `TIERS`). Without a working
  * `VideoEncoder`: JPEG stills at up to 640×360, 10 fps.
  * Data: `remote.phone.v1` messages go both ways, so ready/capture/answer work the same as over LiveKit.
+ *
+ * With `table`, the same publisher is a website player's table link (see `table-link.ts`): it connects with a fresh short-lived token each
+ * time, hears the relay's `demand` and carries table data.
  */
 
 export type WsVideoMode = "video" | "scan";
@@ -29,7 +32,19 @@ export type WsVideoPublisherOptions = {
   /** Tests inject a fake socket. */
   WebSocketImpl?: { new (url: string): WebSocket };
   reconnectMs?: number;
+  table?: {
+    /** A new token for each connect. A `TerminalTokenError` stops for good; another error tries again. */
+    token: () => Promise<string>;
+    /** Relay control messages other than a keyframe request (`demand`). */
+    onControl: (payload: unknown) => void;
+    /** Table data of another player. */
+    onData: (envelope: WsVideoEnvelope) => void;
+    /** The least quality tier: the lobby and the lighter video rate start lower. */
+    floorTier?: () => number;
+  };
 };
+/** A token answer that a retry cannot change: signed out, not seated, no table. */
+export class TerminalTokenError extends Error {}
 
 /** Closes that a reconnect cannot fix: bad/expired token, revoked pair, or a newer camera took the seat. */
 const FINAL_CLOSES = new Set([4401, 4403, 4409]);
@@ -155,6 +170,9 @@ export class WsVideoPublisher {
   /** A close that a reconnect cannot fix. A new token (updateAuth / switchSession) clears it, except after REPLACED. */
   private halted?: number;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private attempts = 0;
+  /** A token request belongs to one open; a close makes a later answer stale. */
+  private openGen = 0;
   private waiters = new Set<(ok: boolean) => void>();
   private token = "";
   private mode: WsVideoMode = "video";
@@ -263,6 +281,16 @@ export class WsVideoPublisher {
     } catch { return false; }
   }
 
+  /** Table link: connects. */
+  connect() { if (!this.ws && !this.reconnectTimer) this.open(); }
+
+  /** Table link: no viewer needs the video. The encoder goes too, so the next start sends a keyframe with its decoder config. */
+  pause() {
+    this.video = null;
+    this.stopPump();
+    this.closeEncoder();
+  }
+
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
@@ -281,6 +309,21 @@ export class WsVideoPublisher {
   }
 
   private open() {
+    if (this.disposed) return;
+    const table = this.options.table;
+    if (!table) { this.openSocket(); return; }
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined; }
+    const gen = ++this.openGen;
+    table.token().then(token => {
+      if (gen !== this.openGen || this.disposed) return;
+      this.token = token; this.openSocket();
+    }, error => {
+      if (gen !== this.openGen || this.disposed) return;
+      if (error instanceof TerminalTokenError) this.options.onState?.("stopped"); else this.scheduleReconnect();
+    });
+  }
+
+  private openSocket() {
     if (this.disposed || !this.token) return;
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined; }
     const Impl = this.options.WebSocketImpl ?? WebSocket;
@@ -292,7 +335,7 @@ export class WsVideoPublisher {
     const token = this.token;
     ws.onopen = () => {
       if (ws !== this.ws) return;
-      try { ws.send(JSON.stringify({ role: "publisher", token, mode: this.mode })); } catch { /* The close event follows. */ }
+      try { ws.send(JSON.stringify(this.options.table ? { role: "table", token } : { role: "publisher", token, mode: this.mode })); } catch { /* The close event follows. */ }
     };
     ws.onmessage = event => { if (ws === this.ws) this.onMessage(event.data); };
     ws.onerror = () => { /* The close event follows. */ };
@@ -301,18 +344,23 @@ export class WsVideoPublisher {
       this.ws = undefined; this.authed = false;
       this.settle(false);
       if (this.disposed) return;
-      if (FINAL_CLOSES.has(event.code)) { this.halted = event.code; this.options.onState?.("stopped", event.code); return; }
+      // A table link takes a new token for each try, so only "replaced" is final for it: the token request says when the rest is.
+      if (this.options.table ? event.code === REPLACED : FINAL_CLOSES.has(event.code)) { this.halted = event.code; this.options.onState?.("stopped", event.code); return; }
       this.scheduleReconnect();
     };
   }
 
   private scheduleReconnect() {
-    if (this.disposed || this.reconnectTimer || !this.token) return;
+    if (this.disposed || this.reconnectTimer || (!this.token && !this.options.table)) return;
     this.options.onState?.("reconnecting");
-    this.reconnectTimer = setTimeout(() => { this.reconnectTimer = undefined; this.open(); }, this.options.reconnectMs ?? 2000);
+    const base = this.options.reconnectMs ?? 2000;
+    // Every website player holds a table link: a server that stays away is asked less and less often.
+    const delay = this.options.table ? Math.min(30_000, base * 2 ** this.attempts++) : base;
+    this.reconnectTimer = setTimeout(() => { this.reconnectTimer = undefined; this.open(); }, delay);
   }
 
   private closeSocket(code: number, reason: string) {
+    ++this.openGen;
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = undefined; }
     const ws = this.ws;
     this.ws = undefined; this.authed = false;
@@ -332,7 +380,7 @@ export class WsVideoPublisher {
       try { message = JSON.parse(data); } catch { return; }
       if (message?.type !== "auth") return;
       if (message.ok === true) {
-        this.authed = true; this.halted = undefined;
+        this.authed = true; this.halted = undefined; this.attempts = 0;
         // A new stream on the relay: viewers need a keyframe (and the decoder config) first.
         this.forceKeyframe = true;
         this.options.onState?.("live");
@@ -348,6 +396,11 @@ export class WsVideoPublisher {
     if (!envelope || typeof envelope !== "object" || typeof envelope.topic !== "string") return;
     if (envelope.topic === REMOTE_VIDEO_CONTROL_TOPIC) {
       if ((envelope.payload as { type?: unknown } | undefined)?.type === "keyframe-request") this.forceKeyframe = true;
+      else try { this.options.table?.onControl(envelope.payload); } catch { /* A listener error never breaks the socket. */ }
+      return;
+    }
+    if (this.options.table) {
+      try { this.options.table.onData(envelope); } catch { /* A listener error never breaks the socket. */ }
       return;
     }
     if (envelope.topic === REMOTE_VIDEO_PHONE_TOPIC) {
@@ -438,7 +491,7 @@ export class WsVideoPublisher {
     const frame = source instanceof HTMLVideoElement ? undefined : source;
     try {
       if (this.mode !== "video" || !this.connected) return;
-      const now = performance.now(), interval = 1000 / (this.useJpeg ? JPEG.fps : TIERS[this.tier].fps);
+      const now = performance.now(), interval = 1000 / (this.useJpeg ? JPEG.fps : TIERS[this.currentTier()].fps);
       // A few ms early is fine (30 fps cameras); a long gap restarts the schedule.
       if (now < this.nextDue - 8) return;
       this.nextDue = now - this.nextDue > interval ? now + interval : this.nextDue + interval;
@@ -483,8 +536,10 @@ export class WsVideoPublisher {
 
   // ---- WebCodecs ----
 
+  private currentTier() { return Math.min(TIERS.length - 1, Math.max(this.tier, this.options.table?.floorTier?.() ?? 0)); }
+
   private encodeFrame(source: Frame | HTMLVideoElement, sourceWidth: number, sourceHeight: number) {
-    const tier = this.tier;
+    const tier = this.currentTier();
     const size = fit(sourceWidth, sourceHeight, TIERS[tier]);
     const encoder = this.encoder;
     // A small source keeps its size over tiers, so the tier counts too.

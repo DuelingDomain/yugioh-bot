@@ -2,7 +2,8 @@ import type { IncomingMessage, Server as HttpServer } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import {
-  verifyRemoteConnectionToken, verifyRemotePhoneToken, type RemoteConnectionTokenClaims, type RemotePhoneClaims,
+  verifyRemoteConnectionToken, verifyRemotePhoneToken, verifyRemoteVideoPublishToken, type RemoteConnectionTokenClaims, type RemotePhoneClaims,
+  type RemoteVideoPublishClaims,
   REMOTE_VIDEO_PATH, REMOTE_VIDEO_HEADER_BYTES, REMOTE_VIDEO_MAX_FRAME_BYTES, REMOTE_VIDEO_ROOM_SEAT,
   REMOTE_VIDEO_PHONE_TOPIC, REMOTE_VIDEO_CONTROL_TOPIC, RemoteVideoType, RemoteVideoFlags,
   decodeRemoteVideoFrame, decodeRemoteVideoJson, encodeRemoteVideoJson, hasRemoteVideoFlag,
@@ -14,10 +15,16 @@ import {
  * and spectators of the table view them. Nothing is written to disk and nothing is recorded: per seat, only the
  * latest decoder config and keyframe stay in memory, so a viewer that joins late can draw a picture at once.
  *
+ * A seated player of the website holds a "table link" (role `table`): it is the in-page webcam's way to the viewers without WebRTC, and the
+ * path for table data between those players and the website players (who otherwise use LiveKit). One camera is active per seat: a companion
+ * or phone camera (role `publisher`) always wins over the table link, which then stands by. The relay tells each table link when a viewer
+ * needs its video (`demand.video`), so it encodes nothing otherwise, and which seats are relay viewers (`demand.peers`).
+ *
  * Handshake: the first message must be a JSON text message within `authTimeoutMs` (default 5 s), else close 4401.
  * Tokens never go in the URL.
  *   { role: "publisher", token: <remote-phone device token>, mode?: "video" | "scan" }
- *   { role: "viewer", token: <remote-room connection token> }
+ *   { role: "table", token: <remote-video-publish token of a seated player> }
+ *   { role: "viewer", token: <remote-room connection token>, need?: number[] }  (need: seats whose video it shows; default all)
  * After a reply `{ type: "auth", ok: true, ... }` every message is a binary frame (see remote-video-protocol.ts).
  *
  * Access is checked again on every heartbeat: a revoked pair or a lost seat/spectator slot closes the socket with 4403.
@@ -36,6 +43,8 @@ export type RemoteVideoRelayOptions = {
   canRead: (claims: RemoteConnectionTokenClaims) => boolean;
   /** The device token still matches a used, unrevoked pair whose owner holds the seat. */
   checkPhoneActive: (claims: RemotePhoneClaims) => boolean;
+  /** The player still holds the seat at a table that has not ended. */
+  canPublish: (claims: RemoteVideoPublishClaims) => boolean;
   path?: string;
   authTimeoutMs?: number;
   heartbeatMs?: number;
@@ -54,17 +63,23 @@ export type RemoteVideoRelayOptions = {
 };
 
 type RateWindow = { start: number; count: number };
-type Room = { key: string; publishers: Map<number, Publisher>; viewers: Set<Viewer> };
-type Publisher = {
-  role: "publisher"; ws: WebSocket; room: Room; claims: RemotePhoneClaims; seat: number; mode: "video" | "scan";
+type Room = { key: string; publishers: Map<number, Publisher>; tables: Map<number, TableLink>; viewers: Set<Viewer> };
+type Stream = {
+  ws: WebSocket; room: Room; seat: number;
   config?: Uint8Array; keyframe?: Uint8Array; lastKeyframeRequest: number; video: RateWindow; data: RateWindow;
 };
+type Publisher = Stream & { role: "publisher"; claims: RemotePhoneClaims; mode: "video" | "scan" };
+/** A website player's table link. `off`: its camera is off. `demand` is the last message sent to it. */
+type TableLink = Stream & { role: "table"; claims: RemoteVideoPublishClaims; mode: "video" | "off"; demand?: string };
+type Source = Publisher | TableLink;
 type Viewer = {
   role: "viewer"; ws: WebSocket; room: Room; claims: RemoteConnectionTokenClaims;
+  /** Seats whose video this viewer shows. */
+  need: Set<number>;
   /** Seats whose next frame must be a keyframe: nothing joined yet, or a delta was skipped. */
   waiting: Set<number>; data: RateWindow;
 };
-type Client = Publisher | Viewer;
+type Client = Source | Viewer;
 type Connection = { alive: boolean; client: Client | null; authTimer?: NodeJS.Timeout };
 type IncomingData = { topic: string; toSeat?: number; payload?: unknown };
 
@@ -91,6 +106,8 @@ function take(window: RateWindow, limit: number) {
   if (now - window.start >= 1000) { window.start = now; window.count = 0; }
   return ++window.count <= limit;
 }
+const seatList = (value: unknown): Set<number> | null =>
+  Array.isArray(value) && value.length <= ALL_SEATS.length && value.every(seat => ALL_SEATS.includes(seat as number)) ? new Set(value as number[]) : null;
 function parseIncomingData(payload: Uint8Array): IncomingData | null {
   const value = decodeRemoteVideoJson<Record<string, unknown>>(payload);
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -122,11 +139,11 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
   function roomFor(guildId: string, slug: string) {
     const key = roomKey(guildId, slug);
     let room = rooms.get(key);
-    if (!room) rooms.set(key, room = { key, publishers: new Map(), viewers: new Set() });
+    if (!room) rooms.set(key, room = { key, publishers: new Map(), tables: new Map(), viewers: new Set() });
     return room;
   }
   function dropRoomIfEmpty(room: Room) {
-    if (!room.publishers.size && !room.viewers.size && rooms.get(room.key) === room) rooms.delete(room.key);
+    if (!room.publishers.size && !room.tables.size && !room.viewers.size && rooms.get(room.key) === room) rooms.delete(room.key);
   }
   /** Sends one binary frame. False when the socket is not open or was dropped for a full buffer. */
   function send(ws: WebSocket, frame: Uint8Array) {
@@ -138,11 +155,17 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
   function sendText(ws: WebSocket, value: unknown) {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value));
   }
-  const isOwner = (pub: Publisher, viewer: Viewer) => viewer.claims.seat === pub.seat && viewer.claims.userId === pub.claims.userId;
+  const isOwner = (pub: Source, viewer: Viewer) => viewer.claims.seat === pub.seat && viewer.claims.userId === pub.claims.userId;
+  /** The one camera of a seat: a companion or phone camera wins over the website player's table link. */
+  const sourceOf = (room: Room, seat: number): Source | undefined => room.publishers.get(seat) ?? room.tables.get(seat);
 
   function rosterFrame(room: Room) {
-    const publishers = [...room.publishers.values()].sort((a, b) => a.seat - b.seat)
-      .map(p => ({ seat: p.seat, userId: p.claims.userId, pairId: p.claims.id, mode: p.mode }));
+    const publishers = ALL_SEATS.flatMap(seat => {
+      const source = sourceOf(room, seat);
+      if (!source) return [];
+      return [source.role === "publisher" ? { seat, userId: source.claims.userId, pairId: source.claims.id, mode: source.mode }
+        : { seat, userId: source.claims.userId, mode: source.mode, kind: "table" }];
+    });
     return encodeRemoteVideoJson(RemoteVideoType.ROSTER, REMOTE_VIDEO_ROOM_SEAT, { publishers });
   }
   function broadcastRoster(room: Room) {
@@ -157,7 +180,37 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     const frame = dataFrame(pub.seat, { topic: REMOTE_VIDEO_PHONE_TOPIC, fromSeat: viewer.claims.seat, fromUserId: viewer.claims.userId, fromRole: "server", payload: { type: "ready" } });
     if (frame) send(pub.ws, frame);
   }
-  function requestKeyframe(pub: Publisher, minIntervalMs = keyframeRequestIntervalMs) {
+  /** Tells each table link whether a viewer needs its video now, and which seats are relay viewers (no WebRTC). Sent on a change only. */
+  function updateDemand(room: Room) {
+    for (const table of room.tables.values()) {
+      const video = !room.publishers.has(table.seat) && [...room.viewers].some(viewer => viewer.need.has(table.seat));
+      const peers = [...new Set([...room.viewers].flatMap(viewer =>
+        viewer.claims.seat !== null && viewer.claims.userId !== table.claims.userId ? [viewer.claims.seat] : []))].sort((a, b) => a - b);
+      const next = JSON.stringify({ video, peers });
+      if (next === table.demand) continue;
+      table.demand = next;
+      // The cached picture belongs to a stream that stopped: a later viewer must not get it.
+      if (!video) { table.config = undefined; table.keyframe = undefined; }
+      const frame = dataFrame(REMOTE_VIDEO_ROOM_SEAT, { topic: REMOTE_VIDEO_CONTROL_TOPIC, fromSeat: null, fromRole: "server", payload: { type: "demand", video, peers } });
+      if (frame) send(table.ws, frame);
+    }
+  }
+  /** A revoked companion or phone camera goes at once, not at the next heartbeat: the table link takes its seat back. */
+  function dropRevokedPublisher(room: Room, seat: number) {
+    const pub = room.publishers.get(seat);
+    if (!pub || safe(() => options.checkPhoneActive(pub.claims))) return;
+    detach(pub);
+    pub.ws.close(REMOTE_VIDEO_CLOSE.REVOKED, "Access revoked");
+  }
+  /** A source that just became the camera of its seat: its cached picture for the viewers, and a fresh keyframe. */
+  function startStream(source: Source, viewer: Viewer) {
+    if (source.mode !== "video" || !viewer.need.has(source.seat)) return;
+    // A still picture at once. Deltas resume from the next live keyframe, which is asked for now.
+    if (source.config) send(viewer.ws, source.config);
+    if (source.keyframe && source.keyframe !== source.config) send(viewer.ws, source.keyframe);
+    requestKeyframe(source);
+  }
+  function requestKeyframe(pub: Source, minIntervalMs = keyframeRequestIntervalMs) {
     const now = Date.now();
     if (pub.mode !== "video" || now - pub.lastKeyframeRequest < minIntervalMs) return;
     pub.lastKeyframeRequest = now;
@@ -173,33 +226,72 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     // A new stream starts: every viewer needs its first keyframe.
     for (const viewer of room.viewers) viewer.waiting.add(pub.seat);
     broadcastRoster(room);
+    updateDemand(room);
     for (const viewer of room.viewers) if (isOwner(pub, viewer)) { sendReady(pub, viewer); break; }
+  }
+  function addTable(table: TableLink) {
+    const { room } = table;
+    const previous = room.tables.get(table.seat);
+    room.tables.set(table.seat, table);
+    if (previous && previous !== table) previous.ws.close(REMOTE_VIDEO_CLOSE.REPLACED, "Replaced by a newer window");
+    for (const viewer of room.viewers) viewer.waiting.add(table.seat);
+    broadcastRoster(room);
+    updateDemand(room);
+  }
+  /** The website webcam of a table link turned on or off. */
+  function setCamera(table: TableLink, on: boolean) {
+    if (on) dropRevokedPublisher(table.room, table.seat);
+    const mode = on ? "video" : "off";
+    if (mode === table.mode) return;
+    table.mode = mode;
+    table.config = undefined; table.keyframe = undefined;
+    for (const viewer of table.room.viewers) viewer.waiting.add(table.seat);
+    broadcastRoster(table.room);
+    updateDemand(table.room);
   }
   function addViewer(viewer: Viewer) {
     const { room } = viewer;
     room.viewers.add(viewer);
     send(viewer.ws, rosterFrame(room));
-    for (const pub of room.publishers.values()) {
-      if (pub.mode === "video") {
-        // A still picture at once. Deltas resume from the next live keyframe, which is asked for now.
-        if (pub.config) send(viewer.ws, pub.config);
-        if (pub.keyframe && pub.keyframe !== pub.config) send(viewer.ws, pub.keyframe);
-        requestKeyframe(pub);
-      }
-      if (isOwner(pub, viewer)) sendReady(pub, viewer);
+    for (const seat of ALL_SEATS) {
+      const source = sourceOf(room, seat);
+      if (!source) continue;
+      startStream(source, viewer);
+      if (source.role === "publisher" && isOwner(source, viewer)) sendReady(source, viewer);
     }
+    updateDemand(room);
+  }
+  function setNeed(viewer: Viewer, need: Set<number>) {
+    const added = [...need].filter(seat => !viewer.need.has(seat));
+    viewer.need = need;
+    for (const seat of added) {
+      viewer.waiting.add(seat);
+      const source = sourceOf(viewer.room, seat);
+      if (source) startStream(source, viewer);
+    }
+    updateDemand(viewer.room);
   }
   function detach(client: Client) {
     const { room } = client;
     if (client.role === "publisher") {
-      if (room.publishers.get(client.seat) === client) { room.publishers.delete(client.seat); broadcastRoster(room); }
+      if (room.publishers.get(client.seat) === client) {
+        room.publishers.delete(client.seat);
+        // The table link's stream takes the seat: it starts with a keyframe.
+        for (const viewer of room.viewers) viewer.waiting.add(client.seat);
+        broadcastRoster(room); updateDemand(room);
+      }
+    } else if (client.role === "table") {
+      if (room.tables.get(client.seat) === client) { room.tables.delete(client.seat); broadcastRoster(room); }
     } else {
       room.viewers.delete(client);
+      updateDemand(room);
     }
     dropRoomIfEmpty(room);
   }
 
-  function relayVideo(pub: Publisher, buf: Buffer, flags: number) {
+  function relayVideo(pub: Source, buf: Buffer, flags: number) {
+    // A table link sends only while its camera is on and no companion or phone camera holds the seat.
+    if (pub.role === "table" && (pub.mode !== "video" || sourceOf(pub.room, pub.seat) !== pub)) return;
     if (!take(pub.video, maxVideoFps)) {
       // Over the frame cap: the chain is broken for everyone until the next keyframe.
       for (const viewer of pub.room.viewers) viewer.waiting.add(pub.seat);
@@ -217,6 +309,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     for (const viewer of pub.room.viewers) {
       // Scan mode is the owner's private card reader: no other player and no spectator sees it.
       if (pub.mode === "scan" && !isOwner(pub, viewer)) continue;
+      if (!viewer.need.has(pub.seat)) continue;
       if (key) {
         // Badly backed up: it resumes on a later keyframe, once its buffer drained. A keyframe with the config flag always
         // goes: it resets the viewer's decoder once, and later keyframes do not carry that reset.
@@ -257,6 +350,23 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
       if (toSeat === pub.seat ? isOwner(pub, viewer) : true) send(viewer.ws, frame);
     }
   }
+  /** Table data from a website player: to the relay viewers who are seated players, as a viewer's own message. Never to spectators. */
+  function relayTableData(table: TableLink, message: IncomingData) {
+    if (!take(table.data, maxDataPerSecond)) return;
+    if (message.topic === REMOTE_VIDEO_CONTROL_TOPIC) {
+      const payload = message.payload as { type?: unknown; on?: unknown } | undefined;
+      if (payload?.type === "camera" && typeof payload.on === "boolean") setCamera(table, payload.on);
+      return;
+    }
+    const toSeat = message.toSeat;
+    if (toSeat === undefined || toSeat === table.seat) return;
+    const frame = dataFrame(table.seat, { topic: message.topic, fromSeat: table.seat, fromUserId: table.claims.userId, fromRole: "viewer", toSeat, payload: message.payload });
+    if (!frame) return;
+    for (const viewer of table.room.viewers) {
+      if (viewer.claims.seat === null || viewer.claims.userId === table.claims.userId) continue;
+      if (toSeat === REMOTE_VIDEO_ROOM_SEAT || viewer.claims.seat === toSeat) send(viewer.ws, frame);
+    }
+  }
   function relayViewerData(viewer: Viewer, message: IncomingData) {
     const seat = viewer.claims.seat;
     if (seat === null) return; // Spectators cannot send table data.
@@ -276,19 +386,30 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
       if (other === viewer || other.claims.seat === null) continue;
       if (toSeat === REMOTE_VIDEO_ROOM_SEAT || other.claims.seat === toSeat) send(other.ws, frame);
     }
+    for (const table of room.tables.values()) {
+      if (table.claims.userId === viewer.claims.userId || table.seat === seat) continue;
+      if (toSeat === REMOTE_VIDEO_ROOM_SEAT || table.seat === toSeat) send(table.ws, frame);
+    }
   }
 
   function onFrame(client: Client, buf: Buffer) {
     const frame = decodeRemoteVideoFrame(buf);
     if (!frame) return;
     if (frame.type === RemoteVideoType.VIDEO) {
-      if (client.role === "publisher" && frame.payload.byteLength <= REMOTE_VIDEO_MAX_FRAME_BYTES) relayVideo(client, buf, frame.flags);
+      if (client.role !== "viewer" && frame.payload.byteLength <= REMOTE_VIDEO_MAX_FRAME_BYTES) relayVideo(client, buf, frame.flags);
       return;
     }
     if (frame.type !== RemoteVideoType.DATA) return; // ROSTER is server-only.
     const message = parseIncomingData(frame.payload);
     if (!message) return;
-    if (client.role === "publisher") relayPublisherData(client, message); else relayViewerData(client, message);
+    if (client.role === "publisher") relayPublisherData(client, message);
+    else if (client.role === "table") relayTableData(client, message);
+    else if (message.topic === REMOTE_VIDEO_CONTROL_TOPIC) {
+      // Spectators may say which seats they show; it goes to the server only.
+      const payload = message.payload as { type?: unknown; seats?: unknown } | undefined;
+      const need = payload?.type === "need" ? seatList(payload.seats) : null;
+      if (need && take(client.data, maxDataPerSecond)) setNeed(client, need);
+    } else relayViewerData(client, message);
   }
 
   function authenticate(ws: WebSocket, conn: Connection, data: Buffer) {
@@ -296,7 +417,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
       sendText(ws, { type: "auth", ok: false, error });
       ws.close(REMOTE_VIDEO_CLOSE.AUTH_FAILED, "Authentication failed");
     };
-    let message: { role?: unknown; token?: unknown; mode?: unknown } | null = null;
+    let message: { role?: unknown; token?: unknown; mode?: unknown; need?: unknown } | null = null;
     try { if (data.byteLength <= MAX_AUTH_BYTES) message = JSON.parse(data.toString("utf8")); } catch { /* Answered below. */ }
     if (!message || typeof message !== "object" || typeof message.token !== "string") return fail("Invalid auth message");
     const token = message.token;
@@ -311,6 +432,16 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
       addPublisher(pub);
       return;
     }
+    if (message.role === "table") {
+      const claims = verifyRemoteVideoPublishToken(token, options.secret);
+      if (!claims || !safe(() => options.canPublish(claims))) return fail("Invalid or revoked camera token");
+      const table: TableLink = { role: "table", ws, room: roomFor(claims.guildId, claims.slug), claims, seat: claims.seat, mode: "off",
+        lastKeyframeRequest: 0, video: { start: 0, count: 0 }, data: { start: 0, count: 0 } };
+      conn.client = table;
+      sendText(ws, { type: "auth", ok: true, role: "table", seat: claims.seat, slug: claims.slug, userId: claims.userId });
+      addTable(table);
+      return;
+    }
     if (message.role === "viewer") {
       const claims = verifyRemoteConnectionToken(token, options.secret);
       if (!claims || !safe(() => options.canRead(claims))) return fail("Invalid or revoked remote token");
@@ -321,7 +452,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
         ws.close(REMOTE_VIDEO_CLOSE.ROOM_FULL, "Room is full");
         return;
       }
-      const viewer: Viewer = { role: "viewer", ws, room, claims, waiting: new Set(ALL_SEATS), data: { start: 0, count: 0 } };
+      const viewer: Viewer = { role: "viewer", ws, room, claims, need: seatList(message.need) ?? new Set(ALL_SEATS), waiting: new Set(ALL_SEATS), data: { start: 0, count: 0 } };
       conn.client = viewer;
       sendText(ws, { type: "auth", ok: true, role: "viewer", seat: claims.seat, slug: claims.slug, userId: claims.userId });
       addViewer(viewer);
@@ -356,7 +487,9 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
   });
 
   function stillAllowed(client: Client) {
-    return client.role === "publisher" ? safe(() => options.checkPhoneActive(client.claims)) : safe(() => options.canRead(client.claims));
+    if (client.role === "publisher") return safe(() => options.checkPhoneActive(client.claims));
+    if (client.role === "table") return safe(() => options.canPublish(client.claims));
+    return safe(() => options.canRead(client.claims));
   }
   const heartbeat = setInterval(() => {
     for (const [ws, conn] of connections) {
@@ -380,7 +513,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     /** Counts for health/debug: rooms, publishers and viewers now connected. */
     stats() {
       let publishers = 0, viewers = 0;
-      for (const room of rooms.values()) { publishers += room.publishers.size; viewers += room.viewers.size; }
+      for (const room of rooms.values()) { publishers += room.publishers.size + room.tables.size; viewers += room.viewers.size; }
       return { rooms: rooms.size, publishers, viewers };
     },
     close() {

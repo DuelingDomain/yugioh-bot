@@ -6,12 +6,14 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const directory = resolve(root, "packages/e2e/.stack-remote-video");
-for (const port of [3310, 3312, 4312]) await new Promise((done, fail) => {
+// Override the ports to run beside another stack.
+const web = Number(process.env.E2E_WEB_PORT ?? 3310), ws = Number(process.env.E2E_WS_PORT ?? 3312), internal = Number(process.env.E2E_WS_INTERNAL_PORT ?? 4312);
+for (const port of [web, ws, internal]) await new Promise((done, fail) => {
   const probe = createServer(); probe.once("error", fail);
   probe.listen(port, () => probe.close(done));
 });
 mkdirSync(directory, { recursive: true });
-process.env.E2E_WEB_PORT = "3310";
+process.env.E2E_WEB_PORT = String(web);
 const { seedDatabase } = await import("./seed.mjs");
 const databasePath = resolve(directory, "video.sqlite");
 const { engineDataDirectory, remoteTestDeck } = await import("./remote-decks.mjs");
@@ -22,8 +24,10 @@ if (!secret || secret.length < 32) throw new Error("Use playwright.remote-video.
 const env = {
   ...process.env, DATABASE_PATH: databasePath, REMOTE_DUELS: "1", REMOTE_OPENING_ROLL: process.env.REMOTE_OPENING_ROLL ?? "0", REMOTE_CAMERA_GATE: process.env.REMOTE_CAMERA_GATE ?? "0", DUEL_DATA_DIR: dataDirectory,
   DISCORD_GUILD_ID: "900000000000000001", DOTENV_CONFIG_PATH: resolve(directory, "none.env"),
-  WS_INTERNAL_SECRET: secret, WS_PORT: "3312", WS_INTERNAL_PORT: "4312",
-  WS_INTERNAL_URL: "http://127.0.0.1:4312", WEB_URL: "http://localhost:3310", NEXT_PUBLIC_WS_URL: "http://localhost:3312",
+  WS_INTERNAL_SECRET: secret, WS_PORT: String(ws), WS_INTERNAL_PORT: String(internal),
+  WS_INTERNAL_URL: `http://127.0.0.1:${internal}`, WEB_URL: `http://localhost:${web}`, NEXT_PUBLIC_WS_URL: `http://localhost:${ws}`,
+  // A test can stand in for the card reader of a feed owner (`window.__e2eRecognize`).
+  NEXT_PUBLIC_E2E_FIELD_HOOK: "1",
   E2E_AUTH: "1", CLERK_SECRET_KEY: "", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
   LIVEKIT_URL: process.env.LIVEKIT_URL ?? "ws://127.0.0.1:7880",
   LIVEKIT_API_KEY: process.env.LIVEKIT_API_KEY ?? "devkey", LIVEKIT_API_SECRET: process.env.LIVEKIT_API_SECRET ?? "secret",
@@ -44,4 +48,5 @@ function run(args, cwd) {
 }
 run([resolve(root, "node_modules/tsx/dist/cli.mjs"), "src/server.ts"], resolve(root, "packages/ws"));
 // Direct Next CLI avoids leaving npm's grandchildren behind when Playwright terminates the stack.
-run([resolve(root, "node_modules/next/dist/bin/next"), "dev", "--webpack", "-p", "3310"], resolve(root, "packages/web"));
+// Turbopack, like the production build: the webpack dev server rejects a global rule in room.module.css.
+run([resolve(root, "node_modules/next/dist/bin/next"), "dev", "-p", String(web)], resolve(root, "packages/web"));

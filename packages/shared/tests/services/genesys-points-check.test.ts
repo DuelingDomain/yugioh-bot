@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { compareGenesysPoints } from "../../src/maintenance/check-genesys-points.js";
 
 const official = JSON.parse(readFileSync(new URL("../fixtures/genesys-official-2026-10-05.json", import.meta.url), "utf8")) as Record<string, number>;
-const current = JSON.parse(readFileSync(new URL("../fixtures/genesys-official-2026-12-04.json", import.meta.url), "utf8")) as Record<string, number>;
+const current = JSON.parse(readFileSync(new URL("../fixtures/genesys-official-2026-12-20.json", import.meta.url), "utf8")) as Record<string, number>;
 const card = (name: string, points: number, id = 1) => ({ id, name, points, artworkIds: [id] });
 
 describe("official Genesys points comparison", () => {
@@ -25,7 +25,7 @@ describe("official Genesys points comparison", () => {
       { encoding: "utf8", stdio: "pipe" });
       if (count === 14_614) {
         expect(JSON.parse(check())).toMatchObject({
-          revision: "tcg-sha256-367e49001bc467eb79adeda306547a8401a4f14f51ffd26fa71b860c0a2f46fb",
+          revision: "tcg-sha256-8b2e6fbbb817d407353a94abb63110420041507394224bd0af3ac99abecb1d49",
           checked: 785, missingCards: [], unexpectedCards: [], pointMismatches: [],
         });
       } else expect(check).toThrow(/incomplete card list/);

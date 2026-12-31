@@ -15,3 +15,20 @@ export function verifyRemoteConnectionToken(token: string, secret: string, now =
     return parsed.success && parsed.data.expiresAt > now ? parsed.data : null;
   });
 }
+
+/**
+ * Lets the seated player's own browser connect to `/remote-video` for its seat (the "table link"): it sends the in-page webcam to viewers
+ * without WebRTC and exchanges table data with them. Short-lived, and a separate purpose from the viewer token, so a viewer token never publishes.
+ */
+export const REMOTE_VIDEO_PUBLISH_TTL_MS = 60_000;
+const publishSchema = claimsSchema.extend({ seat: z.number().int().min(0).max(3) });
+export type RemoteVideoPublishClaims = z.infer<typeof publishSchema>;
+export function createRemoteVideoPublishToken(claims: RemoteVideoPublishClaims, secret: string): string {
+  return signToken("remote-video-publish", publishSchema.parse(claims), secret);
+}
+export function verifyRemoteVideoPublishToken(token: string, secret: string, now = Date.now()): RemoteVideoPublishClaims | null {
+  return verifyToken("remote-video-publish", token, secret, value => {
+    const parsed = publishSchema.safeParse(value);
+    return parsed.success && parsed.data.expiresAt > now ? parsed.data : null;
+  });
+}

@@ -1,13 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { authenticatePlayer } from "../stack/login-auth.mjs";
 import { startTwoPlayerTable } from "./remote-table";
+
+const BASE = `http://localhost:${process.env.E2E_WEB_PORT ?? 3310}`;
+const WS_PORT = process.env.E2E_WS_PORT ?? "3312";
 
 test("two seated browsers exchange field video, detect stalled frames and reconnect", async ({ browser }) => {
   test.setTimeout(300_000);
   const alice = await browser.newContext(); const bob = await browser.newContext();
   try {
     for (const [context, userId] of [[alice, 101], [bob, 102]] as const) {
-      await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, "http://localhost:3310");
+      await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, BASE);
       // Test the real RTP stall, without adding production-only test controls.
       await context.addInitScript(() => {
         const reset = { hold: false };
@@ -151,7 +154,7 @@ test("a peer and a spectator see each player's vision speed on that player's fee
         return send.call(this, next && next !== bytes ? next : data);
       };
     });
-    for (const [context, userId] of [[alice, 101], [bob, 102], [watcher, 105]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, "http://localhost:3310");
+    for (const [context, userId] of [[alice, 101], [bob, 102], [watcher, 105]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, BASE);
     const slug = await startTwoPlayerTable(alice.request, bob.request, "public");
     expect((await watcher.request.post(`/api/remote/${slug}/spectate`, { data: {} })).ok()).toBe(true);
     const a = await alice.newPage(), b = await bob.newPage(), w = await watcher.newPage();
@@ -176,4 +179,199 @@ test("a peer and a spectator see each player's vision speed on that player's fee
     await expect(a.locator('[data-testid="feed-col-0"] [data-testid="peer-vision"]')).toHaveCount(0);
     await expect(b.locator('[data-testid="feed-col-1"] [data-testid="peer-vision"]')).toHaveCount(0);
   } finally { await Promise.allSettled([alice.close(), bob.close(), watcher.close()]); }
+});
+
+// Each camera source has its own color, so a feed shows which source it plays.
+const SOURCES = { aliceWeb: [30, 60, 200], alicePhone: [210, 110, 20], bobPhone: [20, 150, 60] } as const;
+type Source = keyof typeof SOURCES;
+
+/** A canvas in place of the webcam: a solid color, the source name and a moving block with a clock. */
+async function fakeCamera(context: BrowserContext, source: Source) {
+  await context.addInitScript(([name, color]) => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      if (!constraints?.video) return real(constraints);
+      const canvas = document.createElement("canvas"); canvas.width = 1280; canvas.height = 720;
+      const paint = canvas.getContext("2d")!;
+      const draw = () => {
+        paint.fillStyle = `rgb(${color})`; paint.fillRect(0, 0, 1280, 720);
+        paint.fillStyle = "#fff"; paint.font = "bold 90px sans-serif"; paint.textAlign = "center";
+        paint.fillText(String(name), 640, 330);
+        paint.fillText(new Date().toISOString().slice(14, 22), 640, 450);
+        paint.fillRect((Date.now() / 4) % 1180, 560, 100, 80);
+      };
+      draw(); setInterval(draw, 50);
+      return canvas.captureStream(20);
+    };
+  }, [source, SOURCES[source].join(",")] as const);
+}
+
+/** Next dev reloads the page while it compiles a new route, which drops the camera: keep only the first sync and error messages. */
+const noHmr = (context: BrowserContext) => context.routeWebSocket(/\/_next\/(webpack-)?hmr/, socket => {
+  const server = socket.connectToServer(); let synced = false;
+  server.onMessage(message => {
+    try {
+      const value = JSON.parse(String(message));
+      if (value.type === "sync") { if (synced) return; synced = true; }
+      else if (!["turbopack-connected", "devtoolsConfig", "isrManifest", "cacheIndicator", "runtimeErrors", "serverError"].includes(value.type)) return;
+    } catch { /* Forward binary development error messages. */ }
+    socket.send(message);
+  });
+});
+
+/** Next dev has no `/remote-video` route (the reverse proxy has): send that socket to the ws server. */
+async function relayRoute(context: BrowserContext) {
+  await context.addInitScript(port => {
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) { super(String(url).replace(/:\d+\/remote-video/, `:${port}/remote-video`), protocols); }
+    };
+  }, WS_PORT);
+}
+
+/** What the `<video>` in this element plays now: the source by color, or "none". */
+const playing = (page: Page, testId: string): Promise<Source | "none"> => page.evaluate(([id, sources]) => {
+  const video = document.querySelector<HTMLVideoElement>(`[data-testid="${id}"] video`);
+  if (!video?.videoWidth) return "none";
+  const canvas = document.createElement("canvas"); canvas.width = 100; canvas.height = 100;
+  const paint = canvas.getContext("2d")!; paint.drawImage(video, 0, 0, 100, 100);
+  const [r, g, b] = paint.getImageData(5, 40, 1, 1).data;
+  const match = Object.entries(sources).find(([, [sr, sg, sb]]) => Math.abs(r! - sr) + Math.abs(g! - sg) + Math.abs(b! - sb) < 90);
+  return match ? match[0] : "none";
+}, [testId, SOURCES] as const) as Promise<Source | "none">;
+const frameCount = (page: Page, testId: string) => page.locator(`[data-testid="${testId}"] video`).evaluate(node => (node as HTMLVideoElement).getVideoPlaybackQuality().totalVideoFrames);
+
+/** The feed plays this source and its frames move. */
+async function shows(page: Page, testId: string, source: Source) {
+  await expect.poll(() => playing(page, testId), { timeout: 60_000, message: `${testId} plays ${source}` }).toBe(source);
+  const before = await frameCount(page, testId);
+  await expect.poll(() => frameCount(page, testId), { timeout: 20_000 }).toBeGreaterThan(before + 5);
+}
+
+test("a website webcam and clients without WebRTC see and read each other, in the lobby and the duel", async ({ browser }) => {
+  test.setTimeout(600_000);
+  // Set E2E_CROSS_VIDEO_SHOTS to a folder to keep pictures of each step.
+  const shots = process.env.E2E_CROSS_VIDEO_SHOTS;
+  const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
+  const view = { viewport: { width: 1440, height: 900 } };
+  const [alice, bob, watcher, bobPhone, alicePhone] = await Promise.all([1, 2, 3, 4, 5].map(() => browser.newContext(view))) as [BrowserContext, BrowserContext, BrowserContext, BrowserContext, BrowserContext];
+  const contexts = [alice, bob, watcher, bobPhone, alicePhone];
+  try {
+    for (const [context, userId] of [[alice, 101], [bob, 102], [watcher, 105]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, BASE);
+    // The HMR route first: the relay rewrite then wraps the socket class that Playwright installs.
+    for (const context of contexts) { await noHmr(context); await relayRoute(context); }
+    // Alice is a website player with WebRTC. Bob and the watcher stand in for Discord Activity clients without it.
+    for (const context of [bob, watcher]) await context.addInitScript(() => { Object.assign(window, { RTCPeerConnection: null }); });
+    await fakeCamera(alice, "aliceWeb"); await fakeCamera(bobPhone, "bobPhone"); await fakeCamera(alicePhone, "alicePhone");
+    // Alice's card reader is a stand-in (this stack has no vision models): it answers Dark Magician for any point on her feed.
+    await alice.addInitScript(() => { Object.assign(window, { __e2eRecognize: async () => ({ candidates: [{ cardId: 46986414, name: "Dark Magician", score: 0.95 }], tier: "sure", faceDown: false, covered: false }) }); });
+    // Count the capture calls of Alice's page: the relay copy must not open the camera a second time.
+    await alice.addInitScript(() => {
+      const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      Object.assign(window, { cameraOpens: 0 });
+      navigator.mediaDevices.getUserMedia = constraints => { if (constraints?.video) (window as unknown as { cameraOpens: number }).cameraOpens++; return open(constraints); };
+    });
+
+    const created = await alice.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, visibility: "public" } });
+    expect(created.status(), await created.text()).toBe(201);
+    const slug = (await created.json()).slug as string;
+    expect((await bob.request.post(`/api/remote/${slug}/seat`, { data: { seat: 1 } })).ok()).toBe(true);
+    expect((await watcher.request.post(`/api/remote/${slug}/spectate`, { data: {} })).ok()).toBe(true);
+    const a = await alice.newPage(), b = await bob.newPage(), w = await watcher.newPage();
+    await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`), w.goto(`/duels/remote/${slug}`)]);
+
+    // Lobby: the website webcam reaches both clients without WebRTC, and the camera gate counts it.
+    const cameraLive = async () => ((await (await bob.request.get(`/api/remote/${slug}/cameras`)).json()).live as number[]).includes(0);
+    await a.getByTestId("lobby-cam-start").click();
+    await shows(b, "lobby-seat-cam-0", "aliceWeb");
+    await shows(w, "spectator-cam-0", "aliceWeb");
+    await expect.poll(cameraLive).toBe(true);
+    await shot(b, "1-lobby-activity-player-sees-website-webcam"); await shot(w, "2-lobby-activity-spectator-sees-website-webcam");
+
+    // Bob's camera is the browser page outside Discord. Alice (WebRTC) and the watcher see it.
+    const pair = async (context: BrowserContext, phone: BrowserContext) => {
+      const issued = await context.request.post(`/api/remote/${slug}/phone`, { data: {} });
+      expect(issued.ok(), await issued.text()).toBe(true);
+      const page = await phone.newPage();
+      await page.goto(`/duels/remote/${slug}/cam?pair=${encodeURIComponent((await issued.json()).token)}`);
+      await page.getByTestId("phone-link-start").click();
+      return page;
+    };
+    await pair(bob, bobPhone);
+    await shows(a, "lobby-seat-cam-1", "bobPhone");
+    await shows(w, "spectator-cam-1", "bobPhone");
+    await shot(a, "3-lobby-website-player-sees-activity-camera");
+
+    // Stop sharing and share again.
+    await a.getByTestId("lobby-cam-stop").click();
+    await expect.poll(() => playing(b, "lobby-seat-cam-0")).toBe("none");
+    await expect.poll(() => playing(w, "spectator-cam-0")).toBe("none");
+    await expect(b.getByTestId("lobby-seat-cam-0")).not.toContainText("It does not show in Discord");
+    await shot(b, "4-lobby-after-stop-sharing");
+    await a.getByTestId("lobby-cam-start").click();
+    await shows(b, "lobby-seat-cam-0", "aliceWeb");
+
+    // Start: the same camera stays on at the table.
+    for (const api of [alice.request, bob.request]) {
+      const decks = (await (await api.get("/api/decks")).json()).decks as { id: number }[];
+      expect((await api.post(`/api/remote/${slug}/deck`, { data: { savedDeckId: decks[0]!.id } })).ok()).toBe(true);
+      const ready = await api.post(`/api/remote/${slug}/ready`, { data: { ready: true } });
+      expect(ready.ok(), await ready.text()).toBe(true);
+    }
+    const started = await alice.request.post(`/api/remote/${slug}/start`, { data: {} });
+    expect(started.ok(), await started.text()).toBe(true);
+    await shows(b, "feed-0", "aliceWeb");
+    await shows(w, "feed-0", "aliceWeb");
+    await shows(a, "feed-1", "bobPhone");
+    await shot(b, "5-duel-activity-player"); await shot(w, "6-duel-activity-spectator"); await shot(a, "7-duel-website-player");
+
+    // Card click: Bob (no WebRTC) asks Alice's reader over the relay and gets the card.
+    const feed = b.locator('[data-testid="feed-0"] video');
+    await expect(async () => {
+      if (await b.getByTestId("card-popover").isVisible()) return;
+      const box = (await feed.boundingBox())!;
+      await b.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
+      await expect(b.getByTestId("popover-name")).toHaveText("Dark Magician", { timeout: 8_000 });
+    }).toPass({ timeout: 90_000, intervals: [2_000] });
+    await shot(b, "8-duel-activity-card-read"); await b.keyboard.press("Escape");
+
+    const cameraOn = async (page: Page) => {
+      const on = page.getByTestId("camera-on-feed");
+      if (await on.count()) await on.click({ timeout: 2_000 }).catch(() => undefined);
+    };
+    // Camera off and on again at the table.
+    const cameraSwitch = async () => {
+      await a.getByTestId("log-button").click(); await a.getByTestId("drawer-tab-settings").click();
+      await a.getByTestId("camera-switch").click(); await a.keyboard.press("Escape");
+    };
+    await cameraSwitch();
+    await expect.poll(() => playing(b, "feed-0")).toBe("none");
+    await expect.poll(() => playing(w, "feed-0")).toBe("none");
+    await shot(b, "9-duel-website-camera-off");
+    await cameraSwitch();
+    await expect(async () => { await cameraOn(a); await shows(b, "feed-0", "aliceWeb"); }).toPass({ timeout: 90_000 });
+
+    // Reload on each side.
+    await a.reload();
+    await expect(async () => { await cameraOn(a); expect(await playing(b, "feed-0")).toBe("aliceWeb"); }).toPass({ timeout: 90_000, intervals: [2_000] });
+    await shows(b, "feed-0", "aliceWeb");
+    await b.reload();
+    await shows(b, "feed-0", "aliceWeb");
+    await shows(a, "feed-1", "bobPhone");
+    await shot(b, "10-duel-after-reloads");
+
+    // Handoff: Alice moves to the browser camera page, then back to the webcam in the table page.
+    await pair(alice, alicePhone);
+    await shows(b, "feed-0", "alicePhone");
+    await shows(w, "feed-0", "alicePhone");
+    await shot(b, "11-duel-handoff-to-camera-page");
+    expect((await alice.request.delete(`/api/remote/${slug}/phone`)).ok()).toBe(true);
+    expect((await alice.request.patch(`/api/remote/${slug}/phone`, { data: { mode: "webcam" } })).ok()).toBe(true);
+    await expect(async () => { await cameraOn(a); expect(await playing(b, "feed-0")).toBe("aliceWeb"); }).toPass({ timeout: 90_000, intervals: [2_000] });
+    await shows(b, "feed-0", "aliceWeb");
+    await shows(w, "feed-0", "aliceWeb");
+    await shot(b, "12-duel-handoff-back-to-webcam");
+    // One capture for this page load: the relay copy reads the published track.
+    expect(await a.evaluate(() => (window as unknown as { cameraOpens: number }).cameraOpens)).toBeLessThanOrEqual(2);
+  } finally { await Promise.allSettled(contexts.map(context => context.close())); }
 });

@@ -55,7 +55,7 @@ type Hub = {
   cameraOn: boolean;
   /** Lobby only: show my preview camera to the table. null stops it. After the start it does nothing. */
   shareLobbyCamera(track: MediaStreamTrack | null): void;
-  /** True where video comes over the relay only and that seat sends nothing to it (a website webcam, seen from Discord). */
+  /** True where video comes over the relay only and that seat sends nothing to it (no companion and no table link). */
   unrelayed(seat: number): boolean;
   /** My webcam was lost while table video stayed up: `cameraOn` is false, and picking a camera starts it again. */
   captureLost?: boolean;
