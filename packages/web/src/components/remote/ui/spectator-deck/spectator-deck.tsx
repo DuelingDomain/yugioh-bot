@@ -36,13 +36,12 @@ export type SpectatorDeckProps = {
 };
 
 /** One camera tile of the deck stage. The player's hand and piles go to the "Players" panel of the top bar, as on the players' table. */
-function Seat({ item, tagged }: { item: DeckSeat; /** A 3 or 4 player table: the tile says whose camera it is. */ tagged: boolean }) {
+function Seat({ item }: { item: DeckSeat }) {
   const [panel, setPanel] = useState<Element | null>(null);
   useEffect(() => { setPanel(document.querySelector("[data-cd-seat-actions]")); }, []);
   return <section className={s.seat} aria-label={`${item.name}'s seat`} data-testid={`seat-${item.seat}`} data-turn={item.turn || undefined} data-view="camera" data-wc="1"
     style={{ "--c": item.color } as CSSProperties} {...(item.reportable ? { [SAFETY_SEAT_ATTR]: item.seat } : {})}>
     <div className={s.sbody}>{item.feed}</div>
-    {tagged ? <TileTag seat={item.seat} name={item.name} color={item.color} lp={item.lp} turn={item.turn} out={item.out} /> : null}
     {panel ? createPortal(<section className={s.seatActions} data-testid={`seat-actions-${item.seat}`}><h3>{item.name}{item.out ? " · Out" : ""}</h3>{item.details}</section>, panel) : null}
   </section>;
 }
@@ -102,7 +101,8 @@ export function SpectatorDeck(props: SpectatorDeckProps) {
         viewer: true,
         swapped,
         onSwap: swap,
-        renderSeat: seat => <Seat key={seat} item={seats.find(item => item.seat === seat)!} tagged={seats.length > 2} />,
+        renderSeat: seat => <Seat key={seat} item={seats.find(item => item.seat === seat)!} />,
+        tileTag: seat => { const item = seats.find(one => one.seat === seat)!; return <TileTag seat={seat} name={item.name} color={item.color} lp={item.lp} turn={item.turn} out={item.out} />; },
         hints: props.notice ? <div role="status" aria-live="polite"><p className={cd.viewerNote} data-testid="spectator-note"><span>{props.notice.text}</span>{props.notice.retry
           ? <button type="button" className={`${s.btn} ${s.sm}`} data-testid="spectator-video-retry" onClick={props.notice.retry}>Try again</button> : null}</p></div> : undefined,
       }}

@@ -446,7 +446,7 @@
 
 .threeBottomRow {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr) minmax(140px, 1fr);
+  grid-template-columns: minmax(0, 1fr) calc(50% - 4px) minmax(0, 1fr);
   gap: 8px;
   min-height: 0;
   min-width: 0;
@@ -502,6 +502,7 @@
 }
 
 .seatTile {
+  container-type: inline-size;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -655,6 +656,28 @@
 .tileLp { flex: none; font-family: var(--font-duel-display), Oxanium, sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 800; }
 .tileLp[data-low="true"] { color: var(--loss); }
 .tileTag .lpTurn { display: inline-block; }
+.tileNext { flex: none; font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cd-ink-muted); }
+.tileMic { flex: none; display: inline-flex; color: var(--cd-primary-hi); }
+.tileRotate { position: absolute; top: 8px; right: 52px; z-index: var(--cd-z-seat-hud); height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--cd-border-strong); background: var(--cd-glass); color: var(--cd-ink-muted); }
+.cdRoot .tileRotate { font-size: 11px; font-weight: 700; }
+.tileRotate[aria-pressed="true"] { border-color: var(--cd-primary-line); background: var(--cd-primary-soft); color: var(--cd-ink); }
+/* Leave both camera actions reachable when my tile is in the strip. */
+.seatTile:has(.tileRotate) .tileTag { max-width: calc(100% - 110px); }
+@container (max-width: 310px) {
+  .seatTile .tileTag { left: 4px; gap: 4px; padding: 4px; font-size: 11px; max-width: calc(100% - 50px); }
+  .tileLp { font-size: 12px; }
+  .tileRotate { top: 38px; right: 8px; }
+  .seatTile:has(.tileRotate) .tileTag { max-width: calc(100% - 54px); }
+  .tileNext, .tileTag .lpTurn { display: none; }
+}
+@container (max-width: 165px) {
+  .seatTile .tileTag { flex-direction: column; align-items: flex-start; }
+  .tileName { max-width: 100%; }
+  .tileDot { display: none; }
+}
+/* 3 and 4 players: the dock takes its own room under the grid, and the status pill sits just above it, clear of the tile tags. */
+.cdRoot .stage[data-cd-layout="3-way"], .cdRoot .stage[data-cd-layout="4-way"] { padding-top: var(--cd-top-safe); padding-bottom: calc(var(--cd-dock-inset, 66px) + 40px); }
+.cdRoot .stage[data-cd-layout="3-way"] .stageHints, .cdRoot .stage[data-cd-layout="4-way"] .stageHints { top: auto; bottom: calc(var(--cd-dock-inset, 66px) + 14px); }
 
 .pipBody {
   width: 100%;
@@ -875,8 +898,15 @@
   .lpName {
     display: none;
   }
-  .stage[data-cd-layout="1v1-split"],
-  .stage[data-cd-layout="4-way"] {
+  .stage[data-cd-spotlight="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 1fr);
+  }
+  .spotlightFilmstrip {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .stage[data-cd-layout="1v1-split"] {
     grid-template-columns: minmax(0, 1fr);
   }
   .dockWrap {
@@ -996,6 +1026,10 @@
 @media (prefers-reduced-motion:reduce) { .cdRoot .stage { animation:none; } }
 
 .stage[data-cd-layout]:has(.guidedSlot) { padding-top:var(--cd-top-safe); }
+
+/* Multiplayer LP totals can fill a row even on tablets. */
+.cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud { flex-wrap: wrap; justify-content: space-between; }
+.cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud > :last-child { margin-left: auto; }
 
 /* Too narrow for one row: the top bar takes two, and what hangs under it moves down. A spectator's bar is longer. */
 @container command-deck (max-width: 699px) {

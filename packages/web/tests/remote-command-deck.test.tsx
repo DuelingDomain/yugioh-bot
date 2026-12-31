@@ -327,15 +327,22 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
   });
 
-  it.each([3, 4] as const)("uses only the original Classic UI for %i seats", count => {
-    renderActivityTable(makeRoom(count));
-    expect(screen.queryByTestId("command-deck-shell")).toBeNull();
-    expect(screen.queryByTestId("cd-top-hud")).toBeNull();
-    expect(screen.getByTestId("remote-table")).not.toHaveAttribute("data-command-deck");
+  it.each([3, 4] as const)("shows the Command Deck for %i seats, with a name, LP and turn mark on each camera", count => {
+    const room = makeRoom(count);
+    renderActivityTable({ ...room, state: { ...room.state, turnSeat: 0, turn: 2 } });
+    expect(screen.getByTestId("command-deck-shell")).toBeInTheDocument();
+    expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", `${count}-way`);
     expect(screen.getAllByTestId(/^seat-\d$/)).toHaveLength(count);
-    expect(screen.queryByTestId("view-board")).toBeNull();
+    expect(screen.getAllByTestId(/^lp-pill-\d$/)).toHaveLength(count);
+    expect(screen.getByTestId("cd-tile-tag-0")).toHaveTextContent("Turn");
+    expect(screen.getByTestId("cd-tile-tag-1")).toHaveTextContent("Next");
+    expect(screen.getByTestId("cd-tile-tag-2")).toHaveTextContent("8,000");
+    expect(screen.queryByTestId("cd-layout-toggle")).toBeNull();
+    expect(screen.queryByTestId("cd-field-toggle")).toBeNull();
     fireEvent.keyDown(document.body, { key: "w" });
     expect(document.querySelector(`.${s.holo}`)).toBeNull();
+    fireEvent.click(screen.getByTestId("cd-spotlight-1"));
+    expect(screen.getByTestId("cd-spotlight-strip")).toBeInTheDocument();
   });
 
   it("renders 1-seat Solo Practice full-bleed hero without [Focus|Split]", () => {
