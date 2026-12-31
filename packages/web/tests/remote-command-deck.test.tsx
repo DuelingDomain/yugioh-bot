@@ -336,6 +336,9 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     // A recorded table says so on the deck too, and the card reader has its status place there.
     expect(screen.getByTestId("recording-notice")).toBeInTheDocument();
     expect(screen.getByTestId("cd-stage-hints").querySelector("[data-cd-watcher-status]")).not.toBeNull();
+    // A card notice on a phone hides only the hint slot: the recording notice and the status place are outside it.
+    expect(screen.getByTestId("cd-hint-slot")).not.toContainElement(screen.getByTestId("recording-notice"));
+    expect(screen.getByTestId("cd-hint-slot").querySelector("[data-cd-watcher-status]")).toBeNull();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "practice");
     expect(screen.queryByTestId("cd-layout-toggle")).toBeNull();
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
