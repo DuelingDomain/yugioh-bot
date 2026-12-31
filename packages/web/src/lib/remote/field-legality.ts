@@ -121,8 +121,9 @@ export function zoneMoveLabel(facts:FieldZoneFacts|undefined,target:FieldZone):s
 /**
  * Where a camera card goes. Legal by type: a card in a wrong row goes to the nearest free legal zone of the
  * same column (M3 → S3, EMZ1 → M2), with `moved` for the log. An exception card in an unusual zone stays with
- * `check`. An occupied zone uses the nearest free zone of the same row; a full row abstains. Face-down cards
- * keep their row (the camera cannot see their type).
+ * `check`. A legal specific Monster or Spell/Trap slot (`M1–M5`, `S1–S5`) that is already occupied abstains
+ * instead of silently shunting into an adjacent slot in the same row. Face-down cards keep their observed
+ * Main Monster or Spell/Trap slot (abstaining when occupied) and align EMZ observations to the Main Monster row.
  */
 export function projectFieldZone({zone,facts,twins,ref,faceDown=false,format='normal',equipSource=false,equipped=false}:{
   zone:FieldZone; facts?:FieldZoneFacts; twins:readonly FieldTwin[]; ref?:string; faceDown?:boolean; format?:FieldFormat; equipSource?:boolean; equipped?:boolean;
@@ -139,8 +140,6 @@ export function projectFieldZone({zone,facts,twins,ref,faceDown=false,format='no
     return free?accept(free,check?.(free),moved?.(free)):abstain(`No free ${prefix==='M'?'Main Monster':'Spell/Trap'} Zone. Choose a zone manually.`);
   };
   if(faceDown){
-    if(zone.startsWith('M'))return row('M');
-    if(zone.startsWith('S'))return row('S');
     if(zone.startsWith('EMZ'))return row('M');
     return occupied(zone)?abstain(`${fieldZoneLabel(zone)} is occupied. Choose a zone manually.`):accept(zone);
   }
@@ -155,8 +154,8 @@ export function projectFieldZone({zone,facts,twins,ref,faceDown=false,format='no
   // A plain monster in Spell & Trap stays where the camera saw it. `shiftTo` is where it would belong.
   const shiftTo=verdict.shift?row('M').zone:undefined,stay=(p:Projection):Projection=>shiftTo&&p.zone?{...p,shiftTo}:p;
   if(!occupied(zone))return stay(accept(zone,verdict.legal==='unusual'?verdict.reason:undefined));
-  if(zone==='FIELD')return abstain('Field Spell Zone is occupied. Choose a zone manually.');
-  return stay(row(zone.startsWith('S')?'S':'M',check));
+  if(zone.startsWith('EMZ'))return stay(row('M',check));
+  return abstain(`${fieldZoneLabel(zone)} is occupied. Choose a zone manually.`);
 }
 
 /** True when a twin holds this zone: its cell, a Trap Monster's Spell & Trap Zone or a Pendulum Zone. `skipToken` leaves out a token (the camera card's own cell). */

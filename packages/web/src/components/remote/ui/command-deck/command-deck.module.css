@@ -1,0 +1,1078 @@
+/* DuelCam Command Deck — Dueling Domain brand (obsidian navy, sovereign violet, gold for the turn mark) */
+
+.cdRoot {
+  /* Colours come from ../theme.module.css (the table root composes it). */
+  --cd-canvas: var(--ground);
+  --cd-glass: rgb(var(--p0-rgb) / .86);
+  --cd-glass-strong: rgb(var(--p0-rgb) / .95);
+  --cd-glass-hover: rgb(var(--p2-rgb) / .92);
+  --cd-blur: blur(16px);
+
+  /* Borders & Elevation */
+  --cd-border: var(--line);
+  --cd-border-strong: var(--line2);
+  --cd-shadow-pill: 0 10px 30px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  --cd-shadow-pop: 0 22px 58px rgba(0, 0, 0, 0.72), 0 0 0 1px rgb(var(--accent-rgb) / .16);
+
+  /* Typography */
+  --cd-ink: var(--ink);
+  --cd-ink-muted: var(--ink2);
+  --cd-ink-dim: var(--ink3);
+
+  /* Sovereign Violet Primary */
+  --cd-primary: var(--accent);
+  --cd-primary-hover: var(--accent-hover);
+  --cd-primary-hi: var(--accent-hi);
+  --cd-primary-soft: var(--accent-soft);
+  --cd-primary-line: var(--accent-line);
+
+  /* Gold is the turn mark only */
+  --cd-turn-gold: var(--turn);
+  --cd-gold-hairline: var(--accent-hi);
+  --cd-turn-glow: rgb(var(--turn-rgb) / .30);
+
+  /* Status Semantics */
+  --cd-live-green: var(--ok);
+  --cd-warn: var(--warn);
+  --cd-danger: var(--lossd);
+
+  /* Geometry & Safe Areas */
+  --cd-radius-pill: 12px;
+  --cd-radius-pop: 14px;
+  --cd-hud-inset: 12px;
+  --cd-top-safe: 60px;
+  --cd-dock-h: 54px;
+  --cd-dock-safe: 74px;
+
+  /* Strict Z-Index Scale */
+  --cd-z-stage: 1;
+  --cd-z-seat-hud: 10;
+  --cd-z-pip: 20;
+  --cd-z-chain-rail: 35;
+  --cd-z-dock: 40;
+  --cd-z-notices: 41;
+  --cd-z-top-hud: 42;
+  --cd-z-lens: 50;
+  --cd-z-rail: 60;
+  --cd-z-popover: 70;
+  --cd-z-modal: 90;
+
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  container: command-deck / inline-size;
+  height: 100dvh;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(1100px 680px at 50% 42%, rgb(var(--accent-rgb)/0.14), transparent 72%),
+    radial-gradient(880px 460px at 50% 108%, rgb(var(--accent-rgb)/0.05), transparent 70%),
+    var(--cd-canvas);
+  color: var(--cd-ink);
+}
+
+/* ============ Top Floating HUD ============ */
+.topHud {
+  position: absolute;
+  top: var(--cd-hud-inset);
+  left: var(--cd-hud-inset);
+  right: var(--cd-hud-inset);
+  z-index: var(--cd-z-top-hud);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+  min-width: 0;
+}
+
+.hudCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--cd-radius-pill);
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass);
+  backdrop-filter: var(--cd-blur);
+  -webkit-backdrop-filter: var(--cd-blur);
+  box-shadow: var(--cd-shadow-pill);
+  pointer-events: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hudDivider {
+  width: 1px;
+  height: 18px;
+  background: var(--cd-border-strong);
+  flex: none;
+}
+
+.hudMeta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cd-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.hudBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cd-ink-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.hudBtn:hover {
+  background: var(--cd-glass-hover);
+  border-color: var(--cd-border-strong);
+  color: var(--cd-ink);
+}
+
+.hudBtn[aria-pressed="true"],
+.hudBtn[aria-expanded="true"] {
+  background: var(--cd-primary-soft);
+  border-color: var(--cd-primary-line);
+  color: var(--cd-ink);
+}
+
+.hudBtn kbd {
+  font-size: 10px;
+  padding: 1px 4px;
+  opacity: 0.78;
+}
+
+.hudDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cd-live-green);
+  box-shadow: 0 0 8px currentColor;
+  color: var(--cd-live-green);
+  flex: none;
+}
+
+.hudDot[data-q="warn"] {
+  background: var(--cd-warn);
+  color: var(--cd-warn);
+}
+
+.hudDot[data-q="bad"] {
+  background: var(--cd-danger);
+  color: var(--cd-danger);
+}
+
+.hudDot[data-q="off"] {
+  background: var(--cd-ink-dim);
+  color: var(--cd-ink-dim);
+  box-shadow: none;
+}
+
+.hudUnread {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cd-primary-hi);
+  box-shadow: 0 0 8px var(--cd-primary-hi);
+}
+
+.hudZoneDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cd-ink-dim);
+}
+
+.hudBtn[aria-pressed="true"] .hudZoneDot {
+  background: var(--cd-primary-hi);
+  box-shadow: 0 0 7px var(--cd-primary-hi);
+}
+
+/* Top-Left LP Pill Cluster (1v1) */
+.lpCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lpPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border);
+  background: rgb(var(--p0-rgb)/0.82);
+  color: var(--cd-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.lpPill:hover:not(:disabled) {
+  border-color: var(--cd-primary-line);
+  background: var(--cd-glass-hover);
+}
+
+.lpPill[data-turn="true"] {
+  border-color: var(--cd-gold-hairline);
+  box-shadow: 0 0 0 1px var(--cd-turn-glow);
+}
+
+.lpPill[data-direct="true"] {
+  border-color: var(--cd-danger);
+  box-shadow: 0 0 12px rgb(var(--loss-rgb)/0.42);
+  color: var(--loss);
+}
+
+.lpPipDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: rgb(var(--c, 155 126 255));
+  flex: none;
+}
+
+/* Name and total share one baseline, so the digits never ride above the name. */
+.lpText {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lpName {
+  max-width: 11ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--cd-ink-muted);
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.lpValue {
+  font-family: var(--font-duel-display), Oxanium, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  font-size: 20px;
+  line-height: 24px;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+
+.lpValue[data-low="true"] {
+  color: var(--loss);
+}
+
+.lpTurn {
+  padding: 3px 5px;
+  border: 1px solid var(--cd-gold-hairline);
+  border-radius: 4px;
+  background: rgb(var(--accent-rgb)/0.16);
+  color: var(--cd-turn-gold);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  flex: none;
+}
+
+/* Segmented [Focus | Split] Pill (1v1 only) */
+.layoutSeg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border-strong);
+  background: rgb(var(--p0-rgb)/0.72);
+}
+
+.layoutSegBtn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cd-ink-muted);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.layoutSegBtn:hover {
+  color: var(--cd-ink);
+}
+
+.layoutSegBtn[aria-pressed="true"] {
+  background: var(--cd-primary);
+  color: #fff;
+  box-shadow: 0 2px 10px rgb(var(--accent-rgb)/0.42);
+}
+
+.hudAdmin {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cd-gold-hairline);
+  background: rgb(var(--accent-rgb)/0.14);
+  color: var(--cd-turn-gold);
+  white-space: nowrap;
+}
+
+/* Guided Setup Coach slot (top-center under Top HUD) */
+.guidedSlot {
+  position: absolute;
+  top: var(--cd-top-safe);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--cd-z-top-hud) - 2);
+  pointer-events: none;
+  max-width: min(720px, calc(100% - 32px));
+}
+
+.guidedSlot > * {
+  pointer-events: auto;
+}
+
+/* First-run hint and setup prompts of your camera, clear of the self-view and the HUD: under the top HUD, or above the dock when the self-view is at the top. */
+.stageHints {
+  position: absolute;
+  top: var(--cd-top-safe);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: calc(var(--cd-z-top-hud) - 2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+.stageHints[data-corner="tl"],
+.stageHints[data-corner="tr"] { top: auto; bottom: 84px; }
+.stageHints:empty { display: none; }
+.watcherSlot { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.watcherSlot:empty { display: none; }
+.watcherSlot > [data-cd-rescan] { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--cd-border-strong); background: var(--cd-glass-strong); color: var(--cd-ink); font-size: 12px; font-weight: 700; }
+.stageHints > * { pointer-events: auto; }
+.hintSlot { display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 100%; }
+.hintSlot:empty { display: none; }
+
+/* ============ Stage Layouts ============ */
+.stage {
+  position: relative;
+  z-index: var(--cd-z-stage);
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: grid;
+}
+
+.stage[data-cd-layout="1v1-pip"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--cd-top-safe) 0 0;
+}
+
+.stage[data-cd-layout="1v1-split"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  padding: var(--cd-top-safe) 12px 10px;
+}
+
+.stage[data-cd-layout="practice"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--cd-top-safe) 12px 10px;
+}
+
+.stage[data-cd-layout="3-way"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: var(--cd-top-safe) 10px 10px;
+}
+
+.stage[data-cd-layout="4-way"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: var(--cd-top-safe) 8px 10px;
+}
+
+.stage[data-cd-spotlight="true"] {
+  grid-template-columns: minmax(0, 2.1fr) minmax(220px, 0.9fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  padding: var(--cd-top-safe) 10px 10px;
+}
+
+.threeTopRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.threeBottomRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(50% - 4px) minmax(0, 1fr);
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.threeWing {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--cd-border);
+  background: rgb(var(--p1-rgb)/0.45);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wingTitle {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--cd-ink-dim);
+}
+
+.wingTurnList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wingTurnRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--cd-ink-muted);
+}
+
+.wingTurnRow[data-turn="true"] {
+  color: var(--cd-turn-gold);
+  font-weight: 700;
+}
+
+.spotlightFilmstrip {
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 6px;
+  min-height: 0;
+  min-width: 0;
+}
+
+.seatTile {
+  container-type: inline-size;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.heroSlot {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.spotlightBtn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: var(--cd-z-seat-hud);
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass);
+  color: var(--cd-ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.seatTile:hover .spotlightBtn,
+.seatTile:focus-within .spotlightBtn,
+.spotlightBtn[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.spotlightBtn:hover,
+.spotlightBtn[aria-pressed="true"] {
+  border-color: var(--cd-primary-line);
+  color: var(--cd-ink);
+  background: var(--cd-primary-soft);
+}
+
+/* Make SeatPanel blend seamlessly inside Command Deck slots */
+.stage [data-testid^="seat-"][data-view] {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 12px;
+  border-color: var(--cd-border);
+  background: var(--p0);
+}
+
+.stage[data-cd-layout="1v1-pip"] .heroSlot [data-testid^="seat-"][data-view] {
+  border-radius: 0;
+  border-width: 0;
+}
+
+/* Whisper-quiet empty GY/Banished pills unless hovered or populated */
+.stage [data-testid^="wc-piles-"] button[data-empty] {
+  opacity: 0.42;
+  transition: opacity 140ms ease;
+}
+
+.stage [data-testid^="wc-piles-"]:hover button[data-empty],
+.stage [data-testid^="wc-piles-"] button[data-empty]:focus-visible {
+  opacity: 1;
+}
+
+/* ============ Floating self-view (1v1 Only) ============ */
+.pipFrame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--cd-z-pip);
+  border-radius: 14px;
+  border: 1.5px solid var(--cd-border-strong);
+  background: var(--p0);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68), 0 0 0 1px rgb(var(--border-rgb)/0.12);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.pipFrame[data-turn="true"] {
+  border-color: var(--cd-turn-gold);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.68), 0 0 0 2px var(--cd-turn-glow);
+}
+
+.pipFrame[data-dragging="true"],
+.pipFrame[data-resizing="true"] {
+  transition: none;
+  cursor: grabbing;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.78), 0 0 0 2px var(--cd-primary-line);
+}
+
+.pipFrame[data-ghost="true"] {
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+/* A spectator's big cameras say whose they are. */
+.nameTag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: var(--cd-z-seat-hud);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass);
+  color: var(--cd-ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.nameTag[data-turn="true"] {
+  border-color: var(--cd-turn-gold);
+}
+/* The full stage runs under the top bar. In Split the right camera's tag takes the outer corner, clear of a centred note. */
+.pipFrame[data-cd-frame="hero"] .nameTag { top: calc(var(--cd-top-safe) + 8px); }
+.pipFrame[data-cd-frame="split"] + .pipFrame[data-cd-frame="split"]:not([data-cd-stacked]) .nameTag { left: auto; right: 8px; }
+
+/* The tag of one tile: the spotlight button keeps the other corner. */
+.tileTag { margin: 0; max-width: calc(100% - 72px); }
+.tileDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.tileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tileLp { flex: none; font-family: var(--font-duel-display), Oxanium, sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 800; }
+.tileLp[data-low="true"] { color: var(--loss); }
+.tileTag .lpTurn { display: inline-block; }
+.tileNext { flex: none; font-size: 9.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cd-ink-muted); }
+.tileMic { flex: none; display: inline-flex; color: var(--cd-primary-hi); }
+.tileRotate { position: absolute; top: 8px; right: 52px; z-index: var(--cd-z-seat-hud); height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--cd-border-strong); background: var(--cd-glass); color: var(--cd-ink-muted); }
+.cdRoot .tileRotate { font-size: 11px; font-weight: 700; }
+.tileRotate[aria-pressed="true"] { border-color: var(--cd-primary-line); background: var(--cd-primary-soft); color: var(--cd-ink); }
+/* Leave both camera actions reachable when my tile is in the strip. */
+.seatTile:has(.tileRotate) .tileTag { max-width: calc(100% - 110px); }
+@container (max-width: 310px) {
+  .seatTile .tileTag { left: 4px; gap: 4px; padding: 4px; font-size: 11px; max-width: calc(100% - 50px); }
+  .tileLp { font-size: 12px; }
+  .tileRotate { top: 38px; right: 8px; }
+  .seatTile:has(.tileRotate) .tileTag { max-width: calc(100% - 54px); }
+  .tileNext, .tileTag .lpTurn { display: none; }
+}
+@container (max-width: 165px) {
+  .seatTile .tileTag { flex-direction: column; align-items: flex-start; }
+  .tileName { max-width: 100%; }
+  .tileDot { display: none; }
+}
+/* 3 and 4 players: the dock takes its own room under the grid, and the status pill sits just above it, clear of the tile tags. */
+.cdRoot .stage[data-cd-layout="3-way"], .cdRoot .stage[data-cd-layout="4-way"] { padding-top: var(--cd-top-safe); padding-bottom: calc(var(--cd-dock-inset, 66px) + 40px); }
+.cdRoot .stage[data-cd-layout="3-way"] .stageHints, .cdRoot .stage[data-cd-layout="4-way"] .stageHints { top: auto; bottom: calc(var(--cd-dock-inset, 66px) + 14px); }
+
+.pipBody {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.pipFrame .pipBody [data-testid^="seat-"][data-view] {
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.pipToolbar {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-glass-strong);
+  backdrop-filter: var(--cd-blur);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.pipFrame:hover .pipToolbar,
+.pipFrame:focus-within .pipToolbar,
+.pipFrame[data-expanded="true"] .pipToolbar {
+  opacity: 1;
+}
+
+.pipCtrlBtn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cd-ink-muted);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pipCtrlBtn:hover {
+  background: var(--cd-glass-hover);
+  border-color: var(--cd-border-strong);
+  color: var(--cd-ink);
+}
+
+.pipCtrlBtn[aria-pressed="true"] {
+  background: var(--cd-primary-soft);
+  border-color: var(--cd-primary-line);
+  color: var(--cd-primary-hi);
+}
+
+.pipResize {
+  position: absolute;
+  z-index: 5;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--cd-ink-muted);
+  opacity: 0.7;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+
+.pipResize::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-style: solid;
+  border-color: currentColor;
+  border-width: 2px 0 0 2px;
+}
+
+.pipResize:hover {
+  opacity: 1;
+  color: var(--cd-primary-hi);
+}
+
+.pipResize[data-resize-corner="tl"] {
+  top: 2px;
+  left: 2px;
+  cursor: nwse-resize;
+}
+
+.pipResize[data-resize-corner="tr"] {
+  top: 2px;
+  right: 2px;
+  cursor: nesw-resize;
+}
+.pipResize[data-resize-corner="tr"]::before {
+  border-width: 2px 2px 0 0;
+}
+
+.pipResize[data-resize-corner="bl"] {
+  bottom: 2px;
+  left: 2px;
+  cursor: nesw-resize;
+}
+.pipResize[data-resize-corner="bl"]::before {
+  border-width: 0 0 2px 2px;
+}
+
+.pipResize[data-resize-corner="br"] {
+  bottom: 2px;
+  right: 2px;
+  cursor: nwse-resize;
+}
+.pipResize[data-resize-corner="br"]::before {
+  border-width: 0 2px 2px 0;
+}
+
+/* ============ Underneath Horizontal HoloField Tray ============ */
+/* ============ Card notices: bottom-left, lifted above the dock when the two would meet ============ */
+.notices {
+  position: absolute;
+  top: var(--cd-top-safe);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--cd-z-notices);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 16px var(--cd-notice-bottom, 16px);
+  pointer-events: none;
+}
+
+/* ============ Bottom Command Dock Wrapper ============ */
+.dockWrap {
+  position: relative;
+  z-index: var(--cd-z-dock);
+  padding: 6px 12px 10px;
+  background: linear-gradient(180deg, transparent, rgb(var(--p0-rgb)/0.92) 32%);
+}
+
+.dockWrap [data-testid="rail"] {
+  background: var(--cd-glass);
+  backdrop-filter: var(--cd-blur);
+  -webkit-backdrop-filter: var(--cd-blur);
+  border: 1px solid var(--cd-border-strong);
+  border-radius: 14px;
+  box-shadow: var(--cd-shadow-pill);
+}
+
+/* Remove duplicate History button from BottomBar in Command Deck (unified History lives in Top-Right HUD) */
+.dockWrap [data-testid="history-button"] {
+  display: none !important;
+}
+
+/* ============ 4-Tier Responsive Breakpoints ============ */
+
+/* Tier 2: Discord Standard (960px - 1279px) */
+@media (max-width: 1279px) {
+  .hudMeta {
+    max-width: 120px;
+  }
+  .hudBtn kbd {
+    display: none;
+  }
+  .lpName {
+    max-width: 8ch;
+  }
+  .threeBottomRow {
+    grid-template-columns: minmax(110px, 0.85fr) minmax(0, 2.3fr) minmax(110px, 0.85fr);
+  }
+}
+
+/* Tier 3: Discord Compact (640px - 959px) */
+@media (max-width: 959px) {
+  .hudMeta {
+    display: none;
+  }
+  .cdHideCompact {
+    display: none;
+  }
+  .threeBottomRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .threeWing {
+    display: none;
+  }
+  .stage[data-cd-spotlight="true"] {
+    grid-template-columns: minmax(0, 1.6fr) minmax(170px, 0.8fr);
+  }
+}
+
+/* Tier 4: Mobile / Tiny (< 640px) */
+@media (max-width: 639px) {
+  .topHud {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+  .hudCluster {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .hudBtn {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .lpName {
+    display: none;
+  }
+  .stage[data-cd-spotlight="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 1fr);
+  }
+  .spotlightFilmstrip {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  .stage[data-cd-layout="1v1-split"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dockWrap {
+    padding: 4px 6px 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pipFrame,
+  .hudBtn,
+  .lpPill,
+  .layoutSegBtn {
+    transition: none;
+  }
+}
+
+/* Compact actions remain reachable when their full HUD buttons are tucked away. */
+.moreActions { display: none; position: relative; }
+.moreActions summary { list-style: none; cursor: pointer; }
+.moreActions summary::-webkit-details-marker { display: none; }
+.morePanel {
+  position: absolute; top: calc(100% + 8px); right: 0;
+  display: grid; gap: 4px; min-width: 170px; padding: 6px;
+  border: 1px solid var(--cd-border-strong); border-radius: 10px;
+  background: var(--cd-glass-strong); box-shadow: var(--cd-shadow-pop);
+}
+.morePanel .hudBtn { justify-content: flex-start; }
+.topHud { flex-wrap: wrap; }
+.hudAdmin { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.hudTournament { max-width: 160px; text-decoration: none; }
+.hudTournament > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wingTurnRow > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cdRoot :is(button, summary):focus-visible { outline: 2px solid var(--cd-primary-hi); outline-offset: 2px; }
+.dockWrap [data-testid="rail"] { margin: 0; }
+
+/* Reserve real camera space below the coach so live alignment and card taps stay possible. */
+.stage:has(.guidedSlot) { grid-template-rows: auto minmax(0, 1fr); gap: 10px; }
+.guidedSlot {
+  position: relative; top: auto; left: auto; transform: none;
+  width: min(560px, 100%); max-width: 100%; margin-inline: auto;
+  max-height: min(260px, 40dvh); overflow: auto;
+}
+.guidedSlot > [data-testid="guided-setup-coach"] {
+  position: relative; top: auto; left: auto; transform: none; width: 100%;
+}
+
+@container command-deck (max-width: 1150px) {
+  .cdHideCompact { display: none; }
+  .moreActions { display: block; }
+  .hudBtn > .actionLabel { display: none; }
+  .hudMeta { display: none; }
+  .hudBtn kbd { display: none; }
+  .lpName { max-width: 6ch; }
+  .hudCluster { gap: 4px; padding: 4px 6px; }
+}
+@media (max-width: 959px) {
+  .lpTurn { display: none; }
+}
+/* The full labels and the large LP totals need about 1240px side by side; the admin badge needs more. */
+@container command-deck (max-width: 1260px) {
+  .hudMeta, .hudBtn kbd, .hudBtn > .actionLabel { display: none; }
+}
+@container command-deck (max-width: 1400px) {
+  .topHud:has(.hudAdmin) :is(.hudMeta, .hudBtn kbd, .hudBtn > .actionLabel) { display: none; }
+}
+@media (hover: none) {
+  .pipToolbar, .spotlightBtn { opacity: 1; }
+}
+
+/* Beat the shared .app button font reset, keeping the HUD's intended density. */
+.cdRoot .hudBtn, .cdRoot .layoutSegBtn, .cdRoot .lpPill { font-size:12px; font-weight:600; }
+.cdRoot .pipCtrlBtn, .cdRoot .spotlightBtn { font-size:11px; font-weight:700; }
+
+/* Both 1v1 seats retain these frames as their geometry glides between PiP and split. */
+.pipFrame[data-cd-frame="hero"],
+.pipFrame[data-cd-frame="split"] {
+  z-index: var(--cd-z-stage);
+  touch-action: auto;
+  user-select: auto;
+  cursor: auto;
+  box-shadow: none;
+}
+.pipFrame[data-cd-frame="hero"] { border: 0; border-radius: 0; }
+
+/* Full-bleed stage with independent floating chrome. */
+.cdRoot { display:block; }
+.stage[data-cd-layout] { position:absolute; inset:0; padding:0; }
+.stage[data-cd-layout="practice"] .heroSlot { height:100%; }
+.dockWrap { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100% - 28px); padding:0; background:none; }
+.topHud { flex-wrap:nowrap; gap:8px; align-items:stretch; }
+.hudCluster { flex:none; gap:3px; padding:4px; }
+.hudBtn { padding:0 7px; }
+.hudMeta { max-width:130px; }
+.lpName { max-width:8ch; }
+.pipToolbar { top:5px; bottom:auto; right:5px; opacity:1; gap:0; padding:1px; background:rgb(var(--p1-rgb)/.8); }
+.pipCtrlBtn { padding:0 4px; height:22px; }
+.pipGrip { position:absolute; z-index:5; top:6px; left:27px; display:flex; align-items:center; gap:5px; max-width:calc(100% - 155px); height:24px; padding:0 3px; color:var(--pen-ink); cursor:grab; }
+.pipGrip > span:first-child { font-size:23px; line-height:1; }
+.pipGrip > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px; }
+.pipFrame[data-dragging] .pipGrip { cursor:grabbing; }
+.pipResize { width:24px; height:24px; color:var(--pen-ink); opacity:1; background:rgb(var(--p1-rgb)/.8); border-radius:5px; }
+.pipResize::before { width:13px; height:13px; filter:drop-shadow(0 0 3px var(--accent-hi)); }
+.pipResize[data-resize-corner="tl"],.pipResize[data-resize-corner="tr"] { top:2px; }
+/* Bottom-left self-view: the resize handle takes the top-right corner, so the toolbar makes room. */
+.pipFrame[data-cd-frame="pip"][data-corner="bl"] .pipToolbar { right:30px; }
+.pipFrame[data-cd-frame="pip"][data-corner="bl"] .pipGrip { max-width:calc(100% - 180px); }
+.classicFrame,.classicFrame > .pipBody { display:contents; }
+.seatActions { position:relative; }
+.seatActions summary { list-style:none; cursor:pointer; }
+.seatActions summary::-webkit-details-marker { display:none; }
+.seatActionsPanel { position:absolute; top:calc(100% + 10px); right:0; width:340px; max-width:calc(100vw - 28px); max-height:calc(100dvh - 150px); overflow:auto; scrollbar-width:thin; border:1px solid var(--cd-border-strong); border-radius:12px; background:var(--p1); box-shadow:var(--cd-shadow-pop); }
+@container command-deck (max-width:1150px) { .hudMeta { display:none; } .hudBtn kbd { display:none; } .hudBtn > .actionLabel { display:none; } .lpName { max-width:7ch; } }
+@container command-deck (max-width:1050px) { .cdHideCompact { display:none; } .moreActions { display:block; } .lpPill { padding:0 6px; gap:4px; } .hudCluster { gap:2px; } }
+
+.cdRoot .stage { animation:camera-reveal 280ms ease-out; }
+@keyframes camera-reveal { from { opacity:.4; transform:translateY(-6px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion:reduce) { .cdRoot .stage { animation:none; } }
+
+.stage[data-cd-layout]:has(.guidedSlot) { padding-top:var(--cd-top-safe); }
+
+/* Multiplayer LP totals can fill a row even on tablets. */
+.cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud { flex-wrap: wrap; justify-content: space-between; }
+.cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud > :last-child { margin-left: auto; }
+
+/* Too narrow for one row: the top bar takes two, and what hangs under it moves down. A spectator's bar is longer. */
+@container command-deck (max-width: 699px) {
+  .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
+  .cdRoot .topHud > :last-child { margin-left: auto; }
+  /* The way back is its arrow only: a label would push the LP to a third row. The text stays for a screen reader. */
+  .hudTournament > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+}
+@container command-deck (max-width: 979px) {
+  .cdRoot .topHud[data-viewer] { flex-wrap: wrap; justify-content: space-between; }
+  .cdRoot .topHud[data-viewer] > :last-child { margin-left: auto; }
+}
+
+/* Phone: the HUD takes two rows and the dock spans the screen (its own two rows are in remote-ui.module.css). */
+@media (max-width: 639px) {
+  .cdRoot .topHud { flex-wrap: wrap; justify-content: space-between; }
+  .cdRoot .topHud > :last-child { margin-left: auto; }
+  .cdRoot .dockWrap { left: 8px; right: 8px; bottom: 8px; transform: none; width: auto; max-width: none; padding: 0; }
+  .cdRoot .seatActionsPanel { position: fixed; top: var(--cd-top-safe); left: 8px; right: 8px; width: auto; max-width: none; }
+  .cdRoot .stageHints { top: var(--cd-top-safe); }
+  .cdRoot .stageHints[data-corner="tl"],
+  .cdRoot .stageHints[data-corner="tr"] { top: auto; bottom: 132px; }
+  /* A phone has no room for both: a pending card notice takes the hints' place. With the self-view at the bottom the notices sit under the HUD. */
+  .cdRoot[data-pip-corner^="b"] .notices { justify-content: flex-start; align-items: center; padding-top: 108px; }
+  /* The recording notice and the status pill together need two rows above the card notices. */
+  .cdRoot[data-pip-corner^="b"]:has(.stageHints [data-testid="recording-notice"]):has(.stageHints [data-testid="field-watcher-status"]) .notices { padding-top: 152px; }
+  .cdRoot:has(.notices [data-count]:not([data-count="0"])) .hintSlot { display: none; }
+  /* With the self-view at the top, the notices sit at the bottom: they end above the recording notice and the status pill. */
+  .cdRoot[data-pip-corner^="t"]:has(.stageHints :is([data-testid="recording-notice"], [data-testid="field-watcher-status"])) .notices { padding-bottom: 232px; }
+}
+/* A self-view in the bottom-left corner: the card notices move to the right. */
+@media (min-width: 640px) {
+  .cdRoot[data-pip-corner="bl"] .notices { align-items: flex-end; }
+}
+
+/* The HUD of a spectator: who watches and how many, in place of the player actions. */
+.hudCount { padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--cd-ink-muted); white-space: nowrap; }
+span.hudBtn:hover { background: transparent; border-color: transparent; color: var(--cd-ink-muted); }
+span.lpPill:hover { border-color: var(--cd-border); background: rgb(var(--p0-rgb)/0.82); }
+span.lpPill[data-turn="true"]:hover { border-color: var(--cd-gold-hairline); }
+.viewerNote { display: flex; align-items: center; gap: 10px; margin: 0; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--cd-border-strong); background: var(--cd-glass-strong); box-shadow: var(--cd-shadow-pill); color: var(--cd-ink); font-size: 13px; font-weight: 600; text-align: center; }
+.viewerNote button { flex: none; }
+@media (max-width: 639px) { .hudCount { display: none; } }
+@media (max-width: 639px) { .viewerNote { margin-top: 44px; } }
+/* A narrow phone: the left cluster takes a second row (the duel clock beside a match timer that is off) and does not run off the screen. */
+@media (max-width: 639px) { .cdRoot .topHud > :first-child { flex-wrap: wrap; justify-content: center; row-gap: 4px; max-width: 100%; } }

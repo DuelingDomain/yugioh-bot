@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import type { RemoteReplay, RemoteState } from "@yugidraft/shared/remote";
-import { sheetButtonClass, sheetPage, SheetButton } from "@/components/duel/sheet-ui";
+import { sheetButtonClass, SheetButton } from "@/components/duel/sheet-ui";
 import { duelFontClasses } from "@/components/duel/fonts";
 import { remoteApi } from "./api";
 import { cardArt, useCardInfo } from "./catalog";
@@ -14,6 +14,7 @@ import { cardCode, cardName, cellsFor, hasExtraZones, EK, PHASE_LONG, ZK, zoneLa
 import { boardAt, turnStarts } from "./replay-model";
 import s from "./replay.module.css";
 import { remotePath } from "@/lib/activity/runtime";
+import { deckSheetPage } from "./deck-sheet";
 
 const humanize = (type: string) => type.replace(/[._]/g, " ").replace(/^./, c => c.toUpperCase());
 
@@ -53,7 +54,7 @@ function SeatMat({ state, seat, name, extraZones }: { state: RemoteState; seat: 
 /** An ended Remote table as steps. The board is rebuilt in the browser from the first board and the change of each event. */
 export function RemoteReplayScreen({ slug }: { slug: string }) {
   const { data, error } = useSWR<RemoteReplay>(`remote:replay:${slug}`, () => remoteApi<RemoteReplay>(`/${slug}/replay`), { revalidateOnFocus: false });
-  return <div className={`${duelFontClasses} ${sheetPage}`}><div className={s.wrap}>
+  return <div className={`${duelFontClasses} ${deckSheetPage}`}><div className={s.wrap}>
     {error ? <p role="alert" className={s.state}>{(error as Error).message || "Could not load this replay."}</p>
       : !data ? <p className={s.state} role="status">Loading the replay…</p> : <Player replay={data} />}
   </div></div>;

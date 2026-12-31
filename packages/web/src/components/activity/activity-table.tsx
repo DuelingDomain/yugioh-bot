@@ -9,7 +9,7 @@ import { ActivityTableSlotContext, type ActivityLeave, type ActivityTableSlot } 
 import { isTypingTarget } from "@/lib/typing-target";
 import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, cx } from "@/components/duel/sheet-ui";
-import { createOwnTable, createRemoteRoom } from "@/components/remote/ui/create";
+import { createOwnTable, createPracticeTable } from "@/components/remote/ui/create";
 import { RemoteBugReportDialog } from "@/components/remote/ui/remote-bug-report";
 import { collectRemoteDiagnostics } from "@/components/remote/ui/remote-diagnostics";
 import { RemoteTableScreen } from "@/components/remote/ui/table";
@@ -20,10 +20,10 @@ import { changeVoiceTable, setWantsToWatch } from "./instance-client";
 import { HEARTBEAT_MS, useActivityPresence } from "./presence";
 
 const tablePath = (slug: string) => `/discord/remote/${encodeURIComponent(slug)}`;
-/** Creates a solo demo table (1v1, you play every seat) and opens it. Rejects with a plain message. */
-async function openSoloDemo(push: (path: string) => void) {
-  try { push(tablePath((await createRemoteRoom({ seatCount: 2, solo: true, format: "normal" })).slug)); }
-  catch (error) { throw new Error(error instanceof Error && error.message ? error.message : "Could not start the solo demo."); }
+/** Creates a solo practice table (one seat, no opponent) and opens it. Rejects with a plain message. */
+async function openPractice(push: (path: string) => void) {
+  try { push(tablePath((await createPracticeTable()).slug)); }
+  catch (error) { throw new Error(error instanceof Error && error.message ? error.message : "Could not start solo practice."); }
 }
 
 /**
@@ -66,7 +66,7 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
     setSeatCount: async (seatCount: SeatCount) => { await changeVoiceTable(slug, { seatCount }); },
     setVisibility: async (visibility: RemoteVisibility) => { await changeVoiceTable(slug, { visibility }); },
     rememberWatching: (on: boolean) => { setWantsToWatch(session.instanceId, on); void refresh(); },
-    startSoloDemo: () => openSoloDemo(path => router.push(path)),
+    startSoloDemo: () => openPractice(path => router.push(path)),
   }), [voiceTable, slug, session, refresh, router, getDiagnostics]);
 
   return <ActivityTableSlotContext.Provider value={slot}>
@@ -77,11 +77,11 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
 }
 
 /**
- * Invite (Discord's dialog, I) and More (M): the website link for people outside Discord, join by code, solo demo, lists.
+ * Invite (Discord's dialog, I) and More (M): the website link for people outside Discord, join by code, solo practice, lists.
  * A table opened straight from the voice channel has no footer: the More menu carries the Privacy and Terms links.
  * During a duel it also carries Surrender and Quit match (`leave`), which open the table's own confirm dialog.
- * `duel` (a running duel or solo demo): a short menu. The table code with Copy, Open on Dueling Domain, Surrender and Quit
- * match, then Privacy, Terms and the fan-made note. No join by code, no new solo demo, no lists: those are for the lobby.
+ * `duel` (a running duel or solo practice): a short menu. The table code with Copy, Open on Dueling Domain, Surrender and Quit
+ * match, then Privacy, Terms and the fan-made note. No join by code, no new practice table, no lists: those are for the lobby.
  */
 export function ActivityActions({ variant, slug, voiceTable, session, leave, getDiagnostics }: { variant: "sheet" | "bar" | "duel"; slug: string; voiceTable: boolean; session: ActivitySession; leave?: ActivityLeave; getDiagnostics?: () => unknown }) {
   const router = useRouter();
@@ -112,8 +112,8 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
   const go = (path: string) => { setOpen(false); router.push(path); };
   const solo = async () => {
     setBusy(true); setProblem("");
-    try { await openSoloDemo(go); }
-    catch (error) { setProblem(error instanceof Error ? error.message : "Could not start the solo demo."); }
+    try { await openPractice(go); }
+    catch (error) { setProblem(error instanceof Error ? error.message : "Could not start solo practice."); }
     finally { setBusy(false); }
   };
   const copy = async () => { try { await navigator.clipboard.writeText(link); setCopied("done"); } catch { setCopied("manual"); } };
@@ -130,7 +130,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
   const duel = variant === "duel";
   const leaveRows = leave?.onSurrender || leave?.onQuit ? <><div className={a.sep} />
     {leave.onSurrender ? <button type="button" role="menuitem" className={cx(a.item, a.danger)} data-testid="surrender-button"
-      onClick={event => { const opener = moreButton.current ?? event.currentTarget; setOpen(false); leave.onSurrender?.(opener); }}><Flag size={15} aria-hidden />Surrender</button> : null}
+      onClick={event => { const opener = moreButton.current ?? event.currentTarget; setOpen(false); leave.onSurrender?.(opener); }}><Flag size={15} aria-hidden />{leave.practice ? "End practice" : "Surrender"}</button> : null}
     {leave.onQuit ? <button type="button" role="menuitem" className={cx(a.item, a.danger)} aria-label="Quit match" data-testid="quit-button"
       onClick={event => { const opener = moreButton.current ?? event.currentTarget; setOpen(false); leave.onQuit?.(opener); }}><LogOut size={15} aria-hidden />Quit match</button> : null}</> : null;
   const legalRows = <><div className={a.sep} />
@@ -170,7 +170,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
         <SheetButton type="submit" size="sm" disabled={!validCode}><KeyRound size={14} strokeWidth={1.7} aria-hidden />Join</SheetButton>
       </form>
       <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void newTable()} data-testid="activity-more-new-table"><Plus size={15} aria-hidden />New table</button>
-      <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void solo()} data-testid="activity-solo"><FlaskConical size={15} aria-hidden />Solo demo (you play every seat)</button>
+      <button type="button" role="menuitem" className={a.item} disabled={busy} onClick={() => void solo()} data-testid="activity-solo"><FlaskConical size={15} aria-hidden />Solo practice</button>
       {voiceTable ? null : <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord")}><Radio size={15} aria-hidden />This voice channel&apos;s table</button>}
       <button type="button" role="menuitem" className={a.item} onClick={() => go("/discord/remote")}><List size={15} aria-hidden />My tables and history</button>
       <button type="button" role="menuitem" className={a.item} onClick={() => { setOpen(false); setBugOpen(true); }} data-testid="activity-report-bug"><Bug size={15} aria-hidden />Report bug</button>

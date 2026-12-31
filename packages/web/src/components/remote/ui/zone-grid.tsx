@@ -1,10 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
+import { turnCalibration, turnPoint } from "@/lib/remote/feed-rotation";
 import { useFieldProfile, percentile, PROFILE_SEGMENTS } from "@/lib/remote/field-profile";
 import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, straddledZones, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
 import { cameraRates, trafficLine, type CameraRate, type CameraTraffic } from "@/lib/remote/video-stats";
 import { FieldOrientationSelect } from "../field-orientation";
+import { StageHintSlot } from "./command-deck/stage-hint-slot";
 import { useVideoHub } from "./video-hub";
 import { useRecognitionBackend } from "./recognition-backend";
 import { useSendHealth } from "@/lib/remote/send-health-store";
@@ -26,7 +29,7 @@ const inView = (p: { x: number; y: number }) => p.x > .01 && p.x < .99 && p.y > 
  * Another seat draws only the grid its owner shared.
  * With the grid off, only the "Move into one zone" hint stays: it helps recognition.
  */
-export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spectator, openZones }: { seat: number; box: Box | null; visible?:boolean; onControlsEnter?:()=>void;
+export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onControlsEnter, spectator, openZones }: { seat: number; box: Box | null; visible?:boolean; rotated?:boolean; onControlsEnter?:()=>void;
   /** Zones that take the next click (placing a token or a given card): they are marked on the grid. */ openZones?: readonly string[];
   /** A spectator has no video hub: it passes its own read of the shared calibration and the table format, and the grid fills the camera box. Geometry only. */
   spectator?: { format: FieldFormat; read: () => FieldCalibration | undefined } }) {
@@ -49,12 +52,19 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
   // Another seat used to get the phone guess always, so a webcam seat showed its zones turned the wrong way round.
   const defaultSide = own ? grid.defaultSide : spectator ? defaultSideFor("webcam") : defaultSideFor(hub.phones.some(p => p.seat === seat && p.paired && p.kind !== "desktop") ? "phone" : "webcam");
   const shown = displayCalibration(calibration, defaultSide);
-  const projected = useMemo(() => byAreaDesc(cells).map(cell => ({ cell, ...projectCell(cell, shown) })), [cells, shown]);
+  const viewShown = useMemo(() => rotated ? turnCalibration(shown) : shown, [shown, rotated]);
+  const projected = useMemo(() => byAreaDesc(cells).map(cell => ({ cell, ...projectCell(cell, viewShown) })), [cells, viewShown]);
   const tracks = own ? grid.tracks : [];
   // DuelCam Activity: the skinned playmat overlay. The website keeps its plain grid.
   const activity = (!!useActivityTableSlot() || inActivity()) && !spectator;
   const skin = useMatOverlaySkin(), overlayOpacity = useMatOverlayOpacity();
   const occupied = useMemo(() => new Set(tracks.map(track => track.zone)), [tracks]);
+  const hintSlot = useContext(StageHintSlot);
+  // The setup prompt of this camera moves to the stage until the zones are set, so nothing covers a small picture.
+  const stagePrompt = hintSlot && own && !calibration?.orientation && grid.setCalibration ? createPortal(<div className={s.zgstage} data-testid="stage-zone-prompt">
+    {activity ? null : <FieldOrientationSelect calibration={calibration} defaultSide={defaultSide} onChange={grid.setCalibration} />}
+    {grid.calibrate ? <button type="button" className={s.fzbtn} onClick={grid.calibrate}>Set up playmat zones</button> : null}
+  </div>, hintSlot) : null;
 
   // The zone where a card was just detected glows for a moment.
   const seen = useRef(new Map<string, string>()); const [glow, setGlow] = useState<Record<string, number>>({});
@@ -70,19 +80,21 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
 
   const hints = useMemo(() => !calibrated ? [] : tracks.flatMap(track => {
     const pair = straddledZones(track.quad, calibration!, cells); if (!pair) return [];
-    const x = track.quad.reduce((sum, p) => sum + p.x, 0) / 4, top = Math.min(...track.quad.map(p => p.y));
+    const quad = rotated ? track.quad.map(turnPoint) : track.quad;
+    const x = quad.reduce((sum, p) => sum + p.x, 0) / 4, top = Math.min(...quad.map(p => p.y));
     return [{ id: track.id, pair, x, y: top }];
-  }).slice(0, 3), [tracks, calibrated, calibration, cells]);
+  }).slice(0, 3), [tracks, calibrated, calibration, cells, rotated]);
 
-  if (!box && !spectator) return null;
+  if (!box && !spectator) return stagePrompt;
   const frame: CSSProperties = spectator ? { left: 0, top: 0, width: "100%", height: "100%" } : { left: box!.left, top: box!.top, width: box!.width, height: box!.height };
   const straddle = hints.map(hint => <span key={hint.id} className={s.zghint} style={{ left: `${Math.min(88, Math.max(12, hint.x * 100))}%`, top: `${Math.max(4, hint.y * 100 - 3)}%` }}
     data-testid="zone-straddle" title={`Across ${hint.pair[0]} and ${hint.pair[1]}`}>Move into one zone</span>);
   // Another seat draws its grid only when its owner shared a calibration: a guessed grid would show zones that are not on their mat.
   const drawn = own ? visible : visible && !!calibration;
-  if (!drawn) return hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null;
+  if (!drawn) return <>{stagePrompt}{hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}</>;
   if (activity) return <>
-    <PharaohOverlaySvg projected={projected} matCorners={shown.corners} skin={skin} opacity={overlayOpacity}
+    {stagePrompt}
+    <PharaohOverlaySvg projected={projected} matCorners={viewShown.corners} skin={skin} opacity={overlayOpacity}
       glow={glow} occupied={occupied} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
       svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
     {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}
@@ -98,7 +110,8 @@ export function ZoneGridOverlay({ seat, box, visible=true, onControlsEnter, spec
       {straddle}
 
     </div>
-    {own&&box&&grid.setCalibration?<div className={s.zgcontrols} style={{left:box.left+5,top:box.top+33,padding:3,maxWidth:Math.max(0,box.width-10)}}>
+    {stagePrompt}
+    {own&&box&&grid.setCalibration&&!hintSlot?<div className={s.zgcontrols} style={{left:box.left+5,top:box.top+33,padding:3,maxWidth:Math.max(0,box.width-10)}}>
       <FieldOrientationSelect calibration={calibration} defaultSide={defaultSide} onChange={grid.setCalibration} onPointerEnter={onControlsEnter}/>
       {/* Calibrate zones lives in the bar under the feed, one button for both states. */}
     </div>:null}
@@ -111,7 +124,7 @@ const top = (quad: readonly { x: number; y: number }[]) => ({ x: Math.min(...qua
  * Owner debug view on the own feed: raw detector boxes with score and use (cyan = used, red = not used),
  * the motion crop, and every track with its id, state and last decision. Local only.
  */
-export function FieldDebugOverlay({ box }: { box: Box | null }) {
+export function FieldDebugOverlay({ box, rotated = false }: { box: Box | null; rotated?: boolean }) {
   const view = useFieldDebug(), allowed = useFieldDeveloper(), enabled = useFieldDebugEnabled();
   const hub = useVideoHub(), camera = hub.cameraLock?.debug;
   const traffic = useVideoTraffic(hub.trafficStats, allowed && enabled);
@@ -119,16 +132,18 @@ export function FieldDebugOverlay({ box }: { box: Box | null }) {
   if (!allowed || !enabled || !box || (!view && !camera && !traffic.length)) return null;
   const frame: CSSProperties = { left: box.left, top: box.top, width: box.width, height: box.height };
   const debug = view?.debug, live = view?.tracks.filter(t => !t.removed) ?? [];
+  const mapQuad = (quad: readonly { x: number; y: number }[]) => rotated ? quad.map(turnPoint) : [...quad];
+  const region = debug?.region ? (rotated ? { x: 1 - debug.region.x - debug.region.w, y: 1 - debug.region.y - debug.region.h, w: debug.region.w, h: debug.region.h } : debug.region) : undefined;
   return <>
     <svg className={s.zgrid} style={{ ...frame, zIndex: 4 }} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="field-debug">
-      {debug?.region ? <rect x={debug.region.x} y={debug.region.y} width={debug.region.w} height={debug.region.h} fill="none" stroke="#ffd166" strokeWidth={.002} strokeDasharray=".01 .006" /> : null}
-      {debug?.detections.map((d, i) => <polygon key={`d${i}`} points={pts(d.quad)} fill="none" stroke={d.use.startsWith("track") ? "#3fd0ff" : "#ff5a5a"} strokeWidth={.003} />)}
-      {live.map(t => <polygon key={t.id} points={pts(t.card.quad)} fill="none" stroke={t.visible ? "#7dff9b" : "#c58bff"} strokeWidth={.002} strokeDasharray=".008 .005" />)}
+      {region ? <rect x={region.x} y={region.y} width={region.w} height={region.h} fill="none" stroke="#ffd166" strokeWidth={.002} strokeDasharray=".01 .006" /> : null}
+      {debug?.detections.map((d, i) => <polygon key={`d${i}`} points={pts(mapQuad(d.quad))} fill="none" stroke={d.use.startsWith("track") ? "#3fd0ff" : "#ff5a5a"} strokeWidth={.003} />)}
+      {live.map(t => <polygon key={t.id} points={pts(mapQuad(t.card.quad))} fill="none" stroke={t.visible ? "#7dff9b" : "#c58bff"} strokeWidth={.002} strokeDasharray=".008 .005" />)}
     </svg>
     <div className={s.zglabels} style={{ ...frame, zIndex: 5 }} aria-hidden="true">
-      {debug?.detections.map((d, i) => { const p = top(d.quad), bad = !d.use.startsWith("track"); return <span key={`d${i}`} className={`${s.zgdbg} ${s.zgraw}`} data-bad={bad} data-wide={bad || d.gap ? "true" : undefined} style={{ left: `${p.x * 100}%`, top: `${p.b * 100}%` }} title={`${d.kind === "face-down" ? "back" : "front"} ${d.confidence.toFixed(2)} · ${d.zone}${d.gap ? " · gap (between cells)" : ""} · ${d.use}`}>
+      {debug?.detections.map((d, i) => { const p = top(mapQuad(d.quad)), bad = !d.use.startsWith("track"); return <span key={`d${i}`} className={`${s.zgdbg} ${s.zgraw}`} data-bad={bad} data-wide={bad || d.gap ? "true" : undefined} style={{ left: `${p.x * 100}%`, top: `${p.b * 100}%` }} title={`${d.kind === "face-down" ? "back" : "front"} ${d.confidence.toFixed(2)} · ${d.zone}${d.gap ? " · gap (between cells)" : ""} · ${d.use}`}>
         {d.kind === "face-down" ? "back" : "front"} {d.confidence.toFixed(2).replace(/^0/, "")} {d.zone}{d.gap ? " · gap" : ""}{bad ? ` · ${d.use}` : ""}</span>; })}
-      {live.map(t => <TrackLabel key={t.id} t={t} reason={debug?.reasons[t.id]} face={view?.faces?.[t.id]} />)}
+      {live.map(t => <TrackLabel key={t.id} t={rotated ? { ...t, card: { ...t.card, quad: mapQuad(t.card.quad) } } : t} reason={debug?.reasons[t.id]} face={view?.faces?.[t.id]} />)}
       <span style={{ left: 8, top: "auto", bottom: 8, position: "absolute", background: "rgb(0 0 0/.8)", color: "#fff", fontSize: 11, padding: "3px 6px", whiteSpace: "normal", maxWidth: "calc(100% - 16px)" }} data-testid="field-debug-status">
         {view ? <>{view.status} · last tick: {debug?.path ?? "—"} · detector {Math.round(view.detectorMs)} ms · every {Math.round(view.intervalMs)} ms · duty {view.dutyPercent.toFixed(0)}%{view.priorityPassMs!==undefined?` · last Set follow-up ${Math.round(view.priorityPassMs)} ms`:''}{view.zoomMs!==undefined?` · zoom ${Math.round(view.zoomMs)} ms`:''} · {debug?.detections.length ?? 0} boxes · {live.length} tracks{view.backend ? ` · ${view.backend}` : ""}{view.error ? ` · error: ${view.error}` : ""}{view.writeError ? ` · last write error: ${view.writeError}` : ""}{debug?.pileScores ? <><br />{`piles: ${Object.entries(debug.pileScores).map(([zone, score]) => `${zone} ${score == null ? "none" : score.toFixed(2)}`).join(" · ")}`}</> : null}{view.gate ? <><br />{`auto-placement: ${view.gate.live ? "live" : `held (${[!view.gate.enabled && "detection off", view.gate.syncHold && "sync hold", view.gate.calibrationNeeded && "calibration needed"].filter(Boolean).join(", ") || "room not active"})`} · placed events held ${view.gate.deferred} · dropped ${view.gate.dropped}`}</> : null}{view.gridShift && (view.gridShift.gap || view.gridShift.outside) ? <><br />{`grid: ${view.gridShift.gap} in a gap · ${view.gridShift.outside} outside${view.gridShift.suspect ? " · shift hint" : ""}`}</> : null}{view.shadow && view.shadow.share >= .01 ? <><br />{`shadow: ${Math.round(view.shadow.share * 100)}%${view.shadow.hold ? " · hold" : ""}`}</> : null}{view.blur && (view.blur.hold || view.blur.ratio < .8 || (view.blur.limit ?? 12) < 12) ? <><br />{`blur: ${view.blur.ratio.toFixed(2)}${view.blur.hold ? " · hold" : ""} · read limit ${(view.blur.limit ?? 12).toFixed(1)}`}</> : null}</> : null}
         {camera ? <>{view ? <br /> : null}{camera}</> : null}</span>

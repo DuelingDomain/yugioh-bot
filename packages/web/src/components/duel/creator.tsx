@@ -25,7 +25,7 @@ import {
   type DuelSettings,
 } from "@yugidraft/shared/duels";
 import { remoteRetentionNotice } from "@/components/remote/ui/retention-notice";
-import { createRemoteRoom, remoteFormatId, remoteFormatName, remoteMatchTimeLabel, remoteTableHref, useSavedDecks } from "@/components/remote/ui/create";
+import { createRemoteRoom, SOLO_PRACTICE, remoteFormatId, remoteFormatName, remoteMatchTimeLabel, remoteTableHref, useSavedDecks } from "@/components/remote/ui/create";
 import { createDuel, DuelRequestError, type DuelPlayerOption } from "./api";
 import { OpponentPicker } from "./opponent-picker";
 import { HostedTableNotice } from "./hosted-table-notice";
@@ -240,7 +240,7 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
     try {
       if (remote) {
         const room = await createRemoteRoom({
-          seatCount: remoteSeats, solo: remoteSolo, format: remoteFormatKey, savedDeckId: remoteDeck ? Number(remoteDeck) : null, showCardsSetFromDeck: remoteShowSet, visibility: remoteVisibility, matchTimeMinutes: remoteMatchTime,
+          ...(remoteSolo ? SOLO_PRACTICE : { seatCount: remoteSeats, solo: false, matchTimeMinutes: remoteMatchTime }), format: remoteFormatKey, savedDeckId: remoteDeck ? Number(remoteDeck) : null, showCardsSetFromDeck: remoteShowSet, visibility: remoteVisibility,
           rules: remoteGenesys && cap.ok ? { genesys: { pointCap: cap.value } } : undefined,
         });
         navigatedToRoom.current = true;
@@ -416,8 +416,8 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
                 matchTime={remoteMatchTime} onMatchTime={setRemoteMatchTime}
                 deck={remoteDeck} onDeck={setRemoteDeck} showSet={remoteShowSet} onShowSet={setRemoteShowSet} decks={savedDecks}
                 visibility={<div className={styles.wide}>
-                  <SheetSegmented label="Visibility" value={remoteSolo ? "private" : remoteVisibility} choices={VISIBILITY} onChange={setRemoteVisibility} disabled={remoteSolo} full />
-                  <p className={cx(ui.hint, styles.below)} data-testid="remote-visibility-hint">{remoteSolo ? "A solo test table is always private." : remoteVisibility === "private" ? "Only people you invite can enter. No spectators." : "Everyone with Remote Duels access can watch: both cameras and the public table, no hand or Set cards."}</p>
+                  <SheetSegmented label="Visibility" value={remoteVisibility} choices={VISIBILITY} onChange={setRemoteVisibility} full />
+                  <p className={cx(ui.hint, styles.below)} data-testid="remote-visibility-hint">{remoteVisibility === "private" ? "Only people you invite can enter. No spectators." : "Everyone with Remote Duels access can watch: both cameras and the public table, no hand or Set cards."}</p>
                 </div>} />
             ) : <>
 
@@ -632,11 +632,11 @@ export function DuelCreator({ focusOpponent = false, multiplayerTables = false, 
           <aside className={styles.summary} aria-label="Game summary">
             <div className={styles.card}>
               {remote ? <>
-                <p className={styles.kind}>Remote Duel · {remoteFormatName(remoteFormatKey)} · {remoteSeats === 2 ? "1v1" : `${remoteSeats}-way`}</p>
+                <p className={styles.kind}>Remote Duel · {remoteFormatName(remoteFormatKey)} · {remoteSolo ? "Solo practice" : remoteSeats === 2 ? "1v1" : `${remoteSeats}-way`}</p>
                 <dl className={styles.rows}>
-                  {([["Play", "Physical cards over webcam"], ["Format", remoteFormatName(remoteFormatKey)], ...(genesys && remoteGenesys ? [["Point cap", `${genesysCapShort(genesys)} per duelist`] as [string, string]] : []), ["Seats", `${remoteSeats} · ${remoteSeats === 2 ? "1v1" : "free for all"}`],
-                    ["Match time", remoteMatchTimeLabel(remoteMatchTime)], ["Set from Deck", remoteShowSet ? "Shown to all" : "Hidden"], ["Visibility", remoteSolo || remoteVisibility === "private" ? "Invite only" : "Public"],
-                    ["Players", remoteSolo ? `Solo test, ${remoteSeats - 1} bot${remoteSeats === 2 ? "" : "s"}` : remoteVisibility === "private" ? "You and invited players" : "Open to others"],
+                  {([["Play", "Physical cards over webcam"], ["Format", remoteFormatName(remoteFormatKey)], ...(genesys && remoteGenesys ? [["Point cap", `${genesysCapShort(genesys)} per duelist`] as [string, string]] : []), ["Seats", remoteSolo ? "1 · only you" : `${remoteSeats} · ${remoteSeats === 2 ? "1v1" : "free for all"}`],
+                    ["Match time", remoteSolo ? "No timer" : remoteMatchTimeLabel(remoteMatchTime)], ["Set from Deck", remoteShowSet ? "Shown to all" : "Hidden"], ["Visibility", remoteSolo ? "Private" : remoteVisibility === "private" ? "Invite only" : "Public"],
+                    ["Players", remoteSolo ? "Only you" : remoteVisibility === "private" ? "You and invited players" : "Open to others"],
                     ["Deck", savedDecks.data?.decks.find((deck) => String(deck.id) === remoteDeck)?.name ?? "No deck"]] as [string, string][]).map(([label, value]) => (
                     <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
                   ))}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {useSetGuards,loadSetMemory,saveSetMemory} from './set-card-settings';
 import {recordSetDecision} from './set-card-diagnostics';
 import { saveTableTapChoice, tableAutoDetect, type TapReason } from './tap-offer';
+import { markDuelcamSetupCompleted, readCameraZones, saveCameraZones } from './duelcam-setup';
 import type { RemoteDetectionDefault } from '@yugidraft/shared/remote';
 import { e2eFieldHook } from './e2e-field-hook';
 import { banishedOf, defaultGridCalibration, fieldDebugEnabled, isPlacedCalibration, withBanished } from './zone-grid';
@@ -85,13 +86,36 @@ function newestCompanionRecord(seatKey:string):SavedRecord|undefined {
 }
 /** Later than the record it replaces, also when two saves share one millisecond or the clock moved back. */
 const savedAfter=(before:SavedRecord)=>Math.max(Date.now(),(before.savedAt??0)+1);
-function readSaved(seatKey:string,deviceKey?:string,label?:string):SavedRecord {
+const aspectOf=(size?:CaptureSize)=>size?.width&&size.height?size.width/size.height:null;
+/** The picture has another shape than the one the zones were confirmed on. Unknown sizes count as the same. */
+const shapeChanged=(prior?:CaptureSize,now?:CaptureSize)=>{const a=aspectOf(prior),b=aspectOf(now);return a!==null&&b!==null&&Math.abs(b/a-1)>.02;};
+/** The signed-in player of a seat key; a seat with no user ("local") has no record of its own. Phone pairings change per table. */
+const zoneOwner=(seatKey:string,deviceKey?:string)=>{const user=/^[^:]+:([^:]+):\d+$/.exec(seatKey)?.[1];return user&&user!=='local'&&deviceKey&&!deviceKey.startsWith('phone:')?user:undefined;};
+/**
+ * The player's own record for this camera and picture shape comes first: it holds the last save from any seat, table or server.
+ * Records from before it existed are kept per seat and are read after it.
+ */
+function readSaved(seatKey:string,deviceKey?:string,label?:string,size?:CaptureSize):SavedRecord {
   try {
-    if(deviceKey===DESKTOP_COMPANION_CAMERA_KEY)return newestCompanionRecord(seatKey)??{};
-    let value=pickRecord(seatKey,deviceKey,label);
-    if(!value)for(const other of siblingSeatKeys(seatKey)){value=pickRecord(other,deviceKey,label);if(value)break;}
-    return value??{};
+    const user=zoneOwner(seatKey,deviceKey),aspect=aspectOf(size);
+    const mine=(options:{aspect?:number|null;byLabel?:boolean})=>user&&deviceKey?readCameraZones(user,deviceKey,{label,...options})?.record as SavedRecord|undefined:undefined;
+    const exact=mine({aspect});if(exact)return exact;
+    let value:SavedRecord|undefined;
+    if(deviceKey===DESKTOP_COMPANION_CAMERA_KEY)value=newestCompanionRecord(seatKey);
+    else {
+      value=pickRecord(seatKey,deviceKey,label);
+      if(!value)for(const other of siblingSeatKeys(seatKey)){value=pickRecord(other,deviceKey,label);if(value)break;}
+    }
+    if(value&&isPlaced(value,value.calibration)&&!shapeChanged(value.captureSize,size))return value;
+    // The browser gave this webcam a new id, or these zones were made on another picture shape (the player checks them again).
+    return mine({aspect,byLabel:true})??value??mine({byLabel:true})??{};
   }catch{return {};}
+}
+/** Every save also goes to the player's own record. Edits on a picture shape that was never confirmed stay out of it. */
+function rememberZones(seatKey:string,deviceKey:string|undefined,record:SavedRecord,size:CaptureSize|undefined,confirmed:boolean) {
+  const user=zoneOwner(seatKey,deviceKey);
+  if(!user||!deviceKey||!confirmed&&shapeChanged(record.captureSize,size))return;
+  saveCameraZones(user,deviceKey,{aspect:aspectOf(record.captureSize??size),label:record.cameraLabel,record});
 }
 /** A record made before the saved flag counts as placed when its corners left the first guess. */
 const isPlaced=(saved:SavedRecord,calibration?:FieldCalibration)=>saved.placed??isPlacedCalibration(calibration);
@@ -102,12 +126,11 @@ const isPlaced=(saved:SavedRecord,calibration?:FieldCalibration)=>saved.placed??
  */
 export function loadFieldCalibrationRecord(seatKey:string,deviceKey?:string,label?:string,captureSize?:CaptureSize):{calibration?:FieldCalibration;placed:boolean;layoutChanged:boolean;aspectChanged?:boolean} {
   try {
-    const saved=readSaved(seatKey,deviceKey,label);
+    const saved=readSaved(seatKey,deviceKey,label,captureSize);
     const calibration=saved.calibration?flattenFieldCalibration(createFieldCalibration(saved.calibration.corners,saved.calibration.orientation,saved.calibration.zoneSpacing,saved.calibration.zones) ):undefined;
     // A record confirmed under an older zone layout lines its zones up differently: it stays unconfirmed until the player checks it again.
     const confirmed=!!calibration?.orientation&&isPlaced(saved,calibration),current=saved.calibration?.layout===FIELD_ZONE_LAYOUT;
-    const prior=saved.captureSize;
-    const aspectChanged=!!(prior?.width&&prior?.height&&captureSize?.width&&captureSize?.height&&Math.abs((captureSize.width/captureSize.height)/(prior.width/prior.height)-1)>.02);
+    const aspectChanged=shapeChanged(saved.captureSize,captureSize);
     return {calibration,placed:confirmed&&current&&!aspectChanged,layoutChanged:confirmed&&!current,aspectChanged};
   }catch{return {placed:false,layoutChanged:false};}
 }
@@ -117,7 +140,7 @@ export function loadFieldCalibration(seatKey:string,deviceKey?:string,label?:str
 /** `placed` marks a save from the calibration dialog; a side flip leaves it as it was. */
 export function saveFieldCalibration(seatKey:string,grid:FieldCalibration,cameraId?:string,meta:{label?:string;placed?:boolean;captureSize?:CaptureSize}={}) {
   try {
-    const before=readSaved(seatKey,cameraId,meta.label);
+    const before=readSaved(seatKey,cameraId,meta.label,meta.captureSize);
     const placed=meta.placed??isPlaced(before,before.calibration);
     // Only a confirmed save carries the current layout mark; edits to an older record keep it marked as old until "Looks good".
     const confirmed=meta.placed===true||before.calibration?.layout===FIELD_ZONE_LAYOUT;
@@ -128,6 +151,7 @@ export function saveFieldCalibration(seatKey:string,grid:FieldCalibration,camera
     // Retain the last-camera pointer for older clients and the lobby summary.
     // The companion stays apart from the website webcam fallback.
     if(cameraId&&cameraId!==DESKTOP_COMPANION_CAMERA_KEY)localStorage.setItem(fieldCalibrationKey(seatKey),JSON.stringify(value));
+    rememberZones(seatKey,cameraId,value,meta.captureSize,meta.placed===true);
   }catch{/* Memory-only fallback. */}
 }
 /** A snapshot without what changes on every tick (timings, noise in the debug numbers). Debug always re-renders. */
@@ -162,9 +186,10 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
     setGrid(record.calibration);setPlaced(record.placed);setAspectChanged(!!record.aspectChanged);
     setLoaded(storageKey);
   },[storageKey,options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize?.width,options.captureSize?.height,options.playerId,options.duelKey,options.detectionDefault]);
-  const save=useCallback((grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel);const value=JSON.stringify({...before,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize,...(options.deviceKey===DESKTOP_COMPANION_CAMERA_KEY?{savedAt:savedAfter(before)}:{})});localStorage.setItem(storageKey,value);
+  const save=useCallback((grid?:FieldCalibration,isPlacedNow=placedRef.current,confirmSize=false)=>{try{const before=readSaved(options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize);const record={...before,calibration:grid,cameraId:options.deviceKey,cameraLabel:options.deviceLabel,placed:isPlacedNow,captureSize:confirmSize?options.captureSize??before.captureSize:before.captureSize,...(options.deviceKey===DESKTOP_COMPANION_CAMERA_KEY?{savedAt:savedAfter(before)}:{})},value=JSON.stringify(record);localStorage.setItem(storageKey,value);
     // Same last-camera pointer the lobby writes, so a flip made at the table shows in the lobby and the reverse.
-    if(options.deviceKey&&!options.deviceKey.startsWith('phone:')&&options.deviceKey!==DESKTOP_COMPANION_CAMERA_KEY)localStorage.setItem(fieldCalibrationKey(options.seatKey),value);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height]);
+    if(options.deviceKey&&!options.deviceKey.startsWith('phone:')&&options.deviceKey!==DESKTOP_COMPANION_CAMERA_KEY)localStorage.setItem(fieldCalibrationKey(options.seatKey),value);
+    rememberZones(options.seatKey,options.deviceKey,record,options.captureSize,confirmSize);}catch{/* Memory-only fallback. */}},[storageKey,options.deviceKey,options.deviceLabel,options.seatKey,options.captureSize?.width,options.captureSize?.height]);
   const setEnabled=useCallback((on:boolean,reason?:TapReason)=>{
     setOn(on);
     saveTableTapChoice(on?'keep':'switch',options.playerId,reason,options.detectionDefault,options.duelKey);
@@ -174,6 +199,8 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
     const next=!!grid&&(markPlaced??(!aspectChanged&&(placedRef.current||isPlacedCalibration(grid))));
     if(markPlaced===true)setAspectChanged(false);
     gridRef.current=grid;setGrid(grid);setPlaced(next);placedRef.current=next;watcher.current?.setCalibration(grid);clipCalibration(grid);save(grid,next,markPlaced===true);
+    // Zones confirmed at the table finish the setup, as in the lobby.
+    if(markPlaced===true&&latest.current.owner)markDuelcamSetupCompleted(latest.current.playerId);
   },[save,aspectChanged]);
   useEffect(()=>{
     if(!options.owner||!options.active||!enabled||loaded!==storageKey){setSnapshot(initial);return;}

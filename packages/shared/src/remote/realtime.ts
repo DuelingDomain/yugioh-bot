@@ -14,6 +14,8 @@ export const remoteDataMessageSchema = z.discriminatedUnion("type", [
 ]);
 export type RemoteDataMessage = z.infer<typeof remoteDataMessageSchema>;
 const normalizedPoint=z.strictObject({x:z.number().min(0).max(1),y:z.number().min(0).max(1)});
+/** A mat corner may lie outside the picture: a fit to a printed mat can put an off-camera row up to half a picture away (the same limits as createFieldCalibration). Card outlines stay inside the picture. */
+const calibrationCornerPoint=z.strictObject({x:z.number().min(-.5).max(1.5),y:z.number().min(-.5).max(1.5)});
 /** Ephemeral LiveKit snapshot. Its authenticated sender is the feed owner. Backs carry geometry only. */
 export const remoteFieldTracksSchema=z.strictObject({type:z.literal('field.tracks'),cards:z.array(z.strictObject({
   ref:z.string().min(1).max(100),cardId:z.number().int().positive().max(0xffffffff),name:z.string().min(1).max(200).optional(),
@@ -25,7 +27,7 @@ export const remoteFieldTracksSchema=z.strictObject({type:z.literal('field.track
   ref:z.string().min(1).max(100),zone:z.enum(['M1','M2','M3','M4','M5','S1','S2','S3','S4','S5','EMZ1','EMZ2','FIELD','DECK','EXTRA']),
   quad:z.array(normalizedPoint).length(4),
 })).max(22).optional(),calibration:z.strictObject({
-  version:z.literal(1),layout:z.literal(3).optional(),zoneSpacing:z.number().min(.85).max(1.4).optional(),zones:z.record(z.string().max(12),z.strictObject({x:z.number().min(-.5).max(1.5),y:z.number().min(-.5).max(1.5),w:z.number().min(.03).max(2),h:z.number().min(.03).max(2)})).refine(o=>Object.keys(o).length<=17).optional(),corners:z.array(normalizedPoint).length(4),
+  version:z.literal(1),layout:z.literal(3).optional(),zoneSpacing:z.number().min(.85).max(1.4).optional(),zones:z.record(z.string().max(12),z.strictObject({x:z.number().min(-.5).max(1.5),y:z.number().min(-.5).max(1.5),w:z.number().min(.03).max(2),h:z.number().min(.03).max(2)})).refine(o=>Object.keys(o).length<=17).optional(),corners:z.array(calibrationCornerPoint).length(4),
   orientation:z.strictObject({playerSide:z.enum(['bottom','left','top','right']),mirrored:z.boolean()}),
 }).optional(),mode:z.literal('tap').optional()});
 export type RemoteFieldTracks=z.infer<typeof remoteFieldTracksSchema>;

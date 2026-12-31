@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import type { LogKind } from "./describe";
+import type { UndoResult } from "./undo-ui";
 import type { Health } from "./video-hub";
 import s from "./remote-ui.module.css";
 
@@ -83,16 +84,43 @@ export function InspectorDrawer({ open, onClose, children, sticky = false }: { o
 export type HealthExtra = { key: string; name: string; health: Health; /** Status word at the right; defaults to Failed or Weak. */ tag?: string };
 
 export type HistoryItem = { id: string; label: string; reason?: string };
-/** My last actions, newest first. Click any entry to undo it. An entry the server would refuse shows why. */
-export function HistoryPopover({ open, items, style, onUndo }: { open: boolean; items: HistoryItem[]; style: CSSProperties; onUndo: (id: string) => void }) {
-  return <div className={`${s.pop} ${s.hist} ${open ? s.show : ""}`} data-layer="hist" role="dialog" aria-label="Recent actions" style={style} data-testid="history-popover" inert={!open}>
+/**
+ * My last actions, newest first. Click an entry to undo it: the list stays open, and a refusal shows on that row until the next try.
+ * An entry with a known block reason shows it at once and has no Undo.
+ */
+export function HistoryPopover({ open, items, style, onUndo }: { open: boolean; items: HistoryItem[]; style: CSSProperties; onUndo: (id: string) => Promise<UndoResult> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ id: string; reason: string } | null>(null);
+  // Undone here, but the new list from the server is not drawn yet.
+  const [done, setDone] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null), running = useRef(false), refocus = useRef(false);
+  const undo = async (id: string) => {
+    if (running.current) return;
+    running.current = true; setBusy(id); setRefused(null);
+    try {
+      const result = await onUndo(id);
+      if (result.ok) { refocus.current = !!root.current?.contains(document.activeElement); setDone(id); } else setRefused({ id, reason: result.reason });
+    } catch (error) { setRefused({ id, reason: error instanceof Error && error.message ? error.message : "Could not undo. Try again." }); }
+    finally { running.current = false; setBusy(null); }
+  };
+  // The undone row goes away with the focus on it: keep the keyboard in the list.
+  useEffect(() => {
+    if (!open) refocus.current = false;
+    if (!refocus.current || root.current?.contains(document.activeElement)) return;
+    refocus.current = false; root.current?.focus({ preventScroll: true });
+  }, [items, open]);
+  return <div ref={root} tabIndex={-1} className={`${s.pop} ${s.hist} ${open ? s.show : ""}`} data-layer="hist" role="dialog" aria-label="Recent actions" style={style} data-testid="history-popover" inert={!open}>
     <h2 className={s.cap}>Your last {items.length} {items.length === 1 ? "action" : "actions"}</h2>
-    {items.length ? <ol>{items.map((item, index) => <li key={item.id}>
-      <button type="button" className={`${s.hrow} ${item.reason ? s.cblocked : ""}`} aria-disabled={!!item.reason} onClick={() => onUndo(item.id)} data-testid="history-entry">
-        <span><b>{item.label}</b><small>{item.reason ?? (index === 0 ? "Newest. Same as the Undo button" : "Click to undo this one")}</small></span>
-        <em>Undo</em>
-      </button>
-    </li>)}</ol> : <p className={s.empty}>Nothing to undo yet.</p>}
+    {items.length ? <ol>{items.map((item, index) => {
+      const working = busy === item.id, undone = done === item.id, off = !!item.reason || undone;
+      return <li key={item.id}>
+        <button type="button" className={`${s.hrow} ${off ? s.cblocked : ""}`} aria-disabled={off || !!busy} aria-busy={working || undefined} onClick={() => { if (!off) void undo(item.id); }} data-testid="history-entry">
+          <span><b title={item.label}>{item.label}</b><small>{item.reason ?? (index === 0 ? "Newest. Same as the Undo button" : "Click to undo this one")}</small></span>
+          {item.reason ? null : <em>{undone ? "Undone" : working ? "Undoing…" : "Undo"}</em>}
+        </button>
+        {refused?.id === item.id ? <p className={s.hrefused} role="status">{refused.reason}</p> : null}
+      </li>;
+    })}</ol> : <p className={s.empty}>Nothing to undo yet.</p>}
   </div>;
 }
 

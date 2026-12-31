@@ -5,12 +5,12 @@
 .primary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; }
 .primary > button { padding-inline: 14px; white-space: nowrap; }
 /* Close table is a quiet red text button at the top right, away from Ready and Start. */
-.closeText { color: var(--duel-loss-ink, #ff9489); }
+.closeText { color: var(--duel-loss-ink, var(--loss)); }
 .closeText:hover { background: var(--duel-loss-soft); }
 /* Leave and the close confirmation sit below a rule, full width, at the same height and radius as Ready and Start. */
 .leaveZone:empty { display: none; }
 .leaveZone { display: grid; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--duel-rule-lo); }
-.closeConfirm { display: grid; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid rgb(228 90 77 / 0.4); border-radius: 10px; background: var(--duel-loss-soft); }
+.closeConfirm { display: grid; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid rgb(var(--loss-rgb)/0.4); border-radius: 10px; background: var(--duel-loss-soft); }
 .closeTitle { margin: 0; color: var(--duel-ink); font-size: 15px; font-weight: 450; }
 .closeRow { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 10px; margin-top: 4px; }
 .startHint { margin: 0; color: var(--duel-ink-3); font-size: 13.5px; }
@@ -51,7 +51,7 @@
 .listOn { margin: 0; font-size: 13px; color: var(--duel-ok); }
 
 /* The tournament name in a tournament table's lobby: a chip that links back to the tournament. */
-.tourneyChip { color: #c9b8ff; text-decoration: none; border-color: rgb(155 126 255 / 0.5); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tourneyChip { color: var(--pen-ink); text-decoration: none; border-color: rgb(var(--accent-rgb)/0.5); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tourneyChip:hover, .tourneyChip:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 
 .retention { margin: 0; }

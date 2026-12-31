@@ -72,6 +72,8 @@ export function describeEvent(event: RemoteEvent, name: (seat: number) => string
     case "chain.thinking": return { kind: "PH", text: a.on ? `${who} is thinking` : `${who} stopped thinking`, undoable: false };
     case "chain.ok": return { kind: "PH", text: `${who}: OK, no response`, undoable: true };
     case "random.roll": return { kind: "PH", text: a.result === undefined ? `${who} rolled` : rollLine(who, a.kind, a.result), undoable: false };
+    // Only where a proxy is drawn on a camera picture: not a move, so the log does not show it.
+    case "twin.layout": return null;
     case "player.concede": return { kind: "PH", text: `${who} conceded`, undoable: false };
     case "player.leave": return { kind: "PH", text: `${who} left the match`, undoable: false };
     case "undo": return { kind: "PH", text: `${who} undid the last action`, undoable: false };

@@ -309,13 +309,24 @@ export function resizeFieldQuad(quad: Point[], handle: FieldHandle, pointer: Poi
  * Falls back to the plain corners if the fitted quad would leave the image.
  */
 export function flattenFieldCalibration(calibration: FieldCalibration, format: FieldFormat = 'normal'): FieldCalibration {
-  const orientation = calibration.orientation, plain = () => createFieldCalibration(calibration.corners, orientation);
+  const orientation = calibration.orientation;
   // The Banished zone can be moved on its own (it keeps the grid as it is): it is the one per-zone edit that survives.
   const { BANISHED: banished, ...others } = normalizeZones(calibration.zones) ?? {};
+  const fallbackBanished = banished ? { BANISHED: scaleZoneRect(banished, calibration.zoneSpacing) } : undefined;
+  const plain = () => createFieldCalibration(calibration.corners, orientation, 1, fallbackBanished);
   const custom = !!normalizeZones(others) || (calibration.zoneSpacing !== undefined && Math.abs(normalizeZoneSpacing(calibration.zoneSpacing) - 1) > 1e-6);
   if (!custom) return calibration.zones === undefined && calibration.zoneSpacing === undefined ? calibration : { ...createFieldCalibration(calibration.corners, orientation, 1, banished ? { BANISHED: banished } : undefined), layout: calibration.layout };
   try {
     const old = fieldZoneBounds(calibration, format), def = fieldZoneBounds(undefined, format), turned = orientation ?? DEFAULT_FIELD_ORIENTATION;
+    const oldBanishedCorners = banished ? (() => {
+      const r = scaleZoneRect(banished, calibration.zoneSpacing);
+      return [
+        fieldMatPoint({ x: r.x, y: r.y }, calibration),
+        fieldMatPoint({ x: r.x + r.w, y: r.y }, calibration),
+        fieldMatPoint({ x: r.x + r.w, y: r.y + r.h }, calibration),
+        fieldMatPoint({ x: r.x, y: r.y + r.h }, calibration),
+      ];
+    })() : undefined;
     for (let shrink = 1, i = 0; i < 24; i++, shrink *= .96) {
       const cx = (old.minX + old.maxX) / 2, cy = (old.minY + old.maxY) / 2;
       const corners = unitCorners.map(v => {
@@ -323,7 +334,12 @@ export function flattenFieldCalibration(calibration: FieldCalibration, format: F
         const m = { x: cx + ((u.x - def.minX) / (def.maxX - def.minX) - .5) * (old.maxX - old.minX) * shrink, y: cy + ((u.y - def.minY) / (def.maxY - def.minY) - .5) * (old.maxY - old.minY) * shrink };
         return fieldMatPoint(m, calibration);
       });
-      try { return createFieldCalibration(corners, orientation); } catch { /* shrink the fitted box until it fits the image */ }
+      try {
+        const migrated = createFieldCalibration(corners, orientation);
+        if (!oldBanishedCorners) return migrated;
+        const mapped = boundsOf(oldBanishedCorners.map(p => onMat(p, migrated)));
+        return createFieldCalibration(corners, orientation, 1, { BANISHED: mapped });
+      } catch { /* shrink the fitted box until it fits the image */ }
     }
   } catch { /* fall through */ }
   return plain();
@@ -431,7 +447,8 @@ export function matRestGeometry(card:Pick<DetectedQuad,'quad'>, calibration:Fiel
   return {size:Math.sqrt(polygonArea(uv)),tilt,sides,cellShare,zone};
 }
 export function mapFieldZone(card:DetectedQuad, calibration?:FieldCalibration, peers:DetectedQuad[]=[], format:FieldFormat='normal'):{zone:FieldZone;calibrated:boolean} {
-  return {zone:fieldZoneAt(onMat(fieldCenter(card),calibration),calibration,format),calibrated:!!calibration};
+  const center = calibration ? fieldCenter({quad:card.quad.map(p=>onMat(p,calibration))}) : fieldCenter(card);
+  return {zone:fieldZoneAt(center,calibration,format),calibrated:!!calibration};
 }
 
 /** Public pile outlines in mat order, from the cell towards the exposed end of the fan. */

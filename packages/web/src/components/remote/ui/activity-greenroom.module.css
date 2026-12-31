@@ -9,17 +9,17 @@
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; }
 .note {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
-  background: rgb(74 222 128 / 0.12); border: 1px solid rgb(74 222 128 / 0.35);
-  color: #d8f8e4; font-size: 13px; font-weight: 500; white-space: nowrap;
+  background: rgb(var(--ok-rgb)/0.12); border: 1px solid rgb(var(--ok-rgb)/0.35);
+  color: var(--ok); font-size: 13px; font-weight: 500; white-space: nowrap;
 }
-.note svg { flex: none; color: #4ade80; }
+.note svg { flex: none; color: var(--ok); }
 .headActions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .alert { margin: 0; }
 
 /* ---------- two columns: camera | match ---------- */
 .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
 .room { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(19 32 55 / 0.4), rgb(10 17 32 / 0.85)); }
+.panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--duel-rule); border-radius: 12px; background: linear-gradient(180deg, rgb(var(--p3-rgb)/0.4), rgb(var(--p1-rgb)/0.85)); }
 /* minmax(0, ...): a long one-line row (the rules summary) truncates and never widens the column past the panel. */
 .panelBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-height: 0; padding: 14px; }
 
@@ -36,7 +36,7 @@
 .video.video { object-fit: contain; }
 /* A small pill in the top-left corner. It never covers the middle of the mat. */
 .liveBadge { position: absolute; left: 10px; top: 10px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
-  border: 1px solid var(--duel-rule-lo); border-radius: 999px; background: rgb(7 11 21 / 0.68); color: var(--duel-ink-2); font-size: 12px; letter-spacing: 0.03em; pointer-events: none; }
+  border: 1px solid var(--duel-rule-lo); border-radius: 999px; background: rgb(var(--p0-rgb)/0.68); color: var(--duel-ink-2); font-size: 12px; letter-spacing: 0.03em; pointer-events: none; }
 .liveBadge i { width: 7px; height: 7px; border-radius: 50%; background: var(--duel-ok); }
 /* A small camera tile: "Live" alone, so the badge does not run into Expand. */
 @container seat (max-width: 220px) { .liveSource { display: none; } }
@@ -50,7 +50,7 @@
 .ghostMat b:nth-child(3) { left: -2px; bottom: -2px; border-right: 0; border-top: 0; border-bottom-left-radius: 10px; }
 .ghostMat b:nth-child(4) { right: -2px; bottom: -2px; border-left: 0; border-top: 0; border-bottom-right-radius: 10px; }
 .heroCore { position: relative; display: grid; justify-items: center; gap: 10px; max-width: min(520px, 76cqw); text-align: center; }
-.heroIcon { display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid rgb(155 126 255 / 0.4); border-radius: 16px; background: var(--duel-pen-soft); color: var(--duel-pen-ink); }
+.heroIcon { display: grid; place-items: center; width: 56px; height: 56px; border: 1px solid rgb(var(--accent-rgb)/0.4); border-radius: 16px; background: var(--duel-pen-soft); color: var(--duel-pen-ink); }
 .heroTitle { margin: 0; color: var(--duel-ink); font-size: clamp(18px, 1.5vw, 22px); font-weight: 400; line-height: 1.2; }
 .heroText { display: grid; gap: 6px; }
 .heroText p { margin: 0; }
@@ -74,24 +74,24 @@
 
 /* ---------- control dock ---------- */
 .dock { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; padding: 8px 10px;
-  border: 1px solid var(--duel-rule); border-radius: 12px; background: rgb(10 17 32 / 0.9); }
+  border: 1px solid var(--duel-rule); border-radius: 12px; background: rgb(var(--p1-rgb)/0.9); }
 .dockModes { flex: none; min-width: 0; }
 .dockLive { display: flex; align-items: center; gap: 6px; }
 .dockLive:empty, .dockStatus:empty { display: none; }
-.dockStatus { min-width: 0; flex: 1 1 160px; }
+.dockStatus { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; flex: 1 1 240px; }
 .dockGrow { flex: 1 1 0; }
 .dockStatus ~ .dockGrow { display: none; }
 .dockStatus:empty ~ .dockGrow { display: block; }
-.readNote { display: flex; align-items: center; gap: 6px; margin: 0; overflow: hidden; color: var(--duel-ink-3); font-size: 12.5px; line-height: 1.4; }
-.dockButton { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; background: none;
+.readNote { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--duel-ink-2); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.dockButton { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 12px; border: 1px solid transparent; border-radius: 7px; background: none;
   color: var(--duel-ink-2); font-size: 13.5px; cursor: pointer; white-space: nowrap; transition: color 0.15s, background-color 0.15s, border-color 0.15s; }
-.dockButton:hover { color: var(--duel-ink); background: rgb(239 231 213 / 0.05); }
-.dockButton[aria-expanded="true"] { color: var(--duel-pen-ink); border-color: rgb(155 126 255 / 0.45); background: var(--duel-pen-soft); }
+.dockButton:hover { color: var(--duel-ink); background: rgb(var(--ink-rgb)/0.05); }
+.dockButton[aria-expanded="true"] { color: var(--duel-pen-ink); border-color: rgb(var(--accent-rgb)/0.45); background: var(--duel-pen-soft); }
 .dockButton:focus-visible { outline: 2px solid var(--duel-ink); outline-offset: 2px; }
 .popWrap { position: relative; }
 .pop { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 40; display: grid; align-content: start; gap: 12px; width: min(360px, 88vw); max-height: min(70dvh, 600px); overflow-y: auto; overscroll-behavior: contain;
-  padding: 14px 14px 20px; scroll-padding-bottom: 20px; scrollbar-width: thin; scrollbar-color: rgb(148 163 214 / 0.28) transparent;
-  border: 1px solid rgb(148 163 214 / 0.22); border-radius: 12px; background: linear-gradient(180deg, #0e172c, #0c1528); box-shadow: 0 24px 60px rgb(0 0 0 / 0.7); }
+  padding: 14px 14px 20px; scroll-padding-bottom: 20px; scrollbar-width: thin; scrollbar-color: rgb(var(--border-rgb)/0.28) transparent;
+  border: 1px solid rgb(var(--border-rgb)/0.22); border-radius: 12px; background: linear-gradient(180deg, var(--p2), var(--p2)); box-shadow: 0 24px 60px rgb(0 0 0 / 0.7); }
 .popHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .popTitle { margin: 0; color: var(--duel-ink); font-size: 15px; font-weight: 450; }
 .popClose { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--duel-ink-3); cursor: pointer; }
@@ -108,40 +108,40 @@
 /* Settings, top to bottom: the Auto-detect switch row, the Playmat zones card, then "Reader & device settings" folded away. */
 .detect { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; }
 .detectText { display: grid; gap: 2px; min-width: 0; }
-.detectTitle { margin: 0; color: #eceaf4; font-size: 14px; font-weight: 500; cursor: pointer; }
-.detectNote { margin: 0; color: #868ca3; font-size: 12px; line-height: 1.4; }
+.detectTitle { margin: 0; color: var(--ink); font-size: 14px; font-weight: 500; cursor: pointer; }
+.detectNote { margin: 0; color: var(--duel-ink-2); font-size: 12px; line-height: 1.4; }
 .detectFixed { grid-column: 1 / -1; margin: 0; }
 /* A native checkbox drawn as a switch: the label, the note and the keyboard stay the browser's own. */
-.switch { position: relative; flex: none; width: 38px; height: 22px; margin: 0; border: 1px solid rgb(148 163 214 / 0.3); border-radius: 999px; background: rgb(4 7 15 / 0.7);
+.switch { position: relative; flex: none; width: 38px; height: 22px; margin: 0; border: 1px solid rgb(var(--border-rgb)/0.3); border-radius: 999px; background: rgb(var(--ground-rgb)/0.7);
   appearance: none; -webkit-appearance: none; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
-.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: #868ca3; transition: transform 0.15s, background-color 0.15s; }
-.switch:checked { border-color: transparent; background: #6d52f5; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink3); transition: transform 0.15s, background-color 0.15s; }
+.switch:checked { border-color: transparent; background: var(--accent-hi); }
 .switch:checked::after { transform: translateX(16px); background: #fff; }
-.switch:focus-visible { outline: 2px solid #8f7aff; outline-offset: 2px; }
+.switch:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
 .switch:disabled { opacity: 0.5; cursor: default; }
-.zones { display: grid; gap: 10px; padding: 12px; border: 1px solid rgb(143 122 255 / 0.28); border-radius: 10px; background: linear-gradient(180deg, rgb(109 82 245 / 0.1), rgb(109 82 245 / 0.03)); }
+.zones { display: grid; gap: 10px; padding: 12px; border: 1px solid rgb(var(--accent-rgb)/0.28); border-radius: 10px; background: linear-gradient(180deg, rgb(var(--accent-rgb)/0.1), rgb(var(--accent-rgb)/0.03)); }
 .zonesHead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
-.zonesTitle { color: #eceaf4; font-size: 14px; font-weight: 500; }
-.zonesState { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: #868ca3; font-size: 12px; white-space: nowrap; }
-.zones[data-saved] .zonesState { color: #86cfa1; }
-.zonesGo.zonesGo { background: #6d52f5; border-color: transparent; color: #fff; }
-.zonesGo.zonesGo:hover:not(:disabled) { background: #7b62ff; border-color: transparent; }
-.zonesGo.zonesGo:focus-visible { outline: 2px solid #cbbfff; outline-offset: 2px; }
-.more { border-top: 1px solid rgb(148 163 214 / 0.14); padding-top: 10px; }
-.more > summary { display: flex; align-items: center; gap: 8px; min-height: 30px; list-style: none; cursor: pointer; color: #868ca3; font-size: 12.5px; user-select: none; }
+.zonesTitle { color: var(--ink); font-size: 14px; font-weight: 500; }
+.zonesState { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--duel-ink-2); font-size: 12px; white-space: nowrap; }
+.zones[data-saved] .zonesState { color: var(--ok); }
+.zonesGo.zonesGo { background: var(--accent-hi); border-color: transparent; color: #fff; }
+.zonesGo.zonesGo:hover:not(:disabled) { background: var(--accent-hi); border-color: transparent; }
+.zonesGo.zonesGo:focus-visible { outline: 2px solid var(--pen-ink); outline-offset: 2px; }
+.more { border-top: 1px solid rgb(var(--border-rgb)/0.14); padding-top: 10px; }
+.more > summary { display: flex; align-items: center; gap: 8px; min-height: 40px; list-style: none; cursor: pointer; color: var(--duel-ink-2); font-size: 12.5px; user-select: none; }
 .more > summary::-webkit-details-marker { display: none; }
 .more > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; }
 .more[open] > summary::before { transform: rotate(45deg); }
-.more > summary:hover { color: #eceaf4; }
-.more > summary:focus-visible { outline: 2px solid #8f7aff; outline-offset: 2px; border-radius: 4px; }
+.more > summary:hover { color: var(--ink); }
+.more > summary:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; border-radius: 4px; }
 .moreBody { display: grid; gap: 12px; padding-top: 8px; }
 
 /* ---------- match panel ---------- */
 .seatSwitch { display: grid; gap: 6px; }
 .seats { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; padding: 0; list-style: none; }
-.seat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--duel-rule-lo); border-radius: 10px; background: rgb(4 7 14 / 0.4); }
-.seat[data-ready="true"] { border-color: rgb(134 207 161 / 0.32); }
-.seat[data-mine="true"] { border-color: rgb(155 126 255 / 0.42); background: rgb(155 126 255 / 0.05); }
+.seat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 10px; border: 1px solid var(--duel-rule-lo); border-radius: 10px; background: rgb(var(--ground-rgb)/0.4); }
+.seat[data-ready="true"] { border-color: rgb(var(--ok-rgb)/0.32); }
+.seat[data-mine="true"] { border-color: rgb(var(--accent-rgb)/0.42); background: rgb(var(--accent-rgb)/0.05); }
 .seatOpen { border-style: dashed; background: none; }
 .seatRow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 /* room-lobby's avatar and status name grid areas that this row does not have; without this the avatar takes a second line. */
@@ -157,7 +157,7 @@
   color: var(--duel-ink-2); font-size: 13px; text-align: left; cursor: pointer; transition: border-color 0.15s, color 0.15s; }
 .deckToggle:hover { border-color: var(--duel-rule); color: var(--duel-ink); }
 .deckToggle:focus-visible { outline: 2px solid var(--duel-ink); outline-offset: 2px; }
-.deckToggle[data-issues] { border-color: rgb(228 90 77 / 0.45); }
+.deckToggle[data-issues] { border-color: rgb(var(--loss-rgb)/0.45); }
 .deckToggle > svg:first-child { flex: none; color: var(--duel-ink-3); }
 .deckLabel { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .deckLabel b { color: var(--duel-ink); font-weight: 450; }
@@ -166,7 +166,7 @@
 .deckBody { display: grid; gap: 8px; min-width: 0; }
 .deckBody p { margin: 0; }
 .deckBody textarea { min-height: 76px; height: 76px; }
-.rulesBar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--duel-rule-lo); border-radius: 10px; background: rgb(4 7 14 / 0.4);
+.rulesBar { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 12px; border: 1px solid var(--duel-rule-lo); border-radius: 10px; background: rgb(var(--ground-rgb)/0.4);
   color: var(--duel-ink-3); font-size: 13px; text-align: left; cursor: pointer; transition: border-color 0.15s, color 0.15s; }
 .rulesBar:hover { border-color: var(--duel-rule); color: var(--duel-ink-2); }
 .rulesBar:focus-visible { outline: 2px solid var(--duel-ink); outline-offset: 2px; }
@@ -174,7 +174,7 @@
 .rulesText { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rulesText b { color: var(--duel-ink); font-weight: 450; }
 /* Ready and Start sit at the bottom of the panel. */
-.cta.cta { margin-top: auto; padding: 12px 14px 14px; border: 0; border-top: 1px solid var(--duel-rule-lo); border-radius: 0 0 12px 12px; background: rgb(10 17 32 / 0.6); gap: 8px; }
+.cta.cta { margin-top: auto; padding: 12px 14px 14px; border: 0; border-top: 1px solid var(--duel-rule-lo); border-radius: 0 0 12px 12px; background: rgb(var(--p1-rgb)/0.6); gap: 8px; }
 /* Ready and Start side by side in the narrowest panel too (310px), so the seat list keeps its height in a short frame. */
 .cta > div:first-child { grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); gap: 8px; }
 
@@ -186,8 +186,8 @@
 .footer a:hover { color: var(--duel-ink); }
 
 /* ---------- Match rules dialog ---------- */
-.scrim { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: flex-end; background: rgb(3 5 12 / 0.55); }
-.sheet { display: flex; flex-direction: column; width: min(440px, 100%); height: 100%; border-left: 1px solid var(--duel-rule); background: #0c1528; box-shadow: -24px 0 60px rgb(0 0 0 / 0.6); }
+.scrim { position: fixed; inset: 0; z-index: 80; display: flex; justify-content: flex-end; background: rgb(var(--ground-rgb)/0.55); }
+.sheet { display: flex; flex-direction: column; width: min(440px, 100%); height: 100%; border-left: 1px solid var(--duel-rule); background: var(--p2); box-shadow: -24px 0 60px rgb(0 0 0 / 0.6); }
 .sheetHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid var(--duel-rule-lo); }
 .sheetBody { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 18px; }
 .rulesForm.rulesForm { padding: 0; border: 0; background: none; }
@@ -211,7 +211,7 @@
 /* ---------- small frames: one column, Ready and Start in a bar at the bottom ---------- */
 @media (max-width: 999px), (max-height: 559px) {
   .page { overflow-x: hidden; }
-  .cta.cta { position: sticky; bottom: 0; z-index: 6; border-radius: 0; background: #0c1528; box-shadow: 0 -10px 24px rgb(4 7 14 / 0.65); }
+  .cta.cta { position: sticky; bottom: 0; z-index: 6; border-radius: 0; background: var(--p2); box-shadow: 0 -10px 24px rgb(var(--ground-rgb)/0.65); }
   .tips { grid-template-columns: minmax(0, 1fr); }
   .pop { position: fixed; left: 12px; right: 12px; bottom: 12px; width: auto; }
   /* An empty stage (start, waiting, phone code, no camera) grows with its text; a live feed keeps 16:9. */

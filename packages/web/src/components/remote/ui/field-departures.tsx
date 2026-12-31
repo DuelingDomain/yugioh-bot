@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { RemoteActionProposal, TwinCard } from '@yugidraft/shared/remote';
+import { autoPilesEnabled } from '@/lib/remote/auto-piles';
 import { fieldCameraStamp, playerStamp } from '@/lib/remote/field-timing';
 import type { ClearMatSince } from './tap-preread';
 import s from './remote-ui.module.css';
@@ -40,7 +41,8 @@ export function confirmTapFieldPresence(scope: string, seat: number, ref: string
 }
 
 export function noteFieldPileArrival(scope: string, seat: number, zone: 'graveyard' | 'banished', cardId: number, faceUp: boolean): boolean {
-  const queue = pending.get(keyOf(scope, seat));
+  // With automatic piles off no row waits for a destination, so the fan itself adds the card.
+  const queue = autoPilesEnabled() ? pending.get(keyOf(scope, seat)) : undefined;
   if (!queue) return false;
   const matches = [...queue.items.values()].filter(item => item.cardId === cardId);
   if (matches.length === 1 && !matches[0].busy) {

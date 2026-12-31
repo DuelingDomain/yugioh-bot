@@ -3,7 +3,7 @@ import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk"
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
 import { recordProductEvent } from "@yugidraft/shared/analytics";
 import { createRemotePhoneToken, verifyRemotePhoneToken, REMOTE_PHONE_PAIR_TTL_MS, type RemotePhoneClaims } from "@yugidraft/shared/ws";
-import { createRemoteDuelService, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
+import { createRemoteDuelService, remoteHasNoIdleLimit, REMOTE_NO_IDLE_LIMIT_SQL, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
@@ -105,7 +105,7 @@ const invalid = () => remoteAssert(false, "Pairing expired or revoked. Get a new
 function member(p: Pair) {
   try {
     const room = createRemoteDuelService(getDb()).get(p.slug,p.guild_id,p.user_id);
-    if (room.status === "ended" || room.mySeat !== p.seat || Date.now() - room.lastEventAt >= 10 * 60_000) return invalid();
+    if (room.status === "ended" || room.mySeat !== p.seat || (!remoteHasNoIdleLimit(room) && Date.now() - room.lastEventAt >= 10 * 60_000)) return invalid();
     return room;
   } catch { return invalid(); }
 }
@@ -197,7 +197,7 @@ export function startPhoneCleanup() {
       db.prepare(`UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END
         WHERE revoked=0 AND (device_expires_at<=? OR (used_at IS NULL AND expires_at<=?) OR NOT EXISTS (
           SELECT 1 FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
-          WHERE t.slug=remote_phone_pairs.slug AND t.status!='ended' AND t.last_event_at>?
+          WHERE t.slug=remote_phone_pairs.slug AND t.status!='ended' AND (t.last_event_at>? OR ${REMOTE_NO_IDLE_LIMIT_SQL})
           AND s.user_id=remote_phone_pairs.user_id AND s.seat=remote_phone_pairs.seat))`).run(now,now,now-10*60_000);
       // OSS 1.13 does not enforce revokeTokenTs. Rejoined revoked identities remain untrusted
       // to subscribers and are removed again here, including server-refreshed JWTs.
@@ -283,7 +283,7 @@ function activitySeat(db: ReturnType<typeof database>, userId: number, guildId: 
   if (!hasTable(db, "remote_instance_members")) return undefined;
   return db.prepare(`SELECT t.slug AS slug FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
     JOIN remote_instance_members m ON m.table_id=t.id AND m.user_id=s.user_id
-    WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND t.last_event_at>? AND m.last_seen_at>?
+    WHERE s.user_id=? AND t.guild_id=? AND t.status!='ended' AND (t.last_event_at>? OR ${REMOTE_NO_IDLE_LIMIT_SQL}) AND m.last_seen_at>?
     ORDER BY COALESCE(m.viewed_at,0) DESC, m.last_seen_at DESC LIMIT 1`).get(userId, guildId, now - 10 * 60_000, now - REMOTE_SPECTATOR_SLOT_MS) as { slug: string } | undefined;
 }
 /** Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera or a stopped camera. */

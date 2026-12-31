@@ -11,7 +11,7 @@ import s from "./remote-ui.module.css";
 import z from "./zone-rules.module.css";
 import { cardTypeLine } from "@/lib/remote/field-legality";
 import type { QuickMove } from "./quick-moves";
-import { CountersRow } from "./counters-row";
+import { DoubtName, identityDoubt, subjectDoubt } from "./card-identity";
 import { CounterTile, Slot, Tile, TileBlock, useTileKeys } from "./card-pop";
 import pop from "./card-pop.module.css";
 import rd from "./card-reader.module.css";
@@ -28,6 +28,7 @@ export type Subject = {
   notInDecklist: boolean | null; addErrors: string[]; via: string;
   /** How sure the reader was when it named this card (feed reads only). */
   tier?: Tier; covered?: boolean; bestMatch?:boolean; revealed?:boolean;
+  /** Why the name on the board is not certain (`identityDoubt`), kept current by `liveCardSubject`. */ doubt?: string;
   /** From this browser's Tap to identify memory: only this player sees it, and it offers only "Wrong card?". */
   remembered?: boolean; rememberedAt?: number;
 };
@@ -39,7 +40,7 @@ export function liveCardSubject(subject: Subject | null, card: TwinCard | undefi
   const cardId = cardCode(card) ?? card.token?.artId ?? 0;
   const changed = cardId !== subject.cardId;
   return { ...subject, cardId, name: cardId ? card.name ?? (changed ? undefined : subject.name) : card.faceUp ? "Unidentified card" : "Face-down card",
-    bestMatch: card.bestMatch, revealed: !!card.publicIdentity && !card.faceUp,
+    bestMatch: card.bestMatch, doubt: identityDoubt(card), revealed: !!card.publicIdentity && !card.faceUp,
     ...(changed ? { tier: undefined, covered: undefined, notInDecklist: null, addErrors: [] } : {}) };
 }
 
@@ -87,7 +88,7 @@ export type CardActions = {
   /** Xyz materials under this card, bottom first. */
   materials?: CardMaterial[];
   canAdd: boolean; adding: boolean; onAdd: () => void;
-  canAttack: boolean; attackHint: string; onAttack: () => void;
+  canAttack: boolean; /** Solo practice: no opponent, so no attack button. */ noAttack?: boolean; attackHint: string; onAttack: () => void;
   /** A spectator's view: no action buttons at all. */ readOnly?: boolean;
   onActivate?: () => void; onReveal?: () => void;
   /** Voice commands are on for this player: the card menu tip may mention saying "effect <card>". */ voice?: boolean;
@@ -227,7 +228,7 @@ function CardTiles({ subject, info, actions, onClose, enabled = true, focusFirst
     full && actions.onReveal ? <Tile key="reveal" icon="eye" label="Reveal card" onClick={actions.onReveal} testid="card-reveal" /> : null,
     full && edit ? <Tile key="flip" icon="flip" label={edit.faceUp ? "Turn face down" : "Turn face up"} onClick={edit.onFlip} testid="card-flip" /> : null,
     full && edit?.position ? <Tile key="pos" icon="turn" label={edit.position.defense ? "Change to Attack" : "Change to Defense"} onClick={edit.position.onTurn} testid="card-position" /> : null,
-    board || (from === "pile" && actions.canAttack) ? <Tile key="atk" icon="sword" label="Attack from here" onClick={actions.onAttack} disabled={!actions.canAttack} title={actions.attackHint} testid="card-attack" /> : null,
+    !actions.noAttack && (board || (from === "pile" && actions.canAttack)) ? <Tile key="atk" icon="sword" label="Attack from here" onClick={actions.onAttack} disabled={!actions.canAttack} title={actions.attackHint} testid="card-attack" /> : null,
     full && actions.undo ? <Tile key="undo" icon="undo" label="Undo last change" onClick={actions.undo.onUndo} testid="card-undo" title={actions.undo.label} aria-disabled={actions.undo.reason ? "true" : undefined} aria-describedby={actions.undo.reason ? "card-undo-reason" : undefined} /> : null,
     actions.onChooseSet ? <Tile key="set" icon="cardback" label="Choose Set card" onClick={actions.onChooseSet} testid="card-choose-set" /> : null,
     full && edit ? <Tile key="move" icon="grid" label="Move to a zone" onClick={() => setMoveOpen(open => !open)} testid="card-move" aria-expanded={moveOpen ? "true" : "false"} /> : null,
@@ -294,7 +295,7 @@ function CardTilePopup({ subject, info, at, warning, actions, onClose }: {
       {actions.onPin ? <button type="button" className={pop.tool} onClick={actions.onPin} aria-label="Pin to inspector" title="Pin to inspector" data-testid="pin-inspector"><Icon name="pin" /></button> : null}
       <button type="button" className={pop.tool} onClick={onClose} aria-label="Close card menu" title="Close"><Icon name="x" /></button>
     </div>
-    {known ? <CardText split id={subject.cardId} info={info} name={subject.name} fallbackName={`Card ${subject.cardId}`} art={cardImagesDisabled() ? undefined : <BigArt id={subject.cardId} label={name} timing={subject.tapStarted} />}>{wherePara}{ident}</CardText>
+    {known ? <CardText split id={subject.cardId} info={info} doubt={subjectDoubt(subject)} name={subject.name} fallbackName={`Card ${subject.cardId}`} art={cardImagesDisabled() ? undefined : <BigArt id={subject.cardId} label={name} timing={subject.tapStarted} />}>{wherePara}{ident}</CardText>
       : <div className={pop.unknown}>
         <div className={pop.head}><h2 className={s.bname} data-testid="popover-name">{name}</h2>{wherePara}{ident}</div>
         <p className={s.bdetails}>Not identified yet.</p>
@@ -310,11 +311,11 @@ function ReaderTool({ icon, label, onClick, testid, pressed, hotkey, controls }:
     aria-expanded={pressed === undefined ? undefined : pressed} aria-controls={controls}><Icon name={icon} /></button>;
 }
 
-/** One facts line: "Lv4 · WIND · Winged Beast / Effect · ATK 100 / DEF 600". */
-function readerMeta(info: CardInfo) {
+/** One facts line: "Lv4 · WIND · Winged Beast / Effect · ATK 100 / DEF 600". The line can wrap, but never inside the ATK / DEF part. */
+function readerMeta(info: CardInfo): ReactNode {
   const { facts, combat } = cardFacts(info);
-  const typed = isMonsterInfo(info) && info.race ? facts.replace(/[^·]+$/, part => ` ${info.race} / ${part.trim()}`) : facts;
-  return [typed.replace(/^Level (\d+)/, "Lv$1"), combat].filter(Boolean).join(" · ");
+  const typed = (isMonsterInfo(info) && info.race ? facts.replace(/[^·]+$/, part => ` ${info.race} / ${part.trim()}`) : facts).replace(/^Level (\d+)/, "Lv$1");
+  return <>{typed}{typed && combat ? " · " : null}{combat ? <span className={rd.combat}>{combat}</span> : null}</>;
 }
 
 /** Compute a clamped viewport position so the DuelCam reader balloons up right next to / over the clicked card. */
@@ -362,11 +363,17 @@ function CardReader({ subject, info: given, at, warning, actions, onClose }: {
   const [placed, setPlaced] = useState<CSSProperties | undefined>(() =>
     at.anchor && typeof window !== "undefined" ? placeReaderNearAnchor(at.anchor, { width: cardImagesDisabled() ? 440 : 620, height: 390 }) : undefined,
   );
-  const stripId = useId();
+  const stripId = useId(), countersId = useId();
   useLayoutEffect(() => {
     if (!at.anchor || !readerRef.current || typeof window === "undefined") { setPlaced(undefined); return; }
-    const rect = readerRef.current.getBoundingClientRect();
-    setPlaced(placeReaderNearAnchor(at.anchor, { width: rect.width || (cardImagesDisabled() ? 440 : 620), height: rect.height || 390 }));
+    const node = readerRef.current, anchor = at.anchor;
+    // The layout size, not the drawn size: the opening animation draws the reader smaller, and a place for that size runs over the edge.
+    const place = () => setPlaced(placeReaderNearAnchor(anchor, { width: node.offsetWidth || (cardImagesDisabled() ? 440 : 620), height: node.offsetHeight || 390 }));
+    place();
+    // The card text arrives later and the window can change: place it again, so it never leaves the view.
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place); observer?.observe(node);
+    window.addEventListener("resize", place);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", place); };
   }, [at.anchor, open, subject.cardId]);
   const readAgain = readOnly ? undefined : actions.onReadAgain;
   const wrong = readOnly || !actions.onWrong || !(known || full || actions.edit) ? undefined : actions.onWrong;
@@ -396,11 +403,12 @@ function CardReader({ subject, info: given, at, warning, actions, onClose }: {
   const zone = actions.where;
   const textOnly = cardImagesDisabled();
   const factsLine = known ? (info ? readerMeta(info) : status.failed ? "Could not load this card." : "Loading card…") : "Not identified yet.";
-  const countersEl = counters ? <div className={rd.counters} role="group" aria-label="Counters" data-testid="counters-row">
+  const doubt = subjectDoubt(subject);
+  const countersEl = counters ? <div className={rd.counterRow} role="group" aria-labelledby={countersId} data-testid="counters-row"><span id={countersId} className={rd.counterLabel}>Counters</span><div className={rd.counters}>
     <button type="button" disabled={counters.count <= 0} onClick={() => counters.onChange(-1)} aria-label="Remove one counter" data-tip="Remove counter" data-testid="counters-minus">{"−"}</button>
     <output aria-live="polite" data-testid="counters-count" aria-label="Counters on this card">{counters.count}</output>
     <button type="button" disabled={counters.count >= 99} onClick={() => counters.onChange(1)} aria-label="Add one counter" data-tip="Add counter" data-testid="counters-plus">+</button>
-  </div> : null;
+  </div></div> : null;
   return <div ref={readerRef} className={rd.reader} style={placed} data-anchored={placed ? "" : undefined} data-layer="card" data-reader="" data-text-only={textOnly ? "" : undefined} data-camera-click={subject.tapStarted ? "" : undefined} role="dialog" aria-label={`${name}, card reader`} data-testid="card-popover">
     {!textOnly ? <div className={rd.left}>
       <div className={rd.art}>{known ? <BigArt id={subject.cardId} label={name} timing={subject.tapStarted} /> : <i className={rd.back} aria-hidden="true" />}</div>
@@ -409,7 +417,7 @@ function CardReader({ subject, info: given, at, warning, actions, onClose }: {
     <div className={rd.right}>
       <div className={rd.head}>
         <div className={rd.title}>
-          <h2 className={rd.name} data-testid="popover-name">{name}</h2>
+          <h2 className={rd.name} data-testid="popover-name"><DoubtName name={name} doubt={doubt} /></h2>
           <p className={rd.meta} data-testid="card-reader-meta">{factsLine}{zone ? <span className={rd.zone}>{zone}</span> : null}
             {known && !info && status.failed ? <> <button type="button" className={rd.retry} onClick={status.retry} data-testid="card-load-retry">Try again</button></> : null}</p>
         </div>
@@ -470,7 +478,7 @@ export function InspectorBody({ subject, info, warning, actions, sourceLine, ope
     <div className={s.dhead}>
       <Art id={subject.cardId} />
       <div>
-        <h3 className={s.dname} style={{ margin: 0 }}>{name}</h3>
+        <h3 className={s.dname} style={{ margin: 0 }}><DoubtName name={name} doubt={subjectDoubt(subject)} /></h3>
         <p className={s.dmeta}>{info || !status.failed ? meta(info) : "Could not load this card."}{!info && status.failed ? <> <button type="button" className={`${s.btn} ${s.sm}`} onClick={status.retry}>Try again</button></> : null}</p>
         <Stats info={info} />
       </div>

@@ -12,6 +12,7 @@ import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import rootStyles from "@/components/duel/opening.module.css";
 import styles from "@/components/duel/dice-opening.module.css";
 import s from "./opening-roll.module.css";
+import { deckSheetClass } from "./deck-sheet";
 
 type Act = (proposal: RemoteActionProposal) => Promise<unknown>;
 
@@ -107,7 +108,7 @@ export function OpeningRollScreen({ opening, mySeat, name, now, act, out = [], e
 
   if (finished) return null;
   return (
-    <div className={cx(rootStyles.root, duelFontClasses)} role="dialog" aria-modal="true" aria-labelledby="opening-roll-title" data-testid="remote-opening-roll" data-stage={rolling ? "rolling" : "choose"} data-kind="dice" data-reduced={reduced ? "true" : "false"}>
+    <div className={cx(rootStyles.root, duelFontClasses, deckSheetClass)} role="dialog" aria-modal="true" aria-labelledby="opening-roll-title" data-testid="remote-opening-roll" data-stage={rolling ? "rolling" : "choose"} data-kind="dice" data-reduced={reduced ? "true" : "false"}>
       {rolling ? <SheetButton kind="quiet" size="sm" className={s.skip} onClick={() => { setSkipped(true); if (auto) setDismissed(true); }} data-testid="opening-roll-skip">Skip</SheetButton> : null}
       <div className={styles.stage}>
         <header className={styles.head}>

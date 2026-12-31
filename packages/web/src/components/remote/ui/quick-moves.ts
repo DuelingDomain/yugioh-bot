@@ -1,4 +1,4 @@
-import type { RemoteActionProposal } from "@yugidraft/shared/remote";
+import { remoteCardIsProxy, type RemoteActionProposal } from "@yugidraft/shared/remote";
 import { cardCode, leavePosition, pileEntryFace, type TwinCard } from "./model";
 
 /** One card move that both the board zone menu and the webcam card menu offer, in the order of how often players need it. */
@@ -25,7 +25,7 @@ export function quickMoves({ card, seat, mySeat, solo, live, isLink, canGive, ow
   announce?: (seat: number, ref: string) => void;
 }): QuickMove[] {
   if (!live || card.token || !FIELD.has(card.zone)) return [];
-  const proxy = card.ownerSeat !== undefined;
+  const proxy = remoteCardIsProxy(card);
   const edit = solo || seat === mySeat || card.ownerSeat === mySeat;
   if (!edit) return [];
   const actorSeat = solo ? seat : mySeat;
@@ -35,10 +35,11 @@ export function quickMoves({ card, seat, mySeat, solo, live, isLink, canGive, ow
   if (code && (solo || seat === mySeat)) moves.push({ id: "activate", label: "Activate effect", run: () => void (async () => {
     await act({ type: "effect.activated", actorSeat, source: { cardId: code, cardRef: card.ref } });
   })() });
-  if (!proxy && seat === mySeat && canGive && ["monster", "extra-monster", "spell-trap"].includes(card.zone)) moves.push({ id: "give", label: "Give control", run: () => give(card) });
-  // Return control asks for a Main Monster or Spell & Trap Zone, so a proxy in a Field or Pendulum Zone does not get it.
-  if (proxy && ownerAlive && ["monster", "extra-monster", "spell-trap"].includes(card.zone)) moves.push({ id: "return", label: seat === mySeat ? "Return control" : "Take back", run: () => giveBack(seat, card) });
-  if (board && card.faceUp !== false && (card.zone === "monster" || card.zone === "extra-monster") && (card.position === "defense" || !isLink))
+  if (!proxy && seat === mySeat && canGive && ["monster", "extra-monster", "spell-trap", "field"].includes(card.zone)) moves.push({ id: "give", label: "Give control →", run: () => give(card) });
+  // Return control needs a Main Monster, Spell & Trap or Field Zone of the owner, so a proxy in a Pendulum Zone does not get it.
+  if (proxy && ownerAlive && ["monster", "extra-monster", "spell-trap", "field"].includes(card.zone)) moves.push({ id: "return", label: seat === mySeat ? "Return control" : "Take back", run: () => giveBack(seat, card) });
+  // No paper card of a proxy lies on this mat, so nobody can turn it by hand: its position is offered on the camera as well.
+  if ((board || proxy) && card.faceUp !== false && (card.zone === "monster" || card.zone === "extra-monster") && (card.position === "defense" || !isLink))
     moves.push({ id: "position", label: card.position === "defense" ? "Change to Attack" : "Change to Defense",
       run: () => void act({ type: "twin.flip", actorSeat, seat, cardRef: card.ref, faceUp: true, position: card.position === "defense" ? "attack" : "defense" }) });
   if (board && card.faceUp !== false && !proxy && ["monster", "spell-trap"].includes(card.zone))

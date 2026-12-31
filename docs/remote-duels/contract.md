@@ -20,7 +20,13 @@ Seats are **zero-based**, fixed in clockwise order. The creator occupies seat 0.
 
 Players may select a saved deck; an attached deck must be valid before readying. Remote tournament players use physical cards and do not need a registered deck. Only the creator starts after every seat is occupied and ready. Seat 0 starts. Lobby guests can leave and free their seat; creator departure ends the lobby. An active player uses `player.concede`; their membership remains so they can read the result and undo. Tables end when the match finishes, on idle closure, or on creator departure from the lobby. Tournament rooms link to their pairing; B3 owns result proposals, confirmation and tournament scoring through the existing scoring service. Remote gameplay does not create engine workers or engine `duels.kind` rows.
 
+## Solo practice table (one seat)
+
+`create({..., seatCount: 1, solo: true})` is what every user-facing solo entry makes: one real seat and no bots. One seat without `solo` is refused. The row has `remote_tables.practice = 1`; its `seat_count` column holds a placeholder (2), so read the number with `REMOTE_SEAT_COUNT_SQL`. The table needs no Ready step, dice or clock. `turn.end` comes back to the same seat with the next turn number, 0 LP does not end the game, and there is no match result. The player ends it with `player.leave`. `twin.place` with `practiceProxy: true` puts a card without a paper copy on the own mat (`TwinCard.proxy`); only a one-seat table accepts it. The camera never moves or removes such a card.
+
 ## Solo test tables
+
+The API still makes the older solo table with bot seats, for tests.
 
 `create({..., seatCount: 2|3|4, solo: true})` creates one real user at seat 0 and fills seats 1–N with **Test Bot 1**, **Test Bot 2**, **Test Bot 3** as needed. `solo` defaults to false and is immutable. Every `RemoteTable`/`RemoteRoom`/snapshot includes `solo:boolean`; every seat includes `{seat,userId:number|null,bot:boolean,displayName,ready}`. Human seats have `bot:false`; bots have `bot:true`, `userId:null`, and are always ready. No synthetic accounts or user tokens are created. The owner toggles their own readiness and starts normally.
 

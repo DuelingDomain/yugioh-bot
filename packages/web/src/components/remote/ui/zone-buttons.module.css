@@ -1,0 +1,14 @@
+/* The zone buttons of the placing bar (a table with no virtual board). Targets are 40 px high. */
+.zones { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; }
+.fields, .slots { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.field, .slot {
+  height: 40px; min-width: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2, var(--solid-edge)); background: rgb(255 255 255 / 0.04);
+  color: var(--ink); font: 700 13px/1 var(--font-duel-ui), "Sofia Sans Semi Condensed", system-ui, sans-serif; white-space: nowrap; cursor: pointer;
+}
+.field { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--ink2, var(--pen-ink)); }
+.field[aria-pressed="true"] { border-color: var(--accent-hi); background: rgb(var(--accent-rgb)/0.18); color: var(--ink); }
+.slot { border-color: rgb(83 226 255 / 0.6); }
+.field:hover, .slot:hover:not(:disabled) { background: rgb(var(--accent-rgb)/0.28); }
+.field:focus-visible, .slot:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+.slot:disabled { border-color: var(--line, var(--p3)); background: none; color: var(--ink3); cursor: default; }
+.none { color: var(--ink2, var(--pen-ink)); }
