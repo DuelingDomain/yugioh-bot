@@ -172,7 +172,7 @@ export class SpectatorVideo {
     return feed?.video.attachedElements.find((element): element is HTMLVideoElement => (element as HTMLVideoElement).videoWidth > 0);
   }
   setMembers(members: VideoMember[]) { this.options.members = members; this.sync(); }
-  /** True where video comes over the relay only and that seat sends nothing to it (a website webcam, seen from Discord). */
+  /** True where video comes over the relay only and that seat sends nothing to it (no companion and no table link). */
   unrelayed(seat: number): boolean { return this.wsMode && !!this.wsViewer?.connected && !this.wsViewer.publisher(seat); }
   /** Before the start a spectator asks for the small layer, like a player (`CAMERA_PUBLISH.lobby`). */
   setLobby(lobby: boolean) {

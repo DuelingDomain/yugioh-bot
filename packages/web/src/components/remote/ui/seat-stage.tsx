@@ -14,7 +14,7 @@ import v from "./seat-stage.module.css";
 import g from "./activity-greenroom.module.css";
 
 export const SEAT_NAMES = ["Seat 1", "Seat 2", "Seat 3", "Seat 4"];
-/** A Discord Activity without WebRTC gets the relay only, and a website webcam does not send there. */
+/** A Discord Activity without WebRTC gets the relay only. For a seat that sends nothing there (its page is old, or its relay link failed). */
 export const NOT_IN_DISCORD = "It does not show in Discord.";
 
 /** Shown to everybody on a seat whose camera stopped in the lobby. */

@@ -39,7 +39,7 @@ export type WsVideoPublisherOptions = {
     onControl: (payload: unknown) => void;
     /** Table data of another player. */
     onData: (envelope: WsVideoEnvelope) => void;
-    /** The least quality tier: 1 where the player chose the lighter video rate. */
+    /** The least quality tier: the lobby and the lighter video rate start lower. */
     floorTier?: () => number;
   };
 };

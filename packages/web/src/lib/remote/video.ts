@@ -196,7 +196,8 @@ export class RemoteVideo {
       onData: message => this.receiveWs({ topic: message.topic, fromSeat: message.fromSeat ?? null, fromUserId: message.fromUserId, fromRole: message.fromRole, payload: message.payload }),
       // A player without WebRTC came or went: the reader chip goes again.
       onPeers: () => { this.visionSent = undefined; },
-      lightVideo: () => this.snapshot.videoRate === 15,
+      // The lobby shows small tiles, like its LiveKit layer. The lighter video rate starts one step down.
+      floorTier: () => this.lobby ? 2 : this.snapshot.videoRate === 15 ? 1 : 0,
     });
   }
   private closeLink() { this.link?.dispose(); this.link = undefined; }
@@ -554,7 +555,7 @@ export class RemoteVideo {
     if (!source) {
       // Revoke the clone before any pending SDK publish or unpublish can delay Stop.
       ++this.shareGeneration;
-      if (this.sharedFrom) this.camera?.mediaStreamTrack.stop();
+      if (this.sharedFrom) { this.camera?.mediaStreamTrack.stop(); this.link?.setCamera(undefined); }
     }
     const generation = this.shareGeneration;
     const run = this.sharing.then(() => source ? this.publishShared(source, generation) : this.unshare());
@@ -832,6 +833,8 @@ export class RemoteVideo {
   }
   async suspendCamera() {
     const camera = this.camera; this.camera = undefined; this.readyTrack = undefined; this.cameraGone();
+    // Off for the players without WebRTC at once: the relay copy reads a clone, so it does not wait for the unpublish.
+    this.link?.setCamera(undefined);
     if (this.snapshot.captureLost) this.patch({ captureLost: false });
     try {
       if (camera) {

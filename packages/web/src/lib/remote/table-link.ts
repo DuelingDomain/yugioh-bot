@@ -10,8 +10,8 @@ export type TableLinkOptions = {
   onData: (envelope: WsVideoEnvelope) => void;
   /** The seats of the players without WebRTC changed. */
   onPeers: () => void;
-  /** True where the player chose the lighter video rate (15 fps): the relay copy starts one step down. */
-  lightVideo: () => boolean;
+  /** The least quality tier of the relay copy (see `TIERS` in the publisher): the lobby and the lighter video rate. */
+  floorTier: () => number;
   /** Tests inject a fake socket. */
   WebSocketImpl?: WsVideoPublisherOptions["WebSocketImpl"];
 };
@@ -56,7 +56,7 @@ export class TableLink {
           this.apply();
         },
         onData: options.onData,
-        floorTier: () => options.lightVideo() ? 1 : 0,
+        floorTier: () => options.floorTier(),
       },
     });
     this.publisher.connect();
