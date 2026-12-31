@@ -395,7 +395,30 @@ test.describe("remote duels screen, solo", () => {
       await expect(page.getByTestId("remote-table")).toHaveAttribute("data-wc", "1");
       const widths = await page.evaluate(n => Array.from({ length: n }, (_, i) => Math.round(document.querySelector(`[data-testid="seat-${i}"]`)!.getBoundingClientRect().width)), count);
       if (count === 3 || count === 4) expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(2);
-      for (const [w, h] of SHOTS ? [[1920, 1080], [1366, 768], [360, 740]] : [[1920, 1080]]) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(300); await shot(page, `${mode}way-${w}`); }
+      for (const [w, h] of [[1920, 1080], [1366, 768], [768, 1024], [360, 740]]) {
+        await page.setViewportSize({ width: w, height: h });
+        const stage = page.getByTestId("cd-stage");
+        if (w < 760) await expect(stage).toHaveAttribute("data-cd-spotlight", "true");
+        const checkTiles = async () => {
+          await expect(page.getByTestId("cd-hud-right")).toBeInViewport({ ratio: 1 });
+          await expect.poll(() => page.evaluate(() => {
+            const top = document.querySelector('[data-testid="cd-top-hud"]')!.getBoundingClientRect().bottom;
+            const bottom = document.querySelector('[data-testid="rail"]')!.getBoundingClientRect().top;
+            return Array.from(document.querySelectorAll("[data-cd-tile]")).filter(tile => {
+              const r = tile.getBoundingClientRect();
+              return r.top >= top && r.bottom <= bottom && r.width >= 90 && r.height >= 90;
+            }).length;
+          })).toBe(count);
+        };
+        await checkTiles();
+        await shot(page, `${mode}way-${w}`);
+        if (w < 760) {
+          await page.getByTestId("cd-spotlight-0").click();
+          await expect(stage).not.toHaveAttribute("data-cd-spotlight", "true");
+          await checkTiles();
+        }
+      }
+      await page.setViewportSize({ width: 1920, height: 1080 });
     }
   });
 
