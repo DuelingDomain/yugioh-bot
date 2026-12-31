@@ -1022,6 +1022,8 @@
   .cdRoot .stageHints[data-corner="tr"] { top: auto; bottom: 132px; }
   /* A phone has no room for both: a pending card notice takes the hints' place. With the self-view at the bottom the notices sit under the HUD. */
   .cdRoot[data-pip-corner^="b"] .notices { justify-content: flex-start; align-items: center; padding-top: 108px; }
+  /* The recording notice and the status pill together need two rows above the card notices. */
+  .cdRoot[data-pip-corner^="b"]:has(.stageHints [data-testid="recording-notice"]):has(.stageHints [data-testid="field-watcher-status"]) .notices { padding-top: 152px; }
   .cdRoot:has(.notices [data-count]:not([data-count="0"])) .hintSlot { display: none; }
   /* With the self-view at the top, the notices sit at the bottom: they end above the recording notice and the status pill. */
   .cdRoot[data-pip-corner^="t"]:has(.stageHints :is([data-testid="recording-notice"], [data-testid="field-watcher-status"])) .notices { padding-bottom: 232px; }
