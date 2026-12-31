@@ -1585,19 +1585,18 @@ describe('typed watcher zone projection',()=>{
    expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({ref:'physical-typed',cardId:41420027,zone:'spell-trap',slot:4})]);
   }finally{fixture.dispose();}
  });
- it('keeps actual M4 and S4 cards independent after both virtual destinations were projected',async()=>{
+ it('does not shift a physical S4 card to another slot when a projected M4 card holds Spell/Trap Zone 4',async()=>{
   const fixture=await typedWatcherFixture(zoneEntries[0],'M4');try{
-   await fixture.emit();await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());const second=fixture.addTrack({id:'physical-s4',zone:'S4',cardId:cards[2].cardId,state:'identified'});await fixture.emit({track:{...second}});await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledTimes(2));await fixture.restart();
-   expect(fixture.room().state.seats[0].twin.map((card:any)=>[card.ref,card.slot])).toEqual([['physical-typed',4],['physical-s4',3]]);
-   expect(fixture.known().map((card:any)=>[card.id,card.zone])).toEqual([['physical-typed','M4'],['physical-s4','S4']]);
-   const restarted=await readRestart(fixture.known,[physicalQuad('M'),physicalQuad('S')],card=>card.quad[0].y<.5?'41420027':cards[2].cardId);
-   expect(restarted.events.filter(event=>event.type==='moved').map(event=>[event.track.zone,event.track.id])).toEqual([['M4','physical-typed'],['S4','physical-s4']]);expect(restarted.events.some(event=>event.type==='placed'||event.type==='prompt')).toBe(false);
+   await fixture.emit();await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());const second=fixture.addTrack({id:'physical-s4',zone:'S4',cardId:cards[2].cardId,state:'identified'});await fixture.emit({track:{...second}});
+   await screen.findByText(/Spell\/Trap Zone 4 is occupied/);expect(fixture.confirm).toHaveBeenCalledOnce();
+   expect(fixture.room().state.seats[0].twin.map((card:any)=>[card.ref,card.slot])).toEqual([['physical-typed',4]]);
   }finally{fixture.dispose();}
  });
  it('does not steal a projected M4 reference for an unrelated physical S4 prompt',async()=>{
   const fixture=await typedWatcherFixture(zoneEntries[0],'M4');try{
    await fixture.emit();await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());const second=fixture.addTrack({id:'new-s4',zone:'S4',cardId:undefined,state:'prompt'});await fixture.emit({type:'prompt',track:{...second},result:{...result,candidates:[{cardId:cards[2].cardId,score:.99}]}});
-   fireEvent.click(await screen.findByRole('button',{name:/Monster Reborn.*Spell\/Trap Zone 3/i}));await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledTimes(2));expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({ref:'physical-typed',cardId:41420027,slot:4}),expect.objectContaining({ref:'new-s4',cardId:83764718,slot:3})]);
+   expect(await screen.findByRole('button',{name:/Monster Reborn.*Spell\/Trap Zone 4 is occupied/i})).toBeDisabled();
+   expect(fixture.post).toHaveBeenCalledOnce();expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({ref:'physical-typed',cardId:41420027,slot:4})]);
   }finally{fixture.dispose();}
  });
  it('keeps a prompt choice through the wait for a stale occupant to leave',async()=>{

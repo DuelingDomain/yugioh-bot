@@ -3022,7 +3022,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       candidates:choices.map(candidate=>{
         const entry=entries.current.get(candidate.cardId),track={...observed,id:bindings.current.get(event.track.id)??event.track.id,cardId:candidate.cardId};
         const resolved=resolveExisting(event,track,entry,twins);
-        const projected=projectFieldZone({zone:observed.zone,facts:entry?promptInfo(catalogCardId(entry)):undefined,twins,ref:resolved.existing?.ref,faceDown:observed.faceDown,format:current.current.room.format?.id??current.current.room.state.deckChecks.format.id});
+        const facts=entry?promptInfo(catalogCardId(entry)):undefined;
+        const project=(list:readonly TwinCard[])=>projectFieldZone({zone:observed.zone,facts,twins:list,ref:resolved.existing?.ref,faceDown:observed.faceDown,format:current.current.room.format?.id??current.current.room.state.deckChecks.format.id});
+        // As in apply(): an occupant whose card left the mat does not reserve the observed cell, when the choice lands in that cell.
+        const stale=!isFieldSpell(facts)?staleFieldOccupant(twins.filter(c=>!c.identityConfirmed||confirmedDeparture(c)),watch.getTracks().map(t=>({...t,id:ownsTrack(t)})),observed.zone,resolved.existing?.ref??track.id):undefined;
+        const released=stale?project(twins.filter(c=>c.ref!==stale.ref)):undefined;
+        const projected=released?.zone===observed.zone?released:project(twins);
         return {id:candidate.cardId,label:`${observed.faceDown?'Confirm face-down card':entry?.name??candidate.cardId} · ${resolved.blocked?'Another physical card owns this ref':projected.zone?`To ${projected.label}`:projected.reason}`,disabled:resolved.blocked||!projected.zone};
       })};
   });
