@@ -34,6 +34,8 @@ export type CommandDeckTopHudProps = {
   endedAt?: number | null;
   matchTimer?: ReactNode;
   adminWatchers?: string[];
+  /** A tournament table: its name and page. */
+  tournament?: { name: string; href: string };
   health: { q: "good" | "warn" | "bad" | "off"; text: string };
   healthOpen: boolean;
   onHealth?: (el: HTMLElement) => void;
@@ -133,6 +135,7 @@ export function CommandDeckTopHud({
   endedAt = null,
   matchTimer,
   adminWatchers = [],
+  tournament,
   health,
   healthOpen,
   onHealth,
@@ -172,6 +175,8 @@ export function CommandDeckTopHud({
           <span className={cd.hudDot} data-q={health.q} />
           <span className={cd.hudMeta}>{chip}</span>
         </button>}
+
+        {tournament ? <a className={`${cd.hudBtn} ${cd.hudTournament}`} href={tournament.href} data-testid="table-tournament-link" title={`Leave the table and return to ${tournament.name}`}><span>{tournament.name}</span></a> : null}
 
         {matchTimer !== undefined ? matchTimer : <DuelTimer startedAt={startedAt} endedAt={endedAt} />}
         {viewer?.meta}

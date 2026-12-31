@@ -377,6 +377,8 @@
 .stageHints[data-corner="tl"],
 .stageHints[data-corner="tr"] { top: auto; bottom: 84px; }
 .stageHints:empty { display: none; }
+.watcherSlot { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.watcherSlot:empty { display: none; }
 .stageHints > * { pointer-events: auto; }
 
 /* ============ Stage Layouts ============ */
@@ -901,6 +903,8 @@
 .morePanel .hudBtn { justify-content: flex-start; }
 .topHud { flex-wrap: wrap; }
 .hudAdmin { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.hudTournament { max-width: 160px; text-decoration: none; }
+.hudTournament > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wingTurnRow > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cdRoot :is(button, summary):focus-visible { outline: 2px solid var(--cd-primary-hi); outline-offset: 2px; }
 .dockWrap [data-testid="rail"] { margin: 0; }

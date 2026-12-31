@@ -30,6 +30,8 @@ export type CommandDeckStageProps = {
   /** Which camera fills a 1v1 stage, when the page keeps the choice itself. */
   swapped?: boolean;
   onSwap?: () => void;
+  /** Notices that stay while their cause lasts, such as the recording notice. */
+  notices?: ReactNode;
   /** Extra lines for the hint place of the stage. */
   hints?: ReactNode;
 };
@@ -54,6 +56,7 @@ export function CommandDeckStage({
   viewer = false,
   swapped: controlledSwap,
   onSwap,
+  notices,
   hints,
 }: CommandDeckStageProps) {
   const internalStageRef = useRef<HTMLElement>(null);
@@ -162,7 +165,7 @@ export function CommandDeckStage({
         ) : null}
 
         {stageOverlays}
-        {(is1v1 && !fieldOpen) || layoutMode === "practice" || hints ? <div ref={setHintSlot} className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints">{hints}</div> : null}
+        {(is1v1 && !fieldOpen) || layoutMode === "practice" || hints ? <div ref={setHintSlot} className={cd.stageHints} data-cd-hints="" data-corner={pipPrefs.corner} data-testid="cd-stage-hints">{notices}<div className={cd.watcherSlot} data-cd-watcher-status="" />{hints}</div> : null}
 
         {layoutMode === "practice" ? (
           <div className={cd.heroSlot} data-cd-hero={seatIds[0]}>

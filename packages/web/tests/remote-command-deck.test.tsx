@@ -263,7 +263,7 @@ function makeRoom(seatCount: 1 | 2 | 3 | 4): RemoteRoom {
   };
 }
 
-function renderActivityTable(room: RemoteRoom) {
+function renderActivityTable(room: RemoteRoom, activity = true) {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ phones: [], modes: [] })));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: () => undefined, configurable: true });
@@ -277,7 +277,7 @@ function renderActivityTable(room: RemoteRoom) {
   vi.spyOn(watcher, "AutoFieldWatcher").mockReturnValue(<></>);
   vi.spyOn(scanReview, "PhoneScanReview").mockReturnValue(<></>);
   vi.spyOn(videoHub, "VideoHubProvider").mockImplementation(({ children }) => <>{children}</>);
-  setActivityRuntime({ publicOrigin: "https://app.example", navigate: vi.fn(), openExternal: vi.fn() });
+  if (activity) setActivityRuntime({ publicOrigin: "https://app.example", navigate: vi.fn(), openExternal: vi.fn() });
   return render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />);
 }
 
@@ -332,7 +332,10 @@ describe("Command Deck integration in RemoteTableScreen", () => {
   });
 
   it("renders 1-seat Solo Practice full-bleed hero without [Focus|Split]", () => {
-    renderActivityTable(makeRoom(1));
+    renderActivityTable({ ...makeRoom(1), recordingEnabled: true }, false);
+    // A recorded table says so on the deck too, and the card reader has its status place there.
+    expect(screen.getByTestId("recording-notice")).toBeInTheDocument();
+    expect(screen.getByTestId("cd-stage-hints").querySelector("[data-cd-watcher-status]")).not.toBeNull();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "practice");
     expect(screen.queryByTestId("cd-layout-toggle")).toBeNull();
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();

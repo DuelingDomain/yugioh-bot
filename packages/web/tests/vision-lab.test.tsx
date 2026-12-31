@@ -496,6 +496,12 @@ describe('field watcher presentation',()=>{
       fireEvent.click(screen.getByRole('checkbox',{name:'Auto-detect cards'}));expect(enable).toHaveBeenCalledWith(false);
       fireEvent.click(screen.getByRole('button',{name:'Set up playmat zones'}));expect(calibrate).toHaveBeenCalledOnce();
       view.rerender(ui(false));expect(screen.queryByRole('button',{name:/playmat zones|calibrate/i})).toBeNull();
+      // The Command Deck has no slot under the camera: the pill goes to the stage and says that Auto-detect is off.
+      const deck=document.createElement('div');deck.setAttribute('data-cd-watcher-status','');document.body.append(deck);
+      host.querySelector('[data-field-watcher-status-slot]')!.remove();view.rerender(ui(false));
+      expect(deck).toContainElement(screen.getByTestId('field-watcher-status'));
+      expect(screen.getByTestId('field-watcher-status')).toHaveTextContent('Auto-detect off');
+      view.unmount();deck.remove();
     }finally{host.remove();}
   });
   it('keeps prompt choices and dismissal disabled while an action is pending',async()=>{

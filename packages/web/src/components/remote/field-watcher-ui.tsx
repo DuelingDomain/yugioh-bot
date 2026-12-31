@@ -84,7 +84,7 @@ function ZonePrompt({prompt,first,zone,pending,onChoose,onWrong,onNotACard}:{pro
 }
 
 /** The dot of the status pill: grey = off, green = live, amber = weak. */
-const healthTone=(label:string):HealthTone=>/calibrate|choose your side|cpu guard|shape changed|scan field/i.test(label)?'warning':/camera off|reader off|tap to identify|paused|preparing/i.test(label)?'off':'good';
+const healthTone=(label:string):HealthTone=>/calibrate|choose your side|cpu guard|shape changed|scan field/i.test(label)?'warning':/camera off|reader off|tap to identify|auto-detect off|paused|preparing/i.test(label)?'off':'good';
 /** The words on the pill. "CPU guard" is a detail for the tooltip, and a long note with nothing to click keeps its first part. Something that waits for the player shows in full. */
 const pillLabel=(label:string,attention:boolean)=>attention||/^Paused/.test(label)?label:label.split(' · ')[0];
 const actionHint=(label:string)=>label.startsWith('Auto-detect paused')?'sync the board and resume':label.endsWith('Scan field')?'scan the field now':/set up zones|calibrate zones/i.test(label)?'set up playmat zones':'open the card notices';
@@ -144,7 +144,9 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[host,dock,prompt?.id,anchorKey,hasNotice]);
   if(!host||typeof document==='undefined')return null;
-  const controls=host.querySelector('[data-field-watcher-controls]'),status=host.querySelector('[data-field-watcher-status-slot]');
+  const controls=host.querySelector('[data-field-watcher-controls]');
+  // The Command Deck has no tag row under the camera: its status pill goes to a slot on the stage, clear of the small self-view.
+  const deckStatus=document.querySelector('[data-cd-watcher-status]'),status=host.querySelector('[data-field-watcher-status-slot]')??deckStatus;
   return <>
     {enabled && zoneSeat !== undefined ? changes.map(zone => {
       const key=zone.startsWith('EMZ')?`e${zone.slice(3)}`:zone==='FIELD'?'f':zone.toLowerCase();
@@ -166,7 +168,7 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
       {enabled && !calibrated ? <button type="button" className={s.chip} data-attention="" data-testid="calibrate-zones-callout" disabled={calibrationDisabled} onClick={onCalibrate} title="Place your playmat zones once so Auto-detect can read your field">Set up playmat zones</button>
         : enabled ? <button type="button" className={table.fzbtn} disabled={calibrationDisabled} onClick={onCalibrate}>Recalibrate</button> : null}
     </div>,controls):null}
-    {status?createPortal(<WatcherStatus label={statusLabel} title={statusTitle} uncalibrated={enabled&&!calibrated} attention={!!attention} onAction={onStatusAction} extra={statusExtra}/>,status):null}
+    {status?createPortal(<WatcherStatus label={status===deckStatus&&!enabled&&!attention?'Auto-detect off · tap to read':statusLabel} title={statusTitle} uncalibrated={enabled&&!calibrated} attention={!!attention} onAction={onStatusAction} extra={statusExtra}/>,status):null}
     {createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.announcement}`} role="status" aria-label="Card detection updates" aria-atomic="true">{prompt?`New card needs a choice in ${zoneName(prompt.zone)}. ${prompts.length>1?`${prompts.length-1} more waiting.`:''}`:''}</div>,document.body)}
     {prompt?createPortal(<div ref={bubble} className={`${duelFontClasses} ${s.theme} ${s.prompt} ${dock?s.docked:''}`} style={dock?undefined:promptStyle} role="group" tabIndex={prompt.pile?0:undefined} aria-label={prompt.title??'New card?'} aria-describedby={description} aria-busy={pending} data-testid="field-watcher-prompt" onClick={stop} onPointerDown={stop} onKeyDown={event=>{event.stopPropagation();if(event.key==='Enter'&&prompt.pile&&event.target===event.currentTarget&&!pending){event.preventDefault();event.currentTarget.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Enter"]')?.click();}if(event.key==='Escape'&&!pending&&!prompt.presence){event.preventDefault();ignore(prompt.id);}}}>
       <header><strong>{prompt.title??'New card?'}</strong>{visible.length>1?<span className={s.queue}>+{visible.length-1} more</span>:null}</header>
