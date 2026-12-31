@@ -78,6 +78,7 @@ async function setup(overrides: Partial<RemoteVideoRelayOptions> = {}): Promise<
     secret: SECRET,
     canRead: claims => readers.has(claims.userId),
     checkPhoneActive: claims => active.has(claims.id),
+    canPublish: claims => readers.has(claims.userId),
     ...overrides,
   });
   await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));

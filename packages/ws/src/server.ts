@@ -98,7 +98,7 @@ if (remoteAccess && remoteEvents) {
   // Binary video relay on /remote-video for Discord Activities, where WebRTC is off. Socket.IO keeps /socket.io/.
   if (WS_INTERNAL_SECRET) {
     const videoRelay = attachRemoteVideoRelay(httpServer, {
-      secret: WS_INTERNAL_SECRET, canRead: remoteAccess.canRead, checkPhoneActive: claims => remoteAccess.phonePairActive(claims),
+      secret: WS_INTERNAL_SECRET, canRead: remoteAccess.canRead, canPublish: remoteAccess.canPublish, checkPhoneActive: claims => remoteAccess.phonePairActive(claims),
     });
     httpServer.on("close", () => { void videoRelay.close(); });
   } else {
