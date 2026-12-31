@@ -92,6 +92,11 @@ export class WsRemoteVideoTrack {
     target.autoplay = true;
     if ("playsInline" in target) (target as HTMLVideoElement).playsInline = true;
     if (!this.attachedElements.includes(target)) this.attachedElements.push(target);
+    // If a frame was already drawn onto the canvas before `<video>` mounted, push it into `captureStream(0)` immediately.
+    if (this.frames > 0) {
+      const track = stream?.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+      track?.requestFrame?.();
+    }
     try { const playing = target.play() as Promise<void> | undefined; if (playing && typeof playing.catch === "function") playing.catch(() => undefined); } catch { /* jsdom has no media playback. */ }
     return target;
   }
@@ -140,6 +145,8 @@ class SeatDecoder {
   private height = 0;
   private description: Uint8Array<ArrayBuffer> | undefined;
   private needKey = true;
+  private preferSoftware = false;
+  private decodeErrors = 0;
   private jpegSeq = 0;
   private jpegDrawn = 0;
   private jpegInFlight = 0;
@@ -165,7 +172,9 @@ class SeatDecoder {
     if (frame.codec !== RemoteVideoCodec.VP8 && frame.codec !== RemoteVideoCodec.H264) return;
     const sized = frame.width > 0 && frame.height > 0;
     if (frame.codec !== this.codec || (sized && (frame.width !== this.width || frame.height !== this.height))) {
-      this.reset(); this.codec = frame.codec;
+      this.reset();
+      if (frame.codec !== this.codec) { this.preferSoftware = false; this.decodeErrors = 0; }
+      this.codec = frame.codec;
       if (frame.codec !== RemoteVideoCodec.H264) this.description = undefined;
     }
     if (sized) { this.width = frame.width; this.height = frame.height; }
@@ -193,23 +202,33 @@ class SeatDecoder {
     const decoder: VideoDecoder = new VideoDecoder({
       output: output => {
         if (this.closed || this.decoder !== decoder) { output.close(); return; }
+        this.decodeErrors = 0;
         const first = this.track.frames === 0;
         this.track.drawFrame(output, output.displayWidth, output.displayHeight);
         if (first && this.track.frames > 0) this.firstFrame();
       },
-      // The decoder is closed by the error: drop it and wait for the next keyframe.
-      error: () => { if (this.decoder === decoder) { this.decoder = undefined; this.needKey = true; } },
+      // The decoder is closed by the error: drop it, switch to software decode if HW failed, and wait for the next keyframe.
+      error: () => {
+        if (this.decoder === decoder) {
+          this.decoder = undefined;
+          this.needKey = true;
+          this.decodeErrors++;
+          if (this.track.frames === 0 || this.decodeErrors >= 2) this.preferSoftware = true;
+        }
+      },
     });
     try {
       decoder.configure({
         codec: this.codec === RemoteVideoCodec.VP8 ? VP8_CODEC : H264_CODEC,
         ...(this.codec === RemoteVideoCodec.H264 && this.description ? { description: this.description } : {}),
         ...(this.width && this.height ? { codedWidth: this.width, codedHeight: this.height } : {}),
-        hardwareAcceleration: "prefer-hardware",
+        hardwareAcceleration: this.preferSoftware ? "prefer-software" : "prefer-hardware",
         optimizeForLatency: true,
       });
     } catch {
       try { decoder.close(); } catch { /* Already closed. */ }
+      this.decodeErrors++;
+      if (!this.preferSoftware) this.preferSoftware = true;
       return false;
     }
     this.decoder = decoder; this.needKey = true;

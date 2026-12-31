@@ -14,3 +14,10 @@ export const HAND_EFFECT_UI = false;
  * Disabled for the webcam-only Alpha; set to true to re-enable the lobby, greenroom, and drawer options.
  */
 export const PHONE_CAMERA_ENABLED = false;
+
+/**
+ * Whether the current virtual field (virtual board twin) is shown or toggleable in Remote Duels & DuelCam.
+ * Disabled so players stay focused on the webcam feeds; set to true to bring back the Field toggle, W hotkey,
+ * Settings board switch, and spectator virtual field view.
+ */
+export const VIRTUAL_FIELD_ENABLED = false;

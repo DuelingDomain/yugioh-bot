@@ -1135,21 +1135,9 @@ describe('remote table Tap reads', () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("restores the board preference on a new table for the same player", async () => {
-    const first = await setup(true);
-    const key = "dd-remote-webcam-only:v1:1";
-    try {
-      expect(screen.getByTestId("view-board")).toHaveAttribute("aria-pressed", "false");
-      fireEvent.click(screen.getByTestId("view-board"));
-      expect(localStorage.getItem(key)).toBe("0");
-      first.unmount();
-      await setup(true);
-      expect(screen.getByTestId("view-board")).toHaveAttribute("aria-pressed", "true");
-      fireEvent.click(screen.getByTestId("view-board"));
-      expect(localStorage.getItem(key)).toBe("1");
-    } finally {
-      localStorage.removeItem(key);
-    }
+  it("keeps the virtual board toggle hidden while VIRTUAL_FIELD_ENABLED is false", async () => {
+    await setup(true);
+    expect(screen.queryByTestId("view-board")).toBeNull();
   });
 
   it.runIf(Boolean(process.env.REMOTE_TAP_BENCHMARK))("measures live webcam clicks in jsdom", async () => {

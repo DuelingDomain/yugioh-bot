@@ -303,8 +303,13 @@ export class PhoneCamera {
       return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});});
     if(this.closed || !this.credentials || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
     const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";this.camera=new LocalVideoTrack(track,undefined,false);
-    this.video=document.createElement("video");this.video.muted=true;this.video.playsInline=true;this.video.srcObject=stream;await this.video.play();
-    if(this.closed || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
+    this.video=document.createElement("video");this.video.muted=true;this.video.playsInline=true;this.video.setAttribute("aria-hidden","true");
+    // Attach visually off-screen so Firefox (which has no MediaStreamTrackProcessor and reads from this <video>)
+    // never pauses decoding or drops frames on a detached element when the tab is behind Discord.
+    Object.assign(this.video.style,{position:"fixed",left:"-9999px",top:"0",width:"1px",height:"1px",opacity:"0.001",pointerEvents:"none"});
+    document.body?.appendChild(this.video);
+    this.video.srcObject=stream;await this.video.play();
+    if(this.closed || gen!==this.generation){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;stream.getTracks().forEach(t=>t.stop());return;}
     this.feedWs();
     const settings=track.getSettings();const caps=track.getCapabilities?.()??{};
     this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??this.video.videoWidth} × ${settings.height??this.video.videoHeight}`,devices:(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput")});
@@ -364,7 +369,7 @@ export class PhoneCamera {
     this.wsPublisher?.setStream(null,this.state.mode);
     const camera=this.camera;this.camera=undefined;
     if(camera){if(this.room.localParticipant.getTrackPublication(Track.Source.Camera))await this.room.localParticipant.unpublishTrack(camera).catch(()=>undefined);camera.stop();}
-    if(this.video){this.video.pause();this.video.srcObject=null;this.video=undefined;}
+    if(this.video){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;}
     this.patch({stream:null});
   }
   // LiveKit publishes only while joined; a later join publishes the camera (ConnectionStateChanged). The relay gets it from startCamera.
