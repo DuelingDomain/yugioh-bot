@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { expect, test, type APIRequestContext, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { projectRemoteState } from "@yugidraft/shared/remote";
+import { encodeRemoteVideoFrame, encodeRemoteVideoJson } from "@yugidraft/shared/ws/remote-video-protocol";
 import { authenticatePlayer } from "../stack/login-auth.mjs";
 import { startTwoPlayerTable } from "./remote-table";
 import { pickSelect } from "../helpers/themed-select";
@@ -1787,6 +1788,98 @@ for (const showCardsSetFromDeck of [true]) test(`two browsers honor Deck publici
 
 
 test.describe("remote duels, spectators", () => {
+  // Needs no LiveKit: the page takes the WebSocket video relay (as in the Discord Activity), and the test stands in for the relay.
+  test("a spectator gets two equal cameras, focus, the known cards, and notices that cover nothing", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const url = process.env.E2E_REMOTE_UI_URL ?? "http://localhost:3310";
+    const [alice, bob, carol] = await Promise.all([1, 2, 3].map(() => browser.newContext({ baseURL: url })));
+    try {
+      for (const [context, userId] of [[alice, 101], [bob, 102], [carol, 103]] as const) await authenticatePlayer(context!.request, { userId }, process.env.E2E_AUTH_SECRET!, url);
+      const slug = await startTwoPlayerTable(alice!.request, bob!.request, "public"), path = `/api/remote/${slug}`;
+      for (const action of [
+        { type: "twin.place", seat: 0, zone: "monster", card: { ref: "shown", slot: 1, cardId: 900000001, name: "Origin fixture 1", faceUp: true } },
+        { type: "twin.place", seat: 0, zone: "spell-trap", card: { ref: "set", slot: 1, cardId: 53582587, name: "Torrential Tribute", faceUp: false } },
+      ]) {
+        const done = await postAction(alice!.request, path, { actorSeat: 0, ...action });
+        expect(done.status(), await done.text()).toBe(200);
+      }
+      expect((await carol!.request.post(`${path}/spectate`, { data: {} })).ok()).toBe(true);
+      const c = await carol!.newPage();
+      await c.setViewportSize({ width: 1280, height: 720 });
+      await c.setContent('<body style="margin:0;background:#2a5a4e"></body>');
+      const picture = await c.screenshot({ type: "jpeg" });
+      let videoUp = true;
+      await c.addInitScript(() => { for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Object.defineProperty(window, key, { value: null, configurable: true, writable: true }); });
+      await c.routeWebSocket(/\/remote-video$/, socket => {
+        let timer: ReturnType<typeof setInterval> | undefined;
+        socket.onMessage(message => {
+          if (typeof message !== "string") return;
+          if (!videoUp) { socket.send(JSON.stringify({ type: "auth", ok: false, error: "Table video is unavailable" })); return; }
+          socket.send(JSON.stringify({ type: "auth", ok: true, seat: null, userId: 103 }));
+          socket.send(Buffer.from(encodeRemoteVideoJson(3, 255, { publishers: [0, 1].map(seat => ({ seat, userId: 101 + seat, mode: "video" })) })));
+          let timestampMs = 0;
+          timer = setInterval(() => { for (const seat of [0, 1]) socket.send(Buffer.from(encodeRemoteVideoFrame({ type: 1, seat, codec: 3, flags: 1, timestampMs: timestampMs += 33, width: 1280, height: 720 }, picture))); }, 300);
+        });
+        socket.onClose(() => clearInterval(timer));
+      });
+      await c.setViewportSize({ width: 1366, height: 768 });
+      await c.goto(`/duels/remote/${slug}`);
+      await expect(c.getByTestId("spectator-table")).toBeVisible({ timeout: 60_000 });
+      for (const seat of [0, 1]) await expect.poll(() => c.locator(`[data-testid="feed-${seat}"] video`).evaluate((v: HTMLVideoElement) => v.videoWidth).catch(() => 0), { timeout: 60_000 }).toBeGreaterThan(0);
+      const box = async (testid: string) => (await c.getByTestId(testid).boundingBox())!;
+      const overflow = () => c.evaluate(() => { const app = document.querySelector('[data-testid="spectator-table"]')!; return [document.documentElement.scrollWidth - innerWidth, app.scrollHeight - app.clientHeight]; });
+      const [left, right] = [await box("seat-0"), await box("seat-1")];
+      expect([left.width, left.y]).toEqual([right.width, right.y]);
+      expect((await box("feed-0")).width).toBeGreaterThan(550);
+      expect(await overflow()).toEqual([0, 0]);
+
+      // Public knowledge only: the face-up card by name, the Set card as a count.
+      await expect(c.getByTestId("set-count-0")).toHaveText("1 Set");
+      expect(await c.locator("body").innerText()).not.toContain("Torrential");
+      await c.getByTestId("known-0").getByRole("button", { name: "Origin fixture 1" }).click();
+      await expect(c.getByTestId("card-popover")).toContainText("Origin fixture 1");
+      await c.keyboard.press("Escape");
+
+      // An open layer keeps the number keys.
+      await c.getByTestId("log-button").click();
+      await c.keyboard.press("2");
+      await expect(c.locator("#stage")).not.toHaveAttribute("data-focus", /./);
+      await c.keyboard.press("Escape");
+
+      // Focus one camera and go back; Hide and Report stay in the camera menu.
+      await c.keyboard.press("2");
+      await expect.poll(async () => (await box("seat-1")).width).toBeGreaterThan(2 * (await box("seat-0")).width);
+      await c.keyboard.press("Escape");
+      await expect.poll(async () => (await box("seat-1")).width).toBe(right.width);
+      await c.getByTestId("camera-menu-1").click();
+      await expect(c.getByRole("button", { name: /Hide .*camera/ })).toBeVisible();
+      await expect(c.getByRole("button", { name: /Report .*camera/ })).toBeVisible();
+      await c.keyboard.press("Escape");
+
+      // A phone stacks the cameras and never scrolls sideways.
+      await c.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(async () => (await box("seat-1")).y - (await box("seat-0")).y).toBeGreaterThan((await box("seat-0")).height);
+      expect((await overflow())[0]).toBe(0);
+      // The cameras scroll between the bars, so a bottom notice covers none of them, and a phone offers no focus.
+      const [stage, footer] = [await c.locator("#stage").boundingBox(), await c.locator("footer").boundingBox()];
+      expect(stage!.y + stage!.height).toBeLessThanOrEqual(footer!.y);
+      await c.getByTestId("camera-menu-1").click();
+      await expect(c.getByRole("button", { name: "Focus this camera" })).toBeHidden();
+      await c.keyboard.press("Escape");
+
+      // No video: the empty state is clear, and the notice with Try again has its own place under the cameras.
+      await c.setViewportSize({ width: 1366, height: 768 });
+      videoUp = false;
+      await c.reload();
+      await expect(c.getByTestId("spectator-video-retry")).toBeVisible({ timeout: 60_000 });
+      await expect(c.getByTestId("feed-0")).toContainText("Table video is off");
+      await expect(c.getByTestId("feed-0").locator("video")).toHaveCount(0);
+      const note = await box("spectator-note");
+      for (const seat of [0, 1]) { const tile = await box(`seat-${seat}`); expect(note.y).toBeGreaterThanOrEqual(tile.y + tile.height); }
+      await expect(c.getByTestId("lp-value-0")).toHaveText("8000");
+    } finally { await Promise.all([alice, bob, carol].map(context => context!.close())); }
+  });
+
   test("a spectator sees the siding screen without cameras between games", async ({ browser }) => {
     test.setTimeout(240_000);
     const url = process.env.E2E_REMOTE_UI_URL ?? "http://localhost:3310";

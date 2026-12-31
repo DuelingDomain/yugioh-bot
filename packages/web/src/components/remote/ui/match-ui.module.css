@@ -16,6 +16,11 @@
   color: var(--gold-ink); font-family: var(--font-display); font-size: clamp(34px, 6vh, 52px); font-weight: 800; letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums; text-shadow: 0 0 24px rgb(228 182 79 / 0.4);
 }
+/* A spectator on a phone: the score stays on one line, and the only button takes the full row. */
+.resultRoot[data-testid="spectator-end"] .matchScore b { white-space: nowrap; flex: none; }
+@media (max-width: 720px) {
+  .resultRoot[data-testid="spectator-end"] [data-count="1"] { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---- the question the other players answer ---- */
 .declare {
