@@ -200,6 +200,15 @@
   .panelBody { flex: 1; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--duel-rule) transparent; }
 }
 
+/* A short wide frame (1024 x 640): tighter rows, so another player's camera fault stays in view above Ready. The camera tile
+   keeps the "Not ready" chip, so a seat row with a setup status does not repeat it. */
+@media (min-width: 1000px) and (min-height: 560px) and (max-height: 700px) {
+  .panelBody { gap: 8px; padding: 8px; }
+  .seat { gap: 4px; padding: 8px; }
+  .seat:has([data-tone]) .seatState > .status.status { display: none; }
+  .cta.cta { padding: 8px; }
+}
+
 /* ---------- small frames: one column, Ready and Start in a bar at the bottom ---------- */
 @media (max-width: 999px), (max-height: 559px) {
   .page { overflow-x: hidden; }
@@ -213,7 +222,7 @@
 }
 @media (max-width: 640px) {
   .pairView { flex-direction: column; gap: 10px; }
-  .heroIcon { display: none; }
+  .heroIcon, .ghostMat { display: none; }
 }
 @media (pointer: coarse) { .more > summary { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .dockButton, .deckToggle, .rulesBar, .switch, .switch::after, .more > summary::before { transition: none; } }
