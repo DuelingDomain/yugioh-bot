@@ -16,6 +16,11 @@
   color: var(--gold-ink); font-family: var(--font-display); font-size: clamp(34px, 6vh, 52px); font-weight: 800; letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums; text-shadow: 0 0 24px rgb(228 182 79 / 0.4);
 }
+/* A spectator on a phone: the score stays on one line, and the only button takes the full row. */
+.resultRoot[data-testid="spectator-end"] .matchScore b { white-space: nowrap; flex: none; }
+@media (max-width: 720px) {
+  .resultRoot[data-testid="spectator-end"] [data-count="1"] { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---- the question the other players answer ---- */
 .declare {
@@ -62,9 +67,15 @@
 .panel .timerNum { font-size: clamp(52px, 4.6vw, 72px); }
 .panel .timer { padding: 8px 12px 10px; }
 .readyRows { grid-template-columns: minmax(0, 1fr); }
+/* The paused match timer, labelled so it is not read as the siding clock. */
+.matchTimer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-width: 0; color: var(--duel-ink-3, var(--ink-3)); font-size: 13px; }
 .firstLine { margin: 0; color: var(--duel-ink-2); font-size: 14px; }
 .buttons { display: grid; gap: 8px; }
 .buttons > * { width: 100%; }
+/* Quit match sits apart from Ready, in the outline of a leaving action. */
+.leaveRow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.leaveRow > button, .plain .sticky > button { min-height: 40px; }
+.resultRoot .quit { color: var(--duel-loss-ink, #ffb4aa); border-color: rgb(228 90 77 / 0.45); }
 @media (min-width: 901px) { .panel { grid-template-rows: minmax(0, 1fr) auto auto auto auto auto; } }
 @media (prefers-reduced-motion: reduce) { .timerBar i { transition: none; } }
 
@@ -101,6 +112,10 @@
   .sidingRoot .panel > :first-child { margin-top: 10px; }
   .sidingRoot .panel > * + * { margin-top: 8px; }
   .sidingRoot .panel > .sticky { margin: 8px 0 0; }
+  /* The siding clock is the main clock: it comes before the deck. */
+  .sidingRoot .sidingBody { display: flex; flex-direction: column; }
+  .sidingRoot .sidingBody > *, .sidingRoot .panel > * { flex: none; }
+  .sidingRoot .panel > .timer { order: -1; margin-top: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .pendingDot { animation: none; } }
 
@@ -109,8 +124,15 @@
 .startCount span { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 .startCount b { font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1; }
 
-/* ---- rematch, under the final result ---- */
-.rematch { display: grid; justify-items: center; gap: 10px; }
+/* ---- what follows a finished match: Rematch and Return to lobby above the quiet ways out ---- */
+.rematch { display: grid; justify-items: center; gap: 8px; }
 .rematchLine { margin: 0; color: var(--ink-2, #d8cfe6); font-size: 15px; text-align: center; }
-.rematchActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-.rematchActions > button { min-width: 140px; }
+.rematchActions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 200px); justify-content: center; gap: 8px; width: 100%; }
+/* The column gap is pulled back, so the two rows of buttons sit 8 px apart. */
+.resultRoot .endActions { gap: 8px; margin-top: calc(8px - var(--gap)); }
+.resultRoot .rematchActions > button, .resultRoot .endActions > button { min-height: 44px; }
+@media (max-width: 600px) {
+  .rematchActions { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rematchActions > :only-child, .rematchActions > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
+  .resultRoot .endActions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

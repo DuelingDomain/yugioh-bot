@@ -15,6 +15,9 @@ function followPage() {
 }
 const free = (slug: string) => fetch(`/api/remote/${slug}/spectate?tab=${tabId}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
 
+/** This tab watches the table with the admin view. */
+export const watchesAsAdmin = (slug: string) => asAdmin.has(slug);
+
 /**
  * Takes or keeps this tab's spectator slot and returns the spectator view. The server decides who may watch.
  * The poll names the admin view; a later renewal (without `admin`) asks the same way.

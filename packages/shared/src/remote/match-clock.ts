@@ -16,8 +16,23 @@ export function remoteConfiguredMatchMinutes(clock: RemoteMatchClock | undefined
   return clock.configuredMinutes ?? remoteMatchMinutesSchema.safeParse(clock.minutes).data;
 }
 
+/** Starts the match timer, or continues a paused one from the time that was left. */
 export function startRemoteMatchClock(match: RemoteMatch, at: number): void {
-  if (match.clock?.minutes && match.clock.offAt === undefined) match.clock.startedAt ??= at;
+  const clock = match.clock;
+  if (!clock?.minutes || clock.startedAt !== undefined) return;
+  if (clock.remainingMs !== undefined) {
+    // A timer that was turned off keeps its used time, so Undo can bring it back.
+    clock.startedAt = at - (clock.minutes * 60_000 - clock.remainingMs);
+    delete clock.remainingMs;
+  } else if (clock.offAt === undefined) clock.startedAt = at;
+}
+
+/** Stops a running match timer and keeps the time that is left. */
+export function pauseRemoteMatchClock(clock: RemoteMatchClock, at: number): RemoteMatchClock {
+  const { startedAt, ...rest } = clock;
+  if (startedAt === undefined) return clock;
+  const duration = clock.minutes * 60_000;
+  return { ...rest, remainingMs: Math.min(duration, Math.max(0, startedAt + duration - at)) };
 }
 
 export function remoteMatchDeadline(clock: RemoteMatchClock | undefined): number | undefined {
@@ -48,13 +63,7 @@ export function remoteTimeResult(state: RemoteState, reason: RemoteMatchTimeResu
     ...(winners.length > 1 && state.seatCount > 2 ? { tiedSeats: winners } : {}) };
 }
 
-/** A casual best-of-three times each game: time ends only that game and the match goes on (or is already decided). Other tables end the match on time. */
-export function remoteGameTimed(state: Pick<RemoteState, "match" | "tournament">): boolean {
-  return !state.tournament && state.match.bestOf > 1;
-}
-
 export function remoteTimeResultAfterGame(before: RemoteState, after: RemoteState): Extract<RemoteTimeEvent, { type: "time.result" }> | undefined {
-  if (remoteGameTimed(after)) return undefined;
   if (remoteTimeTurn(after) === undefined || after.match.games.length <= before.match.games.length) return undefined;
   return remoteTimeResult(after, after.match.games.at(-1)?.reason === "timeout" ? "lp" : "game-ended");
 }

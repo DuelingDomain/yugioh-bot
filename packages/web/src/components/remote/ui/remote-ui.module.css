@@ -68,6 +68,9 @@
 .dtimer.mtimer[data-tone=muted] b{font-size:calc(13*var(--u));font-weight:700;letter-spacing:.04em;color:var(--ink3)}
 .dtimer.mtimer[data-tone=muted] svg{color:var(--ink3)}
 .mtimer .mpre{font-weight:700;opacity:.85}
+/* Between games the match timer stands still: a dashed edge and the word, never colour alone. */
+.dtimer.mtimer[data-paused]{border-style:dashed;box-shadow:none}
+.mtimer .mpaused{font:700 calc(11*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--ink3)}
 .dtimer.mtimer.mbtn{font:inherit;cursor:pointer}
 .dtimer.mtimer.mbtn:hover{border-color:var(--pen)}
 .dtimer.mtimer.mbtn:focus-visible{outline:2px solid var(--gold,#e8b94f);outline-offset:2px}

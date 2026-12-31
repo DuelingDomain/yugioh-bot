@@ -49,7 +49,9 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
   // Follow the channel only into this table's own rematch. Any other new table of the channel is offered, never forced, so
   // nobody loses the result screen.
   const rematchSlug = room?.rematch?.slug;
-  useEffect(() => { if (ended && rematchSlug && channelTable?.slug === rematchSlug) router.replace(tablePath(rematchSlug)); }, [ended, rematchSlug, channelTable, router]);
+  // A lobby that one player returned to is not forced on the other players: their end screen has Join lobby.
+  const joinsByChoice = !!room?.rematch?.lobby && room.mySeat >= 0;
+  useEffect(() => { if (ended && rematchSlug && !joinsByChoice && channelTable?.slug === rematchSlug) router.replace(tablePath(rematchSlug)); }, [ended, rematchSlug, joinsByChoice, channelTable, router]);
   const offer = !ended || (rematchSlug && channelTable?.slug === rematchSlug) ? null
     : channelTable && channelTable.slug !== slug ? { label: "Go to this channel's new table", path: tablePath(channelTable.slug) }
     : !channelTable && presence.data && !presence.data.privateTable && presence.data.hold?.slug !== slug && !room?.solo ? { label: "New table in this channel", path: "/discord" } : null;
