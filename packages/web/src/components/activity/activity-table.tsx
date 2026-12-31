@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { Bug, Check, Copy, ExternalLink, Flag, FlaskConical, KeyRound, List, LogOut, MoreHorizontal, Plus, Radio, UserPlus } from "lucide-react";
+import { Bug, Check, Copy, ExternalLink, Flag, FlaskConical, KeyRound, List, LogOut, Menu, MoreHorizontal, Plus, Radio, UserPlus } from "lucide-react";
 import type { RemoteRoom, RemoteVisibility, SeatCount } from "@yugidraft/shared/remote";
-import { ActivityTableSlotContext, type ActivityLeave, type ActivityTableSlot } from "@/lib/activity/table-slot";
+import { ActivityTableSlotContext, type ActivityHudClasses, type ActivityLeave, type ActivityTableSlot } from "@/lib/activity/table-slot";
 import { isTypingTarget } from "@/lib/typing-target";
 import { PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, cx } from "@/components/duel/sheet-ui";
@@ -61,7 +61,7 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
   const getDiagnostics = useCallback(() => collectRemoteDiagnostics({ room: room ?? null, isActivity: true }), [room]);
   const slot = useMemo<ActivityTableSlot>(() => ({
     voiceTable,
-    Actions: ({ variant, leave }) => <ActivityActions variant={variant} slug={slug} voiceTable={voiceTable} session={session} leave={leave} getDiagnostics={getDiagnostics} />,
+    Actions: ({ variant, leave, hud }) => <ActivityActions variant={variant} hud={hud} slug={slug} voiceTable={voiceTable} session={session} leave={leave} getDiagnostics={getDiagnostics} />,
     openInvite: () => session.openInvite(),
     setSeatCount: async (seatCount: SeatCount) => { await changeVoiceTable(slug, { seatCount }); },
     setVisibility: async (visibility: RemoteVisibility) => { await changeVoiceTable(slug, { visibility }); },
@@ -83,7 +83,7 @@ export function ActivityTable({ slug, hybridEnabled }: { slug: string; hybridEna
  * `duel` (a running duel or solo practice): a short menu. The table code with Copy, Open on Dueling Domain, Surrender and Quit
  * match, then Privacy, Terms and the fan-made note. No join by code, no new practice table, no lists: those are for the lobby.
  */
-export function ActivityActions({ variant, slug, voiceTable, session, leave, getDiagnostics }: { variant: "sheet" | "bar" | "duel"; slug: string; voiceTable: boolean; session: ActivitySession; leave?: ActivityLeave; getDiagnostics?: () => unknown }) {
+export function ActivityActions({ variant, slug, voiceTable, session, leave, getDiagnostics, hud }: { hud?: ActivityHudClasses; variant: "sheet" | "bar" | "duel"; slug: string; voiceTable: boolean; session: ActivitySession; leave?: ActivityLeave; getDiagnostics?: () => unknown }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [bugOpen, setBugOpen] = useState(false);
@@ -94,7 +94,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
   const box = useRef<HTMLDivElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
   const link = new URL(`/duels/remote/${slug}`, session.publicOrigin).href;
-  const invite = useCallback(() => { void session.openInvite().then(ok => { if (!ok) setProblem("Discord did not open the invite. Use the website link in More."); }); }, [session]);
+  const invite = useCallback(() => { void session.openInvite().then(ok => { if (!ok) setProblem(`Discord did not open the invite. Use the website link in ${hud ? "Menu" : "More"}.`); }); }, [session, hud]);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -127,6 +127,8 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
 
   const inviteLabel = <><UserPlus size={15} strokeWidth={1.7} aria-hidden /><span className={a.label}>Invite</span><kbd className={a.kbd}>I</kbd></>;
   const moreLabel = <><MoreHorizontal size={15} strokeWidth={1.7} aria-hidden /><span className={a.label}>More</span><kbd className={a.kbd}>M</kbd></>;
+  // In the Command Deck top bar these look like History and Settings. "Menu" there, so it is not the dock's duel actions.
+  const menuName = hud ? "Menu" : "More";
   const duel = variant === "duel";
   const leaveRows = leave?.onSurrender || leave?.onQuit ? <><div className={a.sep} />
     {leave.onSurrender ? <button type="button" role="menuitem" className={cx(a.item, a.danger)} data-testid="surrender-button"
@@ -140,13 +142,16 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
       <button type="button" role="menuitem" className={a.legalItem} onClick={() => { setOpen(false); session.openExternal(TERMS_URL); }} data-testid="activity-terms">Terms</button>
     </div>
     <p className={a.note} data-testid="activity-menu-disclaimer">Unofficial fan-made companion. Not affiliated with Konami, Discord, or YGOPRODeck.</p></>;
-  return <div className={cx(a.row, variant !== "sheet" && a.bar)} ref={box}>
-    {variant !== "sheet"
+  return <div className={hud ? hud.row : cx(a.row, variant !== "sheet" && a.bar)} ref={box}>
+    {hud
+      ? <><button type="button" className={hud.button} onClick={invite} title="Invite people from Discord (I)" aria-label="Invite" aria-keyshortcuts="i" data-testid="activity-invite"><UserPlus size={14} strokeWidth={1.8} aria-hidden /><span className={hud.label}>Invite</span><kbd>I</kbd></button>
+        <button type="button" ref={moreButton} className={hud.button} aria-label="Menu" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="Menu: table code, website, report a bug (M)" aria-keyshortcuts="m" data-testid="activity-more"><Menu size={14} strokeWidth={1.8} aria-hidden /><span className={hud.label}>Menu</span><kbd>M</kbd></button></>
+      : variant !== "sheet"
       ? <><button type="button" className={s.tb} onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</button>
         <button type="button" ref={moreButton} className={cx(s.tb, a.barBtn)} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</button></>
       : <><SheetButton size="sm" onClick={invite} title="Invite people from Discord (I)" aria-keyshortcuts="i" data-testid="activity-invite">{inviteLabel}</SheetButton>
         <SheetButton size="sm" className={a.barBtn} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)} title="More (M)" aria-keyshortcuts="m" data-testid="activity-more">{moreLabel}</SheetButton></>}
-    {open && duel ? <div className={cx(a.menu, a.duelMenu)} role="menu" aria-label="More" data-testid="activity-menu" data-variant="duel">
+    {open && duel ? <div className={cx(a.menu, a.duelMenu)} role="menu" aria-label={menuName} data-testid="activity-menu" data-variant="duel">
       <div className={a.codeCard} data-testid="activity-table-code">
         <span className={a.codeLabel}>Table code</span>
         <b className={a.codeValue}>{slug}</b>
@@ -159,7 +164,7 @@ export function ActivityActions({ variant, slug, voiceTable, session, leave, get
       {leaveRows}
       {legalRows}
     </div> : null}
-    {open && !duel ? <div className={a.menu} role="menu" aria-label="More" data-testid="activity-menu">
+    {open && !duel ? <div className={a.menu} role="menu" aria-label={menuName} data-testid="activity-menu">
       <button type="button" role="menuitem" className={a.item} onClick={() => void copy()}>{copied === "done" ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}{copied === "done" ? "Website link copied" : "Copy website link"}</button>
       {copied === "manual" ? <p className={cx(a.note, a.link)}>Copy this link: {link}</p> : null}
       <button type="button" role="menuitem" className={a.item} onClick={() => { setOpen(false); session.openExternal(link); }}><ExternalLink size={15} aria-hidden />Open in browser</button>
