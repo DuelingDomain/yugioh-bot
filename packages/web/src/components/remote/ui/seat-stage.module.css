@@ -47,7 +47,7 @@
 @media (pointer: coarse) { .meta > [role="group"] > button { min-height: 40px; min-width: 40px; } }
 /* A narrow tile: Hide and Report are icons (their names stay in the label and the tooltip); a very narrow one shows the Ready state as its icon. */
 @container seat (max-width: 420px) { .meta > [role="group"] > button > span, .meta > [role="group"] > button > kbd { display: none; } }
-@container seat (max-width: 280px) { .meta > span:last-child { gap: 0; padding-inline: 4px; font-size: 0; } .bar { padding-left: 8px; } }
+@container seat (max-width: 280px) { .meta > span:last-child:has(svg) { gap: 0; padding-inline: 4px; font-size: 0; } .bar { padding-left: 8px; } }
 .off.off { border-color: rgb(228 90 77 / 0.45); color: #ff8f84; }
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
