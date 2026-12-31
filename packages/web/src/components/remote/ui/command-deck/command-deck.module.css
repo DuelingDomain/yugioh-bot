@@ -637,7 +637,7 @@
 
 /* The tag of one tile: the spotlight button keeps the other corner. */
 .tileTag { margin: 0; max-width: calc(100% - 72px); }
-.tileDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.tileDot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: rgb(var(--c, 155 126 255)); }
 .tileName { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tileLp { flex: none; font-family: var(--font-duel-display), Oxanium, sans-serif; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 800; }
 .tileLp[data-low="true"] { color: var(--loss); }
@@ -661,9 +661,10 @@
   .tileName { max-width: 100%; }
   .tileDot { display: none; }
 }
-/* 3 and 4 players: the dock takes its own room under the grid, and the status pill sits just above it, clear of the tile tags. */
-.cdRoot .stage[data-cd-layout="3-way"], .cdRoot .stage[data-cd-layout="4-way"] { padding-top: var(--cd-top-safe); padding-bottom: calc(var(--cd-dock-inset, 66px) + 40px); }
-.cdRoot .stage[data-cd-layout="3-way"] .stageHints, .cdRoot .stage[data-cd-layout="4-way"] .stageHints { top: auto; bottom: calc(var(--cd-dock-inset, 66px) + 14px); }
+/* 3 and 4 players: the dock takes its own room under the grid, and the hints and status sit in a strip above it, clear of the cameras. */
+.cdRoot .stage[data-cd-layout="3-way"], .cdRoot .stage[data-cd-layout="4-way"] { padding-top: var(--cd-top-safe); padding-bottom: calc(var(--cd-dock-inset, 66px) + max(40px, var(--cd-hints-h, 0px) + 16px)); }
+.cdRoot .stage[data-cd-layout="3-way"] .stageHints, .cdRoot .stage[data-cd-layout="4-way"] .stageHints { top: auto; bottom: calc(var(--cd-dock-inset, 66px) + 8px); flex-direction: row; flex-wrap: wrap; justify-content: center; }
+.cdRoot .stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"]) .hintSlot { flex-direction: row; flex-wrap: wrap; justify-content: center; }
 
 .pipBody {
   width: 100%;
