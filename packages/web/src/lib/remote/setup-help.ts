@@ -129,8 +129,8 @@ export function statusText({ step, problem }: SetupNow): string {
     case "open": return "Has not started the camera";
     case "allow": return "Turning on the camera";
     case "picture": return "Connecting the camera";
-    case "aim": return "Picture is live, aiming at the mat";
-    case "deck": return "Picture is live, choosing a deck";
+    case "aim": return "Camera is on, aiming at the mat";
+    case "deck": return "Camera is on, choosing a deck";
     case "ready": return "Set up, not ready yet";
   }
 }

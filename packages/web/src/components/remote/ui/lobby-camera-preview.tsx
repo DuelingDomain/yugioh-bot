@@ -777,10 +777,11 @@ function OtherSeatTile({ room, index, live: heard, off }: { room: RemoteRoom; in
   const cameraReady = !manual && !off && (!!seat?.ready || heard);
   const told = !seat?.ready && !!help?.views.some(item => item.seat === index);
   const connecting = hub.connection === ConnectionState.Connecting || hub.connection === ConnectionState.Reconnecting;
+  const unshared = hub.connection === "off" || hub.connection === ConnectionState.Disconnected;
   return <SeatTile index={index} seat={seat} host={!!seat && room.createdBy != null && seat.userId === room.createdBy} live={live} cameraOff={off} testId={`lobby-seat-cam-${index}`}>
     {live ? <SeatFeed seat={index} name={seat!.displayName} remote tile />
       : veiled ? <HiddenFeed seat={index} name={seat!.displayName} />
-      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} told={told} />}
+      : <SeatWaiting index={index} seat={seat} manual={manual} cameraReady={cameraReady} connecting={connecting} off={off} told={told} unshared={unshared} />}
   </SeatTile>;
 }
 
