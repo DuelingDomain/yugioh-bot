@@ -343,6 +343,10 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(document.querySelector(`.${s.holo}`)).toBeNull();
     fireEvent.click(screen.getByTestId("cd-spotlight-1"));
     expect(screen.getByTestId("cd-spotlight-strip")).toBeInTheDocument();
+    // "You are out" lies over the cameras; it never takes a row of the camera grid.
+    cleanup();
+    renderActivityTable({ ...room, state: { ...room.state, seats: room.state.seats.map((seat, index) => index === room.mySeat ? { ...seat, eliminated: true } : seat) } });
+    expect(screen.getByTestId("out-watching").parentElement).toBe(screen.getByTestId("cd-stage-hints"));
   });
 
   it("renders 1-seat Solo Practice full-bleed hero without [Focus|Split]", () => {
