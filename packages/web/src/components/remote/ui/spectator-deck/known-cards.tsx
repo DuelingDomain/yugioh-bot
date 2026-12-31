@@ -69,7 +69,7 @@ export function KnownCardsStrip({ seat, name, cards, faceDown, onOpen }: { seat:
       }) : <span className={d.none}>No known cards yet</span>}
     </div>
     {faceDown ? <span className={d.set} data-testid={`set-count-${seat}`}>{faceDown} Set</span> : null}
-    {cards.length > shown.length ? <Disclosure up label={`${cards.length - shown.length} more known cards of ${name}`} testid={`known-all-${seat}`} className={d.tool} button={<b>+{cards.length - shown.length}</b>}>
+    {cards.length > shown.length ? <Disclosure label={`${cards.length - shown.length} more known cards of ${name}`} testid={`known-all-${seat}`} className={d.tool} button={<b>+{cards.length - shown.length}</b>}>
       {close => <div className={d.listBox}><CardList cards={cards.slice(shown.length)} onOpen={(card, anchor) => { close(); onOpen(card, anchor); }} /></div>}
     </Disclosure> : null}
   </div>;

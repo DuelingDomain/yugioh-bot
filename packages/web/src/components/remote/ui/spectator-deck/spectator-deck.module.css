@@ -3,6 +3,8 @@
 .root{display:contents}
 .app.app{--hdr:64px}
 .root :global([data-testid="camera-safety-note"]){top:auto;bottom:var(--note-bottom,16px);left:var(--note-left,16px);transform:none}
+/* The note takes the notice place for its few seconds. */
+.root:has([data-testid="camera-safety-note"]) .slot > *{visibility:hidden}
 
 .deck{
   --glass:rgba(10,17,32,.86);--glass-strong:rgba(10,17,32,.97);--hover:rgba(20,31,56,.92);
@@ -45,13 +47,13 @@
 .deck .hudBtn[aria-expanded="true"],.deck .actions :global([data-testid="activity-more"][aria-expanded="true"]){background:var(--soft);border-color:var(--primary-line);color:var(--text)}
 
 /* ============ stage ============ */
-.stage{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:8px 16px;min-width:0;min-height:0}
+.stage{position:relative;flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,1fr);gap:8px 16px;min-width:0;min-height:0}
 .stage[data-seats="1"]{grid-template-columns:minmax(0,1fr)}
 .stage:is([data-seats="3"],[data-seats="4"]){grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
 .stage:is([data-seats="3"],[data-seats="4"]) .cell{grid-column:span 2}
 .stage[data-seats="3"]:not([data-focus]) .cell:nth-child(3){grid-column:2 / span 2}
 .cell{container-type:size;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0}
-.cell:has([data-open]){position:relative;z-index:5}
+.cell:has([data-open]){position:relative;z-index:35}
 
 /* The tile is as wide as its picture (never under 440 px when the cell has it, so the nameplate stays readable). */
 .tile{
@@ -91,7 +93,7 @@
 @container plate (min-width:601px){.hand :global(svg){display:none}}
 @container plate (max-width:470px){.focusBtn{display:none!important}.lp small{display:none}.lp b{font-size:19px}.deck .pile{padding:0 4px;min-width:36px}}
 
-.panel{position:absolute;top:calc(100% + 8px);right:0;z-index:20;width:max-content;min-width:240px;max-width:min(320px,calc(100vw - 32px));padding:8px;border:1px solid var(--edge2);border-radius:12px;background:var(--glass-strong);box-shadow:0 22px 58px rgba(0,0,0,.72),0 0 0 1px rgba(143,122,255,.16);text-align:left;white-space:normal}
+.panel{position:absolute;top:calc(100% + 8px);right:0;z-index:20;overflow-y:auto;overscroll-behavior:contain;width:max-content;min-width:240px;max-width:min(320px,calc(100vw - 32px));padding:8px;border:1px solid var(--edge2);border-radius:12px;background:var(--glass-strong);box-shadow:0 22px 58px rgba(0,0,0,.72),0 0 0 1px rgba(143,122,255,.16);text-align:left;white-space:normal}
 .panel[data-up]{top:auto;bottom:calc(100% + 8px)}
 .menu{display:flex;flex-direction:column;gap:4px;width:240px}
 .deck .item,.menu :global([data-safety-row] button){display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:40px;padding:0 12px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);font-size:13px;font-weight:600;cursor:pointer}
@@ -104,6 +106,7 @@
 .menu :global([data-safety-row] button span span){display:inline}
 
 .frame{position:relative;flex:none;container-type:size;height:min(calc(100cqh - var(--chrome)),calc((100cqw - 2px) / var(--r)));background:#05030b;overflow:hidden}
+.deck .frame :global([data-testid^="camera-show-"]){min-height:40px;padding:0 16px}
 .frame > div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;width:auto;min-width:0;min-height:0;margin:0}
 /* The picture box has the camera's own shape, so the overlays on it line up with the video. */
 .frame > div > [data-testid^="feed-"]{flex:none;align-self:center;width:min(100cqw,calc(100cqh * var(--vr)));height:auto;aspect-ratio:var(--vr);max-width:none;max-height:none;border:0;border-radius:0}
@@ -122,7 +125,7 @@
 .deck .strip .card:focus-visible{outline-offset:-2px}
 .none{color:var(--dim);font-size:13px}
 .set{flex:none;color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
-.listBox{display:flex;flex-direction:column;gap:8px;width:264px;max-height:min(360px,50dvh);overflow:auto}
+.listBox{display:flex;flex-direction:column;gap:8px;width:264px}
 .listTitle{margin:0 0 4px;color:var(--dim);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
 .list{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
 .list .card{width:100%}
@@ -185,15 +188,17 @@
   .turnBox{display:none}
   .dock{padding:0 8px}
 }
-/* Narrow screens: the cameras stack and the page scrolls. */
+/* Narrow screens: the cameras stack and scroll between the top bar and the bottom bar, so a notice covers none of them. */
 @media (max-width:720px){
-  .deck{--left:max(8px,env(safe-area-inset-left,0px));--right:max(8px,env(safe-area-inset-right,0px));height:auto;min-height:100dvh;overflow:visible}
-  .root{--note-bottom:112px;--note-left:8px}
+  .deck{--left:max(8px,env(safe-area-inset-left,0px));--right:max(8px,env(safe-area-inset-right,0px))}
+  .root{--note-bottom:84px;--note-left:8px}
   .hud{gap:4px}
   .cluster{flex:1 1 auto;gap:4px}
   .logo b{display:none}
   .actions{justify-content:flex-end}
-  .stage{display:flex;flex-direction:column;flex:none;gap:8px}
+  .stage{display:flex;flex-direction:column;gap:8px;padding:1px;overflow-y:auto;overscroll-behavior:contain}
+  .stage > :global([data-testid="roll-overlay"]){position:fixed;z-index:130}
+  .deck .menu .focusItem{display:none}
   .cell{container-type:normal;flex:none}
   .stage .cell .tile{width:100%}
   .plate{height:auto;min-height:48px;padding:4px 4px 4px 8px;gap:4px}
@@ -201,9 +206,10 @@
   .frame{height:auto;aspect-ratio:var(--r)}
   .under{height:48px}
   .focusBtn{display:none!important}
-  /* A solid bar: a notice takes its own line in it and never floats on the content. A touch screen needs no hint. */
-  .bottom{position:sticky;bottom:0;z-index:25;gap:4px;padding:4px 0;border-top:1px solid var(--edge);background:#070b15}
+  /* A notice takes its own line above the dock. A touch screen needs no hint. */
+  .bottom{gap:4px;padding-top:4px;border-top:1px solid var(--edge)}
   .slot{min-height:0}
+  .root:has([data-testid="camera-safety-note"]) .slot{min-height:48px}
   .hint{display:none}
   .dock{width:100%;height:auto;min-height:48px;padding:4px 8px;justify-content:center;flex-direction:column;gap:4px}
   .turnBox{display:flex;padding:0;border:0}

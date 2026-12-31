@@ -330,7 +330,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
     <OkBanner hold={okHold} name={name} />
     <RollOverlay hold={rollHold} name={name} />
     <TimeCallOverlay hold={match.clock?.called && match.clock.offAt === undefined ? timeCallHold : null} name={name} game={remoteGameTimed(state)} />
-    {webcamOnly ? <SpectatorDeck inert={covered} seats={deckSeats()} startingLp={startingLp} turn={state.turn} turnSeat={turnSeat} phase={state.phase}
+    {webcamOnly ? <SpectatorDeck inert={covered} layerOpen={layers.layer !== null} seats={deckSeats()} startingLp={startingLp} turn={state.turn} turnSeat={turnSeat} phase={state.phase}
       crumb={`Remote Duel · Table ${room.slug.slice(0, 8)}`} format={`${formatLabel} · ${seatCount} players`} badge={badge} timer={timer} watching={room.spectatorCount ?? 0} actions={actions}
       video={online ? "good" : snapshot.error ? "bad" : "warn"} leaveHref={remotePath("/duels")} onLeave={() => void stopWatching(room.slug)}
       logOpen={layers.layer === "log"} onLog={opener => layers.toggle("log", opener)} ratio={frameRatio} gridOn={gridOn} onGrid={toggleGrid}

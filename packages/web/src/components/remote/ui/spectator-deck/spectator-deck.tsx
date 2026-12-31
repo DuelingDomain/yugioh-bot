@@ -21,7 +21,7 @@ export type DeckSeat = {
 };
 
 export type SpectatorDeckProps = {
-  inert: boolean; seats: DeckSeat[]; startingLp: number; turn: number; turnSeat: number; phase: string;
+  inert: boolean; /** A drawer, card reader or pile viewer is open: it has the keys. */ layerOpen: boolean; seats: DeckSeat[]; startingLp: number; turn: number; turnSeat: number; phase: string;
   crumb: string; format: string; badge: ReactNode; timer: ReactNode; watching: number;
   /** Invite and More in DuelCam; nothing on the website. */ actions: ReactNode;
   video: "good" | "warn" | "bad";
@@ -48,22 +48,22 @@ const FocusIcon = ({ on }: { on: boolean }) => <svg className={s.ic} viewBox="0 
  * on top, the turn and phases float at the bottom. Read only; every card it shows was public before it reached here.
  */
 export function SpectatorDeck(props: SpectatorDeckProps) {
-  const { seats, turnSeat, phase, inert } = props;
+  const { seats, turnSeat, phase, inert, layerOpen } = props;
   const [wanted, setFocus] = useState<number | null>(null);
   const focus = seats.length > 1 && seats.some(item => item.seat === wanted) ? wanted : null;
   const toggleFocus = (seat: number) => setFocus(old => old === seat ? null : seat);
-  // 1 to 4 focus a camera, Escape shows all of them again. A dialog, a drawer or a text field keeps its own keys.
+  // 1 to 4 focus a camera, Escape shows all of them again. An open layer, a dialog or a text field keeps its own keys.
   const count = seats.length;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (inert || event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
+      if (inert || layerOpen || event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
       if (document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) return;
       if (event.key === "Escape") { setFocus(null); return; }
       const index = Number(event.key) - 1;
       if (count > 1 && Number.isInteger(index) && index >= 0 && index < count) setFocus(old => old === seats[index]!.seat ? null : seats[index]!.seat);
     };
     window.addEventListener("keydown", onKey); return () => window.removeEventListener("keydown", onKey);
-  }, [inert, count, seats]);
+  }, [inert, layerOpen, count, seats]);
 
   const current = seats.find(item => item.seat === turnSeat), next = seats.find(item => item.next);
   const at = phaseIndex(phase);
@@ -111,8 +111,9 @@ export function SpectatorDeck(props: SpectatorDeckProps) {
                 {count > 1 ? <button type="button" className={`${d.tool} ${d.focusBtn}`} aria-pressed={focused} aria-label={focusLabel} aria-keyshortcuts={String(key)} title={`${focusLabel} (${focused ? "Esc" : key})`}
                   data-testid={`focus-${item.seat}`} onClick={() => toggleFocus(item.seat)}><FocusIcon on={focused} /><kbd>{focused ? "Esc" : key}</kbd></button> : null}
                 <Disclosure label={`${item.name}'s camera options`} title="Camera options" testid={`camera-menu-${item.seat}`} className={d.tool} button={<Icon name="dots" />}>
-                  {close => <div className={d.menu}>
-                    {count > 1 ? <button type="button" className={d.item} onClick={() => { close(); toggleFocus(item.seat); }}><FocusIcon on={focused} />{focused ? "Show all cameras" : "Focus this camera"}<kbd>{focused ? "Esc" : key}</kbd></button> : null}
+                  {close => // Hide and Report end the menu too. Focus goes to its button, so the report dialog returns it there.
+                    <div className={d.menu} onClick={event => { if ((event.target as Element).closest('[data-testid^="camera-hide-"],[data-testid^="camera-report-"]')) close(); }}>
+                    {count > 1 ? <button type="button" className={`${d.item} ${d.focusItem}`} onClick={() => { close(); toggleFocus(item.seat); }}><FocusIcon on={focused} />{focused ? "Show all cameras" : "Focus this camera"}<kbd>{focused ? "Esc" : key}</kbd></button> : null}
                     <button type="button" className={d.item} aria-pressed={props.gridOn} data-testid={`zone-grid-toggle-${item.seat}`} title="Draw the zone outlines over the cameras" onClick={props.onGrid}><Icon name="grid" />Zone grid<span className={d.state}>{props.gridOn ? "On" : "Off"}</span></button>
                     {props.onShowField ? <button type="button" className={d.item} data-testid={`field-toggle-${item.seat}`} aria-keyshortcuts="W" onClick={props.onShowField}><Icon name="layers" />Show virtual field<kbd>W</kbd></button> : null}
                     {item.reportable ? <CameraSafetyControls seat={item.seat} name={item.name} /> : null}

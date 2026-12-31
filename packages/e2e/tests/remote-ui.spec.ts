@@ -1837,6 +1837,12 @@ test.describe("remote duels, spectators", () => {
       await expect(c.getByTestId("card-popover")).toContainText("Origin fixture 1");
       await c.keyboard.press("Escape");
 
+      // An open layer keeps the number keys.
+      await c.getByTestId("log-button").click();
+      await c.keyboard.press("2");
+      await expect(c.locator("#stage")).not.toHaveAttribute("data-focus", /./);
+      await c.keyboard.press("Escape");
+
       // Focus one camera and go back; Hide and Report stay in the camera menu.
       await c.keyboard.press("2");
       await expect.poll(async () => (await box("seat-1")).width).toBeGreaterThan(2 * (await box("seat-0")).width);
@@ -1851,6 +1857,12 @@ test.describe("remote duels, spectators", () => {
       await c.setViewportSize({ width: 390, height: 844 });
       await expect.poll(async () => (await box("seat-1")).y - (await box("seat-0")).y).toBeGreaterThan((await box("seat-0")).height);
       expect((await overflow())[0]).toBe(0);
+      // The cameras scroll between the bars, so a bottom notice covers none of them, and a phone offers no focus.
+      const [stage, footer] = [await c.locator("#stage").boundingBox(), await c.locator("footer").boundingBox()];
+      expect(stage!.y + stage!.height).toBeLessThanOrEqual(footer!.y);
+      await c.getByTestId("camera-menu-1").click();
+      await expect(c.getByRole("button", { name: "Focus this camera" })).toBeHidden();
+      await c.keyboard.press("Escape");
 
       // No video: the empty state is clear, and the notice with Try again has its own place under the cameras.
       await c.setViewportSize({ width: 1366, height: 768 });
