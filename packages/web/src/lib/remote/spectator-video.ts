@@ -26,7 +26,7 @@ function phoneSeat(identity: string, metadata: string | undefined, guildId: stri
 /**
  * Receive only: cameras and the public field outlines. It holds no local track, no card reader and no microphone subscription. Its token
  * cannot publish a track. It may send data, and sends only one thing: a read request to the owner of a feed, which the owner answers to
- * this spectator alone (`requestRead`).
+ * this spectator alone (`requestRead`). Where the owner cannot answer, the page reads the shown picture itself (`useSpectatorRead`).
  *
  * Video ends with the spectator slot, which only requests keep (a suspended or throttled page can miss them). So a lost link renews the
  * slot first and then connects with a new token (`recover`). The server decides: a person who may not watch stays out.
@@ -49,7 +49,7 @@ export class SpectatorVideo {
   private lastRead = -Infinity;
   /**
    * Verified Discord Activities set `RTCPeerConnection = null`: the cameras then come over the WebSocket relay. Decided once, in the
-   * browser; false wherever WebRTC exists. The relay gives spectators video only: no field outlines, reader chips or reads.
+   * browser; false wherever WebRTC exists. The relay gives spectators video only: no field outlines, reader chips or reads by the owner.
    */
   private readonly wsMode = typeof window !== "undefined" && !isWebRtcAvailable();
   private wsViewer?: WsVideoViewer;
@@ -104,10 +104,11 @@ export class SpectatorVideo {
   /**
    * Asks the player who owns a feed to read the card at a point of the frame (0..1). Same reader and same answer as a seated player's click.
    * One request at a time per spectator, at most one a second; the owner checks the same limit.
+   * Undefined: there is no one to ask (the relay, no connection, no player). `NO_ANSWER`: the owner was asked and named nothing.
    */
-  async requestRead(owner: number, x: number, y: number): Promise<RecognitionAnswer> {
+  async requestRead(owner: number, x: number, y: number): Promise<RecognitionAnswer | undefined> {
     const member = this.options.members.find(m => m.seat === owner && m.userId !== null);
-    if (!member || this.room.state !== ConnectionState.Connected) return NO_ANSWER;
+    if (!member || this.wsMode || this.room.state !== ConnectionState.Connected) return undefined;
     const now = Date.now();
     if (this.reads.size || now - this.lastRead < SPECTATOR_READ_GAP_MS) throw new Error("Wait before reading another card");
     this.lastRead = now;
@@ -120,6 +121,11 @@ export class SpectatorVideo {
       await this.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ from: this.room.localParticipant.identity, request: message })), { reliable: true, topic: SPECTATOR_READ_TOPIC, destinationIdentities: [`remote-user-${member.userId}`] });
     } catch (error) { const pending = this.reads.get(message.requestId); if (pending) { clearTimeout(pending.timer); this.reads.delete(message.requestId); } throw error; }
     return answer;
+  }
+  /** The `<video>` on screen that plays a seat's feed, once it has a picture. */
+  picture(seat: number): HTMLVideoElement | undefined {
+    const feed = this.snapshot.feeds.find(item => item.seat === seat);
+    return feed?.video.attachedElements.find((element): element is HTMLVideoElement => (element as HTMLVideoElement).videoWidth > 0);
   }
   setMembers(members: VideoMember[]) { this.options.members = members; this.sync(); }
   private patch(value: Partial<SpectatorVideoSnapshot>) {
