@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const media = vi.hoisted(() => ({ publish: vi.fn(), unpublish: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), events: {} as Record<string, () => void>, frames: 0 }));
+const media = vi.hoisted(() => ({ publish: vi.fn(), unpublish: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), events: {} as Record<string, (arg?: unknown) => void>, frames: 0,
+  others: new Map<string, { identity: string }>(), published: new Set<unknown>() }));
 vi.mock("livekit-client", () => ({
   Room: class {
-    state = "connected"; on(event: string, handler: () => void) { media.events[event] = handler; return this; }
+    state = "connected"; remoteParticipants = media.others; on(event: string, handler: (arg?: unknown) => void) { media.events[event] = handler; return this; }
     async connect(url: string) { media.connect(url); this.state = "connected"; }
     async disconnect(stopTracks?: boolean) { media.disconnect(stopTracks); this.state = "disconnected"; media.events.ConnectionStateChanged?.(); media.events.Disconnected?.(); }
-    localParticipant = { publishTrack: media.publish, unpublishTrack: media.unpublish, getTrackPublication: () => undefined, publishData: async () => undefined,
+    localParticipant = { publishTrack: media.publish, unpublishTrack: media.unpublish, getTrackPublication: () => media.published.size ? {} : undefined, publishData: async () => undefined,
       engine: { pcManager: { publisher: { pc: { connectionState: "connected" }, removeTrack: () => undefined } } } };
   },
   LocalVideoTrack: class {
@@ -22,7 +23,9 @@ import { PhoneCamera } from "../src/lib/remote/phone-capture";
 const getUserMedia = vi.fn();
 let track: { contentHint: string; readyState: string; getSettings: () => object; stop: () => void };
 beforeEach(() => {
-  media.publish.mockReset().mockResolvedValue(undefined); media.unpublish.mockReset().mockResolvedValue(undefined); media.frames = 0;
+  media.publish.mockReset().mockResolvedValue(undefined); media.unpublish.mockReset().mockResolvedValue(undefined); media.frames = 0; media.published.clear();
+  // A website viewer is in the room: the desktop companion sends its LiveKit copy only then.
+  media.others.clear(); media.others.set("remote-user-2", { identity: "remote-user-2" });
   track = { contentHint: "", readyState: "live", getSettings: () => ({ width: 1280, height: 720 }), stop: () => undefined };
   getUserMedia.mockReset().mockResolvedValue({ getVideoTracks: () => [track], getTracks: () => [track] });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [] } });
@@ -50,6 +53,7 @@ it("publishes the desktop webcam for low delay, with a VP8 fallback, and leaves 
     videoCodec: "h264", simulcast: false, videoEncoding: { maxBitrate: 1_800_000, maxFramerate: 30 }, degradationPreference: "maintain-framerate",
   }));
   expect(desktop.periods).not.toContain(200); // No background frame copies.
+  expect(desktop.periods).not.toContain(1200); // No light and sharpness meter: the desktop page does not show it.
 
   media.publish.mockReset().mockRejectedValueOnce(new Error("no H.264 encoder")).mockResolvedValue(undefined);
   await start(true);
@@ -60,8 +64,43 @@ it("publishes the desktop webcam for low delay, with a VP8 fallback, and leaves 
   expect(phone.video).toMatchObject({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 15, max: 24 } });
   expect(track.contentHint).toBe("detail");
   expect(media.publish.mock.calls[0][1]).toMatchObject({ videoCodec: "vp8", videoEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }, degradationPreference: "maintain-resolution" });
-  expect(phone.periods).toContain(200);
+  expect(phone.periods).toEqual(expect.arrayContaining([200, 1200]));
 }, 15_000);
+
+it("sends the desktop's LiveKit copy only while a viewer is in the room, and keeps the webcam on", async () => {
+  media.publish.mockImplementation(async (camera: unknown) => { media.published.add(camera); });
+  media.unpublish.mockImplementation(async (camera: unknown) => { media.published.delete(camera); });
+  const stop = vi.spyOn(track, "stop");
+  const join = (identity: string) => { media.others.set(identity, { identity }); media.events.ParticipantConnected({ identity }); };
+  const leave = (identity: string) => { media.others.delete(identity); media.events.ParticipantDisconnected({ identity }); };
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  media.others.clear(); media.others.set("remote-phone-other", { identity: "remote-phone-other" }); // Another camera watches nothing.
+  const camera = new PhoneCamera("t", { desktop: true });
+  await camera.connect("pair");
+  expect(media.publish).not.toHaveBeenCalled();
+  expect(camera.getSnapshot().stream).not.toBeNull();
+
+  join("remote-user-2"); join("remote-spectator-3"); await settle();
+  expect(media.publish).toHaveBeenCalledOnce();
+  leave("remote-user-2"); await settle();
+  expect(media.unpublish).not.toHaveBeenCalled(); // One viewer is still there.
+  leave("remote-spectator-3"); await settle();
+  expect(media.unpublish).toHaveBeenCalledExactlyOnceWith(media.publish.mock.calls[0][0], false);
+  expect(stop).not.toHaveBeenCalled();
+  expect(camera.getSnapshot().stream).not.toBeNull();
+
+  join("remote-user-2"); await settle();
+  expect(media.publish).toHaveBeenCalledTimes(2);
+  expect(media.publish.mock.calls[1][0]).toBe(media.publish.mock.calls[0][0]);
+  camera.dispose();
+
+  // A phone always publishes: its behaviour does not change.
+  media.publish.mockClear(); media.published.clear(); media.others.clear(); sessionStorage.clear();
+  const phone = new PhoneCamera("t");
+  await phone.connect("pair");
+  expect(media.publish).toHaveBeenCalledOnce();
+  phone.dispose();
+});
 
 it("publishes the desktop webcam again as VP8 when H.264 makes no frames", async () => {
   vi.useFakeTimers();

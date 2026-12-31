@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server as HttpServer } from "node:http";
 import { WebSocket, type RawData } from "ws";
 import { Server as SocketIOServer } from "socket.io";
@@ -88,6 +88,7 @@ async function setup(overrides: Partial<RemoteVideoRelayOptions> = {}): Promise<
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const c of clients.splice(0)) c.close();
   if (current) {
     await current.relay.close();
@@ -270,7 +271,10 @@ describe("remote video relay frames", () => {
     expect(got).toEqual([[0x03], [0xd3]]);
   });
 
-  it("drops delta frames for a backed-up viewer but still sends keyframes", async () => {
+  it("drops deltas for a backed-up viewer, also keyframes when it is far behind, and resumes once it drains", async () => {
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
     const { url, relay } = await setup({ keyframeRequestIntervalMs: 0 });
     const pub = await publisher(url);
     const before = new Set(relay.wss.clients);
@@ -280,30 +284,63 @@ describe("remote video relay frames", () => {
     Object.defineProperty(serverSide, "bufferedAmount", { configurable: true, get: () => buffered });
     await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC); // The join request.
     const videoPayloads = async () => (await view.client.drain()).filter(f => f.type === RemoteVideoType.VIDEO).map(f => [...f.payload]);
+    const keyframeRequests = async () => (await pub.client.drain()).filter(f => f.type === RemoteVideoType.DATA && decodeRemoteVideoJson<Envelope>(f.payload)?.topic === REMOTE_VIDEO_CONTROL_TOPIC).length;
 
     pub.client.send(video(KEY, bytes(0x01)));
     pub.client.send(video(0, bytes(0xd1)));
     expect(await videoPayloads()).toEqual([[0x01], [0xd1]]);
 
-    buffered = 600_000;
+    // Backed up: the delta is skipped, the keyframe still goes. A slow viewer asks for a keyframe at most every 2 s.
+    buffered = 300_000;
     pub.client.send(video(0, bytes(0xd2)));
     pub.client.send(video(KEY, bytes(0x02)));
     expect(await videoPayloads()).toEqual([[0x02]]);
-    expect((await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC)).envelope.payload).toEqual({ type: "keyframe-request" });
-
-    // The buffer drains: deltas after the keyframe flow again.
-    buffered = 0;
+    expect(await keyframeRequests()).toBe(0);
+    skew = 3000;
     pub.client.send(video(0, bytes(0xd3)));
-    expect([...(await view.client.nextFrame(RemoteVideoType.VIDEO)).payload]).toEqual([0xd3]);
-    // A skipped delta breaks the chain, so later deltas wait for the next keyframe even with an empty buffer.
-    buffered = 600_000;
-    pub.client.send(video(0, bytes(0xd4)));
-    await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC); // The relay has handled 0xd4.
+    expect(await keyframeRequests()).toBe(1);
+
+    // A skipped delta breaks the chain: later deltas wait for the next keyframe even with an empty buffer.
     buffered = 0;
-    pub.client.send(video(0, bytes(0xd5)));
+    pub.client.send(video(0, bytes(0xd4)));
     pub.client.send(video(KEY, bytes(0x03)));
+    pub.client.send(video(0, bytes(0xd5)));
+    expect(await videoPayloads()).toEqual([[0x03], [0xd5]]);
+
+    // Far behind: no keyframe either, and the deltas after it wait.
+    buffered = 600_000;
+    pub.client.send(video(KEY, bytes(0x04)));
+    expect(await videoPayloads()).toEqual([]);
+    buffered = 0;
     pub.client.send(video(0, bytes(0xd6)));
-    expect(await videoPayloads()).toEqual([[0x03], [0xd6]]);
+    pub.client.send(video(KEY, bytes(0x05)));
+    pub.client.send(video(0, bytes(0xd7)));
+    expect(await videoPayloads()).toEqual([[0x05], [0xd7]]);
+  });
+
+  it("sends a combined config keyframe also to a badly backed-up viewer", async () => {
+    const { url, relay } = await setup();
+    const pub = await publisher(url);
+    const before = new Set(relay.wss.clients);
+    const view = await viewer(url, viewerToken({ userId: 20, seat: null }));
+    const serverSide = [...relay.wss.clients].find(ws => !before.has(ws))!;
+    let buffered = 0;
+    Object.defineProperty(serverSide, "bufferedAmount", { configurable: true, get: () => buffered });
+    const received = async () => (await view.client.drain()).filter(f => f.type === RemoteVideoType.VIDEO).map(f => [f.flags, ...f.payload]);
+
+    // An H.264 description, then a change to a stream with the config in-band.
+    pub.client.send(video(CONFIG, bytes(0xc0)));
+    pub.client.send(video(KEY, bytes(0x01)));
+    expect(await received()).toEqual([[CONFIG, 0xc0], [KEY, 0x01]]);
+    buffered = 600_000;
+    pub.client.send(video(CONFIG | KEY, bytes(0x02)));
+    pub.client.send(video(0, bytes(0xd1)));
+    pub.client.send(video(KEY, bytes(0x03)));
+    expect(await received()).toEqual([[CONFIG | KEY, 0x02]]);
+    buffered = 0;
+    pub.client.send(video(0, bytes(0xd2)));
+    pub.client.send(video(KEY, bytes(0x04)));
+    expect(await received()).toEqual([[KEY, 0x04]]);
   });
 
   it("replaces an older publisher on the same seat", async () => {

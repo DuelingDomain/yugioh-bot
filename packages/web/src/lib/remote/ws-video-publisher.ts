@@ -8,8 +8,9 @@ import {
  * Publishes the companion camera to the `/remote-video` WebSocket relay (packages/ws/src/remote-video-relay.ts).
  * Verified Discord Activities have no WebRTC, so they watch this stream instead of LiveKit.
  *
- * Video: WebCodecs VP8 (or H.264 Baseline Annex B) at up to 1280×720, 24 fps, a keyframe every 48 frames and on
- * every relay `keyframe-request`. Without a working `VideoEncoder`: JPEG stills at 15 fps.
+ * Video: WebCodecs VP8 (or H.264 Baseline Annex B), a keyframe every 30 frames and on every relay `keyframe-request`.
+ * Normally 1280×720 at 20 fps and 850 kbit/s; a slow PC or uplink steps down (see `TIERS`). Without a working
+ * `VideoEncoder`: JPEG stills at up to 640×360, 10 fps.
  * Data: `remote.phone.v1` messages go both ways, so ready/capture/answer work the same as over LiveKit.
  */
 
@@ -33,14 +34,30 @@ export type WsVideoPublisherOptions = {
 /** Closes that a reconnect cannot fix: bad/expired token, revoked pair, or a newer camera took the seat. */
 const FINAL_CLOSES = new Set([4401, 4403, 4409]);
 const REPLACED = 4409;
-const VIDEO_FPS = 20;
-const JPEG_FPS = 15;
+/** Encode profiles, best first. Tier 0 is the normal picture. Sustained pressure steps down, a long clean run steps back up. */
+const TIERS = [
+  { width: 1280, height: 720, fps: 20, bitrate: 850_000 },
+  { width: 960, height: 540, fps: 15, bitrate: 500_000 },
+  { width: 640, height: 360, fps: 12, bitrate: 300_000 },
+] as const;
+/** JPEG stills encode on the main thread and take far more bytes than video: always small. */
+const JPEG = { width: 640, height: 360, fps: 10, quality: 0.65 } as const;
 const KEYFRAME_EVERY = 30;
-const BITRATE = 850_000;
-const MAX_WIDTH = 1280, MAX_HEIGHT = 720;
 const BACKPRESSURE_BYTES = 96_000;
 const MAX_ENCODE_QUEUE = 2;
-const JPEG_QUALITY = 0.72;
+/** At least this many frames dropped for pressure, over at least this long, step one tier down. */
+const PRESSURE_DROPS = 6;
+const PRESSURE_MS = 3000;
+/** This long without a drop ends a pressure run. This long without a frame also restarts the clean time. */
+const PRESSURE_GAP_MS = 2000;
+/** Clean time before the first try of a higher tier. */
+const RECOVERY_MS = 20_000;
+/**
+ * A step down this soon after a step up is a failed try: the next wait doubles, up to the maximum. A higher tier that stays
+ * clean this long sets the wait back.
+ */
+const PROBE_MS = 30_000;
+const RECOVERY_MAX_MS = 240_000;
 /** If a configured encoder produces no output for this long (e.g., broken HW encoder on Windows/Firefox), advance to the next codec. */
 const ENCODE_STALL_MS = 2500;
 
@@ -61,7 +78,7 @@ type EncoderCtor = {
 type TrackProcessorCtor = new (init: { track: MediaStreamTrack; maxBufferSize?: number }) => { readable: ReadableStream<Frame> };
 type FrameCallbackVideo = HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number; cancelVideoFrameCallback?: (id: number) => void };
 type Canvas = HTMLCanvasElement | OffscreenCanvas;
-type Codec = { config: Omit<EncoderConfig, "width" | "height">; wire: RemoteVideoCodec };
+type Codec = { config: Omit<EncoderConfig, "width" | "height" | "bitrate" | "framerate">; wire: RemoteVideoCodec };
 
 const webCodecs = () => {
   const g = globalThis as unknown as { VideoEncoder?: EncoderCtor; VideoFrame?: FrameCtor };
@@ -70,12 +87,14 @@ const webCodecs = () => {
 const CODECS: Codec[] = [
   // Prefer GPU hardware encoding first, then explicit software VP8 (Firefox/Windows `prefer-hardware` can report
   // supported yet fail or stall in MediaFoundation), then unpinned fallbacks before JPEG stills.
-  { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.VP8 },
-  { config: { codec: "avc1.42001f", avc: { format: "annexb" }, bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.H264 },
-  { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-software" }, wire: RemoteVideoCodec.VP8 },
-  { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime" }, wire: RemoteVideoCodec.VP8 },
-  { config: { codec: "avc1.42001f", avc: { format: "annexb" }, bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime" }, wire: RemoteVideoCodec.H264 },
+  { config: { codec: "vp8", latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.VP8 },
+  { config: { codec: "avc1.42001f", avc: { format: "annexb" }, latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.H264 },
+  { config: { codec: "vp8", latencyMode: "realtime", hardwareAcceleration: "prefer-software" }, wire: RemoteVideoCodec.VP8 },
+  { config: { codec: "vp8", latencyMode: "realtime" }, wire: RemoteVideoCodec.VP8 },
+  { config: { codec: "avc1.42001f", avc: { format: "annexb" }, latencyMode: "realtime" }, wire: RemoteVideoCodec.H264 },
 ];
+const encoderConfig = (codec: Codec, size: { width: number; height: number }, tier: number): EncoderConfig =>
+  ({ ...codec.config, ...size, bitrate: TIERS[tier].bitrate, framerate: TIERS[tier].fps });
 const isAnnexB = (bytes: Uint8Array) =>
   (bytes.byteLength >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 1) ||
   (bytes.byteLength >= 3 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1);
@@ -109,10 +128,10 @@ const wire = (frame: Uint8Array) => frame as Uint8Array<ArrayBuffer>;
 function toBytes(source: ArrayBuffer | ArrayBufferView) {
   return source instanceof ArrayBuffer ? new Uint8Array(source).slice() : new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice();
 }
-/** Fits the source in 1280×720 (either orientation), even sides for the encoders. */
-function fit(width: number, height: number) {
+/** Fits the source in the box (either orientation), even sides for the encoders. */
+function fit(width: number, height: number, box: { width: number; height: number }) {
   const landscape = width >= height;
-  const scale = Math.min(1, (landscape ? MAX_WIDTH : MAX_HEIGHT) / width, (landscape ? MAX_HEIGHT : MAX_WIDTH) / height);
+  const scale = Math.min(1, (landscape ? box.width : box.height) / width, (landscape ? box.height : box.width) / height);
   const even = (v: number) => Math.max(2, Math.floor(v * scale / 2) * 2);
   return { width: even(width), height: even(height) };
 }
@@ -125,8 +144,8 @@ function context2d(canvas: Canvas) {
 }
 function jpegBlob(canvas: Canvas): Promise<Blob | null> {
   // OffscreenCanvas encodes at once; HTMLCanvasElement.toBlob can wait for an idle task.
-  if ("convertToBlob" in canvas) return canvas.convertToBlob({ type: "image/jpeg", quality: JPEG_QUALITY });
-  return new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY));
+  if ("convertToBlob" in canvas) return canvas.convertToBlob({ type: "image/jpeg", quality: JPEG.quality });
+  return new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", JPEG.quality));
 }
 
 export class WsVideoPublisher {
@@ -152,6 +171,7 @@ export class WsVideoPublisher {
   private codecIndex = -1;
   private failedCodecs = new Set<number>();
   private encodedSize?: { width: number; height: number };
+  private encodedTier = 0;
   private configuring = false;
   private useJpeg = false;
   private forceKeyframe = true;
@@ -162,6 +182,17 @@ export class WsVideoPublisher {
   private scaleCanvas?: Canvas;
   private jpegBusy = false;
   private jpegCanvas?: Canvas;
+
+  // Quality tier under CPU or uplink pressure. It stays over a reconnect and a table switch: the PC and the link are the same.
+  private tier = 0;
+  private drops = 0;
+  private pressureSince = 0;
+  private droppedAt = 0;
+  private cleanSince = 0;
+  private sampledAt = -Infinity;
+  private recoveryMs = RECOVERY_MS;
+  /** When the last step up happened, while its higher tier is still on trial. */
+  private steppedUpAt?: number;
 
   constructor(private options: WsVideoPublisherOptions = {}) {}
 
@@ -384,12 +415,12 @@ export class WsVideoPublisher {
       let id = 0, last = performance.now();
       const tick = () => { if (!live()) return; last = performance.now(); this.onSourceFrame(video); id = video.requestVideoFrameCallback!(tick); };
       id = video.requestVideoFrameCallback(tick);
-      // rVFC stops in a hidden/covered tab (e.g. Firefox behind Discord): a worker timer keeps feeding frames at 20 fps.
-      const stopTimer = startPumpTimer(() => { if (live() && performance.now() - last > 500) this.onSourceFrame(video); }, Math.round(1000 / VIDEO_FPS));
+      // rVFC stops in a hidden/covered tab (e.g. Firefox behind Discord): a worker timer keeps feeding frames.
+      const stopTimer = startPumpTimer(() => { if (live() && performance.now() - last > 500) this.onSourceFrame(video); }, Math.round(1000 / TIERS[0].fps));
       this.stopPumpSource = () => { video.cancelVideoFrameCallback?.(id); stopTimer(); };
       return;
     }
-    const stopTimer = startPumpTimer(() => { if (live()) this.onSourceFrame(video); }, Math.round(1000 / VIDEO_FPS));
+    const stopTimer = startPumpTimer(() => { if (live()) this.onSourceFrame(video); }, Math.round(1000 / TIERS[0].fps));
     this.stopPumpSource = stopTimer;
   }
 
@@ -404,7 +435,7 @@ export class WsVideoPublisher {
     const frame = source instanceof HTMLVideoElement ? undefined : source;
     try {
       if (this.mode !== "video" || !this.connected) return;
-      const now = performance.now(), interval = 1000 / (this.useJpeg ? JPEG_FPS : VIDEO_FPS);
+      const now = performance.now(), interval = 1000 / (this.useJpeg ? JPEG.fps : TIERS[this.tier].fps);
       // A few ms early is fine (30 fps cameras); a long gap restarts the schedule.
       if (now < this.nextDue - 8) return;
       this.nextDue = now - this.nextDue > interval ? now + interval : this.nextDue + interval;
@@ -419,13 +450,43 @@ export class WsVideoPublisher {
     }
   }
 
+  // ---- Quality tier ----
+
+  /** One paced frame: dropped for pressure, or handed to the encoder while the uplink was clear. */
+  private trackPressure(pressured: boolean, now: number) {
+    // The stream paused (camera off, reconnect, stalled page): that time is neither pressure nor clean.
+    if (now - this.sampledAt > PRESSURE_GAP_MS) { this.drops = 0; this.cleanSince = now; }
+    this.sampledAt = now;
+    if (!pressured) {
+      if (this.steppedUpAt !== undefined && now - this.cleanSince >= PROBE_MS) { this.steppedUpAt = undefined; this.recoveryMs = RECOVERY_MS; }
+      if (this.tier > 0 && now - this.cleanSince >= this.recoveryMs) this.setTier(this.tier - 1, now);
+      return;
+    }
+    if (!this.drops || now - this.droppedAt > PRESSURE_GAP_MS) { this.drops = 0; this.pressureSince = now; }
+    this.drops++; this.droppedAt = now; this.cleanSince = now;
+    if (this.tier < TIERS.length - 1 && this.drops >= PRESSURE_DROPS && now - this.pressureSince >= PRESSURE_MS) this.setTier(this.tier + 1, now);
+  }
+
+  /** The next frame configures a new encoder for the tier, which starts with a keyframe. */
+  private setTier(tier: number, now: number) {
+    if (tier < this.tier) this.steppedUpAt = now;
+    else {
+      if (this.steppedUpAt !== undefined && now - this.steppedUpAt < PROBE_MS) this.recoveryMs = Math.min(this.recoveryMs * 2, RECOVERY_MAX_MS);
+      this.steppedUpAt = undefined;
+    }
+    this.tier = tier;
+    this.drops = 0; this.cleanSince = now;
+  }
+
   // ---- WebCodecs ----
 
   private encodeFrame(source: Frame | HTMLVideoElement, sourceWidth: number, sourceHeight: number) {
-    const size = fit(sourceWidth, sourceHeight);
+    const tier = this.tier;
+    const size = fit(sourceWidth, sourceHeight, TIERS[tier]);
     const encoder = this.encoder;
-    if (!encoder || encoder.state !== "configured" || this.encodedSize?.width !== size.width || this.encodedSize?.height !== size.height) {
-      if (!this.configuring) void this.configure(size);
+    // A small source keeps its size over tiers, so the tier counts too.
+    if (!encoder || encoder.state !== "configured" || this.encodedTier !== tier || this.encodedSize?.width !== size.width || this.encodedSize?.height !== size.height) {
+      if (!this.configuring) void this.configure(size, tier);
       return;
     }
     const nowMs = performance.now();
@@ -437,10 +498,13 @@ export class WsVideoPublisher {
         return;
       }
     }
-    if (encoder.encodeQueueSize > MAX_ENCODE_QUEUE) return;
+    if (encoder.encodeQueueSize > MAX_ENCODE_QUEUE) { this.trackPressure(true, nowMs); return; }
     const keyFrame = this.forceKeyframe || this.framesSinceKey >= KEYFRAME_EVERY;
+    const backedUp = (this.ws?.bufferedAmount ?? 0) > BACKPRESSURE_BYTES;
     // A skipped input frame never reaches the encoder, so the delta chain stays whole.
-    if (!keyFrame && (this.ws?.bufferedAmount ?? 0) > BACKPRESSURE_BYTES) return;
+    if (!keyFrame && backedUp) { this.trackPressure(true, nowMs); return; }
+    // A keyframe goes also into a backed-up socket: that is neither a drop nor clean streaming.
+    if (!backedUp) this.trackPressure(false, nowMs);
     const api = webCodecs()!;
     const timestamp = Math.round(nowMs * 1000);
     let input: Frame | undefined;
@@ -468,19 +532,19 @@ export class WsVideoPublisher {
     }
   }
 
-  private async configure(size: { width: number; height: number }) {
+  private async configure(size: { width: number; height: number }, tier: number) {
     const api = webCodecs();
     if (!api) { this.toJpeg(); return; }
     this.configuring = true;
     try {
       let codec = this.codecIndex >= 0 && !this.failedCodecs.has(this.codecIndex) ? this.codec : undefined;
       let chosenIndex = codec ? this.codecIndex : -1;
-      if (!codec || !(await this.supported(api.Encoder, { ...codec.config, ...size }))) {
+      if (!codec || !(await this.supported(api.Encoder, encoderConfig(codec, size, tier)))) {
         codec = undefined;
         chosenIndex = -1;
         for (let i = 0; i < CODECS.length; i++) {
           if (this.failedCodecs.has(i)) continue;
-          if (await this.supported(api.Encoder, { ...CODECS[i].config, ...size })) { codec = CODECS[i]; chosenIndex = i; break; }
+          if (await this.supported(api.Encoder, encoderConfig(CODECS[i], size, tier))) { codec = CODECS[i]; chosenIndex = i; break; }
         }
       }
       if (this.disposed) return;
@@ -492,8 +556,8 @@ export class WsVideoPublisher {
         error: () => { if (encoder === this.encoder) this.failCurrentCodec(); },
       });
       this.codecIndex = chosenIndex;
-      encoder.configure({ ...chosen.config, ...size });
-      this.encoder = encoder; this.codec = chosen; this.encodedSize = size;
+      encoder.configure(encoderConfig(chosen, size, tier));
+      this.encoder = encoder; this.codec = chosen; this.encodedSize = size; this.encodedTier = tier;
       this.firstInputAt = 0; this.lastChunkAt = 0; this.chunksOut = 0;
       this.forceKeyframe = true;
     } catch {
@@ -554,7 +618,7 @@ export class WsVideoPublisher {
 
   private sendJpeg(source: Frame | HTMLVideoElement, sourceWidth: number, sourceHeight: number) {
     if (this.jpegBusy || (this.ws?.bufferedAmount ?? 0) > BACKPRESSURE_BYTES) return;
-    const size = fit(sourceWidth, sourceHeight);
+    const size = fit(sourceWidth, sourceHeight, JPEG);
     const canvas = this.jpegCanvas && this.jpegCanvas.width === size.width && this.jpegCanvas.height === size.height ? this.jpegCanvas : (this.jpegCanvas = makeCanvas(size.width, size.height));
     const ctx = context2d(canvas);
     if (!ctx) return;

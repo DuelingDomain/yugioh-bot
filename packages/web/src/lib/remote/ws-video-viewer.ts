@@ -23,7 +23,7 @@ export const isWebRtcAvailable = () => typeof window !== "undefined" && typeof w
 /** Largest canvas side. The relay limits a frame to 256 KB, so a real stream never comes near it. */
 const MAX_SIDE = 4096;
 /** Frames waiting in a decoder before the viewer gives up on the chain and waits for the next keyframe. */
-const MAX_DECODE_QUEUE = 4;
+const MAX_DECODE_QUEUE = 6;
 /** JPEG frames decoding at the same time. A newer frame never waits for an older one: older results are dropped. */
 const MAX_JPEG_IN_FLIGHT = 2;
 const AUTH_TIMEOUT_MS = 10_000;
@@ -113,6 +113,8 @@ export class WsRemoteVideoTrack {
   drawFrame(frame: Drawable, width: number, height: number) {
     try {
       if (this.disposed || !this.canvas) return;
+      // A hidden page shows nothing: skip the GPU work. The first picture is always drawn, so the track can appear.
+      if (typeof document !== "undefined" && document.hidden && this.frames > 0) return;
       const size = sizeOf(frame);
       const w = clampSide(width || size.width), h = clampSide(height || size.height);
       if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
