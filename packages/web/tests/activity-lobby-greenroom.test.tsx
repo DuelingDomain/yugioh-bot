@@ -179,8 +179,8 @@ it("gives a lone DuelCam player Try solo demo, the fan-made disclaimer and Priva
   expect(footer).toHaveTextContent("Dueling Domain is an unofficial fan-made tabletop companion. Not affiliated with or endorsed by Konami, Discord, or YGOPRODeck.");
   expect(within(footer).getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "https://duelingdomain.com/privacy");
   expect(within(footer).getByRole("link", { name: "Terms" })).toHaveAttribute("href", "https://duelingdomain.com/terms");
-  // The camera hero: a no-camera hint and plain platform words.
-  expect(screen.getByTestId("activity-no-camera-hint")).toHaveTextContent("No camera? Choose No camera below to explore the virtual board.");
+  // The virtual board hint is hidden while VIRTUAL_FIELD_ENABLED is false.
+  expect(screen.queryByTestId("activity-no-camera-hint")).toBeNull();
   const page = screen.getByTestId("remote-lobby-room");
   expect(page.textContent).not.toMatch(/workaround|bypass|unlock|scrape|Discord does not let/i);
   expect(page.textContent).not.toMatch(/Solo test/);

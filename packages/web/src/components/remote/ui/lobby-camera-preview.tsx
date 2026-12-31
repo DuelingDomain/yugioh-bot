@@ -36,7 +36,7 @@ import type { LobbySetup } from "./lobby-checklist";
 import s from "./lobby-camera-preview.module.css";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
-import { PHONE_CAMERA_ENABLED } from "./hidden-controls";
+import { PHONE_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
 import g from "./activity-greenroom.module.css";
 
 export type CameraMode = "webcam" | "phone" | "manual";
@@ -577,7 +577,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone }: { room: Remot
         {opened ? <p aria-hidden>{seconds > 0 ? `The link works for ${seconds} s.` : "The link expired. Open it again."}</p> : null}
       </> : rememberedOpen ? <p>Its camera window is open. The video shows here in a few seconds.</p>
         : <><p>Point a camera at your play mat. Your webcam opens in your browser and shows here.</p>
-          <p data-testid="activity-no-camera-hint">No camera? Choose No camera below to explore the virtual board.</p></>}
+          {VIRTUAL_FIELD_ENABLED ? <p data-testid="activity-no-camera-hint">No camera? Choose No camera below to explore the virtual board.</p> : null}</>}
       {error ? <p className={s.err} role="alert">{error}</p> : null}
     </StageHero>
     {forgetRow ? <DockSlot name="device">{forgetRow}</DockSlot> : null}

@@ -41,13 +41,15 @@ const MAX_WIDTH = 1280, MAX_HEIGHT = 720;
 const BACKPRESSURE_BYTES = 96_000;
 const MAX_ENCODE_QUEUE = 2;
 const JPEG_QUALITY = 0.72;
+/** If a configured encoder produces no output for this long (e.g., broken HW encoder on Windows/Firefox), advance to the next codec. */
+const ENCODE_STALL_MS = 2500;
 
 // Minimal WebCodecs / Insertable Streams shapes: lib.dom versions differ, and MediaStreamTrackProcessor is not in it.
 type Frame = { readonly displayWidth: number; readonly displayHeight: number; readonly timestamp: number; close(): void };
 type FrameCtor = new (source: CanvasImageSource | OffscreenCanvas, init: { timestamp: number }) => Frame;
 type Chunk = { readonly type: "key" | "delta"; readonly timestamp: number; readonly byteLength: number; copyTo(dest: Uint8Array): void };
 type ChunkMetadata = { decoderConfig?: { description?: ArrayBuffer | ArrayBufferView } };
-type EncoderConfig = { codec: string; width: number; height: number; bitrate: number; framerate: number; latencyMode: "realtime"; hardwareAcceleration?: "prefer-hardware" | "no-preference"; avc?: { format: "annexb" | "avc" } };
+type EncoderConfig = { codec: string; width: number; height: number; bitrate: number; framerate: number; latencyMode: "realtime"; hardwareAcceleration?: "prefer-hardware" | "prefer-software" | "no-preference"; avc?: { format: "annexb" | "avc" } };
 type Encoder = {
   readonly state: "unconfigured" | "configured" | "closed"; readonly encodeQueueSize: number;
   configure(config: EncoderConfig): void; encode(frame: Frame, options?: { keyFrame?: boolean }): void; close(): void;
@@ -66,12 +68,42 @@ const webCodecs = () => {
   return g.VideoEncoder && g.VideoFrame ? { Encoder: g.VideoEncoder, Frame: g.VideoFrame } : null;
 };
 const CODECS: Codec[] = [
-  // Prefer GPU hardware encoding first (with software fallback) so the Companion tab doesn't starve CPU/OBS.
+  // Prefer GPU hardware encoding first, then explicit software VP8 (Firefox/Windows `prefer-hardware` can report
+  // supported yet fail or stall in MediaFoundation), then unpinned fallbacks before JPEG stills.
   { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.VP8 },
   { config: { codec: "avc1.42001f", avc: { format: "annexb" }, bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-hardware" }, wire: RemoteVideoCodec.H264 },
+  { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime", hardwareAcceleration: "prefer-software" }, wire: RemoteVideoCodec.VP8 },
   { config: { codec: "vp8", bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime" }, wire: RemoteVideoCodec.VP8 },
   { config: { codec: "avc1.42001f", avc: { format: "annexb" }, bitrate: BITRATE, framerate: VIDEO_FPS, latencyMode: "realtime" }, wire: RemoteVideoCodec.H264 },
 ];
+const isAnnexB = (bytes: Uint8Array) =>
+  (bytes.byteLength >= 4 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 0 && bytes[3] === 1) ||
+  (bytes.byteLength >= 3 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1);
+/** Background-safe frame timer for browsers without MediaStreamTrackProcessor (Firefox): uses a Web Worker so Discord covering the window does not throttle it to 1 fps. */
+function startPumpTimer(tick: () => void, ms: number): () => void {
+  const interval = Math.max(16, Math.round(ms));
+  if (typeof Worker === "function" && typeof URL?.createObjectURL === "function") {
+    let worker: Worker | undefined;
+    let url = "";
+    try {
+      url = URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${interval});`], { type: "text/javascript" }));
+      worker = new Worker(url);
+      worker.onmessage = () => tick();
+      return () => { worker?.terminate(); URL.revokeObjectURL(url); };
+    } catch {
+      if (url) URL.revokeObjectURL(url);
+    }
+  }
+  const timer = setInterval(tick, interval);
+  return () => clearInterval(timer);
+}
+function makeScaleCanvas(width: number, height: number): Canvas {
+  // Prefer an HTMLCanvasElement for HTMLVideoElement -> VideoFrame staging: avoids OffscreenCanvas/MediaFoundation quirks in Firefox.
+  if (typeof document !== "undefined") {
+    const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height; return canvas;
+  }
+  return makeCanvas(width, height);
+}
 /** `encodeRemoteVideoFrame` always allocates a plain ArrayBuffer, which `WebSocket.send` takes. */
 const wire = (frame: Uint8Array) => frame as Uint8Array<ArrayBuffer>;
 function toBytes(source: ArrayBuffer | ArrayBufferView) {
@@ -117,11 +149,16 @@ export class WsVideoPublisher {
   // Encoder.
   private encoder?: Encoder;
   private codec?: Codec;
+  private codecIndex = -1;
+  private failedCodecs = new Set<number>();
   private encodedSize?: { width: number; height: number };
   private configuring = false;
   private useJpeg = false;
   private forceKeyframe = true;
   private framesSinceKey = 0;
+  private firstInputAt = 0;
+  private lastChunkAt = 0;
+  private chunksOut = 0;
   private scaleCanvas?: Canvas;
   private jpegBusy = false;
   private jpegCanvas?: Canvas;
@@ -340,20 +377,20 @@ export class WsVideoPublisher {
     this.elementPump(video, gen);
   }
 
-  /** 2) requestVideoFrameCallback, else 3) a timer at the target frame rate. */
+  /** 2) requestVideoFrameCallback, else 3) a background-safe timer at the target frame rate. */
   private elementPump(video: FrameCallbackVideo, gen: number) {
     const live = () => gen === this.pumpGen && !this.disposed;
     if (typeof video.requestVideoFrameCallback === "function") {
       let id = 0, last = performance.now();
       const tick = () => { if (!live()) return; last = performance.now(); this.onSourceFrame(video); id = video.requestVideoFrameCallback!(tick); };
       id = video.requestVideoFrameCallback(tick);
-      // rVFC stops in a hidden tab (and may not run for a video outside the page): the timer covers those gaps.
-      const timer = setInterval(() => { if (live() && performance.now() - last > 500) this.onSourceFrame(video); }, Math.round(1000 / VIDEO_FPS));
-      this.stopPumpSource = () => { video.cancelVideoFrameCallback?.(id); clearInterval(timer); };
+      // rVFC stops in a hidden/covered tab (e.g. Firefox behind Discord): a worker timer keeps feeding frames at 20 fps.
+      const stopTimer = startPumpTimer(() => { if (live() && performance.now() - last > 500) this.onSourceFrame(video); }, Math.round(1000 / VIDEO_FPS));
+      this.stopPumpSource = () => { video.cancelVideoFrameCallback?.(id); stopTimer(); };
       return;
     }
-    const timer = setInterval(() => { if (live()) this.onSourceFrame(video); }, Math.round(1000 / VIDEO_FPS));
-    this.stopPumpSource = () => clearInterval(timer);
+    const stopTimer = startPumpTimer(() => { if (live()) this.onSourceFrame(video); }, Math.round(1000 / VIDEO_FPS));
+    this.stopPumpSource = stopTimer;
   }
 
   private stopPump() {
@@ -391,17 +428,28 @@ export class WsVideoPublisher {
       if (!this.configuring) void this.configure(size);
       return;
     }
+    const nowMs = performance.now();
+    if (this.firstInputAt > 0) {
+      const stalledBeforeFirst = this.chunksOut === 0 && nowMs - this.firstInputAt > ENCODE_STALL_MS;
+      const stalledMidStream = encoder.encodeQueueSize > MAX_ENCODE_QUEUE && this.lastChunkAt > 0 && nowMs - this.lastChunkAt > ENCODE_STALL_MS;
+      if (stalledBeforeFirst || stalledMidStream) {
+        this.failCurrentCodec();
+        return;
+      }
+    }
     if (encoder.encodeQueueSize > MAX_ENCODE_QUEUE) return;
     const keyFrame = this.forceKeyframe || this.framesSinceKey >= KEYFRAME_EVERY;
     // A skipped input frame never reaches the encoder, so the delta chain stays whole.
     if (!keyFrame && (this.ws?.bufferedAmount ?? 0) > BACKPRESSURE_BYTES) return;
     const api = webCodecs()!;
-    const timestamp = Math.round(performance.now() * 1000);
+    const timestamp = Math.round(nowMs * 1000);
     let input: Frame | undefined;
     try {
-      if (size.width !== sourceWidth || size.height !== sourceHeight) {
-        // Not every encoder scales its input: draw it at the encoded size.
-        const canvas = this.scaleCanvas && this.scaleCanvas.width === size.width && this.scaleCanvas.height === size.height ? this.scaleCanvas : (this.scaleCanvas = makeCanvas(size.width, size.height));
+      // Stage HTMLVideoElement (Firefox / non-MediaStreamTrackProcessor path) or resized VideoFrames through a 2D canvas.
+      // Direct `new VideoFrame(HTMLVideoElement)` is unreliable in Firefox/Windows WebCodecs.
+      const needsCanvas = source instanceof HTMLVideoElement || size.width !== sourceWidth || size.height !== sourceHeight;
+      if (needsCanvas) {
+        const canvas = this.scaleCanvas && this.scaleCanvas.width === size.width && this.scaleCanvas.height === size.height ? this.scaleCanvas : (this.scaleCanvas = makeScaleCanvas(size.width, size.height));
         const ctx = context2d(canvas);
         if (!ctx) throw new Error("No 2D context");
         ctx.drawImage(source as CanvasImageSource, 0, 0, size.width, size.height);
@@ -410,10 +458,11 @@ export class WsVideoPublisher {
         input = new api.Frame(source as CanvasImageSource, { timestamp });
       }
       encoder.encode(input, { keyFrame });
+      if (this.firstInputAt === 0) this.firstInputAt = nowMs;
       if (keyFrame) { this.forceKeyframe = false; this.framesSinceKey = 0; }
       this.framesSinceKey++;
     } catch {
-      this.toJpeg();
+      this.failCurrentCodec();
     } finally {
       input?.close();
     }
@@ -424,24 +473,31 @@ export class WsVideoPublisher {
     if (!api) { this.toJpeg(); return; }
     this.configuring = true;
     try {
-      let codec = this.codec;
+      let codec = this.codecIndex >= 0 && !this.failedCodecs.has(this.codecIndex) ? this.codec : undefined;
+      let chosenIndex = codec ? this.codecIndex : -1;
       if (!codec || !(await this.supported(api.Encoder, { ...codec.config, ...size }))) {
         codec = undefined;
-        for (const option of CODECS) if (await this.supported(api.Encoder, { ...option.config, ...size })) { codec = option; break; }
+        chosenIndex = -1;
+        for (let i = 0; i < CODECS.length; i++) {
+          if (this.failedCodecs.has(i)) continue;
+          if (await this.supported(api.Encoder, { ...CODECS[i].config, ...size })) { codec = CODECS[i]; chosenIndex = i; break; }
+        }
       }
       if (this.disposed) return;
-      if (!codec) { this.toJpeg(); return; }
+      if (!codec || chosenIndex < 0) { this.toJpeg(); return; }
       this.closeEncoder();
       const chosen = codec;
       const encoder: Encoder = new api.Encoder({
         output: (chunk, metadata) => this.onChunk(encoder, chosen, size, chunk, metadata),
-        error: () => { if (encoder === this.encoder) this.toJpeg(); },
+        error: () => { if (encoder === this.encoder) this.failCurrentCodec(); },
       });
+      this.codecIndex = chosenIndex;
       encoder.configure({ ...chosen.config, ...size });
       this.encoder = encoder; this.codec = chosen; this.encodedSize = size;
+      this.firstInputAt = 0; this.lastChunkAt = 0; this.chunksOut = 0;
       this.forceKeyframe = true;
     } catch {
-      this.toJpeg();
+      this.failCurrentCodec();
     } finally {
       this.configuring = false;
     }
@@ -453,18 +509,19 @@ export class WsVideoPublisher {
 
   private onChunk(encoder: Encoder, codec: Codec, size: { width: number; height: number }, chunk: Chunk, metadata?: ChunkMetadata) {
     if (encoder !== this.encoder) return;
+    this.chunksOut++;
+    this.lastChunkAt = performance.now();
     const timestampMs = chunk.timestamp / 1000;
-    const description = metadata?.decoderConfig?.description;
-    // Only H.264 in avcC format needs a description. VP8 and H.264 Annex B carry their config in-band: a CONFIG frame
-    // without KEYFRAME would make the viewer configure an avcC decoder for an Annex B stream.
-    if (description && codec.wire === RemoteVideoCodec.H264 && codec.config.avc?.format !== "annexb") {
-      const sent = this.sendVideo(RemoteVideoFlags.CONFIG, codec.wire, timestampMs, size.width, size.height, toBytes(description));
-      if (!sent) this.forceKeyframe = true;
-    }
     if (chunk.byteLength > REMOTE_VIDEO_MAX_FRAME_BYTES) { this.forceKeyframe = true; return; }
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
     const key = chunk.type === "key";
+    const description = metadata?.decoderConfig?.description;
+    // Send H.264 avcC CONFIG when configured as avcC, or when a browser ignored `annexb` and emitted AVCC with a description.
+    if (description && codec.wire === RemoteVideoCodec.H264 && (codec.config.avc?.format !== "annexb" || (key && !isAnnexB(data)))) {
+      const sent = this.sendVideo(RemoteVideoFlags.CONFIG, codec.wire, timestampMs, size.width, size.height, toBytes(description));
+      if (!sent) this.forceKeyframe = true;
+    }
     // A delta that did not go out breaks the chain for every viewer: the next frame is a keyframe.
     if (!this.sendVideo(key ? RemoteVideoFlags.KEYFRAME : 0, codec.wire, timestampMs, size.width, size.height, data)) this.forceKeyframe = true;
   }
@@ -472,7 +529,17 @@ export class WsVideoPublisher {
   private closeEncoder() {
     const encoder = this.encoder;
     this.encoder = undefined; this.encodedSize = undefined;
+    this.firstInputAt = 0; this.lastChunkAt = 0; this.chunksOut = 0;
     if (encoder && encoder.state !== "closed") { try { encoder.close(); } catch { /* Already closed. */ } }
+  }
+
+  /** Marks the active codec broken so the next frame tries the next codec (e.g. HW -> SW VP8), falling back to JPEG once all fail. */
+  private failCurrentCodec() {
+    if (this.codecIndex >= 0) this.failedCodecs.add(this.codecIndex);
+    this.closeEncoder();
+    this.codec = undefined;
+    this.codecIndex = -1;
+    if (this.failedCodecs.size >= CODECS.length) this.toJpeg();
   }
 
   /** WebCodecs is missing or failed: JPEG stills from now on (until dispose). */

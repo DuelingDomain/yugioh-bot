@@ -76,22 +76,18 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.getAllByRole("list", { name: /phases/i })).toHaveLength(1);
   expect(screen.queryByTestId("phase-track-0")).toBeNull();
   expect(screen.queryByTestId("phase-track-1")).toBeNull();
-  // No logo link out of a running duel, no "Remote Duel" crumb. Field (W) toggles the virtual board independently.
+  // No logo link out of a running duel, no "Remote Duel" crumb, and no virtual field toggle while disabled.
   expect(screen.queryByRole("link", { name: /Leave the table/ })).toBeNull();
   expect(screen.queryByText("Remote Duel")).toBeNull();
   expect(within(dock).queryByRole("button", { name: "My field" })).toBeNull();
-  const fieldBtn = screen.getByTestId("view-board");
-  expect(fieldBtn).toHaveAttribute("aria-pressed", "false");
+  expect(screen.queryByTestId("view-board")).toBeNull();
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
-  // Field (W) requires Auto-detect to be enabled first.
   fireEvent.keyDown(document.body, { key: "w" });
-  expect(seat).toHaveAttribute("data-wc");
-  fireEvent.click(fieldBtn);
   expect(seat).toHaveAttribute("data-wc");
 });
 
-it("opens the DuelCam virtual field and my overlay with Auto-detect, webcam-first (64 %), and closes them again with Auto-detect off", () => {
+it("keeps the DuelCam virtual field hidden while Auto-detect still toggles my zone overlay", () => {
   duel({ activity: true, source: true });
   const detect = (enabled: boolean) => act(() => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
   // A stored board choice from the old Board switch does not open the board.
@@ -101,16 +97,9 @@ it("opens the DuelCam virtual field and my overlay with Auto-detect, webcam-firs
   expect(seat).toHaveAttribute("data-wc");
   detect(true);
   expect(readGridPref(true, 1)).toBe(true);
-  expect(seat).not.toHaveAttribute("data-wc");
-  // A camera or phone change hides the detection for a moment: the board stays open and the overlay is not touched.
-  act(() => publishFieldScan({ seat: null, enabled: false, loaded: false, scanning: false, ready: false }));
-  detect(true);
-  expect(seat).not.toHaveAttribute("data-wc");
-  expect(seat).toHaveAttribute("data-split");
-  expect(Number(seat.style.getPropertyValue("--split"))).toBeCloseTo(0.64, 2);
-  // Enlarge field is hidden in DuelCam; Field (W) toggles the virtual field off while Auto-detect stays on.
+  expect(seat).toHaveAttribute("data-wc");
   expect(screen.queryByTestId("view-toggle-1")).toBeNull();
-  // Auto-detect off: the board closes and the overlay goes back to on, as it was before Auto-detect.
+  // Auto-detect off: the overlay goes back to on, as it was before Auto-detect.
   detect(false);
   expect(seat).toHaveAttribute("data-wc");
   expect(readGridPref(true, 1)).toBe(true);
@@ -172,8 +161,7 @@ it("puts my mat switches in my DuelCam seat header and the opponent's Hide and R
   expect(auto).toHaveAttribute("aria-pressed", "false");
   expect(within(mine).getByTestId("seat-gpu-cpu")).toBeInTheDocument();
   expect(within(mine).getByTestId("seat-settings")).toBeInTheDocument();
-  // Field (W) lives in the header alongside Auto-detect so players can toggle the virtual field independently.
-  expect(within(mine).getByTestId("view-board")).toHaveAttribute("aria-pressed", "false");
+  expect(within(mine).queryByTestId("view-board")).toBeNull();
   const setDetection = vi.fn();
   act(() => publishFieldScan({ seat: 0, enabled: false, loaded: true, scanning: false, ready: true, setDetection }));
   fireEvent.click(auto);
@@ -282,7 +270,7 @@ it("keeps the website Settings drawer as before", () => {
   expect(screen.queryByTestId("settings-cards")).toBeNull();
   expect(screen.getByTestId("settings-search")).toBeInTheDocument();
   expect(screen.getByTestId("camera-switch")).toBeInTheDocument();
-  expect(screen.getByTestId("board-switch")).toBeInTheDocument();
+  expect(screen.queryByTestId("board-switch")).toBeNull();
   expect(screen.getByTestId("card-detection")).toBeInTheDocument();
   expect(within(screen.getByTestId("camera-source")).getByTestId("phone-pairing")).toHaveTextContent("No camera (manual)");
 });
@@ -295,7 +283,7 @@ it("keeps the website duel screen as before", () => {
   expect(screen.queryByTestId("phase-track")).toBeNull();
   expect(screen.getByRole("link", { name: /Leave the table/ })).toBeInTheDocument();
   expect(screen.getByText("Remote Duel")).toBeInTheDocument();
-  expect(screen.getByTestId("view-board")).toHaveTextContent("Virtual board");
+  expect(screen.queryByTestId("view-board")).toBeNull();
   expect(screen.queryByTestId("top-zones-toggle")).toBeNull();
   expect(within(screen.getByTestId("rail")).getByTestId("surrender-button")).toBeInTheDocument();
   expect(within(screen.getByTestId("hand-strip-1")).getByText("None")).toBeInTheDocument();

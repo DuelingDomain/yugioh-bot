@@ -43,6 +43,7 @@ import v from "./spectator-table.module.css";
 import { OkBanner, ThinkingCallout, ThinkingChip, useOkHold } from "./think";
 import { RollOverlay, useRollHold } from "./coin-die";
 import { TimeCallOverlay, useTimeCallHold } from "./match-timer";
+import { VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
 import { aliveSeats, chainOf, thinkingSeats } from "./think-model";
 import { inActivity as inDiscordActivity, remoteNavigate, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
@@ -116,15 +117,15 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
   const layers = useLayers();
   const activity = useActivityTableSlot();
   const [webcamChoice, setWebcamOnlyState] = useState(true);
-  // 3-way and 4-way tables show only the cameras: no virtual field, no toggle, no W.
-  const multi = room.seatCount > 2; const webcamOnly = multi || webcamChoice;
+  // 3-way and 4-way tables (or when virtual field is disabled) show only the cameras: no virtual field, no toggle, no W.
+  const multi = room.seatCount > 2; const webcamOnly = !VIRTUAL_FIELD_ENABLED || multi || webcamChoice;
   const [gridOn, setGridOn] = useGridPreference(undefined, false);
   useEffect(() => { try { setWebcamOnlyState(localStorage.getItem(SPECTATOR_WEBCAM_KEY) !== "0"); } catch { /* storage blocked: the default, cameras only */ } }, []);
   const setWebcamOnly = useCallback((next: boolean) => { setWebcamOnlyState(next); try { localStorage.setItem(SPECTATOR_WEBCAM_KEY, next ? "1" : "0"); } catch { /* not remembered */ } }, []);
   const toggleGrid = () => setGridOn(!gridOn);
   // W switches between Both and Webcam only, as for the players.
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (multi || event.repeat || event.key.toLowerCase() !== "w" || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return; setWebcamOnly(!webcamOnly); };
+    const key = (event: KeyboardEvent) => { if (!VIRTUAL_FIELD_ENABLED || multi || event.repeat || event.key.toLowerCase() !== "w" || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return; setWebcamOnly(!webcamOnly); };
     window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
   }, [multi, webcamOnly, setWebcamOnly]);
   const [rv, setRv] = useState<Record<number, ZoneKey>>({});
@@ -306,7 +307,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
           ? <button type="button" className={v.retry} data-testid="spectator-video-retry" onClick={() => video?.retry()}>Try again</button> : null}</p> : null}
         <LpStrip players={players} turnSeat={turnSeat} lp={lp} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />
         {seatIds.map(seat => {
-          const boardOff = tapSeats.split(",").includes(String(seat)), wc = (webcamOnly && !room.seats.find(item => item.seat === seat)?.bot) || boardOff;
+          const boardOff = tapSeats.split(",").includes(String(seat)), wc = !VIRTUAL_FIELD_ENABLED || (webcamOnly && !room.seats.find(item => item.seat === seat)?.bot) || boardOff;
           const twin = state.seats[seat]?.twin ?? [];
           const field = twin.filter(card => ["monster", "extra-monster", "spell-trap", "field", "pendulum"].includes(card.zone));
           const shown = field.filter(card => card.faceUp !== false && cardCode(card)); const hiddenCount = field.filter(card => card.faceUp === false).length;
@@ -323,7 +324,7 @@ function SpectatorTable({ room }: { room: RemoteRoom }) {
               {state.seats[seat]?.eliminated ? <span className={s.tag}>OUT</span> : null}
               <span className={s.sp} />
               {boardOff ? null : <button type="button" className={s.vtog} data-testid={`zone-grid-toggle-${seat}`} aria-pressed={gridOn} aria-label="Show zone grid" onClick={toggleGrid} title="Draw the zone outlines over the cameras"><span className={v.zgLong}>Show zone </span>grid</button>}
-              {multi ? null : <button type="button" className={`${s.vtog} ${s.vhide}`} data-testid={`field-toggle-${seat}`} onClick={() => setWebcamOnly(!webcamOnly)} aria-keyshortcuts="W"
+              {multi || !VIRTUAL_FIELD_ENABLED ? null : <button type="button" className={`${s.vtog} ${s.vhide}`} data-testid={`field-toggle-${seat}`} onClick={() => setWebcamOnly(!webcamOnly)} aria-keyshortcuts="W"
                 title={webcamOnly ? "Show the virtual fields (beta) (W)" : "Hide the virtual fields (beta). The cameras take the screen (W)"}>
                 <span>{webcamOnly ? "Show" : "Hide"} <span className={s.vlong}>virtual </span>field</span> <span className={s.vbeta}>Beta</span> <kbd>W</kbd></button>}
             </header>
