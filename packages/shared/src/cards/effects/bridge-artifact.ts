@@ -8,7 +8,7 @@ import { engineRankingStats } from "./bridge-engine-ranking.js";
 import { bridgeLegal } from "./bridge-engine.js";
 import { CAPABILITY_KEYS, REASON_CAPS, type ArchetypeBridge, type BridgeGraphData, type CardCapability } from "./bridge-types.js";
 
-export const BRIDGE_ARTIFACT_MANIFEST_SHA256 = "4bac77b32c6290bd62915fc1268fcd88524a5cf7df3d15861d6e6881862fa4ea";
+export const BRIDGE_ARTIFACT_MANIFEST_SHA256 = "19fcf39d1c1948612f8daa5c1d55ca2e82521b6b6878e9ade146adfe74b60964";
 export interface BridgeArtifactFile { path: string; records: number; bytes: number; sha256: string; gzipBytes: number; gzipSha256: string }
 export interface BridgeManifest {
   schema_version: 1;
