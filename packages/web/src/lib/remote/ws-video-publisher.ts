@@ -50,7 +50,14 @@ const PRESSURE_DROPS = 6;
 const PRESSURE_MS = 3000;
 /** This long without a drop ends a pressure run. This long without a frame also restarts the clean time. */
 const PRESSURE_GAP_MS = 2000;
+/** Clean time before the first try of a higher tier. */
 const RECOVERY_MS = 20_000;
+/**
+ * A step down this soon after a step up is a failed try: the next wait doubles, up to the maximum. A higher tier that stays
+ * clean this long sets the wait back.
+ */
+const PROBE_MS = 30_000;
+const RECOVERY_MAX_MS = 240_000;
 /** If a configured encoder produces no output for this long (e.g., broken HW encoder on Windows/Firefox), advance to the next codec. */
 const ENCODE_STALL_MS = 2500;
 
@@ -183,6 +190,9 @@ export class WsVideoPublisher {
   private droppedAt = 0;
   private cleanSince = 0;
   private sampledAt = -Infinity;
+  private recoveryMs = RECOVERY_MS;
+  /** When the last step up happened, while its higher tier is still on trial. */
+  private steppedUpAt?: number;
 
   constructor(private options: WsVideoPublisherOptions = {}) {}
 
@@ -448,7 +458,8 @@ export class WsVideoPublisher {
     if (now - this.sampledAt > PRESSURE_GAP_MS) { this.drops = 0; this.cleanSince = now; }
     this.sampledAt = now;
     if (!pressured) {
-      if (this.tier > 0 && now - this.cleanSince >= RECOVERY_MS) this.setTier(this.tier - 1, now);
+      if (this.steppedUpAt !== undefined && now - this.cleanSince >= PROBE_MS) { this.steppedUpAt = undefined; this.recoveryMs = RECOVERY_MS; }
+      if (this.tier > 0 && now - this.cleanSince >= this.recoveryMs) this.setTier(this.tier - 1, now);
       return;
     }
     if (!this.drops || now - this.droppedAt > PRESSURE_GAP_MS) { this.drops = 0; this.pressureSince = now; }
@@ -458,6 +469,11 @@ export class WsVideoPublisher {
 
   /** The next frame configures a new encoder for the tier, which starts with a keyframe. */
   private setTier(tier: number, now: number) {
+    if (tier < this.tier) this.steppedUpAt = now;
+    else {
+      if (this.steppedUpAt !== undefined && now - this.steppedUpAt < PROBE_MS) this.recoveryMs = Math.min(this.recoveryMs * 2, RECOVERY_MAX_MS);
+      this.steppedUpAt = undefined;
+    }
     this.tier = tier;
     this.drops = 0; this.cleanSince = now;
   }
