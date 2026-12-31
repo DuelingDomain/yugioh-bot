@@ -29,7 +29,7 @@ export async function changeVoiceTable(slug: string, change: { seatCount: number
   if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(instanceError(data.error, "Could not change the table. Try again.")); }
 }
 
-/** The person left their seat on purpose in this Activity: the next open lets them watch, not sit. Kept for the tab only. */
+/** The person gave up their seat to watch in this Activity: a reload or a reopen lets them watch, not sit. Taking a seat clears it. */
 const watchKey = (instanceId: string) => `dd-activity-watch:${instanceId}`;
-export function wantsToWatch(instanceId: string): boolean { try { return sessionStorage.getItem(watchKey(instanceId)) === "1"; } catch { return false; } }
-export function setWantsToWatch(instanceId: string, on: boolean) { try { if (on) sessionStorage.setItem(watchKey(instanceId), "1"); else sessionStorage.removeItem(watchKey(instanceId)); } catch { /* storage blocked */ } }
+export function wantsToWatch(instanceId: string): boolean { try { return localStorage.getItem(watchKey(instanceId)) === "1"; } catch { return false; } }
+export function setWantsToWatch(instanceId: string, on: boolean) { try { if (on) localStorage.setItem(watchKey(instanceId), "1"); else localStorage.removeItem(watchKey(instanceId)); } catch { /* storage blocked */ } }

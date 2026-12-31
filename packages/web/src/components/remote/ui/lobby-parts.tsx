@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
-import { CheckCircle2, Swords } from "lucide-react";
+import { CheckCircle2, Eye, Swords } from "lucide-react";
 import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
+import { isTypingTarget } from "@/lib/typing-target";
 import type { RoomController } from "./use-remote-room";
 import { PHONE_CAMERA_ENABLED } from "./hidden-controls";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
@@ -25,7 +26,40 @@ function ReadyCameraStep({ room, voiceRecognition, onSetup, greenroom }: { room:
   return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} greenroom={greenroom} />;
 }
 
-/** Ready, Start, the hint under them, and Leave seat / Leave table / Close table. The website lobby and DuelCam share it. */
+/**
+ * DuelCam: a seated player gives up the seat and keeps watching. Only where leaving does not shut the person out: the voice
+ * channel's table, and a public table the player does not host (a host who leaves an ordinary table closes it).
+ * S presses it for a guest; for the host, who hands the table on, S only moves focus to it.
+ */
+function SpectateButton({ ctl, room, host }: { ctl: RoomController; room: RemoteRoom; host: boolean }) {
+  const { operation, busy } = ctl;
+  const hint = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const heir = host ? room.seats.filter(seat => !seat.bot && seat.userId !== null && seat.seat !== room.mySeat).sort((a, b) => a.seat - b.seat)[0] : undefined;
+  const alone = host && !heir;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== "s" || isTypingTarget(event.target)) return;
+      if (document.querySelector('[role="alertdialog"],[role="dialog"][aria-modal="true"]')) return;
+      const button = box.current?.querySelector("button");
+      if (!button || button.disabled) return;
+      event.preventDefault();
+      if (host) button.focus(); else button.click();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [host]);
+  return <div className={r.spectate} ref={box}>
+    <SheetButton kind="secondary" size="lg" block disabled={busy || alone} data-testid="spectate" aria-describedby={hint} aria-keyshortcuts="s" onClick={() => void operation("leave", {}, { watch: true })}>
+      <Eye size={17} strokeWidth={1.6} aria-hidden />Spectate<kbd className={r.kbd} aria-hidden>S</kbd>
+    </SheetButton>
+    <p id={hint} className={r.startHint} data-testid="spectate-hint">
+      {alone ? "You are the only player. You can spectate when another player joins." : heir ? `Give up your seat and watch. ${heir.displayName} becomes the host.` : "Give up your seat and watch."}
+    </p>
+  </div>;
+}
+
+/** Ready, Start, the hint under them, and Spectate / Leave table / Close table. The website lobby and DuelCam share it. */
 export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = false, canStart, canClose, guests, confirmClose, setConfirmClose, className, greenroom = false, after }: {
   ctl: RoomController; room: RemoteRoom; host: boolean; voice: boolean; blocked: boolean; cameraMissing?: boolean; canStart: boolean; canClose: boolean; guests: number;
   confirmClose: boolean; setConfirmClose: (on: boolean) => void; className?: string; /** DuelCam: short hints. */ greenroom?: boolean;
@@ -34,6 +68,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
   const { operation, busy } = ctl;
   const me = room.seats.find(seat => seat.seat === room.mySeat);
   const readyDisabled = busy || blocked || cameraMissing;
+  const spectate = greenroom && !room.solo && !room.tournamentMatchId && !!me && (voice || (!host && room.visibility === "public"));
   return <div className={cx(r.actions, className)}>
     <div className={r.primary}>
       <SheetButton kind={me?.ready ? "secondary" : "primary"} size="lg" disabled={readyDisabled} data-testid="ready" onClick={() => void operation("ready", { ready: !me?.ready })}>
@@ -50,6 +85,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
       : !canStart ? <p className={r.startHint}>{greenroom
         ? room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."
         : room.seats.length < room.seatCount ? "Start unlocks when every seat is filled and ready." : "Start unlocks when every seat is ready."}</p> : null}
+    {spectate ? <SpectateButton ctl={ctl} room={room} host={host} /> : null}
     <div className={r.leaveZone}>
       {canClose && confirmClose
         // The host of any table (voice channel too) can close it, after a confirmation.
@@ -61,10 +97,8 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
             <SheetButton kind="secondary" size="lg" block disabled={busy} onClick={() => setConfirmClose(false)}>Keep table</SheetButton>
           </div>
         </div>
-        : voice
-        // The voice channel's table: a player leaves the seat and keeps watching; a host with players hands the table on. A host alone has nothing to leave.
-        ? (!host || guests > 0 ? <SheetButton kind="quiet" size="lg" block disabled={busy} data-testid="leave-seat" title={host ? "The next player becomes the host." : undefined} onClick={() => void operation("leave")}>Leave seat</SheetButton> : null)
-        : canClose ? null
+        // The voice channel's table has Spectate above in place of a leave button. A host there hands the table on through it.
+        : voice || canClose ? null
         : <SheetButton kind="quiet" size="lg" block disabled={busy} data-testid="leave-table" onClick={() => void operation("leave")}>Leave table</SheetButton>}
     </div>
   </div>;

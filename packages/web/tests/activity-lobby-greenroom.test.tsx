@@ -79,10 +79,32 @@ it("renders the DuelCam green room with the deck and the rules collapsed", async
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByTestId("activity-rules-dialog")).toBeNull();
 
-  // Ready and Start stay at the bottom of the panel; a host alone has no Leave seat.
+  // Ready and Start stay at the bottom of the panel; there is no separate Leave seat.
   expect(screen.getByTestId("ready")).toBeVisible();
   expect(screen.getByTestId("start")).toBeDisabled();
+  // A host alone has nobody to hand the table to, so Spectate says why it is off.
+  expect(screen.getByTestId("spectate")).toBeDisabled();
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("You are the only player.");
+});
+
+it("lets a seated player give up the seat to watch, by button or S, and warns a host first", async () => {
+  vi.mocked(ctl.operation).mockClear();
+  const two = { ...room, seats: [...room.seats, { seat: 1, userId: 17, bot: false, displayName: "Guest", ready: false }] } as unknown as RemoteRoom;
+  const view = (mySeat: number) => <ActivityTableSlotContext.Provider value={slot}><RemoteLobbyRoom room={{ ...two, mySeat }} ctl={ctl} /></ActivityTableSlotContext.Provider>;
+  const { rerender } = render(view(1));
+  await act(async () => undefined);
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("Give up your seat and watch.");
   expect(screen.queryByTestId("leave-seat")).toBeNull();
+  await act(async () => { fireEvent.keyDown(document.body, { key: "s" }); });
+  expect(ctl.operation).toHaveBeenCalledWith("leave", {}, { watch: true });
+
+  // The host hands the table on: the hint names the heir, and S only moves focus to the button.
+  vi.mocked(ctl.operation).mockClear();
+  rerender(view(0));
+  expect(screen.getByTestId("spectate-hint")).toHaveTextContent("Guest becomes the host.");
+  await act(async () => { fireEvent.keyDown(document.body, { key: "s" }); });
+  expect(ctl.operation).not.toHaveBeenCalled();
+  expect(screen.getByTestId("spectate")).toHaveFocus();
 });
 
 it("opens a seated deck with problems at once", async () => {
