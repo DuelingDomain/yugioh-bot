@@ -2629,9 +2629,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   // The website deck has no TopBar logo: these are its way back. The Activity has its own leave actions.
   const deckExit = commandDeckUi && !inActivity ? { href: tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels"), label: tournament ? "Back to tournament" : "Back to Duels" } : undefined;
   const tableOver = room.status === "ended" || match.phase === "done" || (state.ended && !state.match);
-  const stageOverlays = <>
-    {firstPick}
-    {commandDeckUi ? null : <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
+  // The deck stage is a camera grid: these notices lie over it (they never take a row of it).
+  const tableNotes = <>
     {!resultShown && (room.status === "ended" || (state.ended && !state.match)) ? <div className={`${s.ended} ${s.endedBanner}`} role="status" data-testid="table-ended">
       <div className={s.endedCopy}>
         <b>This table has ended.</b>
@@ -2644,6 +2643,11 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       <b>You are out of this game.</b>
       <span>You are watching. The others play on.</span>
     </div> : null}
+  </>;
+  const stageOverlays = <>
+    {firstPick}
+    {commandDeckUi ? null : <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
+    {commandDeckUi ? null : tableNotes}
     <EffectControls room={room} act={act} docks={seatDocks} onOpen={id => { setEffectOrigin(id); layers.open("effect"); }} />
     {mySeat >= 0 ? <RecentDepartures room={room} seat={mySeat} onAction={action => void act(action)} /> : null}
     <Banner banner={banner} />
@@ -2764,7 +2768,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         renderSeat: renderSeatPanel,
         tileTag: seat => <TileTag seat={seat} name={name(seat)} color={COLORS[seat]} lp={lpOf(seat)} turn={seat === turnShown} next={seat === nextSeat} out={!!state.seats[seat]?.eliminated} speaking={seat === mySeat && voice.speaking} />,
         stageOverlays,
-        notices: <RecordingNotice recorded={!!room.recordingEnabled && !inActivity && room.status !== "ended"} />,
+        notices: <><RecordingNotice recorded={!!room.recordingEnabled && !inActivity && room.status !== "ended"} />{commandDeckUi ? tableNotes : null}</>,
         guidedOverlay: guidedCoachNode,
         fieldOpen: field.open,
         fieldMounted: field.mounted,

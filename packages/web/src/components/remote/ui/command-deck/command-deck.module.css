@@ -416,7 +416,7 @@
 }
 
 .stage[data-cd-layout="3-way"] {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   padding: var(--cd-top-safe) 10px 10px;
@@ -431,26 +431,20 @@
 
 .stage[data-cd-spotlight="true"] {
   grid-template-columns: minmax(0, 2.1fr) minmax(220px, 0.9fr);
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: repeat(var(--cd-others, 1), minmax(0, 1fr));
   gap: 8px;
   padding: var(--cd-top-safe) 10px 10px;
 }
 
-.threeTopRow {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  min-height: 0;
-  min-width: 0;
-}
+/* Three players: two cameras above, mine below between the two wings. */
+.stage[data-cd-layout="3-way"] > [data-cd-slot="top-a"] { grid-area: 1 / 1 / 2 / 3; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="top-b"] { grid-area: 1 / 3 / 2 / 5; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="bottom"] { grid-area: 2 / 2 / 3 / 4; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="wing-left"] { grid-area: 2 / 1 / 3 / 2; }
+.stage[data-cd-layout="3-way"] > [data-cd-slot="wing-right"] { grid-area: 2 / 4 / 3 / 5; }
 
-.threeBottomRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) calc(50% - 4px) minmax(0, 1fr);
-  gap: 8px;
-  min-height: 0;
-  min-width: 0;
-}
+.stage[data-cd-spotlight="true"] > [data-cd-tile] { grid-column: 2; }
+.stage[data-cd-spotlight="true"] > [data-cd-tile][data-cd-focus] { grid-column: 1; grid-row: 1 / -1; }
 
 .threeWing {
   display: flex;
@@ -491,14 +485,6 @@
 .wingTurnRow[data-turn="true"] {
   color: var(--cd-turn-gold);
   font-weight: 700;
-}
-
-.spotlightFilmstrip {
-  display: grid;
-  grid-auto-rows: minmax(0, 1fr);
-  gap: 6px;
-  min-height: 0;
-  min-width: 0;
 }
 
 .seatTile {
@@ -855,8 +841,8 @@
   .lpName {
     max-width: 8ch;
   }
-  .threeBottomRow {
-    grid-template-columns: minmax(110px, 0.85fr) minmax(0, 2.3fr) minmax(110px, 0.85fr);
+  .stage[data-cd-layout="3-way"]:not([data-cd-spotlight="true"]) {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 0.85fr);
   }
 }
 
@@ -868,8 +854,8 @@
   .cdHideCompact {
     display: none;
   }
-  .threeBottomRow {
-    grid-template-columns: minmax(0, 1fr);
+  .stage[data-cd-layout="3-way"] > [data-cd-slot="bottom"] {
+    grid-column: 1 / -1;
   }
   .threeWing {
     display: none;
@@ -899,13 +885,11 @@
     display: none;
   }
   .stage[data-cd-spotlight="true"] {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(var(--cd-others, 1), minmax(0, 1fr));
     grid-template-rows: minmax(0, 2fr) minmax(0, 1fr);
   }
-  .spotlightFilmstrip {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-  }
+  .stage[data-cd-spotlight="true"] > [data-cd-tile] { grid-column: auto; grid-row: 2; }
+  .stage[data-cd-spotlight="true"] > [data-cd-tile][data-cd-focus] { grid-column: 1 / -1; grid-row: 1; }
   .stage[data-cd-layout="1v1-split"] {
     grid-template-columns: minmax(0, 1fr);
   }
