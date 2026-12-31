@@ -117,11 +117,19 @@ export function createRemoteDuelService(db: Database.Database, options: {
     const base = table(row);
     return { ...base, adminWatchers: adminWatchers(row, now), spectatorCount: spectatorCount(row, now), ...rematchOf(row), ...(isRemoteTableRecorded(base.seats.map(s => s.userId)) ? { recorded: true } : {}) };
   };
+  type RematchRow = { requested_by: number; accepted_json: string; declined_by: number | null; new_slug: string | null; lobby: number };
+  /** The stored rematch of an ended table. A "Return to lobby" table that closed before it started counts as none, so the players can choose again. */
+  function heldRematch(tableId: number): RematchRow | undefined {
+    const r = db.prepare(`select r.requested_by,r.accepted_json,r.declined_by,r.new_slug,r.lobby,n.status as new_status,n.started_at as new_started
+      from remote_rematches r left join remote_tables n on n.slug=r.new_slug where r.table_id=?`).get(tableId) as (RematchRow & { new_status: string | null; new_started: number | null }) | undefined;
+    if (r?.lobby && (r.new_status === null || r.new_status === "ended" && r.new_started === null)) return undefined;
+    return r;
+  }
   /** The rematch of a finished match, for the end screen. Nothing for a table that is not over (an Undo can reopen a finished match). */
   function rematchOf(row: Pick<TableRow, "id" | "status">): { rematch: RemoteRematch } | undefined {
     if (row.status !== "ended") return undefined;
-    const r = db.prepare("select requested_by,accepted_json,declined_by,new_slug from remote_rematches where table_id=?").get(row.id) as { requested_by: number; accepted_json: string; declined_by: number | null; new_slug: string | null } | undefined;
-    return r ? { rematch: { requestedBy: r.requested_by, accepted: JSON.parse(r.accepted_json) as number[], ...(r.declined_by !== null ? { declinedBy: r.declined_by } : {}), ...(r.new_slug ? { slug: r.new_slug } : {}) } } : undefined;
+    const r = heldRematch(row.id);
+    return r ? { rematch: { requestedBy: r.requested_by, accepted: JSON.parse(r.accepted_json) as number[], ...(r.declined_by !== null ? { declinedBy: r.declined_by } : {}), ...(r.new_slug ? { slug: r.new_slug } : {}), ...(r.lobby ? { lobby: true as const } : {}) } } : undefined;
   }
   /**
    * Writes the "stopped watching" line of every admin watch that is over: the last tab left more than the grace ago, or the slot ran out.
@@ -390,8 +398,11 @@ export function createRemoteDuelService(db: Database.Database, options: {
     return changed;
   }
   function name(value: string) { remoteAssert(typeof value === "string" && value.trim().length > 0 && value.length <= 100, "Invalid display name"); return value.trim(); }
-  /** The table of a rematch: same players and seats, format, settings and deck choices. Returns its slug. */
-  function openRematchTable(old: Row, all: RemoteSeat[], now: number): string {
+  /**
+   * The next table of a finished match: same players and seats, format, settings, host and deck choices. Returns its slug.
+   * A rematch starts at once when every deck passes. `toLobby` leaves it in its lobby with nobody ready.
+   */
+  function openRematchTable(old: Row, all: RemoteSeat[], now: number, toLobby = false): string {
     const game = getRemoteGame(old.game_id);
     const before = readState(old);
     const chosenFormat = format(old);
@@ -426,13 +437,21 @@ export function createRemoteDuelService(db: Database.Database, options: {
     for (const s of all) {
       const registration = state.deckChecks.registrations[s.seat] ?? null;
       if (registration) append(load(slug, old.guild_id), { type: "seat.deck", seat: s.seat, registration }, now, s.userId, s.seat);
-      if (registration?.validation.issues.length) { allReady = false; continue; }
+      if (toLobby || registration?.validation.issues.length) { allReady = false; continue; }
       db.prepare("update remote_seats set ready=1 where table_id=? and seat=?").run(target.id, s.seat);
       append(load(slug, old.guild_id), { type: "seat.ready", seat: s.seat, ready: true }, now, s.userId, s.seat);
     }
     // Everyone ready: skip the lobby. The same start as a normal table, so the opening roll and the start event are the usual ones.
     if (allReady) api.start(slug, old.guild_id, host.userId!, now);
     return slug;
+  }
+  /** The seats of a table that can have a rematch or go back to the lobby: a finished casual match with a player in every seat. */
+  function rematchSeats(row: Row): RemoteSeat[] {
+    remoteAssert(row.status === "ended" && row.end_reason === "game", "A rematch can only be asked for after a finished match", 409, "REMATCH_UNAVAILABLE");
+    remoteAssert(!row.solo && !row.tournament_match_id, "This table has no rematch", 409, "REMATCH_UNAVAILABLE");
+    const all = seats(row);
+    remoteAssert(all.length === row.seat_count && all.every(s => !s.bot && s.userId !== null), "Every seat needs a player for a rematch", 409, "REMATCH_UNAVAILABLE");
+    return all;
   }
   /** A DuelCam voice-channel table (bound to a Discord Activity instance). */
   const voiceTable = (row: Pick<TableRow, "discord_instance_id">) => row.discord_instance_id != null;
@@ -929,11 +948,8 @@ export function createRemoteDuelService(db: Database.Database, options: {
       return transaction(() => {
         remoteAssert(answer === "request" || answer === "accept" || answer === "decline", "Invalid rematch answer");
         const row = load(slug, guildId); const viewer = member(row, userId);
-        remoteAssert(row.status === "ended" && row.end_reason === "game", "A rematch can only be asked for after a finished match", 409, "REMATCH_UNAVAILABLE");
-        remoteAssert(!row.solo && !row.tournament_match_id, "This table has no rematch", 409, "REMATCH_UNAVAILABLE");
-        const all = seats(row);
-        remoteAssert(all.length === row.seat_count && all.every(s => !s.bot && s.userId !== null), "Every seat needs a player for a rematch", 409, "REMATCH_UNAVAILABLE");
-        const held = db.prepare("select requested_by,accepted_json,declined_by,new_slug from remote_rematches where table_id=?").get(row.id) as { requested_by: number; accepted_json: string; declined_by: number | null; new_slug: string | null } | undefined;
+        const all = rematchSeats(row);
+        const held = heldRematch(row.id);
         // The new table exists: every answer is settled, and a repeat only returns the room with its link.
         if (held?.new_slug) return room(row, userId);
         const pending = held && held.declined_by === null ? { requestedBy: held.requested_by, accepted: JSON.parse(held.accepted_json) as number[] } : undefined;
@@ -950,11 +966,28 @@ export function createRemoteDuelService(db: Database.Database, options: {
           accepted = [viewer.seat];
         }
         const requestedBy = pending?.requestedBy ?? viewer.seat;
-        db.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,updated_at) values(?,?,?,null,null,?) on conflict(table_id) do update set requested_by=excluded.requested_by,accepted_json=excluded.accepted_json,declined_by=null,updated_at=excluded.updated_at")
+        db.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,updated_at) values(?,?,?,null,null,?) on conflict(table_id) do update set requested_by=excluded.requested_by,accepted_json=excluded.accepted_json,declined_by=null,new_slug=null,lobby=0,updated_at=excluded.updated_at")
           .run(row.id, requestedBy, JSON.stringify(accepted), now);
         if (all.every(s => accepted.includes(s.seat))) {
           const next = openRematchTable(row, all, now);
           db.prepare("update remote_rematches set new_slug=? where table_id=?").run(next, row.id);
+        }
+        return room(load(slug, guildId), userId);
+      });
+    },
+    /**
+     * "Return to lobby" after a finished match: the same players, seats, format, settings, visibility, host and deck choices in a new
+     * table that waits in its lobby with nobody ready. One player is enough; the others join it from their end screen. It takes the
+     * place of a pending rematch question, and every later press or rematch answer ends at this one table.
+     */
+    returnToLobby(slug: string, guildId: string, userId: number, now = Date.now()): RemoteRoom {
+      return transaction(() => {
+        const row = load(slug, guildId); const viewer = member(row, userId);
+        const all = rematchSeats(row);
+        if (!heldRematch(row.id)?.new_slug) {
+          const next = openRematchTable(row, all, now, true);
+          db.prepare("insert into remote_rematches(table_id,requested_by,accepted_json,declined_by,new_slug,lobby,updated_at) values(?,?,'[]',null,?,1,?) on conflict(table_id) do update set requested_by=excluded.requested_by,accepted_json=excluded.accepted_json,declined_by=null,new_slug=excluded.new_slug,lobby=1,updated_at=excluded.updated_at")
+            .run(row.id, viewer.seat, next, now);
         }
         return room(load(slug, guildId), userId);
       });

@@ -2008,6 +2008,8 @@ function migrateRemoteDuels(db: Database.Database) {
     new_slug text,
     updated_at integer not null
   )`);
+  // "Return to lobby": `new_slug` is then a lobby that waits for the players, and each player joins it from the end screen.
+  addColumnIfMissing(db, "remote_rematches", "lobby", "integer not null default 0");
   // A viewer's report of another seat's camera, for the admins. It outlives the 24-hour room purge (table_id goes null, the slug stays).
   // Account deletion removes the rows of the reporter and of the target.
   db.exec(`create table if not exists remote_camera_reports (

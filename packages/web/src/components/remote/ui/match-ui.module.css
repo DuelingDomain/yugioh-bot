@@ -115,8 +115,15 @@
 .startCount span { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 .startCount b { font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1; }
 
-/* ---- rematch, under the final result ---- */
-.rematch { display: grid; justify-items: center; gap: 10px; }
+/* ---- what follows a finished match: Rematch and Return to lobby above the quiet ways out ---- */
+.rematch { display: grid; justify-items: center; gap: 8px; }
 .rematchLine { margin: 0; color: var(--ink-2, #d8cfe6); font-size: 15px; text-align: center; }
-.rematchActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-.rematchActions > button { min-width: 140px; }
+.rematchActions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 200px); justify-content: center; gap: 8px; width: 100%; }
+/* The column gap is pulled back, so the two rows of buttons sit 8 px apart. */
+.resultRoot .endActions { gap: 8px; margin-top: calc(8px - var(--gap)); }
+.resultRoot .rematchActions > button, .resultRoot .endActions > button { min-height: 44px; }
+@media (max-width: 600px) {
+  .rematchActions { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rematchActions > :only-child, .rematchActions > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
+  .resultRoot .endActions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}

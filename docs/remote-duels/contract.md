@@ -158,6 +158,16 @@ One match timer runs for the whole match (`state.match.clock`, default 50 minute
 - Siding has its own clock: 3 minutes for the whole table, with or without deck lists.
 - Events carry `matchTimerPause: 1` and `sharedSideClock: 2`. Older events keep their old result: `matchTimerReset: 1` (a casual table gave every game the full time) and the 5-minute siding clock for deck lists. A table that was live during the change continues with the new rule at its next action; a casual table already in siding has no saved time, so its next game gets the full time.
 
+## After a match: Rematch and Return to lobby
+
+For a finished casual match (not solo, not tournament, `endReason: 'game'`, a player in every seat). A quit between games has neither.
+
+- **Rematch**: every player agrees; the new table starts at once when every deck passes.
+- **Return to lobby**: one press opens a new table in its lobby with the same players, seats, format, settings, visibility, host and deck choices, and nobody ready. The person who pressed goes there. The other players see "<name> returned to the lobby" and Join lobby; their seat is kept. In a DuelCam voice-channel lobby, a seat of a player who stopped checking in still frees; Join lobby takes it again when it is open.
+- There is one next table. Both presses, and a later rematch answer, end at that table (`remote_rematches.new_slug`, `lobby`). A returned-to lobby that closes before it starts no longer counts.
+- A voice-channel table hands its channel to the new table.
+- Spectators have no vote. The end screen names what opened and follows to the new table when it can be watched.
+
 ## Effect sources, face-down cards and searches
 
 The host sets **Cards Set from Deck are shown to all** (`showCardsSetFromDeck:boolean`, default **true**) in the create form or lobby Rules. The same option controls cards searched from Deck to hand. It is a separate table option, independent of format/banlist rules; changing it is host-only, lobby-only, and clears human readiness. **ON:** the chosen or shown identity is public. **OFF:** strict tables retain private choices and explicit reveals/announcements. Candidate lists remain controller-only in both modes. Ordinary face-down cards do not become public.
@@ -239,6 +249,8 @@ All responses use `Cache-Control: private, no-store`. All routes return 404 when
 | `POST /api/remote/[slug]/deck` | `{savedDeckId:number|null,seat?:number}` | `RemoteRoom`. Lobby only; owned saved-deck selection; solo owner may target a bot. |
 | `POST /api/remote/[slug]/ready` | `{ready:boolean}` | `RemoteRoom`. Lobby only. |
 | `POST /api/remote/[slug]/start` | none | `RemoteRoom`. Creator only; all seats ready. |
+| `POST /api/remote/[slug]/rematch` | `{answer:'request'|'accept'|'decline'}` | `RemoteRoom` with `rematch`. Seated players after a finished casual match. |
+| `POST /api/remote/[slug]/lobby` | none | `RemoteRoom` with `rematch.lobby` and `rematch.slug`. "Return to lobby"; see After a match. |
 | `GET /api/remote/[slug]` | optional `?afterSeq=N` | `RemoteRoom`: table metadata + `mySeat`, `state`, `events`. |
 | `POST /api/remote/[slug]/actions` | `{baseSeq:number,action:RemoteAction}` | `RemoteRoom`. `action.actorSeat` must match the session seat or a persisted bot of the session owner's solo table. No separate identity override. |
 | `GET /api/remote/[slug]/connection` | no query parameters | `{token,guildId,seat,expiresAt}`; seated, unexpired table only; 503 if WS secret missing. |

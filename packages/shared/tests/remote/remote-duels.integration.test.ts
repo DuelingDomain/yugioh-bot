@@ -360,6 +360,33 @@ describe("remote match timer", () => {
   });
 });
 
+it("keeps one next table when players return to the lobby, press Rematch or press both", () => {
+  const { db, users, service } = setup();
+  let room = service.create({ guildId: "g", userId: users[0], displayName: "Alice", gameId: "ygo", seatCount: 2, bestOf: 1, visibility: "public", matchTimeMinutes: 40 }, 2_000);
+  service.join(room.slug, "g", users[1], "Bob", 1, 2_001);
+  const saved = createSavedDeckService(db, new Map()).create("g", users[1], { name: "Bob deck", mode: "normal", deck: { main: Array.from({ length: 40 }, (_, i) => i + 1), extra: [], side: [] } });
+  service.selectDeck(room.slug, "g", users[1], { savedDeckId: saved.id }, 2_001);
+  for (const user of users.slice(0, 2)) service.ready(room.slug, "g", user, true, 2_002);
+  room = service.start(room.slug, "g", users[0], 2_003);
+  expect(() => service.returnToLobby(room.slug, "g", users[0], 2_004)).toThrow(/finished match/);
+  room = service.act(room.slug, "g", users[0], { baseSeq: room.lastSeq, action: remoteActionSchema.parse({ type: "player.concede", actorSeat: 0, idempotencyKey: "out" }) }, 2_005);
+  expect(() => service.returnToLobby(room.slug, "g", users[2], 2_006)).toThrow();
+  // Alice asked for a rematch; Bob returns to the lobby instead. Both presses and a later Accept end at one table.
+  service.rematch(room.slug, "g", users[0], "request", 2_006);
+  const offer = service.returnToLobby(room.slug, "g", users[1], 2_007).rematch!;
+  expect(offer).toMatchObject({ requestedBy: 1, lobby: true });
+  expect(service.returnToLobby(room.slug, "g", users[0], 2_008).rematch).toEqual(offer);
+  expect(service.rematch(room.slug, "g", users[0], "accept", 2_009).rematch).toEqual(offer);
+  const lobby = service.get(offer.slug!, "g", users[1]);
+  expect(lobby).toMatchObject({ status: "lobby", createdBy: users[0], visibility: "public", state: { match: { bestOf: 1, clock: { minutes: 40 } } } });
+  expect(lobby.seats.map(seat => [seat.seat, seat.userId, seat.ready])).toEqual([[0, users[0], false], [1, users[1], false]]);
+  expect(lobby.seats[1].deck?.savedDeckId).toBe(saved.id);
+  // A lobby that closed before it started no longer counts: the players can choose again.
+  service.leave(offer.slug!, "g", users[0], 2_010);
+  expect(service.get(room.slug, "g", users[0]).rematch).toBeUndefined();
+  expect(service.returnToLobby(room.slug, "g", users[0], 2_011).rematch?.slug).not.toBe(offer.slug);
+});
+
 it('keeps one instance through camera relocation and naming', () => {
   const s = deckSession('normal'); s.start();
   const place = (slot: number, cardId?: number) => s.act({

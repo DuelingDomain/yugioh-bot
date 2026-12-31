@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useRouter } from "next/navigation";
 import type { DuelDeck } from "@yugidraft/shared/duels";
 import type { RemoteActionProposal, RemoteRoom } from "@yugidraft/shared/remote";
 import { formatLp } from "@/components/duel/constants";
@@ -20,6 +21,8 @@ import {
 import {
   attachedDeck, clock, HEADLINE, matchScore, matchTimeReason, outcomeFor, reasonLine, seatDeadline, SIDE_MS, sidingHasSeatDeadlines, sidingTotalMs, winsBySeat, type Match,
 } from "./match-model";
+import { remotePath } from "@/lib/activity/runtime";
+import { remoteApi } from "./api";
 import { MatchTimer } from "./chrome";
 import s from "./match-ui.module.css";
 
@@ -91,8 +94,8 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
   /** The last action was refused: shown here, above the result. */ error?: string | null;
   /** A wrong result is fixed with Undo; null when there is nothing to undo. */ undo: { label: string; onUndo: () => void } | null;
   /** The tournament's Confirm or Dispute panel, under the scoreboard, for a tournament match. */ tournamentResult?: ReactNode;
-  /** The rematch of a finished match, for a seated player: null when there is none (spectator, solo, tournament). */
-  rematch?: { busy: boolean; onAnswer: (answer: "request" | "accept" | "decline") => void } | null;
+  /** What follows a finished match, for a seated player: null when there is nothing (spectator, solo, tournament, a quit). */
+  rematch?: RematchControl | null;
   matchTimeControl?: ReactNode;
   onContinue: () => void; onLeave: () => void; onClose: () => void;
 }) {
@@ -117,7 +120,8 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
   const titleId = "match-result-title";
   const seats = room.seats.map(seat => seat.seat);
   const leave = () => onLeave();
-  return <div ref={rootRef} className={cx(duelFontClasses, resultStyles.root, s.resultRoot)} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
+  const rematching = !!(final && rematch && mySeat >= 0);
+  return <div ref={rootRef} data-rematch={rematching || undefined} className={cx(duelFontClasses, resultStyles.root, s.resultRoot)} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
     data-testid="match-result" data-final={final || undefined} data-outcome={outcome === "spectator" ? "ended" : outcome} data-title={outcome === "win" ? "win" : outcome === "lose" ? "lose" : "calm"}
     data-phase={settled ? "settled" : "play"} data-reduced={reduced ? "true" : "false"} onClick={() => { if (!settled) setSkipped(true); }}>
     <div className={cx(resultStyles.backdrop, s.resultScrim)} aria-hidden="true" />
@@ -155,41 +159,57 @@ export function MatchResultScreen({ room, match, mySeat, name, final, busy, erro
       {tournamentResult}
       {!final && match.clock ? <div className={s.matchTimer} data-testid="result-match-timer"><span>Match timer</span><MatchTimer match={match} turn={room.state.turn} />{matchTimeControl}</div> : null}
       {error ? <p className={s.resultError} role="alert" data-testid="match-error">{error}</p> : null}
-      {final && rematch && mySeat >= 0 ? <RematchPanel room={room} mySeat={mySeat} name={name} busy={rematch.busy} onAnswer={rematch.onAnswer} /> : null}
-      <div className={resultStyles.actions} data-count={final || undo ? 2 : 1}>
+      {rematching ? <RematchPanel room={room} mySeat={mySeat} name={name} {...rematch} /> : null}
+      <div className={cx(resultStyles.actions, rematching && s.endActions)} data-count={final || undo ? 2 : 1}>
         {final
-          ? <button type="button" className={resultStyles.btn} data-kind={rematch && mySeat >= 0 ? "secondary" : "primary"} data-autofocus={rematch && mySeat >= 0 ? undefined : true} onClick={leave} data-testid="match-leave">Leave</button>
+          ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "primary"} data-autofocus={rematching ? undefined : true} onClick={leave} data-testid="match-leave">Leave</button>
           : <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={onContinue} data-testid="match-continue">Continue to side decking</button>}
-        {undo ? <button type="button" className={resultStyles.btn} data-kind="secondary" disabled={busy} onClick={undo.onUndo} title={undo.label} data-testid="match-undo">Undo last action</button> : null}
-        {final ? <button type="button" className={resultStyles.btn} data-kind="secondary" onClick={onClose} data-testid="match-view-board">View board</button> : null}
+        {undo ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "secondary"} disabled={busy} onClick={undo.onUndo} title={undo.label} data-testid="match-undo">Undo last action</button> : null}
+        {final ? <button type="button" className={resultStyles.btn} data-kind={rematching ? "quiet" : "secondary"} onClick={onClose} data-testid="match-view-board">View board</button> : null}
       </div>
     </div></div>
   </div>;
 }
 
-/** Rematch under the final result: ask for one, or answer the player who did. Starts a new table with the same players and settings once all agree. */
-function RematchPanel({ room, mySeat, name, busy, onAnswer }: {
-  room: RemoteRoom; mySeat: number; name: (seat: number) => string; busy: boolean; onAnswer: (answer: "request" | "accept" | "decline") => void;
-}) {
+type RematchControl = {
+  busy: boolean; onAnswer: (answer: "request" | "accept" | "decline") => void;
+  /** "Return to lobby": the same players and decks, in a lobby where they can change things before they start. */
+  onLobby: () => void;
+  /** Join the lobby that another player returned to. */
+  onJoin: (slug: string) => void;
+};
+
+/**
+ * Under the final result: Rematch (a new duel at once, when everyone agrees) or Return to lobby (one player is enough), and the
+ * answer to the player who asked. Every way ends at one new table.
+ */
+function RematchPanel({ room, mySeat, name, busy, onAnswer, onLobby, onJoin }: RematchControl & { room: RemoteRoom; mySeat: number; name: (seat: number) => string }) {
   const offer = room.rematch;
-  const total = room.seats.length;
-  const open = offer && offer.declinedBy === undefined;
-  const mine = !!open && offer.accepted.includes(mySeat);
+  const next = offer?.slug;
+  const lobby = !!offer?.lobby && !!next;
+  const declined = !next && offer?.declinedBy !== undefined;
+  const open = !!offer && !next && !declined;
+  const mine = open && offer.accepted.includes(mySeat);
+  const answering = open && !mine;
   let line: string | null = null;
-  if (offer?.slug) line = "Starting the rematch…";
-  else if (offer && offer.declinedBy !== undefined) line = `${offer.declinedBy === mySeat ? "You" : name(offer.declinedBy)} declined the rematch.`;
-  else if (open && mine) line = `Rematch asked. ${offer.accepted.length} of ${total} agreed.`;
+  if (lobby) line = offer.requestedBy === mySeat ? "You returned to the lobby." : `${name(offer.requestedBy)} returned to the lobby.`;
+  else if (next) line = "Starting the rematch…";
+  else if (declined) line = `${offer!.declinedBy === mySeat ? "You" : name(offer!.declinedBy!)} declined the rematch.`;
+  else if (mine) line = `Rematch asked. ${offer.accepted.length} of ${room.seats.length} agreed.`;
   else if (open) line = `${name(offer.requestedBy)} wants a rematch.`;
-  const answering = !!open && !mine && !offer?.slug;
-  return <div className={s.rematch} data-testid="rematch-panel" data-state={offer?.slug ? "starting" : offer && offer.declinedBy !== undefined ? "declined" : open ? (mine ? "waiting" : "asked") : "idle"}>
+  const state = lobby ? "lobby" : next ? "starting" : declined ? "declined" : open ? (mine ? "waiting" : "asked") : "idle";
+  return <div className={s.rematch} data-testid="rematch-panel" data-state={state}>
     {line ? <p className={s.rematchLine} role="status" data-testid="rematch-status">{line}</p> : null}
-    <div className={s.rematchActions}>
-      {answering ? <>
-        <button type="button" className={resultStyles.btn} data-kind="primary" disabled={busy} onClick={() => onAnswer("accept")} data-testid="rematch-accept">Accept</button>
-        <button type="button" className={resultStyles.btn} data-kind="secondary" disabled={busy} onClick={() => onAnswer("decline")} data-testid="rematch-decline">Decline</button>
-      </> : !open && !offer?.slug
-        ? <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={() => onAnswer("request")} data-testid="rematch-button">Rematch</button> : null}
-    </div>
+    {state === "starting" ? null : <div className={s.rematchActions}>
+      {lobby
+        ? <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={() => onJoin(next!)} data-testid="rematch-join-lobby">Join lobby</button>
+        : <>
+          {answering ? <button type="button" className={resultStyles.btn} data-kind="primary" disabled={busy} onClick={() => onAnswer("accept")} data-testid="rematch-accept">Accept rematch</button>
+            : !open && !declined ? <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus disabled={busy} onClick={() => onAnswer("request")} data-testid="rematch-button">Rematch</button> : null}
+          <button type="button" className={resultStyles.btn} data-kind="secondary" disabled={busy} onClick={onLobby} data-testid="rematch-lobby">Return to lobby</button>
+          {answering ? <button type="button" className={resultStyles.btn} data-kind="quiet" disabled={busy} onClick={() => onAnswer("decline")} data-testid="rematch-decline">Decline</button> : null}
+        </>}
+    </div>}
   </div>;
 }
 
@@ -490,12 +510,43 @@ export function SidingScreen({ room, match, mySeat, name, now, act, error: outsi
 }
 
 /**
+ * A spectator has no vote. When the players start a rematch or return to the lobby, the end screen says so and goes to the new
+ * table if it can be watched.
+ */
+function useSpectatorFollow(room: RemoteRoom, name: (seat: number) => string): string | null {
+  const router = useRouter();
+  const next = room.rematch?.slug;
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    if (!next) return undefined;
+    setRefused(false);
+    let stopped = false, tries = 0, timer = 0;
+    const follow = async () => {
+      try {
+        await remoteApi(`/${next}/spectate`, {});
+        if (!stopped) router.push(remotePath(`/duels/remote/${encodeURIComponent(next)}`));
+      } catch {
+        if (stopped) return;
+        // A voice-channel table opens to the channel a moment after its people check in: try a few times.
+        if (++tries < 4) timer = window.setTimeout(() => void follow(), 2500); else setRefused(true);
+      }
+    };
+    timer = window.setTimeout(() => void follow(), 1500);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [next, router]);
+  if (!next || !room.rematch) return null;
+  const what = room.rematch.lobby ? `${name(room.rematch.requestedBy)} returned to the lobby.` : "The players started a rematch.";
+  return `${what} ${refused ? "You cannot watch the new table." : "Taking you there…"}`;
+}
+
+/**
  * A table that ended, for a spectator: the result, the winner and the final score. Nothing behind it can be used and it
  * cannot be dismissed; Leave is the only action.
  */
 export function SpectatorEndScreen({ room, match, name, onLeave }: { room: RemoteRoom; match: Match; name: (seat: number) => string; onLeave: () => void }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useDialogFocus(rootRef);
+  const following = useSpectatorFollow(room, name);
   const winner = match.winnerSeat !== undefined ? match.winnerSeat : room.state.winnerSeat;
   const seats = room.seats.map(seat => seat.seat);
   const wins = winsBySeat(match, room.seatCount);
@@ -527,6 +578,7 @@ export function SpectatorEndScreen({ room, match, name, onLeave }: { room: Remot
           </li>;
         })}
       </ul>
+      {following ? <p className={s.rematchLine} role="status" data-testid="spectator-end-next">{following}</p> : null}
       <div className={resultStyles.actions} data-count={1}>
         <button type="button" className={resultStyles.btn} data-kind="primary" data-autofocus onClick={onLeave} data-testid="spectator-end-leave">Leave</button>
       </div>

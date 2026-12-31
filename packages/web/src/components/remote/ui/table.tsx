@@ -517,8 +517,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const phaseAsk = usePhaseAsk(state.phase, state.turn, turnShown, setPhase);
   // ---- match: result, declare, side decking ----
   const router = useRouter();
-  // Everyone agreed to the rematch: go to the new table.
-  const rematchSlug = room.rematch?.slug;
+  // Everyone agreed to the rematch: go to the new table. A lobby that one player returned to is joined by choice.
+  const rematchSlug = room.rematch?.lobby ? undefined : room.rematch?.slug;
   useEffect(() => { if (rematchSlug && room.mySeat >= 0) router.push(remotePath(`/duels/remote/${encodeURIComponent(rematchSlug)}`)); }, [rematchSlug, room.mySeat, router]);
   const matchSeat = mySeat >= 0 ? mySeat : 0;
   const [matchBusy, setMatchBusy] = useState(false);
@@ -2647,7 +2647,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       ? <MatchResultScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} final={match.phase === "done"} busy={matchBusy} error={overlayError} matchTimeControl={matchTimeControl}
         tournamentResult={tournament ? <RemoteResultSlot tournamentSlug={tournament.tournamentSlug} tournamentMatchId={tournament.tournamentMatchId} pair={tournament.pair} viewerId={tournament.viewerPlayerId} /> : null}
         undo={canUndo && mySeat >= 0 && !newestUndo?.reason ? { label: undoText, onUndo: () => void doUndo() } : null}
-        rematch={mySeat >= 0 && !leftMatch && !solo && !tournament ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }) } : null}
+        rematch={mySeat >= 0 && !leftMatch && !solo && !tournament && room.endReason !== "forfeit" ? { busy: ctl.busy, onAnswer: answer => void ctl.operation("rematch", { answer }), onLobby: () => void ctl.returnToLobby(), onJoin: next => void ctl.joinLobby(next, mySeat) } : null}
         onContinue={() => matchStep({ type: "match.continue", actorSeat: matchSeat })} onLeave={() => router.push(tournament ? `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` : remotePath("/duels"))} onClose={() => setBoardView(true)} />
       : match.phase === "siding" && match.siding && room.status === "active"
         ? <SidingScreen room={room} match={match} mySeat={leftMatch ? -1 : mySeat} name={name} now={serverNow} act={act} error={overlayError} matchTimeControl={sidingTimeControl} /> : null}
