@@ -2,8 +2,8 @@
 
 import { useMemo } from "react";
 import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
-import { byAreaDesc, defaultSideFor, displayCalibration, fieldGridCells, projectCell } from "@/lib/remote/zone-grid";
-import { useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
+import { byAreaDesc, defaultSideFor, displayCalibration, fieldGridCells, matCornersOf, projectCell } from "@/lib/remote/zone-grid";
+import { DEFAULT_MAT_OVERLAY_SKIN, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
 import { PharaohOverlaySvg } from "./pharaoh-overlay";
 import { turnCalibration } from "@/lib/remote/feed-rotation";
 import s from "./lobby-camera-preview.module.css";
@@ -15,7 +15,8 @@ import s from "./lobby-camera-preview.module.css";
  */
 export function PreviewGrid({rotated=false,calibration,format,kind,guess=false,large=false,ratio=16/9,activity=false}:{rotated?:boolean;calibration?:FieldCalibration;format:FieldFormat;kind:"webcam"|"phone";guess?:boolean;large?:boolean;ratio?:number;activity?:boolean}){
   const saved=displayCalibration(calibration,defaultSideFor(kind)),grid=useMemo(()=>rotated?turnCalibration(saved):saved,[saved,rotated]);
-  if(activity)return <ActivityPreviewGrid grid={grid} format={format} guess={guess} large={large}/>;
+  const skin=useMatOverlaySkin();
+  if(activity||skin!==DEFAULT_MAT_OVERLAY_SKIN)return <ActivityPreviewGrid grid={grid} format={format} guess={guess} large={large}/>;
   return <svg className={s.fieldGrid} viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden data-guess={guess||undefined} data-large={large||undefined} data-testid="lobby-cam-grid">
     {byAreaDesc(fieldGridCells(format,grid)).map(cell=>{const {corners,center}=projectCell(cell,grid);return <g key={cell.zone}>
       <polygon data-zone={cell.zone} points={corners.map(p=>`${p.x*1000},${p.y*1000}`).join(' ')}/>
@@ -28,6 +29,7 @@ export function PreviewGrid({rotated=false,calibration,format,kind,guess=false,l
 function ActivityPreviewGrid({grid,format,guess,large}:{grid:FieldCalibration;format:FieldFormat;guess:boolean;large:boolean}){
   const skin=useMatOverlaySkin(),opacity=useMatOverlayOpacity();
   const projected=useMemo(()=>byAreaDesc(fieldGridCells(format,grid)).map(cell=>({cell,...projectCell(cell,grid)})),[format,grid]);
-  return <PharaohOverlaySvg projected={projected} matCorners={grid.corners} skin={skin} opacity={opacity} guess={guess} units={1000}
+  const matCorners=useMemo(()=>matCornersOf(grid),[grid]);
+  return <PharaohOverlaySvg projected={projected} matCorners={matCorners} skin={skin} opacity={opacity} guess={guess} units={1000}
     svgProps={{"data-testid":"lobby-cam-grid","data-guess":guess||undefined,"data-large":large||undefined}}/>;
 }

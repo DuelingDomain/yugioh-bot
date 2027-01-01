@@ -27,6 +27,7 @@ import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity, remoteNavigate } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
+import { useMatOverlayOwner } from "@/lib/remote/mat-overlay-skins";
 import d from "./table-drawer.module.css";
 
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
@@ -140,6 +141,7 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   const playerId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
   const [zonesOn, setZonesOn] = useGridPreference(playerId, true);
   const [opponentsOn, setOpponentsOn] = useGridPreference(playerId, false);
+  const overlayOwner = useMatOverlayOwner();
   const hub = useVideoHub();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
   const opponentAuto = useOpponentAuto(room);
@@ -181,6 +183,8 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   </Group>;
   return <Group id="detection" title="Detection">
     <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />
+    {/* The website's duel draws a chosen style too, and only the owner can choose one. */}
+    {overlayOwner && zonesOn ? <div className={d.row} data-row="" data-testid="mat-overlay-row"><MatOverlayControls /></div> : null}
     <AutoPilesRow />
     {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
       <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
@@ -454,7 +458,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
       {grouped ? <div className={d.bentoGrid} data-testid="settings-cards">
         <CameraSourceCard room={room} />
         <PlaymatCard playerId={userId} onClose={onClose} onRunGuidedSetup={userId !== undefined ? () => void runGuidedSetup() : undefined} guidedBusy={guidedBusy} />
-        {overlayShown ? <Bento id="overlay" title="Overlay HUD"><MatOverlayControls chips /></Bento> : null}
+        {overlayShown ? <Bento id="overlay" title="Overlay HUD"><MatOverlayControls /></Bento> : null}
       </div> : <>
       <Group id="camera" title="Camera">
         {playing ? <CameraRows room={room} setup={setup} /> : null}
