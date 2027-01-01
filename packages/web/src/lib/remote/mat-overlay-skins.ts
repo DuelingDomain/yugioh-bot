@@ -131,11 +131,12 @@ function createPref<T>(key: string, fallback: T, normalize: (value: unknown) => 
     return useSyncExternalStore(subscribe, get, () => fallback);
   }
 
-  return { set, reset, usePref };
+  return { get, set, reset, usePref };
 }
 
 // The cache keeps any known skin: the owner flag arrives after the first read, so the lock applies where the skin is used.
-const skinPref = createPref<MatOverlaySkinId>(MAT_OVERLAY_SKIN_KEY, DEFAULT_MAT_OVERLAY_SKIN, value => normalizeMatOverlaySkin(value, true));
+// null: the viewer never chose a style.
+const skinPref = createPref<MatOverlaySkinId | null>(MAT_OVERLAY_SKIN_KEY, null, value => value === null ? null : normalizeMatOverlaySkin(value, true));
 const opacityPref = createPref<number>(MAT_OVERLAY_OPACITY_KEY, DEFAULT_MAT_OVERLAY_OPACITY, clampMatOverlayOpacity);
 
 let owner = false;
@@ -164,7 +165,13 @@ export function useMatOverlayOwner(): boolean {
 /** The skin to draw: the saved one, or the default while it is locked for this viewer. */
 export function useMatOverlaySkin(): MatOverlaySkinId {
   const saved = skinPref.usePref(), unlocked = useMatOverlayOwner();
-  return isMatOverlaySkinAvailable(saved, unlocked) ? saved : DEFAULT_MAT_OVERLAY_SKIN;
+  return saved && isMatOverlaySkinAvailable(saved, unlocked) ? saved : DEFAULT_MAT_OVERLAY_SKIN;
+}
+
+/** Outside the Activity the skinned overlay draws only when the owner chose a style, Solid Vision too. Everyone else keeps the plain grid. */
+export function useMatOverlayChosen(): boolean {
+  const saved = skinPref.usePref(), unlocked = useMatOverlayOwner();
+  return unlocked && saved !== null;
 }
 
 export function setMatOverlaySkin(value: MatOverlaySkinId): void {
@@ -176,6 +183,8 @@ export function useMatOverlayOpacity(): number {
 }
 
 export function setMatOverlayOpacity(value: number): void {
+  // The owner who moves the slider chose the shown style: the website then draws it, with this opacity.
+  if (owner && skinPref.get() === null) skinPref.set(DEFAULT_MAT_OVERLAY_SKIN);
   opacityPref.set(value);
 }
 

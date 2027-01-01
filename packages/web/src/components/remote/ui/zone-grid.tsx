@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } 
 import { ownMatOf } from "@/lib/remote/auto-piles";
 import { turnCalibration, turnPoint } from "@/lib/remote/feed-rotation";
 import { useFieldProfile, percentile, PROFILE_SEGMENTS } from "@/lib/remote/field-profile";
-import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, straddledZones, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper, matCornersOf } from "@/lib/remote/zone-grid";
+import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, straddledZones, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper, matCornersOf, isPlacedCalibration } from "@/lib/remote/zone-grid";
 import { cameraRates, trafficLine, type CameraRate, type CameraTraffic } from "@/lib/remote/video-stats";
 import { FieldOrientationSelect } from "../field-orientation";
 import { StageHintSlot } from "./command-deck/stage-hint-slot";
@@ -13,14 +13,24 @@ import { useRecognitionBackend } from "./recognition-backend";
 import { useSendHealth } from "@/lib/remote/send-health-store";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity } from "@/lib/activity/runtime";
-import { DEFAULT_MAT_OVERLAY_SKIN, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
+import { useMatOverlayChosen, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
 import { PharaohOverlaySvg } from "./pharaoh-overlay";
-import type { FieldCalibration, FieldFormat, FieldTrack } from "@yugidraft/vision";
+import { fieldZoneLocation, type FieldCalibration, type FieldFormat, type FieldTrack } from "@yugidraft/vision";
+import type { TwinCard } from "@yugidraft/shared/remote";
 import s from "./remote-ui.module.css";
 
 interface Box { left: number; top: number; width: number; height: number }
 const GLOW_MS = 1400;
 const inView = (p: { x: number; y: number }) => p.x > .01 && p.x < .99 && p.y > .01 && p.y < .99;
+
+/** Grid zones that hold a card on the seat's board. The board's Pendulum Zones 1 and 2 lie on S1 and S5. */
+function boardZones(cells: ReturnType<typeof fieldGridCells>, twin: readonly Pick<TwinCard, "zone" | "slot">[]): string[] {
+  return cells.map(cell => cell.zone).filter(zone => {
+    if (!/^(M[1-5]|S[1-5]|EMZ[12]|FIELD)$/.test(zone)) return false;
+    const at = fieldZoneLocation(zone as Parameters<typeof fieldZoneLocation>[0]), pendulum = zone === "S1" ? 1 : zone === "S5" ? 2 : 0;
+    return twin.some(card => card.zone === at.zone && (at.slot === undefined || card.slot === at.slot) || card.zone === "pendulum" && card.slot === pendulum);
+  });
+}
 
 /**
  * A skeleton playmat over one camera feed: thin outlines and small zone labels, drawn through the saved calibration.
@@ -29,7 +39,8 @@ const inView = (p: { x: number; y: number }) => p.x > .01 && p.x < .99 && p.y > 
  * Another seat draws only the grid its owner shared.
  * Only show alignment hints for a saved, enabled grid.
  */
-export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, rotated=false, onControlsEnter, spectator, openZones }: { seat: number; box: Box | null; visible?:boolean; overlayOn?:boolean; rotated?:boolean; onControlsEnter?:()=>void;
+export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, rotated=false, onControlsEnter, spectator, openZones, twin }: { seat: number; box: Box | null; visible?:boolean; overlayOn?:boolean; rotated?:boolean; onControlsEnter?:()=>void;
+  /** The seat's board: a zone that holds a card there gets a dimmed label, also on a webcam that this screen does not track. */ twin?: readonly Pick<TwinCard, "zone" | "slot">[];
   /** Zones that take the next click (placing a token or a given card): they are marked on the grid. */ openZones?: readonly string[];
   /** A spectator has no video hub: it passes its own read of the shared calibration and the table format, and the grid fills the camera box. Geometry only. */
   spectator?: { format: FieldFormat; read: () => FieldCalibration | undefined } }) {
@@ -61,8 +72,8 @@ export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, ro
   const skin = useMatOverlaySkin(), overlayOpacity = useMatOverlayOpacity();
   // The skinned playmat overlay: always in the DuelCam Activity. The website and spectators keep the plain grid
   // unless the viewer chose another style (only the owner can).
-  const skinned = activity || skin !== DEFAULT_MAT_OVERLAY_SKIN;
-  const occupied = useMemo(() => new Set(tracks.map(track => track.zone)), [tracks]);
+  const chosen = useMatOverlayChosen(), skinned = activity || chosen;
+  const occupied = useMemo(() => new Set<string>([...tracks.map(track => track.zone), ...(twin ? boardZones(cells, twin) : [])]), [tracks, twin, cells]);
   const hintSlot = useContext(StageHintSlot);
   // The zone where a card was just detected glows for a moment.
   const seen = useRef(new Map<string, string>()); const [glow, setGlow] = useState<Record<string, number>>({});
@@ -95,7 +106,9 @@ export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, ro
   if (!drawn) return null;
   if (skinned) return <>
     <PharaohOverlaySvg projected={projected} matCorners={matCorners} skin={skin} opacity={overlayOpacity}
-      glow={glow} occupied={own ? occupied : undefined} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
+      glow={glow} occupied={occupied} openZones={openZones}
+      // Website Tap mode publishes the mat without the "placed" mark.
+      guess={!calibrated && !(own && grid.placed === undefined && isPlacedCalibration(calibration))} frame={frame} className={s.zgrid}
       svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
     {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}
   </>;

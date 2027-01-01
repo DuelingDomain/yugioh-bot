@@ -35,13 +35,20 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const newest = useCallback((fetched: RemoteRoom) => { const held = roomRef.current; return held && held.slug === slug && held.lastSeq > fetched.lastSeq ? held : fetched; }, [slug]);
   // Set from the room below; a state, so SWR picks up the new hidden-tab rule.
   const [heldSeat, setHeldSeat] = useState(false);
-  const load = useCallback(async () => {
+  // The owner-only extras (locked skins and themes, card reader choice) stay off after a read that was refused for good, until a read of the room
+  // succeeds. A socket snapshot clears SWR's error and keeps the old flags, but proves nothing about who looks now.
+  const [refusedSlug, setRefusedSlug] = useState<string>();
+  const checked = useCallback(async (read: () => Promise<RemoteRoom>) => {
+    try { const view = await read(); setRefusedSlug(undefined); return view; }
+    catch (error) { if (!isTransientError(error)) setRefusedSlug(slug); throw error; }
+  }, [slug]);
+  const load = useCallback(() => checked(async () => {
     // The Watch button of the admin list asks for the admin view; the server grants it to the owner list only, and a private table stays closed to everyone else.
     const watch = async () => { const view = await spectate(slug, watchAsAdmin); spectating.current = !!view.spectator; setWatching(spectating.current); return newest(view); };
     if (spectating.current || watchAsAdmin) return watch();
     try { return newest(await remoteApi<RemoteRoom>(`/${slug}`)); }
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
-  }, [slug, newest, watchAsAdmin]);
+  }), [slug, newest, watchAsAdmin, checked]);
   const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && (latest.endReason === "game" || latest.endReason === "forfeit") && !latest.solo && !latest.tournamentMatchId ? (latest.mySeat >= 0 ? 2000 : 4000) : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
     still here (a DuelCam voice-channel lobby frees a seat whose player stopped checking in, see seenFromWebsite). */ refreshWhenHidden: watching || heldSeat });
   const [busy, setBusy] = useState(false);
@@ -238,12 +245,12 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
 
   // Bypass an outstanding SWR revalidation: recovery has its own bounded request.
   const refresh=useCallback(async()=>{
-    const refreshed=await remoteApi<RemoteRoom>(`/${slug}`);
+    const refreshed=await checked(()=>remoteApi<RemoteRoom>(`/${slug}`));
     if(tableKey.current!==slug||refreshed.slug!==slug)return;
     if(!roomRef.current||refreshed.lastSeq>=roomRef.current.lastSeq)roomRef.current=refreshed;
     lastSeq.current=Math.max(lastSeq.current,refreshed.lastSeq);
     await mutate(old=>old&&old.lastSeq>refreshed.lastSeq?old:refreshed,{revalidate:false});
-  },[slug,mutate]);
+  },[slug,mutate,checked]);
   const refreshAfterWrite = useMemo(() => {
     let pending: Promise<void> | undefined;
     return () => pending ??= refresh().finally(() => { pending = undefined; });
@@ -323,5 +330,5 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     dataHandlers.current.add(handler); return () => { dataHandlers.current.delete(handler); };
   }, []);
 
-  return { slug, room, loadError, busy, error, setError, reconnecting, realtime, operation, setBestOf, returnToLobby, joinLobby, action, transaction, mutate, sendData, onData };
+  return { slug, room, loadError, refused: refusedSlug === slug, busy, error, setError, reconnecting, realtime, operation, setBestOf, returnToLobby, joinLobby, action, transaction, mutate, sendData, onData };
 }
