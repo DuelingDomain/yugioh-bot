@@ -1370,7 +1370,7 @@
   .insp .dact{margin-top:8px}
 }
 
-/* Effect notices live in the seat's "Card notices" panel. Calm spacing on the 8 px scale, 40 px buttons. */
+/* Effect notices in History. Calm spacing on the 8 px scale, 40 px buttons. */
 .effectNotice { display: flex; flex-direction: column; gap: 8px; flex: none; padding: 12px; border: 1px solid var(--line2); border-radius: 8px; background: rgb(var(--p2-rgb)/.96); color: var(--ink2); font-size: calc(13*var(--u)); line-height: 1.4; }
 .effectNotice p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .effectNotice > div { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2444,8 +2444,6 @@
 .app[data-command-deck] [data-cd-frame="hero"] .wcproxies+.directHint { margin-left:0; }
 .app[data-command-deck] [data-pip-corner="bl"] [data-cd-frame="hero"] .feedGutter { justify-content:flex-end; }
 @media (max-width: 639px) { .app[data-command-deck] [data-pip-corner^="b"] [data-cd-frame="hero"] .feedGutter { bottom:calc(var(--cd-dock-inset,0px) + min(var(--cd-pip-width,320px), 100vw - 32px) * 9 / 16 + 30px); } }
-.app[data-command-deck] [data-cd-hints]:has([data-testid="stage-zone-prompt"]) .firstHint { display:none; }
-.app[data-command-deck]:has([data-testid="stage-zone-prompt"]) [data-testid="calibrate-zones-callout"] { display:none; }
 .app[data-command-deck] .seatActions { padding:10px; border-bottom:1px solid var(--line); min-width:0; }
 .app[data-command-deck] .seatActions h3 { margin:0 0 8px; font-size:14px; }
 .app[data-command-deck] .seatActions .toolsBar { position:static; display:flex; margin-bottom:8px; }
@@ -2504,3 +2502,16 @@
 .app.app[data-command-deck][data-drawer="log"] .drawer.drawer { bottom:auto; }
 .zgstage [data-testid="field-orientation"]{flex-direction:row;align-items:center;gap:8px}
 .zgstage .fzbtn{font-size:12px}
+
+/* Reserve a line outside the camera and phase controls only for unanswered decisions. */
+.noticePrompt{display:flex;align-items:center;justify-content:center;gap:10px;height:42px;padding:4px 12px;background:var(--p1);border-bottom:1px solid var(--accent-line);font-size:14px}
+.noticePrompt>span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.noticePrompt .btn{flex:none;height:32px;min-height:32px;border-color:var(--accent-hi);background:var(--accent-soft)}
+.noticePrompt+[data-testid="command-deck-shell"]{height:calc(100dvh - 42px)}
+@media(min-width:901px){.noticePrompt+.shell{height:calc(100dvh - 42px)}}
+.noticeBadge{position:absolute;right:-4px;top:-5px;min-width:16px;padding:1px 4px;border-radius:10px;background:var(--accent);color:var(--on-accent);font:700 11px/14px system-ui}
+.noticeList{padding:12px;border-bottom:1px solid var(--line2)}
+.noticeList .ndSlot{margin-top:8px;overflow:visible;gap:8px}
+.noticeList [data-notice-prompt]{order:-1}
+.noticeList .toast{animation:none}
+.noticeList .departureHeading b{white-space:normal}

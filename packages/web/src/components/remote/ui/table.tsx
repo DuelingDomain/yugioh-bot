@@ -51,7 +51,7 @@ import { COLORS, battleMath, leavePosition, pileEntryFace, cardCode, cellsFor, z
 import { findTwinGroups } from "./twins";
 import { PileViewer, type PileFanScan, type PileScan, type PileZone, type PublicPile } from "./pile-viewer";
 import { Tile, TileRow } from "./card-pop";
-import { NotifyDock } from "./notify-dock";
+import { NoticePrompt, useNoticeHistory } from "./notify-dock";
 import { RecognitionTray, type Pick, type TrayState } from "./recognition-tray";
 import { readableCards, toFeedCards } from "./quads";
 import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-setting";
@@ -287,19 +287,12 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const refNameOf = (seat: number, ref: string) => { const c = state.seats[seat]?.twin.find(item => item.ref === ref); return c && (c.faceUp || c.publicIdentity || ["material", "graveyard", "banished"].includes(c.zone)) ? c.name ?? info(cardCode(c))?.name : undefined; };
 
   // ---- toasts, banner, peek ----
-  // One notification slot per seat panel, beside that player's own feed or field.
+  const notices = useNoticeHistory();
+  // The seat slots are only for a card reader opened by the player.
   const [seatDocks, setSeatDocks] = useState<Record<number, HTMLElement | null>>({});
   const onSeatDock = useCallback((seat: number, node: HTMLElement | null) => setSeatDocks(old => old[seat] === node ? old : { ...old, [seat]: node }), []);
   const [toasts, setToasts] = useState<ToastItem[]>([]); const toastId = useRef(0);
-  const toast = useCallback((text: ReactNode, ms = 2800) => { const id = ++toastId.current; setToasts(list => [...list.slice(-2), { id, text }]); setTimeout(() => setToasts(list => list.filter(item => item.id !== id)), ms); }, []);
-  // On a phone (or when the seat dock is below the visible screen) a toast in the dock cannot be seen: it goes fixed, above the bottom bar.
-  const [toastsFixed, setToastsFixed] = useState(false);
-  useLayoutEffect(() => {
-    if (!toasts.length) return;
-    const dock = seatDocks[mySeat];
-    const rect = dock?.getBoundingClientRect();
-    setToastsFixed(window.innerWidth <= 900 || !rect || rect.bottom > window.innerHeight || rect.top < 0);
-  }, [toasts.length, seatDocks, mySeat]);
+  const toast = useCallback((text: ReactNode, ms = 2800) => { const id = ++toastId.current; setToasts(list => [...list.slice(-9), { id, text }]); setTimeout(() => setToasts(list => list.filter(item => item.id !== id)), Math.max(ms, 30_000)); }, []);
   const [banner, setBanner] = useState<{ id: number; small: string; big: string } | null>(null);
   // Thinking, OK and chain links come from the room events, so every screen shows the same.
   const okHold = useOkHold(room.events);
@@ -2394,7 +2387,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     if (!video?.videoWidth || video.readyState < 2) return null;
     const grid = currentZoneGrid();
     const calibration = grid.ownSeat === seat ? grid.calibration : hub.trackedCalibration?.(seat);
-    if (!fan && !calibration?.orientation) throw new Error("Adjust zones to line up the pile with the camera, or capture the fan.");
+    if (!fan && !calibration?.orientation) throw new Error("Capture the fan to check this pile.");
     const frame = document.createElement("canvas");
     frame.width = video.videoWidth; frame.height = video.videoHeight;
     const context = frame.getContext("2d"); if (!context) return null;
@@ -2614,8 +2607,12 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     <MatchTimer match={match} turn={state.turn} endedAt={room.endedAt} info onTurnOff={turnOffTimer} onSetTime={setTimer} />
   </span> : undefined;
   const leaveActions = inActivity && room.status !== "ended" ? { practice, onSurrender: canSurrender ? (el: HTMLElement) => openLeave("game", el) : undefined, onQuit: canQuit ? (el: HTMLElement) => openLeave("match", el) : undefined } : undefined;
+  const showNotices = () => {
+    openDrawer("log");
+    notices.slot?.closest('[role="tabpanel"]')?.scrollTo?.(0, 0);
+  };
   const departureSlot = <div className={s.departureSlot}>
-    <AutoFieldWatcher dock={seatDocks[mySeat] ?? null} room={watchedRoom} transaction={watchedTransaction} reviewingPile={reviewingPile} rotated={selfRotation.rotated}
+    <AutoFieldWatcher dock={notices.slot} onOpenNotices={showNotices} zonesOn={zonesOn} onCloseNotices={() => layers.close("log")} room={watchedRoom} transaction={watchedTransaction} reviewingPile={reviewingPile} rotated={selfRotation.rotated}
       compactDepartures={!hub.cameraOn || !hub.sourceFor(mySeat)} suppressTapDepartures={activityUi && (multi || autoDetect !== true)}
       onOpenPile={zone => { cancelRead(); setPile({ seat: mySeat, zone }); layers.open("pile"); }} diagnosticsAllowed={feedbackPref?.isAdmin === true && feedbackPref.collectionEnabled} />
   </div>;
@@ -2641,7 +2638,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     {firstPick}
     {commandDeckUi ? null : <LpStrip players={players} turnSeat={turnShown} lp={lpOf} onJump={seat => document.querySelector(`[data-testid="seat-${seat}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" })} />}
     {commandDeckUi ? null : tableNotes}
-    <EffectControls room={room} act={act} docks={seatDocks} onOpen={id => { setEffectOrigin(id); layers.open("effect"); }} />
+    <EffectControls room={room} act={act} docks={Object.fromEntries(seatIds.map(seat => [seat, notices.slot]))} onOpen={id => { setEffectOrigin(id); layers.open("effect"); }} />
     {mySeat >= 0 ? <RecentDepartures room={room} seat={mySeat} onAction={action => void act(action)} /> : null}
     <Banner banner={banner} />
     <ThinkingCallout thinking={thinking} name={name} pointer={seatCount > 2} />
@@ -2696,7 +2693,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       <VoxSection recognition={voiceRecognition} transcript={shownTranscript} proposal={chip} samples={voiceRecognition ? [...voiceCommands] : []} onConfirm={() => { chip?.run(); setProposal(null); }} onCancel={cancelChip}
         onSample={text => apply(interpret(text, voiceContext()), text, `sample-${Date.now()}`)} /> } : null} />;
   const classicTopNode = <>
-      <TopBar crumb={`Table ${room.slug.slice(0, 8)}`} startedAt={room.startedAt} endedAt={room.endedAt} tournament={tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : null} chip={chipText} adminWatchers={(room.adminWatchers ?? []).map(watcher => watcher.name)} cardOpen={layers.layer === "insp"} logOpen={layers.layer === "log" && drawerTab === "log"} logDot={unread} settingsOpen={layers.layer === "log" && drawerTab === "settings"} onSettings={el => toggleDrawerTab("settings", el)} health={{ q: worstQ, text: healthSummary }} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
+      <TopBar crumb={`Table ${room.slug.slice(0, 8)}`} startedAt={room.startedAt} endedAt={room.endedAt} tournament={tournament ? { name: tournament.tournamentName, href: `/tournament/${encodeURIComponent(tournament.tournamentSlug)}` } : null} chip={chipText} adminWatchers={(room.adminWatchers ?? []).map(watcher => watcher.name)} cardOpen={layers.layer === "insp"} logOpen={layers.layer === "log" && drawerTab === "log"} logDot={unread} noticeCount={notices.count} settingsOpen={layers.layer === "log" && drawerTab === "settings"} onSettings={el => toggleDrawerTab("settings", el)} health={{ q: worstQ, text: healthSummary }} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
         onCard={el => layers.toggle("insp", el)} onLog={el => toggleDrawerTab("log", el)}
         webcamOnly={webcamOnly} onView={fieldAvailable ? () => field.toggle() : multi || !showVirtualBoard ? undefined : setWebcamOnly} trim={classicActivityUi}
         zones={activityUi && !ownControls && zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay } : undefined}
@@ -2707,6 +2704,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   </>;
   return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks} tapSpot={(seat, ref) => tapMemory(seat)?.spotOf(ref)} proxyLayouts={state.proxyLayouts} proxy={proxyActions}><div ref={appRef} className={`${duelFontClasses} ${s.app}`} data-drawer={layers.layer === "log" ? drawerTab : layers.layer === "insp" ? "insp" : undefined} data-mode={mode} data-handui={handUiOpen ? "1" : undefined} data-wc={webcamOnly ? "1" : undefined} data-testid="remote-table" data-activity={classicActivityUi ? "" : undefined} data-command-deck={commandDeckUi ? "" : undefined} data-open-layer={layers.layer ?? undefined} data-status={room.status} data-open-chain-link={respondTo?.event.id} {...cardMenu}>
     <a className={s.skip} href="#stage">Skip to the table</a>
+    {layers.layer ? null : <NoticePrompt summary={notices} onOpen={showNotices} />}
     {commandDeckMode ? <CommandDeckShell
       classicTop={classicTopNode}
       departureSlot={departureSlot}
@@ -2723,6 +2721,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         onHealth: el => openDrawer("info", el),
         logOpen: layers.layer === "log" && drawerTab === "log",
         logDot: unread,
+        noticeCount: notices.count,
         onLog: el => toggleDrawerTab("log", el),
         settingsOpen: layers.layer === "log" && drawerTab === "settings",
         onSettings: el => toggleDrawerTab("settings", el),
@@ -2783,6 +2782,10 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     {!solo && !inActivity ? <div className={s.consentCard} data-testid="feedback-consent"><VisionFeedbackSetting promptOnly loadOnly onChange={onFeedbackPref} /></div> : null}
     <IdleBanner closesAt={room.status === "active" && room.idleWarningAt !== null ? room.lastEventAt + REMOTE_IDLE_CLOSE_MS : null} now={serverNow()} onStay={() => void remoteApi(`/${room.slug}/activity`, {}).catch(() => {})} />
     <TableDrawer open={layers.layer === "log"} sticky={!activityUi} tab={drawerTab} onTab={setDrawerTab} onClose={() => layers.close("log")} admin={showAdmin}
+      notices={<div className={s.noticeList} hidden={!notices.count}>
+        <h3 className={s.cap}>Notices ({notices.count})</h3>
+        <div className={s.ndSlot} ref={notices.setSlot} data-notice-history="" />
+      </div>}
       log={{ turns: logTurns, color: seat => COLORS[seat] ?? "var(--ink)", onCard: previewLogCard, onAddToDeck: (seat, id) => void addToDeck(seat, id), adding: false,
         undo: { label: undoText, enabled: canUndo, reason: newestUndo?.reason, onUndo: () => void doUndo() } }}
       info={{ format: formatLabel, game: match.bestOf > 1 ? `Game ${match.games.length + 1} of ${match.bestOf}` : "Single game", time: practice ? null : <DuelTimer startedAt={room.startedAt} endedAt={room.endedAt} />, startingLp,
@@ -2888,7 +2891,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     {control.node}
     {nextStep.node}
     {/* A drawer or pile covers the stack, so a toast leaves it and stays readable. */}
-    <Toasts items={toastItems} dock={layers.layer && layers.layer !== "card" && layers.layer !== "tray" || toastsFixed ? null : seatDocks[mySeat] ?? null} top={layers.layer === "pile"} />
+    {notices.slot ? <Toasts items={toastItems} dock={notices.slot} /> : null}
     <HandActivation events={room.events} name={name} />
     {handRow ? <HandEffectPicker candidates={handCandidates} style={handAnchorStyle} onPick={card => pickHandEffect(handRow.seat, card)} onClose={() => closeHandRow(true)} /> : null}
     {respondTo && handShown && !handRow ? <RespondChip key={respondTo.event.id} style={handAnchorStyle} event={respondTo.event} n={respondTo.n} who={name(respondTo.event.actorSeat ?? 0)}

@@ -7,6 +7,7 @@ import { Icon } from "../icons";
 import { LpPopover, type LpUndo, type OnLp } from "../lp-popover";
 import { ThinkingChip } from "../think";
 import type { PipLayout } from "./pip-state";
+import s from "../remote-ui.module.css";
 import cd from "./command-deck.module.css";
 
 export type HudLpSeat = {
@@ -43,6 +44,7 @@ export type CommandDeckTopHudProps = {
   onHealth?: (el: HTMLElement) => void;
   logOpen: boolean;
   logDot: boolean;
+  noticeCount?: number;
   onLog: (el: HTMLElement) => void;
   settingsOpen: boolean;
   onSettings?: (el: HTMLElement) => void;
@@ -145,6 +147,7 @@ export function CommandDeckTopHud({
   onHealth,
   logOpen,
   logDot,
+  noticeCount,
   onLog,
   settingsOpen,
   onSettings,
@@ -246,14 +249,15 @@ export function CommandDeckTopHud({
           aria-haspopup="dialog"
           aria-expanded={logOpen}
           aria-label="History"
-          title="History: match log and recent actions"
+          title="History, notices and recent actions"
+          aria-description={noticeCount ? `${noticeCount} notices` : undefined}
           data-layer-opener
           data-testid="log-button"
           onClick={event => onLog(event.currentTarget)}
         >
           <Icon name="log" />
           <span className={cd.actionLabel}>History</span>
-          {logDot ? <span className={cd.hudUnread} aria-hidden="true" /> : null}
+          {noticeCount ? <span className={s.noticeBadge}>{noticeCount}</span> : logDot ? <span className={cd.hudUnread} aria-hidden="true" /> : null}
         </button>
 
         {give ? (
