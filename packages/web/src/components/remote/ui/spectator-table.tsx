@@ -132,7 +132,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
           <Icon name="camoff" /><span>{waiting.problem || (online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…")}
             {waiting.problem ? <button type="button" className={v.retry} data-testid={`spectator-picture-retry-${seat}`} onClick={event => { event.stopPropagation(); waiting.retry(); }}>Try again</button> : null}</span></div>}
         {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} /> : null}
-        {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} tap={tap} /> : null}
+        {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} readTracks={() => video.tracks.snapshot(seat)} subscribe={video.tracks.subscribe} tap={tap} /> : null}
       </div>
     </div>
     {reportable && controls ? <CameraSafetyControls seat={seat} name={name} /> : null}

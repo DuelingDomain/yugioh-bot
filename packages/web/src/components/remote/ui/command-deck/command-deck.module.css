@@ -277,7 +277,7 @@
   font-size: 20px;
   line-height: 24px;
   letter-spacing: 0.02em;
-  color: #fff;
+  color: var(--bright, #fff);
 }
 
 .lpValue[data-low="true"] {
@@ -327,7 +327,7 @@
 
 .layoutSegBtn[aria-pressed="true"] {
   background: var(--cd-primary);
-  color: #fff;
+  color: var(--on-accent, #fff);
   box-shadow: 0 2px 10px rgb(var(--accent-rgb)/0.42);
 }
 

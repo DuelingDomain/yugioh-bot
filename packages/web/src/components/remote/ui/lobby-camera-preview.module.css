@@ -64,11 +64,13 @@
 @media (max-width:600px){.fieldGrid[data-large] text{font-size:34px}}
 /* A click on the picture opens the large check. */
 .view[data-expandable]{cursor:zoom-in}
-.viewTools{position:absolute;right:8px;top:8px;z-index:3;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.viewTools{position:absolute;right:8px;top:8px;z-index:3;display:flex;justify-content:flex-end;gap:8px}
+/* The buttons and the Live badge always share one row. A narrow tile shows icons only; the names stay for screen readers and tooltips. */
+@container seat (max-width:520px){.viewTools button[data-testid="rotate-feed"]{justify-content:center;gap:0;width:40px;min-width:40px;padding:0;font-size:0}}
+@container seat (max-width:360px){.viewTools button{justify-content:center;gap:0;width:40px;min-width:40px;padding:0;font-size:0}.viewTools button kbd,.viewTools button[data-testid="lobby-zones-toggle"] i{display:none}}
 .expand{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border-radius:99px;border:1px solid var(--duel-rule);background:rgb(var(--p0-rgb)/.78);color:var(--duel-ink);font-size:12px;letter-spacing:.04em;cursor:pointer}
 .expand:hover{border-color:var(--duel-chain)}
 .expand:focus-visible{outline:2px solid var(--duel-chain);outline-offset:2px}
-@container seat (max-width:220px){.expand{gap:0;padding:8px;font-size:0}}
 @media (pointer:coarse){.expand{min-width:40px;min-height:40px;justify-content:center}}
 
 /* Tournament table: the short check before the match. */
@@ -107,3 +109,6 @@
   background: #111827;
   cursor: pointer;
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .stopShare { background: var(--dc-p1); color: var(--dc-ink); }

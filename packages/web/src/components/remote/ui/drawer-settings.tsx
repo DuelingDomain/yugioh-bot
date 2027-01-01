@@ -26,6 +26,8 @@ import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity, remoteNavigate } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
+import { useMatOverlayOwner } from "@/lib/remote/mat-overlay-skins";
+import { DuelcamThemePicker } from "./duelcam-theme";
 import d from "./table-drawer.module.css";
 
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
@@ -139,6 +141,7 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   const playerId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
   const [zonesOn, setZonesOn] = useGridPreference(playerId, true);
   const [opponentsOn, setOpponentsOn] = useGridPreference(playerId, false);
+  const overlayOwner = useMatOverlayOwner();
   const hub = useVideoHub();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
   const opponentAuto = useOpponentAuto(room);
@@ -180,6 +183,8 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   </Group>;
   return <Group id="detection" title="Detection">
     <Row label={auto ? "Auto-detect" : "Tap to identify"} note={auto ? "Watches the field and keeps the board up to date." : "Click a card in any camera to read it. This is the default."} />
+    {/* The website's duel draws a chosen style too, and only the owner can choose one. */}
+    {overlayOwner && zonesOn ? <div className={d.row} data-row="" data-testid="mat-overlay-row"><MatOverlayControls /></div> : null}
     <AutoPilesRow />
     {opponentAuto ? <Row label="Zone grid on opponent webcams" note="Shown on a webcam that uses Auto-detect." testId="zone-grid-opponent-row">
       <Switch on={opponentsOn} onChange={setOpponentsOn} label="Show zone grid on opponent webcams" testId="zone-grid-toggle-opponent" /></Row> : null}
@@ -367,7 +372,7 @@ export type DrawerSettingsProps = {
 };
 
 /** The section names in the order of the page. A chip shows only for a section that is on this page. */
-const SECTION_LABELS: Record<string, string> = { camera: "Camera", board: "Board", detection: "Detection", cards: "Cards", timer: "Match timer", voice: "Voice", admin: "Admin" };
+const SECTION_LABELS: Record<string, string> = { camera: "Camera", look: "Theme", board: "Board", detection: "Detection", cards: "Cards", timer: "Match timer", voice: "Voice", admin: "Admin" };
 
 /**
  * Settings tab: every setting in one place, in sections: Camera, Board, Detection, Cards, Match timer, Voice, Admin (admins only, last).
@@ -462,7 +467,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
       {grouped ? <div className={d.bentoGrid} data-testid="settings-cards">
         <CameraSourceCard room={room} />
         <PlaymatCard playerId={userId} onClose={onClose} onRunGuidedSetup={userId !== undefined ? () => void runGuidedSetup() : undefined} guidedBusy={guidedBusy} />
-        {overlayShown ? <Bento id="overlay" title="Overlay HUD"><MatOverlayControls chips /></Bento> : null}
+        {overlayShown ? <Bento id="overlay" title="Overlay HUD"><MatOverlayControls /></Bento> : null}
       </div> : <>
       <Group id="camera" title="Camera">
         {playing ? <CameraRows room={room} setup={setup} /> : null}
@@ -479,6 +484,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
         <Row label={<>Virtual board <span className={d.beta}>BETA</span></>} keys="W" note="Shows or hides the virtual board under both webcams. The board keeps running. Remembered for you." testId="board-row">
           <Switch on={board.on} onChange={board.onChange} label="Virtual board" testId="board-switch" /></Row>
       </Group> : null}</>}
+      <Group id="look" title="Theme"><DuelcamThemePicker /></Group>
       <DetectionSection room={room} phone={phone} onClose={onClose} grouped={grouped} />
       <Group id="cards" title="Cards">
         <Row label="Freeze while hovering a card" note="Freezes the frame when the pointer rests on a camera."><Switch on={hoverFreeze} onChange={writeHoverFreeze} label="Freeze while hovering a card" testId="hover-freeze" /></Row>

@@ -43,7 +43,9 @@ export function remoteRoomForViewer<T extends RemoteTable & { mySeat?: number; s
   // Diagnostic clips: an owner-listed account at its own seat only (see the dev-clip route, which checks the same).
   const devClip = room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator && isOwnerUser(userId);
   const phoneAllowed = room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator && phoneCameraAllowed(userId);
-  return { ...room, ...(devClip ? { devClip } : {}), ...(phoneAllowed ? { phoneCameraAllowed: true } : {}), unsureNamesEnabled:room.mySeat!==undefined&&room.mySeat>=0&&!room.spectator&&remoteUnsureNamesEnabledFor(userId), voiceEnabled, voiceDiagnosticsEnabled: voiceEnabled && remoteVoiceDiagnosticsEnabledFor(userId) };
+  // A watching owner keeps the chosen playmat overlay; a seated one already has `devClip`.
+  const skinOwner = !!room.spectator && isOwnerUser(userId);
+  return { ...room, ...(devClip ? { devClip } : {}), ...(skinOwner ? { skinOwner } : {}), ...(phoneAllowed ? { phoneCameraAllowed: true } : {}), unsureNamesEnabled:room.mySeat!==undefined&&room.mySeat>=0&&!room.spectator&&remoteUnsureNamesEnabledFor(userId), voiceEnabled, voiceDiagnosticsEnabled: voiceEnabled && remoteVoiceDiagnosticsEnabledFor(userId) };
 }
 /** For pages and files that have no actor yet: the signed-in viewer, against the switch and the rollout list. */
 export async function remoteDuelViewerId(): Promise<number | null> {

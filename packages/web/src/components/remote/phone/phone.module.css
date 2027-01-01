@@ -85,3 +85,7 @@
   /* The picture fills the screen height and stays while the controls scroll. */
   .preview{position:sticky;top:10px;aspect-ratio:auto;height:calc(100dvh - 92px);max-height:420px}
 }
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) :is(.resolution, .hint), :global(html[data-duelcam-theme]) .dialog .choices b { color: var(--dc-ink2); }
+:global(html[data-duelcam-theme]) :is(.scan, .primary), :global(html[data-duelcam-theme]) .dialog .primary, :global(html[data-duelcam-theme]) .pairing[data-short] > .modes > button.modeOn { color: var(--dc-on-accent); }
+:global(html[data-duelcam-theme]) .pairing .modes { border-color: var(--dc-solid-edge); }
