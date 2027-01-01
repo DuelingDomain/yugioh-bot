@@ -644,7 +644,7 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
   const api = `/api/remote/${room.slug}/phone`;
   const asked = useRef(!!initialPair);
   const issue = useCallback(async () => {
-    asked.current = true; setBusy(true); setError("");
+    asked.current = true; hub.phonePicked?.(); setBusy(true); setError("");
     const request = (async () => {
       const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       const data = await response.json();
@@ -846,6 +846,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       if (next !== "webcam") markCameraReady(slug, false);
       if (next === "phone") {
         if (!hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired)) {
+          hub.phonePicked?.();
           const response = await fetch(`/api/remote/${slug}/phone`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
           const data = await response.json(); if (!response.ok) throw new Error(data.error ?? "Could not make a phone code");
           setIssued({ code: data.code, token: data.token, expiresAt: Date.now() + PHONE_CODE_MS });
@@ -904,7 +905,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const [calling, setCalling] = useState(false);
   useEffect(() => { if (!calling) return; const timer = setTimeout(() => setCalling(false), PHONE_CALL_MS); return () => clearTimeout(timer); }, [calling]);
   async function phoneAgain(from: string) {
-    setCalling(true); setError("");
+    hub.phonePicked?.(); setCalling(true); setError("");
     try {
       const response = await fetch(`/api/remote/${from}/lobby`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       if (!response.ok) throw new Error((await response.json()).error);

@@ -28,6 +28,7 @@ import {
  * After a reply `{ type: "auth", ok: true, ... }` every message is a binary frame (see remote-video-protocol.ts).
  *
  * Access is checked again on every heartbeat: a revoked pair or a lost seat/spectator slot closes the socket with 4403.
+ * A camera goes sooner when the web app asks for a check (`recheck`), and before a viewer gets its cached picture.
  */
 
 export const REMOTE_VIDEO_CLOSE = {
@@ -195,12 +196,22 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
       if (frame) send(table.ws, frame);
     }
   }
+  /** Closes a socket that lost its access. Its frames stop and its cached picture is gone before the close finishes. */
+  function revoke(ws: WebSocket) {
+    const conn = connections.get(ws);
+    const client = conn?.client;
+    if (!conn || !client) return;
+    conn.client = null;
+    detach(client);
+    ws.close(REMOTE_VIDEO_CLOSE.REVOKED, "Access revoked");
+  }
   /** A revoked companion or phone camera goes at once, not at the next heartbeat: the table link takes its seat back. */
   function dropRevokedPublisher(room: Room, seat: number) {
     const pub = room.publishers.get(seat);
-    if (!pub || safe(() => options.checkPhoneActive(pub.claims))) return;
-    detach(pub);
-    pub.ws.close(REMOTE_VIDEO_CLOSE.REVOKED, "Access revoked");
+    if (pub && !safe(() => options.checkPhoneActive(pub.claims))) revoke(pub.ws);
+  }
+  function dropRevokedPublishers(room: Room) {
+    for (const seat of [...room.publishers.keys()]) dropRevokedPublisher(room, seat);
   }
   /** A source that just became the camera of its seat: its cached picture for the viewers, and a fresh keyframe. */
   function startStream(source: Source, viewer: Viewer) {
@@ -262,6 +273,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     updateDemand(room);
   }
   function setNeed(viewer: Viewer, need: Set<number>) {
+    dropRevokedPublishers(viewer.room); // No cached picture of a camera that may not publish.
     const added = [...need].filter(seat => !viewer.need.has(seat));
     viewer.need = need;
     for (const seat of added) {
@@ -290,8 +302,8 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
   }
 
   function relayVideo(pub: Source, buf: Buffer, flags: number) {
-    // A table link sends only while its camera is on and no companion or phone camera holds the seat.
-    if (pub.role === "table" && (pub.mode !== "video" || sourceOf(pub.room, pub.seat) !== pub)) return;
+    // Only the camera of the seat sends: not a replaced or revoked one, and a table link only while its camera is on.
+    if (sourceOf(pub.room, pub.seat) !== pub || (pub.role === "table" && pub.mode !== "video")) return;
     if (!take(pub.video, maxVideoFps)) {
       // Over the frame cap: the chain is broken for everyone until the next keyframe.
       for (const viewer of pub.room.viewers) viewer.waiting.add(pub.seat);
@@ -330,6 +342,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
   }
 
   function relayPublisherData(pub: Publisher, message: IncomingData) {
+    if (pub.room.publishers.get(pub.seat) !== pub) return;
     if (!take(pub.data, maxDataPerSecond)) return;
     // A camera token speaks on the camera topic only: it cannot put table data in front of the players.
     if (message.topic !== REMOTE_VIDEO_PHONE_TOPIC) return;
@@ -447,6 +460,9 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     if (message.role === "viewer") {
       const claims = verifyRemoteConnectionToken(token, options.secret);
       if (!claims || !safe(() => options.canRead(claims))) return fail("Invalid or revoked remote token");
+      // Before the new viewer gets any cached picture.
+      const open = rooms.get(roomKey(claims.guildId, claims.slug));
+      if (open) dropRevokedPublishers(open);
       const room = roomFor(claims.guildId, claims.slug);
       if (room.viewers.size >= maxViewersPerRoom) {
         dropRoomIfEmpty(room);
@@ -498,7 +514,7 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
       if (!conn.alive) { ws.terminate(); continue; }
       conn.alive = false;
       try { ws.ping(); } catch { /* The close event cleans up. */ }
-      if (conn.client && !stillAllowed(conn.client)) ws.close(REMOTE_VIDEO_CLOSE.REVOKED, "Access revoked");
+      if (conn.client && !stillAllowed(conn.client)) revoke(ws);
     }
   }, heartbeatMs);
   heartbeat.unref();
@@ -512,6 +528,11 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
 
   return {
     wss,
+    /** Something changed at this table (revoke, Quit, camera choice): cameras that may not publish go now. */
+    recheck(guildId: string, slug: string) {
+      const room = rooms.get(roomKey(guildId, slug));
+      if (room) dropRevokedPublishers(room);
+    },
     /** Counts for health/debug: rooms, publishers and viewers now connected. */
     stats() {
       let publishers = 0, viewers = 0;

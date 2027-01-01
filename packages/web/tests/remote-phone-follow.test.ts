@@ -29,7 +29,7 @@ beforeEach(() => {
   for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", OWNER_USER_IDS: "101", REMOTE_RECORD_ALL: "1",
     WS_INTERNAL_SECRET: "phone-follow-secret", LIVEKIT_URL: "ws://127.0.0.1:7880", LIVEKIT_API_KEY: "devkey", LIVEKIT_API_SECRET: "secret" })) vi.stubEnv(key, value);
 });
-afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); });
+afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 const signIn = (id: number) => state.auth.mockResolvedValue({ user: { id: String(id), name: `user ${id}` } });
 const json = (path: string, method: string, body?: unknown) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -262,10 +262,33 @@ it("Quit match stops the phone at once, also while the others play on", async ()
   for (const id of [101, 202, 303]) remote.ready(slug, GUILD, id, true);
   const started = remote.start(slug, GUILD, 101);
   const camera = await pairAt(slug);
+  const calls: [string, unknown][] = [];
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    calls.push([new URL(url).pathname, JSON.parse(init.body)]);
+    return new Response(null, { status: 204 });
+  });
   const quit = await actions(json(`/api/remote/${slug}/actions`, "POST", { baseSeq: started.lastSeq,
     action: { type: "player.leave", quitMatch: true, actorSeat: 0, idempotencyKey: "phone-quit" } }), ctx(slug));
   expect(quit.status).toBe(200);
   expect(remote.get(slug, GUILD, 101).status).toBe("active");
   expect(state.db!.prepare("select revoked from remote_phone_pairs where slug=? and used_at is not null").pluck().all(slug)).toEqual([1]);
   expect((await post(slug, { device: camera.device })).status).toBe(401);
+  expect(calls).toContainEqual(["/internal/remote/video-revoked", { slug, guildId: GUILD }]);
+}, 30_000);
+
+it("a followed camera without a recorded consent, as another process could grant it, gets no video", async () => {
+  signIn(101);
+  const { remote, post, end, nextTable, paired } = await harness();
+  const { phoneRoster } = await import("../src/lib/remote/phone-server");
+  const old = await paired();
+  end(old.slug);
+  const next = await nextTable(old.slug);
+  const camera = (await post(next, { pair: (await post(old.slug, { follow: old.device })).body.token })).body;
+  expect((await post(next, { device: camera.device })).status).toBe(200);
+  // The older code writes the grant without the consent column.
+  state.db!.prepare("update remote_phone_pairs set consent_slug=null where slug=?").run(next);
+  expect((await post(next, { device: camera.device })).status).toBe(401);
+  expect(phoneRoster(remote.get(next, GUILD, 101))).toEqual([]);
+  expect((await post(old.slug, { follow: old.device })).body).toMatchObject({ state: "pair", slug: next }); // a checked one replaces it
 }, 30_000);
