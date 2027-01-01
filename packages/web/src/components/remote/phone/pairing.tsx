@@ -10,7 +10,7 @@ import { NO_CAMERA_ENABLED } from "../ui/hidden-controls";
 import s from "./phone.module.css";
 
 /** The server says whether this viewer may pair a phone as their camera. No answer means no. */
-export const phoneCameraAllowed = (room: RemoteRoom) => (room as RemoteRoom & { phoneCameraAllowed?: unknown }).phoneCameraAllowed === true;
+export const phoneCameraAllowed = (room: RemoteRoom) => room.phoneCameraAllowed === true;
 
 /** Outside Discord for a link in the Activity: its frame cannot open a new tab by itself. */
 const outside = (url: string) => (event: MouseEvent) => { if (!inActivity()) return; event.preventDefault(); openOutside(url); };
@@ -35,13 +35,15 @@ export function usePhonePair(room: RemoteRoom, { portal = false }: { portal?: bo
   async function issue(){if(!phoneCameraAllowed(room))return;setBusy(true);setError("");replaced.current=phone?.id;try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"POST",headers:{"content-type":"application/json"},body:"{}"});const data=await response.json();if(!response.ok)throw new Error(data.error);setPair(data);setNow(Date.now());setOpen(true);await hub.refreshPhones();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   async function revoke(){setBusy(true);setError("");try{const response=await fetch(`/api/remote/${room.slug}/phone`,{method:"DELETE"});if(!response.ok)throw new Error((await response.json()).error);setPair(null);setOpen(false);hub.clearPhoneScan("Phone pairing revoked");await hub.refreshPhones();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const page=`${publicOrigin()}/duels/remote/${room.slug}/cam`;
+  // In Discord a link goes through Discord's own link dialog, so it opens the page without the token: the code is typed there.
+  const linkUrl=inActivity()?page:url;
   const view=open&&pair?<div className={s.veil} onPointerDown={e=>{if(e.target===e.currentTarget)setOpen(false);}}><div ref={dialogRef} className={s.dialog} role="dialog" aria-modal="true" aria-labelledby="phone-pair-title" data-testid="phone-pair-dialog">
       <h2 id="phone-pair-title">Your phone is the camera</h2><p>Scan this QR with your phone. Keep this table open on your desktop for card recognition.</p>
       {qr?<img src={qr} alt="QR code to connect your phone camera" data-testid="phone-qr"/>:<p>Drawing QR…</p>}
       <div className={s.code} data-testid="phone-pair-code">{pair.code}</div>
       <p>Or open <a href={`/duels/remote/${room.slug}/cam`} target="_blank" rel="noreferrer" onClick={outside(page)}>the phone camera page</a> and enter this code.</p>
       <p role="status">{now<pair.expiresAt?`One use · expires in ${Math.max(0,Math.ceil((pair.expiresAt-now)/1000))} seconds` : "Code expired. Get a new one."}</p>
-      <a href={url} data-testid="phone-pair-url" target="_blank" rel="noreferrer" onClick={outside(url)}>Open camera link</a>
+      <a href={linkUrl} data-testid="phone-pair-url" target="_blank" rel="noreferrer" onClick={outside(linkUrl)}>Open camera link</a>
       <footer><button type="button" onClick={()=>setOpen(false)}>Close</button><button type="button" disabled={busy} onClick={()=>void revoke()}>Revoke</button><button type="button" className={s.primary} disabled={busy} onClick={()=>void issue()}>New code</button></footer>
     </div></div>:null;
   // The portal wrapper keeps the dialog's own styles; it adds no box.

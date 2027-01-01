@@ -196,7 +196,7 @@ it("ignores the W and P hotkeys while a dialog or dock popover is open", async (
   expect(companionOpen).not.toHaveBeenCalled();
   expect(phoneCalls()).toBe(0);
 
-  // With nothing open the W hotkey works; P is disabled while PHONE_CAMERA_ENABLED is false.
+  // With nothing open the W hotkey works; P does nothing: the room answer here allows no phone.
   await press("w");
   expect(companionOpen).toHaveBeenCalledTimes(1);
   await press("p");
