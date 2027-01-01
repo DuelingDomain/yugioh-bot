@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { FieldWatcherUI } from "../field-watcher-ui";
-import { NoticePrompt, useNoticeHistory } from "./notify-dock";
-import { useZoneNotices } from "./use-zone-notices";
+import { FieldWatcherUI } from "@/components/remote/field-watcher-ui";
+import { NoticePrompt, useNoticeHistory } from "@/components/remote/ui/notify-dock";
+import { useZoneNotices } from "@/components/remote/ui/use-zone-notices";
 
 it("ignores both shift signals without saved zones or with the overlay off, and drops pending warnings", () => {
   const { result, rerender } = renderHook(({ on, saved, suspect }) => useZoneNotices("table", on, saved, suspect),
