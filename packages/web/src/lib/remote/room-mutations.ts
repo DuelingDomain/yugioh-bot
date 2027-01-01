@@ -82,9 +82,15 @@ export function createRoomMutationQueue(read:()=>RemoteRoom|undefined,post:RoomM
         return null;
       }
       if (key) markFieldAction(key, 'writeDequeued');
+      // The server may have saved an attack answer whose reply was lost: its retry (same key) must go out, or the damage is skipped.
+      let sent = false;
+      const send = async () => {
+        if (!(sent && proposal.type === 'attack.resolve') && !stillApplicable(current(), proposal, expected)) return null;
+        sent = true;
+        return post(proposal, key);
+      };
       const result = patient
-        ? await retryThroughOutage(async () => stillApplicable(current(), proposal, expected) ? post(proposal, key) : null,
-          {valid, capMs: MANUAL_OUTAGE_CAP_MS})
+        ? await retryThroughOutage(send, {valid, capMs: MANUAL_OUTAGE_CAP_MS})
         : await post(proposal, key);
       if (result === SKIPPED || !result) {
         rollback?.();
