@@ -101,10 +101,8 @@ export class TableLink {
   private apply() {
     if (this.disposed) return;
     const track = this.track?.readyState === "live" ? this.track : undefined;
-    if (this.live && this.sentOn !== !!track) {
-      this.sentOn = !!track;
-      this.publisher.sendData(REMOTE_VIDEO_CONTROL_TOPIC, { type: "camera", on: !!track });
-    }
+    // Marked as announced only when it was sent: a failed send goes again with the next call.
+    if (this.live && this.sentOn !== !!track && this.publisher.sendData(REMOTE_VIDEO_CONTROL_TOPIC, { type: "camera", on: !!track })) this.sentOn = !!track;
     this.feed(this.live && this.needed ? track : undefined);
   }
 
