@@ -13,9 +13,10 @@ vi.mock("@/lib/remote/phone-capture", async original => {
   const state = { ...real.initialPhoneState, connection: "connected", stream };
   class PhoneCamera {
     constructor(private slug: string) { camera.made++; }
+    get activePair() { return { slug: this.slug, token: `device-${this.slug}` }; }
     subscribe = () => () => undefined; getSnapshot = () => state; dispose = camera.dispose; setCamera = vi.fn();
     connect = async () => { sessionStorage.setItem(`remote-phone:${this.slug}`, `device-${this.slug}`); };
-    switchTable = async (next: string, pair: string) => { camera.switchTable(next, pair); sessionStorage.setItem(`remote-phone:${next}`, `device-${next}`); return true; };
+    switchTable = async (next: string, pair: string, moved: () => void) => { camera.switchTable(next, pair); this.slug = next; moved(); sessionStorage.setItem(`remote-phone:${next}`, `device-${next}`); return true; };
   }
   return { ...real, PhoneCamera };
 });
