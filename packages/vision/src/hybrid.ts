@@ -31,7 +31,7 @@ const stats=(result:RecognitionResult,ms:number):ReaderStageDiagnostics=>{
 /** Asset failures leave the existing ready reader usable; the caller owns cleanup of partial sessions. */
 export async function loadHybridOrCurrent(current:RecognitionPipeline,load:()=>Promise<RecognitionPipeline>,failed:(message:string)=>void):Promise<RecognitionPipeline> {
   try {return await load();}
-  catch {failed('Hybrid reader could not load. Using the current reader. Switch readers to retry.');return current;}
+  catch {failed('Hybrid reader could not load. Using the current reader. Reload the page to try again.');return current;}
 }
 
 /** Both stages reuse the product pipeline: geometry, temporal/quality gates, ranking, crops and prompts. */
@@ -111,7 +111,7 @@ export class HybridPipeline extends RecognitionPipeline {
       result.timingsMs.total=result.reader.ms;
       return result;
     }catch {
-      this.failed=true;this.notify('Hybrid reader failed. Using the current reader. Switch readers to retry.');
+      this.failed=true;this.notify('Hybrid reader failed. Using the current reader. Reload the page to try again.');
       return this.fallback(frames,opts,start);
     }
   }

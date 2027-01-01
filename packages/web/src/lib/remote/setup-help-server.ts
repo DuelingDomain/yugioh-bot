@@ -135,6 +135,8 @@ export function setupViews(slug: string, status: string, seats: readonly TableSe
     if (!current) return [];
     const age = now - current.since;
     const stopped = off.includes(seat.seat) && !isHardProblem(current.problem);
+    // Set up and only not ready: the seat says "Not ready", there is no setup step to show.
+    if (!stopped && current.step === "ready" && !current.problem) return [];
     return [{ seat: seat.seat, step: stopped ? "open" : current.step, problem: stopped ? "stopped" : current.problem, long: age >= longAfterMs(current), minutes: Math.floor(age / 60_000),
       cam: entry.cam?.state ?? null, browser: entry.browser ?? null }];
   });
