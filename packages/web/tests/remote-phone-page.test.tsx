@@ -335,11 +335,59 @@ class Relay {
 }
 type Order = { opened: Fake[]; publish: Mock<(_copy?: unknown) => Promise<void>>; grant: () => Promise<MediaStream>; release: (() => void)[] };
 type Row = { name: string; desktop?: boolean; ends?: boolean; run: (camera: PhoneCamera, order: Order) => Promise<void> };
+/** The losing phone keeps no pass: a reload of its page asks the server for nothing. */
+async function losesItsPass(camera: PhoneCamera) {
+  await pass(1);
+  expect(camera.getSnapshot()).toMatchObject({ replaced: true, stream: null, active: false });
+  expect(sessionStorage.getItem("remote-phone:mat")).toBeNull();
+  const asked = requests.length, reloaded = new PhoneCamera("mat");
+  await reloaded.connect(); await pass(30);
+  expect(requests).toHaveLength(asked);
+  reloaded.dispose();
+}
 const rows: Row[] = [
   { name: "the relay replaces the phone", ends: true, async run(camera) {
     await camera.connect("pair"); await pass(1);
-    relays.at(-1)!.onclose!({ code: 4409 }); await pass(1);
-    expect(camera.getSnapshot()).toMatchObject({ replaced: true, stream: null, active: false });
+    relays.at(-1)!.onclose!({ code: 4409 });
+    await losesItsPass(camera);
+  } },
+  { name: "another phone page takes the room", ends: true, async run(camera) {
+    await camera.connect("pair"); await pass(1);
+    media.state = "disconnected"; (media.events.Disconnected as (reason: number) => void)(2);
+    await losesItsPass(camera);
+  } },
+  { name: "the phone refuses play() until a tap", async run(camera) {
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("refused", "NotAllowedError"));
+    const relay = vi.spyOn(WsVideoPublisher.prototype, "setStream");
+    const connecting = camera.connect("pair"); await pass(5);
+    expect(camera.getSnapshot()).toMatchObject({ tap: true, problem: "", error: "", stream: null });
+    expect(relay.mock.calls.filter(([video]) => video)).toEqual([]);
+    camera.playVideo(); await connecting; await pass(1);
+    expect(camera.getSnapshot()).toMatchObject({ tap: false, connection: "connected" });
+    expect(camera.getSnapshot().stream).not.toBeNull();
+  } },
+  { name: "a camera that works again is left alone by the waiting retry", async run(camera, order) {
+    await camera.connect("pair"); await pass(1);
+    getUserMedia.mockImplementationOnce(async () => { throw busy(); }).mockImplementationOnce(async () => { throw busy(); });
+    order.opened[0].end(); await pass(.5);
+    await pass(2);
+    document.dispatchEvent(new Event("visibilitychange")); await pass(.5);
+    const working = camera.getSnapshot().stream;
+    expect(working).not.toBeNull();
+    await pass(60);
+    expect(camera.getSnapshot()).toMatchObject({ stream: working, problem: "", error: "" });
+    expect(order.opened).toHaveLength(2);
+  } },
+  { name: "a duplicate identity and a short relay loss while the camera question is open", desktop: true, async run(camera, order) {
+    let allow!: () => void;
+    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { allow = () => resolve(order.grant()); }));
+    relayUp = false;
+    const connecting = camera.connect("pair"); await pass(1);
+    media.state = "disconnected"; (media.events.Disconnected as (reason: number) => void)(2);
+    relays.at(-1)!.onclose!({ code: 1006 }); relayUp = true;
+    await pass(10); allow(); await connecting; await pass(10);
+    expect(camera.getSnapshot()).toMatchObject({ connection: "connected", problem: "" });
+    expect(camera.getSnapshot().stream).not.toBeNull();
   } },
   { name: "Stop while a read restarts an ended camera over a slow unpublish", async run(camera, order) {
     await camera.connect("pair"); await pass(1);
@@ -412,7 +460,7 @@ it.each(rows)("keeps one lifetime: $name", async row => {
   await pass(120);
   expect(done()).toEqual(before);
   expect(order.opened.every(opened => opened.readyState === "ended")).toBe(true);
-  expect(camera.getSnapshot().stream).toBeNull();
+  expect(camera.getSnapshot()).toMatchObject({ stream: null, problem: "" });
   camera.dispose();
 });
 
@@ -420,15 +468,23 @@ it("shows Stop while a busy camera is tried again, and Stop ends the tries", asy
   vi.useFakeTimers(); vi.stubGlobal("WebSocket", Relay); relayUp = true;
   history.replaceState(null, "", "/duels/remote/mat/cam#pair=abc");
   answer = (_url, body) => body.preview ? Response.json({ table: "mat", seat: 0, name: "Yugi", kind: "phone", trusted: false }) : credentials("device");
-  getUserMedia.mockReset().mockRejectedValue(busy());
+  const first = fakeCamera();
+  getUserMedia.mockReset().mockResolvedValueOnce({ getVideoTracks: () => [first], getTracks: () => [first] }).mockRejectedValue(busy());
+  vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new DOMException("refused", "NotAllowedError"));
   render(<PhoneCameraPage slug="mat" />);
   await act(() => pass(1));
   fireEvent.click(screen.getByTestId("phone-link-start"));
   await act(() => pass(3));
+  expect(screen.queryByTestId("phone-problem")).toBeNull();
+  fireEvent.click(screen.getByTestId("phone-tap-start"));
+  await act(() => pass(1));
+  expect(screen.queryByTestId("phone-tap")).toBeNull();
+  await act(async () => { first.end(); await pass(3); });
   expect(screen.getByTestId("phone-problem")).toBeInTheDocument();
   fireEvent.click(screen.getByTestId("phone-stop"));
   const asked = getUserMedia.mock.calls.length;
   await act(() => pass(120));
   expect(getUserMedia).toHaveBeenCalledTimes(asked);
   expect(screen.queryByTestId("phone-stop")).toBeNull();
+  expect(screen.queryByTestId("phone-problem")).toBeNull();
 });

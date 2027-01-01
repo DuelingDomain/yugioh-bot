@@ -114,7 +114,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   const linkFailed = linkPairing && !!state.error && !state.busy;
   const waiting = !!state.waiting;
   const problem = !waiting && !state.busy && !state.stream && (state.problem === "denied" || state.problem === "busy" || state.problem === "none") ? state.problem : "";
-  const session = !problem && (waiting || !!state.stream || paired);
+  const session = !state.tap && !problem && (waiting || !!state.stream || paired);
   const live = paired && !!state.stream;
 
   const retry = () => {
@@ -161,6 +161,13 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
       <span className={s.seat}>Table {table}</span>
     </header>
 
+    {state.tap ? <section className={s.card} data-testid="phone-tap">
+      <h2 role="alert">Tap to start the camera</h2>
+      <p>Your phone did not start the video by itself. Low Power Mode can cause this.</p>
+      <button className={s.primary} data-testid="phone-tap-start" onClick={() => camera?.playVideo()}>Start camera</button>
+      {stopButton}
+    </section> : null}
+
     {problem ? <section className={s.card} data-testid="phone-problem">
       <h2 role="alert">{PROBLEMS[problem].title}</h2>
       <p>{problem === "denied" ? blockedHelp(navigator.userAgent, navigator.maxTouchPoints > 1) : PROBLEMS[problem].body}</p>
@@ -169,7 +176,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
       {state.active ? stopButton : null}
     </section> : null}
 
-    {!problem && !session ? <section className={s.card}>
+    {!state.tap && !problem && !session ? <section className={s.card}>
       {linkPairing && !linkFailed ? <p role="status" data-testid="phone-link-pairing">Connecting with your camera link…</p> : null}
       {state.asking ? <p role="status">Tap Allow so the camera can start.</p> : null}
       {linkFailed ? <>
