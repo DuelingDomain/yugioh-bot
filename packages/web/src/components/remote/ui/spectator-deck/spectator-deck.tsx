@@ -61,7 +61,7 @@ export function SpectatorDeck(props: SpectatorDeckProps) {
   const players: Player[] = seats.map(item => ({ seat: item.seat, name: item.name, color: item.color, eliminated: item.out }));
   const lpSeats: HudLpSeat[] = seats.map(item => ({ seat: item.seat, name: item.name, color: item.color, you: false, turn: item.turn, lp: item.lp, canLp: false, readOnly: { startingLp: props.startingLp }, onLp: noLp, thinkingSince: item.thinkingSince }));
 
-  const dock = <div className={s.bar} data-testid="rail" role="group" aria-label="Turn and phase">
+  const dock = <div className={s.bar} data-dc="hud" data-testid="rail" role="group" aria-label="Turn and phase">
     <span className={s.sr} role="status" aria-live="polite" data-testid="rail-live">{current?.name ?? "Table"}&apos;s turn, turn {props.turn}, {PHASE_LONG[phase] ?? phase}.</span>
     <div className={s.bturn}><span className={s.pip} style={{ "--c": current?.color } as CSSProperties} />
       <div className={s.tn}><span className={s.tcap}><span className={s.tm}>Turn {props.turn}{props.nextName ? ` · next ${props.nextName}` : ""}</span></span><b data-testid="turn-name">{current?.name ?? "Table"}&apos;s turn</b></div></div>

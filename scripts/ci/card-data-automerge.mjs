@@ -10,7 +10,7 @@
  * publish scripts' github-actions[bot] identity, and only allow-listed data files.
  * A person can stop it with the `no-automerge` label or any own commit on the branch.
  */
-import { execFileSync } from "node:child_process";
+import { gh as runGh, releaseIdle } from "./release-idle.mjs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BRIDGE_FILES, BRIDGE_PIN_FILE } from "./bridge-artifacts.mjs";
@@ -121,7 +121,7 @@ export function fileContentBlocker({ repository, headSha, pr, files, api, raw })
   return null;
 }
 
-export function runAutomerge({ env = process.env, gh = (...args) => execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }) } = {}) {
+export function runAutomerge({ env = process.env, gh = runGh } = {}) {
   const repository = env.GITHUB_REPOSITORY, branch = env.HEAD_BRANCH, headSha = env.HEAD_SHA;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? "")) throw new Error("Invalid GitHub repository");
   if (!/^[a-f0-9]{40}$/.test(headSha ?? "")) throw new Error("Invalid head SHA");
@@ -159,6 +159,7 @@ export function runAutomerge({ env = process.env, gh = (...args) => execFileSync
     }
     older = siblings.older;
   }
+  if (!releaseIdle(path => api(`repos/${repository}/${path}`))) return skip("main release changed or is not deployed");
   // --match-head-commit refuses the merge if anyone pushed after the checked commit.
   gh("pr", "merge", String(number), "--repo", repository, "--merge", "--delete-branch", "--match-head-commit", headSha,
     "--subject", `Merge pull request #${number} from ${repository.split("/")[0]}/${branch}`,

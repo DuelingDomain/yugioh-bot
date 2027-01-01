@@ -186,3 +186,11 @@ describe("Fix #5b — EMZ occupancy aligned with facing-seat pairs", () => {
     expect(() => zonePlacement(r4, { seat: 2, key: "e1", cardId: 46986414, name: "Dark Magician", faceUp: true, anotherCopy: true }, "s2-blocked")).toThrow(/shared Extra Monster Zone is occupied/);
   });
 });
+
+it("uses only a fitting neighbour under a straddled card when its centre cell is occupied", () => {
+  const twins = [{ ref: "other", zone: "monster", slot: 4 }];
+  const facts = { type: "Effect Monster" };
+  expect(projectFieldZone({ zone: "M4", facts, twins, adjacent: "M5" }).zone).toBe("M5");
+  expect(projectFieldZone({ zone: "M4", facts, twins, adjacent: "S4" }).zone).toBeUndefined();
+  expect(projectFieldZone({ zone: "S4", facts, twins }).zone).toBeUndefined();
+});

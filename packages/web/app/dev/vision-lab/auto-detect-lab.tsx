@@ -34,7 +34,7 @@ export function AutoDetectLab() {
     }catch(e){if(generation===epoch.current){stop();setError((e as Error).message);}}
   }
   function apply(track:FieldTrack) {setUndo(current.current.board);setBoard(list=>[...list.filter(t=>t.id!==track.id),track]);setDeparture(null);}
-  const watch=useFieldWatcher({owner:true,active:!!source,seatKey:`vision-lab:${format}:own:0`,sourceKey:source,
+  const watch=useFieldWatcher({overlay:'lab',owner:true,active:!!source,seatKey:`vision-lab:${format}:own:0`,sourceKey:source,
     async create(){reader.current??=createRecognizer({game:'yugioh',backend});return {recognizer:reader.current,buffer:{sample:()=>buffer.current?buffer.current.sample():Promise.reject(new Error('Waiting for camera'))},profile:yugioh,format,
       getPriors:()=>({decklist:current.current.deck.split(/[\s,]+/).filter(Boolean)}),cpuBusy:()=>current.current.calibrating,
       getKnownCards:()=>current.current.board.map(t=>({id:t.id,card:t.card,zone:t.zone,cardId:t.cardId,faceDown:t.faceDown,position:t.position}))};},

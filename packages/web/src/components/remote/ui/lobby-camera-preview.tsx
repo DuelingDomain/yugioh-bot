@@ -47,6 +47,8 @@ import { useSetupHelp } from "./setup-help/setup-help";
 import { stageText, type LocalCamera } from "@/lib/remote/setup-help";
 import g from "./activity-greenroom.module.css";
 import { deckSheetRoot } from "./deck-sheet";
+import { useShownDuelcamTheme } from "./duelcam-theme";
+import { duelcamThemeLinkPart } from "@/lib/remote/duelcam-theme";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
@@ -154,8 +156,8 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
         <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted aria-label={`${name}'s camera`}
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
-      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live</span>
     </div>
+    <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live</span>
     <p className={g.tileNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note}</p>
   </div>;
   if (!source || !room) return null;
@@ -173,9 +175,9 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
       {shownGrid}
-      <div className={s.viewTools}><RotateFeedButton rotation={rotation} />{own ? <ZonesToggle playerId={setupUser} /> : null}</div>
-      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? ` · ${sourceName}` : ""}</span>
     </div>
+    <div className={s.viewTools}><RotateFeedButton rotation={rotation} />{own ? <ZonesToggle playerId={setupUser} /> : null}</div>
+    <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? <span className={g.liveSource}> · {sourceName}</span> : null}</span>
     <DockSlot name="status"><p className={g.readNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note || "Click a card on the stage to test the reader."}</p>{nudge}</DockSlot>
     {/* One Playmat zones card in Settings: a status line and one button. Direction, fit and drag all live in the setup screen. */}
     {(own ? zonesOn : autoDetect) ? <DockSlot name="advanced"><section className={g.zones} aria-label="Playmat zones" data-testid="activity-playmat-zones" data-saved={phonePlaced || undefined}>
@@ -428,6 +430,9 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
               : <p className={ui.hint}>{paired ? "A camera window is paired for this seat. This replaces it." : room.solo ? "Your browser asks for permission first." : "Players and spectators at this table will see your video."}</p>}
           </div>
         </div> : null}
+      </div>;
+  // On the full tile, not in the video box: a portrait video is much narrower than its tile.
+  const viewControls = <>
         {live && !room.solo ? <button type="button" className={s.stopShare} data-testid="lobby-cam-stop" onClick={event => {
           event.stopPropagation();
           run.current++;
@@ -436,9 +441,9 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
           setAsked(false); setLive(false); setOutlines([]);
           void release();
         }}>Stop sharing</button> : null}
-        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} /><ZonesToggle playerId={setupUserOf(room)} /><button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
+        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} /><ZonesToggle playerId={setupUserOf(room)} /><button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" title="Expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
         {live ? <span className={g.liveBadge} title={`${size.w}×${size.h}`}><i aria-hidden />Live<span className={g.liveSource}> · Webcam</span></span> : null}
-      </div>;
+  </>;
   const nudge = <ZonesNudge key={cameraId} compact video={() => video.current} side={defaultSideFor("webcam")} saved={placed && !layoutChanged} check={layoutChanged} skipped={setup.playsWithoutZones} rotation={rotation}
     draft={draft} onDraft={setDraft} onConfirm={confirmZones} onAdjust={() => setCalibrating(true)} onSkip={() => finishSetup(true)} />;
   const controls = <>
@@ -469,7 +474,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
       onRedo={() => { setChecking(false); setCalibrating(true); }} onClose={() => setChecking(false)} /> : null}
   </>;
   return <div className={g.feed} data-testid="lobby-webcam-stage">
-    {view}
+    {view}{viewControls}
     <DockSlot name="status"><p className={cx(g.readNote, check === "found" && s.checkOn)} role="status" data-testid="lobby-cam-check" data-state={check}>{checkLine}</p>{live && zonesOn ? nudge : null}</DockSlot>
     <DockSlot name="advanced"><div className={s.controls}>{controls}</div></DockSlot>
     {overlays}
@@ -613,7 +618,8 @@ function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, o
   const [now, setNow] = useState(() => Date.now());
   // Read by screen readers only when a code is made or runs out. The visible countdown is silent.
   const [codeNote, setCodeNote] = useState("");
-  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
+  const theme = useShownDuelcamTheme();
+  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}${duelcamThemeLinkPart(theme)}` : "";
   const { qr, failed } = useQr(url);
   useEffect(() => { if (!pair) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [pair]);
   // A code is done once its phone pairs. A code made while a phone is paired (to replace it) stays until it is used or dropped.

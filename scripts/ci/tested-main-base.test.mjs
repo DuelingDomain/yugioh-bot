@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { changedLayers } from "./changed-layers.mjs";
 import { deployedCommit, resolveTestedMainBase } from "./tested-main-base.mjs";
+import { confirmedDeployment, productionSha, releaseIdle } from "./release-idle.mjs";
 import { findReusableRun } from "./reuse-pr-result.mjs";
 
 const base = "a".repeat(40);
@@ -152,4 +153,46 @@ test("the Test workflow resolves a deployed baseline and preserves both proofs",
   assert.match(workflow, /pr-tested-tree-/);
   assert.match(workflow, /name: Build production image/);
   assert.match(workflow, /uses: \.\/\.github\/actions\/reuse-production-image/);
+});
+
+test("Full Suite uses successful SSH in this attempt even if retention or Sentry fails", () => {
+  const run = { ...deployRun, run_attempt: 2, conclusion: "failure" };
+  const time = "2026-11-22T12:00:00Z";
+  const jobs = [{ ...healthy[0], steps: [{ ...healthy[0].steps[0], completed_at: time }] }];
+  const resolve = result => confirmedDeployment(path => {
+    assert.equal(path, "actions/runs/10/attempts/2/jobs?per_page=100");
+    return { jobs: result };
+  }, run);
+  assert.deepEqual(resolve(jobs), { sha: base, time });
+  assert.equal(resolve([{ name: "Report healthy release to Sentry" }]), undefined);
+  for (const conclusion of ["failure", "skipped", "cancelled"]) {
+    assert.equal(resolve([{ ...healthy[0], steps: [{ ...healthy[0].steps[0], conclusion }] }]), undefined);
+  }
+});
+
+test("an older run retried for rollback takes precedence over a later-created automatic release", () => {
+  const auto = { ...deployRun, head_branch: "main", run_attempt: 2 };
+  const rollback = { ...auto, id: 9, event: "workflow_dispatch", display_title: "Deploy previous", conclusion: "failure" };
+  const jobs = (time, target) => ({ jobs: [{ ...healthy[0], steps: [
+    { name: `Validate prepare commit output ${target}`, conclusion: "success" },
+    { ...healthy[0].steps[0], completed_at: `2026-11-22T${time}Z` },
+  ] }] });
+  const replies = new Map([
+    ["branches/main", { commit: { sha: base } }],
+    ["actions/workflows/deploy.yml/runs?per_page=100&page=1", { workflow_runs: [auto] }],
+    ["actions/runs/10/attempts/2/jobs?per_page=100", { jobs: [] }],
+    ["actions/runs/10/attempts/1/jobs?per_page=100", jobs("11:00:00", base)],
+    ["actions/runs/9/attempts/2/jobs?per_page=100", jobs("11:30:00", head)],
+  ]);
+  const api = path => path.includes("&status=") ? { workflow_runs: [], total_count: 0 } : replies.get(path);
+  assert.equal(releaseIdle(api), true);
+  assert.equal(releaseIdle(path => path === "branches/main" ? { commit: { sha: head } } : api(path)), false, "Test to Deploy gap");
+  replies.get("actions/workflows/deploy.yml/runs?per_page=100&page=1").workflow_runs.push(...Array(99).fill({
+    ...auto, id: 8, updated_at: "2026-11-20T10:00:00Z",
+  }));
+  replies.set("actions/workflows/deploy.yml/runs?per_page=100&page=2", { workflow_runs: [rollback] });
+  assert.equal(productionSha(api), head);
+  assert.equal(releaseIdle(api), false);
+  replies.set("actions/runs/9/attempts/2/jobs?per_page=100", jobs("10:30:00", head));
+  assert.equal(productionSha(api), base, "later reporting on an old deployment cannot change production");
 });

@@ -149,11 +149,28 @@ it("shows no hand strip in DuelCam while nothing is revealed", () => {
   expect(screen.queryByText("None")).toBeNull();
 });
 
-it("keeps mat switches and camera safety in the Players menu outside the cameras", () => {
+it("syncs the website HUD and Settings without enabling the zone overlay", () => {
+  duel({ activity: false, source: true });
+  const setDetection = (enabled: boolean) => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection });
+  act(() => setDetection(true));
+  const auto = screen.getByTestId("cd-auto-detect");
+  expect(auto).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(auto);
+  fireEvent.click(screen.getByTestId("settings-button"));
+  const settings = screen.getByTestId("card-detection");
+  expect(settings).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(settings);
+  expect(auto).toHaveAttribute("aria-pressed", "true");
+  expect(readGridPref(true, 1)).toBe(false);
+  expect(screen.queryByTestId("zone-grid-adjust")).toBeNull();
+});
+
+it("keeps one Auto-detect switch in the HUD and camera safety in Players", () => {
   duel({ activity: true, source: true });
   const mine = document.querySelector<HTMLElement>("[data-cd-seat-actions]")!;
   expect(screen.getByTestId("seat-0").querySelector("header")).toBeNull();
-  const auto = within(mine).getByTestId("seat-auto-detect");
+  const auto = within(screen.getByTestId("cd-top-hud")).getByTestId("cd-auto-detect");
+  expect(screen.queryByTestId("seat-auto-detect")).toBeNull();
   expect(auto).toHaveAttribute("aria-pressed", "false");
   expect(within(mine).getByTestId("seat-gpu-cpu")).toBeInTheDocument();
   expect(within(mine).getByTestId("seat-settings")).toBeInTheDocument();
@@ -266,8 +283,8 @@ it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overla
   expect(within(screen.getByTestId("settings-card-playmat")).getByTestId("zone-grid-adjust")).toHaveTextContent("Set up zones");
   expect(within(cards).getByTestId("settings-card-overlay")).toHaveTextContent("Overlay HUD");
   expect(within(screen.getByTestId("settings-card-overlay")).getByTestId("mat-overlay-opacity")).toBeInTheDocument();
-  // Auto-detect, Board, Zones and the camera switch are one click away in my seat header: not here again.
-  for (const id of ["camera-switch", "board-switch", "board-row", "card-detection", "zone-grid-toggle", "zone-grid-row", "settings-search"]) expect(screen.queryByTestId(id)).toBeNull();
+  expect(screen.getByTestId("card-detection")).toHaveAttribute("aria-checked", "false");
+  for (const id of ["camera-switch", "board-switch", "board-row", "zone-grid-toggle", "zone-grid-row", "settings-search"]) expect(screen.queryByTestId(id)).toBeNull();
   expect(cards.textContent).not.toMatch(/workaround|bypass|unlock|scrape/i);
   const css = readFileSync(join(__dirname, "../src/components/remote/ui/table-drawer.module.css"), "utf8");
   for (const rule of css.split("\n").filter(line => /\.(bento|bentoBtn|linkBtn)\b/.test(line))) expect(rule).not.toMatch(/gold|#e8b94f|232 185 79/i);

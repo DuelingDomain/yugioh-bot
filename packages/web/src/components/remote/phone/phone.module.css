@@ -16,3 +16,8 @@
 .phone select option,.phone select optgroup{background:var(--p2);color:var(--ink)}
 /* DuelCam Settings card (short): one row segmented pill Webcam | Phone | Manual, violet active segment, small action pills. */
 .pairing[data-short]{gap:8px}.pairing[data-short]>.modes{flex-direction:row;border:1px solid var(--solid-edge);border-radius:999px;background:var(--p2)}.pairing[data-short]>.modes>button{flex:1 1 0;justify-content:center;height:30px;min-height:30px;padding:0 8px;border-radius:999px;font-size:12.5px}.pairing[data-short]>.modes>button+button{border-top:0}.pairing[data-short]>.modes>button.modeOn{background:var(--accent-hi);color:#fff;font-weight:600;box-shadow:none}.pairing[data-short]>button{border-color:var(--solid-edge);border-radius:999px;background:var(--p2);min-height:26px;padding:3px 10px;font-size:12px}.pairing[data-short]>button:hover:not(:disabled){border-color:var(--accent-hi)}
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) :is(.resolution, .hint), :global(html[data-duelcam-theme]) .dialog .choices b { color: var(--dc-ink2); }
+:global(html[data-duelcam-theme]) :is(.scan, .primary), :global(html[data-duelcam-theme]) .dialog .primary, :global(html[data-duelcam-theme]) .pairing[data-short] > .modes > button.modeOn { color: var(--dc-on-accent); }
+:global(html[data-duelcam-theme]) .pairing .modes { border-color: var(--dc-solid-edge); }

@@ -1,12 +1,13 @@
 "use client";
 
-import { Fragment, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useActivityTableSlot, type ActivityLeave } from "@/lib/activity/table-slot";
 import { DuelTimer } from "../chrome";
 import { Icon } from "../icons";
 import { LpPopover, type LpUndo, type OnLp } from "../lp-popover";
 import { ThinkingChip } from "../think";
 import type { PipLayout } from "./pip-state";
+import s from "../remote-ui.module.css";
 import cd from "./command-deck.module.css";
 
 export type HudLpSeat = {
@@ -43,9 +44,11 @@ export type CommandDeckTopHudProps = {
   onHealth?: (el: HTMLElement) => void;
   logOpen: boolean;
   logDot: boolean;
+  noticeCount?: number;
   onLog: (el: HTMLElement) => void;
   settingsOpen: boolean;
   onSettings?: (el: HTMLElement) => void;
+  detection?: { autoDetect: boolean; set(on: boolean): void };
   zones?: { on: boolean; onToggle: () => void; testId?: string };
   give?: { active: boolean; onGive: () => void };
   /** 1v1 Virtual Field toggle (W); absent in practice and multi-seat tables. */
@@ -145,9 +148,11 @@ export function CommandDeckTopHud({
   onHealth,
   logOpen,
   logDot,
+  noticeCount,
   onLog,
   settingsOpen,
   onSettings,
+  detection,
   zones,
   give,
   field,
@@ -157,11 +162,38 @@ export function CommandDeckTopHud({
   viewer,
 }: CommandDeckTopHudProps) {
   const activity = useActivityTableSlot();
+  const players = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const menu = players.current;
+    if (!menu) return;
+    const away = (event: Event) => {
+      if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (!menu.open || event.key !== "Escape") return;
+      // A nested camera popover gets the first Escape. Keep it away from the attack shortcut.
+      event.stopPropagation();
+      if (typeof menu.showPopover === "function" && menu.querySelector("[popover]:popover-open")) return;
+      event.preventDefault();
+      menu.open = false;
+      menu.querySelector("summary")?.focus();
+    };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("click", away, true);
+    document.addEventListener("focusin", away);
+    window.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("click", away, true);
+      document.removeEventListener("focusin", away);
+      window.removeEventListener("keydown", escape, true);
+    };
+  }, []);
 
   return (
     <header className={cd.topHud} data-testid="cd-top-hud" data-viewer={viewer ? "" : undefined}>
       {/* Top-Left Glass Cluster: Status + Timer + 1v1 LP Pills */}
-      <div className={cd.hudCluster} data-testid="cd-hud-left">
+      <div className={cd.hudCluster} data-dc="hud" data-testid="cd-hud-left">
         {viewer ? <span className={cd.hudBtn} data-testid={viewer.chipTestId} title={health.text}>
           <span className={cd.hudDot} data-q={health.q} />
           <span className={cd.hudMeta}>{chip}</span>
@@ -214,8 +246,8 @@ export function CommandDeckTopHud({
       </div>
 
       {/* Top-Right Glass Cluster: [Focus | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
-      <div className={cd.hudCluster} data-testid="cd-hud-right">
-        <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles" title="Player camera, hand and piles">Players<Icon name="chev" className={cd.chevDown} /></summary><div className={cd.seatActionsPanel} data-cd-seat-actions="" /></details>
+      <div className={cd.hudCluster} data-dc="hud" data-testid="cd-hud-right">
+        <details ref={players} className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles" title="Player camera, hand and piles">Players<Icon name="chev" className={cd.chevDown} /></summary><div className={cd.seatActionsPanel} data-dc="card" data-cd-seat-actions="" /></details>
         {layout1v1 ? (
           <div className={cd.layoutSeg} role="group" aria-label="Camera layout" data-testid="cd-layout-toggle">
             <button
@@ -246,14 +278,15 @@ export function CommandDeckTopHud({
           aria-haspopup="dialog"
           aria-expanded={logOpen}
           aria-label="History"
-          title="History: match log and recent actions"
+          title="History, notices and recent actions"
+          aria-description={noticeCount ? `${noticeCount} notices` : undefined}
           data-layer-opener
           data-testid="log-button"
           onClick={event => onLog(event.currentTarget)}
         >
           <Icon name="log" />
           <span className={cd.actionLabel}>History</span>
-          {logDot ? <span className={cd.hudUnread} aria-hidden="true" /> : null}
+          {noticeCount ? <span className={s.noticeBadge}>{noticeCount}</span> : logDot ? <span className={cd.hudUnread} aria-hidden="true" /> : null}
         </button>
 
         {give ? (
@@ -267,6 +300,16 @@ export function CommandDeckTopHud({
           >
             <Icon name="swap" />
             <span className={cd.actionLabel}>Give Card</span>
+          </button>
+        ) : null}
+
+        {detection && !viewer ? (
+          <button type="button" className={cd.hudBtn} aria-label="Auto-detect" aria-pressed={detection.autoDetect}
+            data-testid="cd-auto-detect" title={detection.autoDetect ? "Reading face-up cards on your camera. Turn off to tap instead." : "Turn on automatic card reading for your camera."}
+            onClick={() => detection.set(!detection.autoDetect)}>
+            <Icon name="scan" />
+            <span className={cd.actionLabel}>Auto-detect</span>
+            <span>{detection.autoDetect ? "On" : "Off"}</span>
           </button>
         ) : null}
 

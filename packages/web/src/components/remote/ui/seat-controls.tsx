@@ -9,6 +9,7 @@ import s from "./remote-ui.module.css";
 
 export type SeatControlsProps = {
   /** My zone overlay on my camera (G). Absent until my zone grid exists. */
+  commandDeck?: boolean;
   overlay?: { on: boolean; onToggle: () => void };
   onSettings: () => void;
 };
@@ -18,10 +19,10 @@ const Mark = ({ on }: { on: boolean }) => <i className={s.smark} aria-hidden="tr
 
 /**
  * DuelCam: the everyday switches for my own mat, in my seat header right above my camera.
- * Auto-detect (it also turns the overlay on), Overlay (G), GPU / CPU and Settings (,). An On switch is filled violet with a
+ * Auto-detect (in the top HUD on the Command Deck), Overlay (G), GPU / CPU and Settings (,). An On switch is filled violet with a
  * check; an Off switch keeps its border and an empty ring. No gold. On a narrow seat GPU / CPU and Settings move into More.
  */
-export function SeatControls({ overlay, onSettings }: SeatControlsProps) {
+export function SeatControls({ commandDeck, overlay, onSettings }: SeatControlsProps) {
   const detection = useCardDetection();
   const { recognition, onCpu } = useRecognitionGpuStatus();
   const auto = !!detection?.autoDetect;
@@ -43,7 +44,7 @@ export function SeatControls({ overlay, onSettings }: SeatControlsProps) {
   }, []);
   const closeMenu = () => { try { menu.current?.hidePopover?.(); } catch { /* not open */ } };
   return <span className={s.sctl} role="group" aria-label="My mat" data-testid="seat-controls">
-    {detection ? <button type="button" className={s.spill} aria-pressed={auto} data-testid="seat-auto-detect" aria-label="Auto-detect"
+    {!commandDeck && detection ? <button type="button" className={s.spill} aria-pressed={auto} data-testid="seat-auto-detect" aria-label="Auto-detect"
       title={auto ? "Auto-detect is on. Click to turn it off (Tap to identify)" : "Turn on Auto-detect to automatically read cards on your mat"}
       onClick={() => detection.set(!auto)}>
       <Icon name="scan" /><span className={s.slbl}>Auto-detect</span><Mark on={auto} /></button> : null}

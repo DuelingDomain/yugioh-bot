@@ -65,6 +65,9 @@ export function displayCalibration(calibration: FieldCalibration | undefined, de
   return value;
 }
 
+/** The mat's own four corners (top left first, seen from its owner) in picture coordinates, for art that has a top and a left. */
+export const matCornersOf = (calibration: FieldCalibration) => [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => fieldMatPoint({ x, y }, calibration));
+
 /** Cell corners and centre in normalized picture coordinates, through the calibration's homography. */
 export function projectCell(cell: GridCell, calibration: FieldCalibration) {
   const at = (x: number, y: number) => fieldMatPoint({ x, y }, calibration);
@@ -88,7 +91,6 @@ export function straddledZones(quad: readonly Point[], calibration: FieldCalibra
   }
   if (inside < 12) return null;
   const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  if(ranked.length>1&&/^[MS][1-5]$/.test(ranked[0][0])&&ranked[0][0][0]===ranked[1][0][0])return null;
   return ranked.length > 1 && ranked[1][1] >= inside * .25 ? [ranked[0][0], ranked[1][0]] : null;
 }
 
@@ -97,8 +99,12 @@ export interface ZoneGridState {
   ownSeat: number | null; format: FieldFormat; calibration?: FieldCalibration;
   /** The own zones were placed on the mat (the shared "calibrated" rule), not only a side saved. */
   placed?: boolean;
-  /** Auto-detect waits for the player to calibrate. False until the saved record has loaded, so a calibrated player sees no flash of the grid. */
-  calibrationNeeded?: boolean;
+  /** An unconfirmed grid is only for drawing and editing, never for clicks or tracking. */
+  preview?: FieldCalibration;
+  /** Auto reads this own feed locally, without attaching cards to the board. */
+  localRead?: { onSlow(): void };
+  /** Skip background work on weak devices or after a slow-reader fallback. */
+  clickOnly?: boolean;
   /** Side to guess for the own feed until the player confirms one. */
   defaultSide?: PlayerSide;
   tracks: readonly { id: string; zone: string; quad: readonly Point[] }[];

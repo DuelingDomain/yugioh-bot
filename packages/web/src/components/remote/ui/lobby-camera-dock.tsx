@@ -7,6 +7,7 @@ import { cx } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { isThemedListOpen } from "@/components/ui/themed-select";
 import g from "./activity-greenroom.module.css";
+import { DuelcamThemePicker } from "./duelcam-theme";
 
 /**
  * DuelCam green room: the camera panels (webcam companion, phone, desktop webcam) draw their picture on the big stage and
@@ -72,7 +73,7 @@ export function CameraDock({ modes, detection, device, onSlots }: { modes: React
   const report = useRef(onSlots); report.current = onSlots;
   useEffect(() => { report.current({ live, status, advanced: adv, device: dev }); }, [live, status, adv, dev]);
   const close = useRef(() => setPop("")).current;
-  return <div className={g.dock} data-testid="activity-camera-dock">
+  return <div className={g.dock} data-dc="box" data-testid="activity-camera-dock">
     {modes ? <div className={g.dockModes}>{modes}</div> : null}
     <div className={g.dockLive} ref={setLive} />
     <div className={g.dockStatus} ref={setStatus} />
@@ -84,6 +85,7 @@ export function CameraDock({ modes, detection, device, onSlots }: { modes: React
       <div className={g.advanced}>
         {detection}
         <div className={g.advancedSlot} ref={setAdv} />
+        <DuelcamThemePicker />
         <details className={g.more} data-testid="activity-device-settings">
           <summary>Reader &amp; device settings</summary>
           <div className={g.moreBody}>
