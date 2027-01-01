@@ -1,27 +1,60 @@
-import { ConnectionState, RoomEvent, type RemoteParticipant, type Room } from "livekit-client";
+import { ConnectionState, RoomEvent, type RemoteParticipant, type RemoteTrackPublication, type Room } from "livekit-client";
 
-/** The waits between the tries after a failed subscription. Then it stops: a camera that is published again is a new track. */
+/** The waits before each try after a failed subscription. The count starts again after a success or a new publication. */
 export const SUBSCRIBE_RETRY_MS = [500, 2_000, 5_000, 10_000];
 /** The time between "off" and "on" of one try. Sent together, the server can see no change and send no new track. */
 export const RESUBSCRIBE_GAP_MS = 800;
 
 /**
  * LiveKit keeps a publication "desired" after its subscription failed, so the table does not ask again and the camera never
- * shows. This asks again. It does nothing after the room is left, or when the track is gone, shown or no longer wanted.
+ * shows. This asks again, with one try at a time for each publication. The owner of the room is the owner of this object: its
+ * `sync` leaves a publication alone while `holds` it, `mayWatch` is its subscription policy, and `stop` comes first on leave.
  */
-export function retryFailedSubscriptions(room: Room) {
-  const tries = new Map<string, number>();
-  room.on(RoomEvent.TrackSubscriptionFailed, (trackSid: string, participant: RemoteParticipant) => {
-    const publication = participant.trackPublications.get(trackSid);
-    const attempt = tries.get(trackSid) ?? 0;
-    if (!publication || attempt >= SUBSCRIBE_RETRY_MS.length) return;
-    tries.set(trackSid, attempt + 1);
-    const current = () => room.state === ConnectionState.Connected && room.remoteParticipants.get(participant.identity) === participant
+export class SubscriptionRetry {
+  private tries = new WeakMap<RemoteTrackPublication, number>();
+  private pending = new Map<RemoteTrackPublication, ReturnType<typeof setTimeout>>();
+  private off = new Set<RemoteTrackPublication>();
+  private stopped = false;
+
+  constructor(private room: Room, private mayWatch: (participant: RemoteParticipant, publication: RemoteTrackPublication) => boolean) {
+    room.on(RoomEvent.TrackSubscriptionFailed, (trackSid: string, participant: RemoteParticipant) => this.failed(trackSid, participant));
+    room.on(RoomEvent.TrackSubscribed, (_track: unknown, publication: RemoteTrackPublication) => { this.forget(publication); this.tries.delete(publication); });
+    room.on(RoomEvent.Connected, () => { this.stopped = false; });
+  }
+
+  /** True between "off" and "on" of a try. */
+  holds(publication: RemoteTrackPublication) { return this.off.has(publication); }
+
+  /** Cancels every try at once. Nothing more is asked until the room connects again. */
+  stop() {
+    this.stopped = true;
+    for (const publication of [...this.pending.keys()]) this.forget(publication);
+  }
+
+  private forget(publication: RemoteTrackPublication) {
+    clearTimeout(this.pending.get(publication));
+    this.pending.delete(publication);
+    this.off.delete(publication);
+  }
+
+  private failed(trackSid: string, participant: RemoteParticipant) {
+    const publication = participant.trackPublications.get(trackSid) as RemoteTrackPublication | undefined;
+    if (this.stopped || !publication || this.pending.has(publication)) return;
+    const attempt = this.tries.get(publication) ?? 0;
+    if (attempt >= SUBSCRIBE_RETRY_MS.length) return;
+    this.tries.set(publication, attempt + 1);
+    const current = () => !this.stopped && this.room.state === ConnectionState.Connected && this.room.remoteParticipants.get(participant.identity) === participant
       && participant.trackPublications.get(trackSid) === publication && !publication.isSubscribed;
-    setTimeout(() => {
-      if (!current() || !publication.isDesired) return;
+    this.pending.set(publication, setTimeout(() => {
+      if (!current() || !publication.isDesired) { this.forget(publication); return; }
+      this.off.add(publication);
       publication.setSubscribed(false);
-      setTimeout(() => { if (current()) publication.setSubscribed(true); }, RESUBSCRIBE_GAP_MS);
-    }, SUBSCRIBE_RETRY_MS[attempt]);
-  });
+      this.pending.set(publication, setTimeout(() => {
+        this.forget(publication);
+        // The policy can have changed in the gap: a revoked device, a removed seat, scan mode, a muted camera or a hidden page.
+        // A camera that stays off here comes back with the next `sync` that wants it.
+        if (current() && !publication.isMuted && !(typeof document !== "undefined" && document.hidden) && this.mayWatch(participant, publication)) publication.setSubscribed(true);
+      }, RESUBSCRIBE_GAP_MS));
+    }, SUBSCRIBE_RETRY_MS[attempt]));
+  }
 }

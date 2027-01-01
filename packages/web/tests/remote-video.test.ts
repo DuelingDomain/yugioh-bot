@@ -325,8 +325,8 @@ it("keeps a table camera request made during the lobby receive-only join", async
   video.dispose();
 });
 
-it("asks again after a failed camera subscription, and stops when the table is left", async () => {
-  // The SDK's own publication class: it stays "desired" after a failed subscription.
+/** A connected table with one peer whose camera subscription can fail. The publication is the SDK's own class: it stays "desired" after a failure. */
+async function failingCamera() {
   const sdk = await vi.importActual<typeof import("livekit-client")>("livekit-client");
   const video = await connected(), room = media.rooms.at(-1);
   const publication = new sdk.RemoteTrackPublication(sdk.Track.Kind.Video, { sid: "TR_1", name: "camera", source: 1, type: 1, muted: false, width: 1280, height: 720, layers: [], codecs: [] } as never, false);
@@ -334,18 +334,41 @@ it("asks again after a failed camera subscription, and stops when the table is l
   const peer = { identity: "remote-user-2", metadata: JSON.stringify({ guildId: "g", tableId: "t", seat: 1, userId: 2 }), connectionQuality: "excellent", trackPublications: new Map([["TR_1", publication]]), getTrackPublication: () => publication };
   video.setMembers([{ seat: 0, userId: 1 }, { seat: 1, userId: 2 }]);
   vi.useFakeTimers();
+  room.remoteParticipants.set(peer.identity, peer); room.emit("ParticipantConnected");
+  const sync = () => room.emit("ParticipantConnected");
+  const fail = () => { publication.setSubscriptionError(1 as never); room.emit("TrackSubscriptionFailed", "TR_1", peer); sync(); };
+  return { video, publication, asked, fail, sync };
+}
+
+it("asks again after a failed camera subscription, keeps the gap against sync, and stops when the table is left", async () => {
+  const { video, publication, asked, fail, sync } = await failingCamera();
   try {
-    room.remoteParticipants.set(peer.identity, peer); room.emit("ParticipantConnected");
-    const fail = () => { publication.setSubscriptionError(1 as never); room.emit("TrackSubscriptionFailed", "TR_1", peer); room.emit("ParticipantConnected"); };
-    fail();
+    fail(); fail();
     expect(publication.isDesired).toBe(true);
     expect(asked.mock.calls).toEqual([[true]]);
     await vi.advanceTimersByTimeAsync(500);
     expect(asked.mock.calls).toEqual([[true], [false]]);
-    await vi.advanceTimersByTimeAsync(800);
+    // A room event in the gap does not ask early.
+    await vi.advanceTimersByTimeAsync(20); sync();
+    expect(asked.mock.calls).toEqual([[true], [false]]);
+    await vi.advanceTimersByTimeAsync(780);
     expect(asked.mock.calls).toEqual([[true], [false], [true]]);
-    fail(); await video.stop();
+    fail();
+    const stopping = video.stop();
     await vi.advanceTimersByTimeAsync(60_000);
+    await stopping;
     expect(asked.mock.calls).toHaveLength(3);
   } finally { vi.useRealTimers(); video.dispose(); }
+});
+
+it("does not ask again for a camera whose seat was removed during the gap", async () => {
+  const { video, asked, fail } = await failingCamera();
+  try {
+    fail();
+    await vi.advanceTimersByTimeAsync(500);
+    // No room event: the roster changes alone.
+    video.setMembers([{ seat: 0, userId: 1 }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked.mock.calls).toEqual([[true], [false]]);
+  } finally { vi.useRealTimers(); await video.stop(); video.dispose(); }
 });

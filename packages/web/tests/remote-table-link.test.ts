@@ -25,11 +25,15 @@ it("sends the camera-on announcement again when the first send failed", async ()
   sockets[0]!.onopen?.();
   sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "auth", ok: true }) });
   const track = { readyState: "live" } as MediaStreamTrack;
+  vi.useFakeTimers();
   link.setCamera(track);
   expect(sent).toEqual([]);
-  // The table calls this on every room change.
-  link.setCamera(track);
-  link.setCamera(track);
+  // No other event comes: the link tries again by itself, and says it once.
+  await vi.advanceTimersByTimeAsync(500);
   expect(sent).toEqual([{ type: "camera", on: true }]);
+  link.setCamera(track);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sent).toHaveLength(1);
   link.dispose();
+  vi.useRealTimers();
 });
