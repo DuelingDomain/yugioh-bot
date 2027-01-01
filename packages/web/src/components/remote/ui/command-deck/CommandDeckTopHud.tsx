@@ -161,7 +161,7 @@ export function CommandDeckTopHud({
   return (
     <header className={cd.topHud} data-testid="cd-top-hud" data-viewer={viewer ? "" : undefined}>
       {/* Top-Left Glass Cluster: Status + Timer + 1v1 LP Pills */}
-      <div className={cd.hudCluster} data-testid="cd-hud-left">
+      <div className={cd.hudCluster} data-dc="hud" data-testid="cd-hud-left">
         {viewer ? <span className={cd.hudBtn} data-testid={viewer.chipTestId} title={health.text}>
           <span className={cd.hudDot} data-q={health.q} />
           <span className={cd.hudMeta}>{chip}</span>
@@ -214,8 +214,8 @@ export function CommandDeckTopHud({
       </div>
 
       {/* Top-Right Glass Cluster: [Focus | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
-      <div className={cd.hudCluster} data-testid="cd-hud-right">
-        <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles" title="Player camera, hand and piles">Players<Icon name="chev" className={cd.chevDown} /></summary><div className={cd.seatActionsPanel} data-cd-seat-actions="" /></details>
+      <div className={cd.hudCluster} data-dc="hud" data-testid="cd-hud-right">
+        <details className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles" title="Player camera, hand and piles">Players<Icon name="chev" className={cd.chevDown} /></summary><div className={cd.seatActionsPanel} data-dc="card" data-cd-seat-actions="" /></details>
         {layout1v1 ? (
           <div className={cd.layoutSeg} role="group" aria-label="Camera layout" data-testid="cd-layout-toggle">
             <button

@@ -99,7 +99,7 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
   // The accent and the End Phase pulse are only for a player who may pass now; anyone else gets the quiet disabled outline.
   const passButton = <button type="button" className={`${s.pass} ${passHot && canAct ? s.hot : ""}`} disabled={!canAct} title={passTitle} data-primary={canAct || undefined} data-testid="pass-turn" onClick={onPass} data-turn-in={turnIn || undefined}>
     <span>Pass turn</span><Icon name="next" /><span className={s.pip} style={{ "--c": next?.color } as React.CSSProperties} /><span>{nextName}</span></button>;
-  return <div ref={dockRef} className={`${s.bar} ${mine ? s.mine : ""}`} data-activity={activity ? "" : undefined} data-testid="rail" data-mine={mine || undefined} data-more={activity && more ? "" : undefined} role="group" aria-label="Turn, undo and voice">
+  return <div ref={dockRef} className={`${s.bar} ${mine ? s.mine : ""}`} data-dc="hud" data-activity={activity ? "" : undefined} data-testid="rail" data-mine={mine || undefined} data-more={activity && more ? "" : undefined} role="group" aria-label="Turn, undo and voice">
     <span className={s.sr} role="status" aria-live="polite" data-testid="rail-live">{mine ? "Your turn. " : ""}{current?.name ?? "Table"}&apos;s turn, turn {turn}, {PHASE_LONG[phase] ?? phase}.</span>
     {activity ? <>
       <div ref={leftRef} className={s.dleft} data-testid="dock-left" onClick={closeMoreOnButton}>

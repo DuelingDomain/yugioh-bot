@@ -85,3 +85,12 @@ html[data-duelcam-theme] :is(button, input, select, textarea, [role="switch"], s
 html[data-duelcam-theme] .ms button[data-unseen="true"] { border-color: var(--dc-solid-edge); }
 /* Native lists and fields follow the theme, also where a panel asks for dark ones. */
 html[data-duelcam-theme] body * { color-scheme: var(--dc-scheme); }
+
+/* The design's box style of each theme. The panels carry data-dc: "box" (lobby panels), "hud" (the floating bars
+   of the duel) and "card" (seats, camera tiles and the small camera window: corner only). */
+html[data-duelcam-theme] [data-dc] { border-radius: var(--dc-corner); }
+html[data-duelcam-theme="sun"] [data-dc="box"] { border-top: 3px double var(--dc-accent); }
+html[data-duelcam-theme="veil"] [data-dc="box"] { background: linear-gradient(120deg, rgb(var(--dc-accent-rgb) / .06), transparent), var(--dc-p1); }
+html[data-duelcam-theme="reef"] [data-dc="box"] { border-left: 3px solid var(--dc-accent); }
+html[data-duelcam-theme="print"] :is([data-dc="box"], [data-dc="hud"]) { box-shadow: 3px 3px var(--dc-solid-edge); }
+html[data-duelcam-theme="hours"] [data-dc="box"] { border-bottom: 3px solid var(--dc-accent); }

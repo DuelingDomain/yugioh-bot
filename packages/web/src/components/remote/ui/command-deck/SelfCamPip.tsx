@@ -369,6 +369,7 @@ export function SelfCamPip({
     <div
       ref={pipRef}
       className={mode === "classic" ? cd.classicFrame : cd.pipFrame}
+      data-dc={mode === "classic" ? undefined : "card"}
       role="region"
       aria-label={mode === "pip" ? `${label} ${small}` : viewer ? `${label}'s camera` : `${label} camera and field`}
       data-testid={mode === "pip" ? "cd-self-pip" : `cd-seat-frame-${seat}`}
