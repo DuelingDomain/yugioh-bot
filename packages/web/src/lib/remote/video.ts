@@ -407,12 +407,14 @@ export class RemoteVideo {
     return promise;
   }
   private receiveJoin?: Promise<void>;
+  /** Moves when the camera is given up (`suspendCamera`). A start still open then publishes nothing; the room stays. */
+  private captureEpoch = 0;
   async connect(deviceId = this.snapshot.cameraId, capture = true) {
     // Start may arrive before the lobby's receive-only join has finished.
     if (capture && this.receiveJoin) {
-      const epoch = this.epoch;
+      const epoch = this.epoch, taken = this.captureEpoch;
       await this.receiveJoin;
-      if (this.closed || this.epoch !== epoch || this.camera) return;
+      if (this.closed || this.epoch !== epoch || this.captureEpoch !== taken || this.camera) return;
     }
     if (this.starting) return;
     const join = this.joinRoom(deviceId, capture);
@@ -424,7 +426,7 @@ export class RemoteVideo {
     // No WebRTC (verified Discord Activity): receive the table over the relay. An own webcam is published by the camera companion there.
     if (this.wsMode) return this.connectWs();
     if (this.closed || this.starting) return;
-    this.starting = true; const epoch = ++this.epoch;
+    this.starting = true; const epoch = ++this.epoch, taken = this.captureEpoch;
     this.patch({ error: "", connection: ConnectionState.Connecting, captureLost: false });
     try {
       const previous = this.camera; this.camera = undefined; this.sharedFrom = undefined; this.readyTrack = undefined; this.preparing = undefined; this.cameraGone();
@@ -438,7 +440,10 @@ export class RemoteVideo {
       this.patch({ connection: ConnectionState.Connecting });
       await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false }).catch(error => { throw new Error(TABLE_VIDEO_DOWN_MESSAGE, { cause: error }); });
       if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
-      if (capture && !await this.startCapture(deviceId, epoch)) { await this.room.disconnect(); return; }
+      if (capture && !await this.startCapture(deviceId, epoch, taken)) {
+        if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
+        capture = false; // Only my camera was given up: go on and receive the table.
+      }
       this.openChannels();
       this.patch({ connection: this.room.state, microphone: false, watching: !capture }); this.sync(); if (REMOTE_TABLE_TALK) void this.voice.start(); await this.refreshDevices();
     } catch (error) {
@@ -447,18 +452,26 @@ export class RemoteVideo {
     } finally { this.starting = false; }
   }
   /** Open my webcam and publish it on the connected room. False: a newer step (stop, connect) replaced this one. */
-  private async startCapture(deviceId: string, epoch: number) {
-    const stale = () => this.closed || epoch !== this.epoch;
+  private async startCapture(deviceId: string, epoch: number, taken = this.captureEpoch) {
+    const stale = () => this.closed || epoch !== this.epoch || taken !== this.captureEpoch;
     const open = (id: string) => createLocalVideoTrack({ deviceId: id ? { exact: id } : undefined, facingMode: "environment", resolution: FIELD_CAMERA });
     // The picked camera can be unplugged since: then the default camera opens.
-    const camera = await open(deviceId).catch(error => { if (!deviceId || cameraBlocked(error)) throw error; return open(""); })
-      .catch(error => { throw new Error(cameraErrorMessage(error), { cause: error }); });
-    if (stale()) { await this.stopCamera(camera); return false; }
-    return this.useCamera(camera, epoch);
+    let camera: LocalVideoTrack | undefined;
+    try {
+      camera = await open(deviceId).catch(error => { if (!deviceId || cameraBlocked(error)) throw error; return open(""); })
+        .catch(error => { throw new Error(cameraErrorMessage(error), { cause: error }); });
+      if (stale()) { await this.stopCamera(camera); return false; }
+      return await this.useCamera(camera, epoch, taken);
+    } catch (error) {
+      // A camera that was given up cannot fail the table: its error does not count.
+      if (taken === this.captureEpoch) throw error;
+      await this.stopCamera(camera);
+      return false;
+    }
   }
   /** Takes a new capture as this player's camera and publishes it. False: it was replaced or closed while it started, and is stopped. */
-  private async useCamera(camera: LocalVideoTrack, epoch: number): Promise<boolean> {
-    const stale = () => this.closed || epoch !== this.epoch;
+  private async useCamera(camera: LocalVideoTrack, epoch: number, taken = this.captureEpoch): Promise<boolean> {
+    const stale = () => this.closed || epoch !== this.epoch || taken !== this.captureEpoch;
     this.camera = camera;
     // SDK restarts (unmute, device change, foreground recovery) must release the old UVC controls first.
     // LiveKit's public restartTrack, unmute and foreground recovery all use this
@@ -832,6 +845,7 @@ export class RemoteVideo {
     return out;
   }
   async suspendCamera() {
+    ++this.captureEpoch;
     const camera = this.camera; this.camera = undefined; this.readyTrack = undefined; this.cameraGone();
     // Off for the players without WebRTC at once: the relay copy reads a clone, so it does not wait for the unpublish.
     this.link?.setCamera(undefined);
