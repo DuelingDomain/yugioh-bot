@@ -74,7 +74,7 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     // The guest stands for a Discord Activity viewer: no WebRTC, so every picture reaches them over the relay.
     await guest.addInitScript(() => { Object.assign(window, { RTCPeerConnection: null }); });
 
-    const created = await owner.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, visibility: "public" } });
+    const created = await owner.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, visibility: "public", bestOf: 1 } });
     expect(created.status(), await created.text()).toBe(201);
     let slug = (await created.json()).slug as string;
     expect((await guest.request.post(`/api/remote/${slug}/seat`, { data: { seat: 1 } })).ok()).toBe(true);
@@ -163,14 +163,13 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await showsPhone(b, "feed-0");
     await shot(a, "7-rematch-phone-moved");
 
-    // The opponent returns to the lobby first: the phone waits until its player asks for it.
+    // The opponent opens the lobby first and the owner's screen is moved there with no press of their own (the DuelCam
+    // Activity does that): the phone stays until its player asks for it.
     await concede();
-    await b.getByTestId("rematch-lobby").click();
-    const join = a.getByTestId("rematch-join-lobby");
     const old = slug;
-    await expect.poll(async () => (await join.count()) > 0 || !a.url().includes(old), { timeout: 60_000 }).toBe(true);
-    if (a.url().includes(old)) await join.click();
-    slug = await moved(a, old);
+    await b.getByTestId("rematch-lobby").click();
+    slug = await moved(b, old);
+    await a.goto(`/duels/remote/${slug}`);
     await expect(a.getByTestId("lobby-phone-again")).toBeVisible({ timeout: 60_000 });
     await expect(mobile.getByTestId("phone-waiting")).toBeVisible();
     await shot(a, "8-lobby-use-my-phone-again");
