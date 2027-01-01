@@ -344,8 +344,12 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
     let response: unknown = list;
     const catalog = serve(() => response);
     await catalog.syncGenesysPoints();
-    const ordinary = (artwork: number) => serve(() => ({ data: [{ ...list.data[0],
-      card_images: [list.data[0].card_images[0], { ...list.data[0].card_images[0], id: artwork }] }] })).syncByArchetype("Test");
+    const response1 = (artwork: number) => () => ({ data: [{ ...list.data[0],
+      card_images: [list.data[0].card_images[0], { ...list.data[0].card_images[0], id: artwork }] }] });
+    const ordinary = (artwork: number) => serve(response1(artwork)).syncByArchetype("Test");
+    // A lookup with engine data from before the new artworks: it cannot know that they are not card 1.
+    const outdated = (artwork: number) => createCardCatalogService(db, { identityCatalog: new Map([...identity].slice(0, 2)),
+      fetch: async () => ({ ok: true, status: 200, json: async () => response1(artwork)() }) }).syncByArchetype("Test");
     const withArtworks = (ids: number[], desc: string) => {
       const next = withText(list, desc);
       next.data[750].card_images.push(...ids.map(id => ({ ...next.data[750].card_images[0], id })));
@@ -364,7 +368,7 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
     // Between the request and the publication. The first publication stops while it moves the artwork.
     const waiting = delayed(db, withArtworks([20_020], "Second text"), identity);
     const interrupted = expect(waiting.catalog.syncGenesysPoints()).rejects.toThrow("stopped");
-    await ordinary(20_020);
+    await outdated(20_020);
     db.exec("create trigger stop_move before update on card_artworks when old.artwork_id = 20020 begin select raise(abort, 'stopped'); end");
     const before = state(db);
     waiting.release();
@@ -401,6 +405,68 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
     db.transaction = transaction as typeof db.transaction;
     expect(pending).toBe(false);
     check([20_020, 20_021]);
+  });
+
+  it("guards points by card family, not by the codes that a response or a stored link uses", async () => {
+    const { db } = setup();
+    const list = completeSnapshot();
+    const [pointed, unpointed] = [list.data[0], list.data[750]];
+    const own = pointed.misc_info[0].genesys_points!;
+    const art = (id: number) => ({ ...pointed.card_images[0], id });
+    // The API names the pointed card by an alternate passcode. One more card has a passcode without an image.
+    list.data[0] = { ...pointed, id: 20_001, card_images: [art(20_001)] };
+    list.data.push({ ...sourceCard(21_000), card_images: [art(20_000)] });
+    const engine = new Map([[1, { name: pointed.name, type: 33 }], [20_001, { name: pointed.name, type: 33, alias: 1 }],
+      [751, { name: unpointed.name, type: 33 }]]);
+    const serve = (identityCatalog: typeof engine, data: () => unknown[]) => createCardCatalogService(db, { identityCatalog,
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ data: data() }) }) });
+    const lookup = (identityCatalog: typeof engine, card: object) => serve(identityCatalog, () => [card]).syncByArchetype("Test");
+    const points = (codes: number[]) => [...createGenesysPointsReader(db).points(codes).values()];
+
+    await serve(new Map(), () => list.data).syncGenesysPoints();
+    expect(points([20_001, 20_000, 21_000])).toEqual([own, 0, 0]);
+    // A new main of the same card keeps the points.
+    await lookup(engine, list.data[0]);
+    expect(points([1, 20_001])).toEqual([own, own]);
+
+    // A response that names the pointed card's artwork as the passcode of another card does not move it.
+    await lookup(engine, { ...pointed, card_images: [art(1), art(25_000)] });
+    await lookup(engine, { ...unpointed, id: 25_000, card_images: [art(25_000), art(751)] });
+    expect(points([1, 20_001, 25_000, 751])).toEqual([own, own, own, 0]);
+    expect(serve(engine, () => []).findByIds([1])[0].name).toBe(pointed.name);
+
+    // A wrong link from a lookup with old engine data: the next list moves the artwork, and only the artwork.
+    await lookup(engine, { ...pointed, card_images: [art(1), art(20_002)] });
+    expect(points([20_002])).toEqual([own]);
+    const alias = { name: unpointed.name, type: 33, alias: 751 };
+    const current = new Map([...engine, [20_002, alias], [20_003, alias]]);
+    list.data[750] = { ...unpointed, card_images: [...unpointed.card_images, art(20_002)] };
+    await serve(current, () => list.data).syncGenesysPoints();
+    expect(points([1, 20_001, 20_002, 751])).toEqual([own, own, 0, 0]);
+
+    // The same wrong link, then a lookup that knows better: it moves the artwork, not the family that has it.
+    await lookup(engine, { ...pointed, card_images: [art(1), art(20_003)] });
+    await lookup(current, { ...unpointed, card_images: [art(751), art(20_003)] });
+    expect(points([1, 20_001, 20_003, 751])).toEqual([own, own, 0, 0]);
+    // The moved row takes the points of its new family.
+    expect(db.prepare("select genesys_points as points from card_catalog where ygoprodeck_id = 20003").get()).toEqual({ points: 0 });
+  });
+
+  it("changes no stored card before it accepts the first list", async () => {
+    const { db } = setup();
+    const list = completeSnapshot();
+    const pointed = list.data[0];
+    const engine = new Map([[1, { name: pointed.name, type: 33 }], [20_001, { name: pointed.name, type: 33, alias: 1 }]]);
+    const catalog = createCardCatalogService(db, { identityCatalog: engine,
+      fetch: async () => ({ ok: true, status: 200, json: async () => list }) });
+    list.data = [{ ...pointed, desc: "Stored text" } as typeof pointed];
+    await catalog.syncByArchetype("Test");
+    // The list names the stored card only by an alternate passcode.
+    list.data = completeSnapshot().data;
+    list.data[0] = { ...pointed, id: 20_001, card_images: [{ ...pointed.card_images[0], id: 20_001 }], desc: "Rejected text" } as typeof pointed;
+    db.exec("create trigger reject_list before insert on genesys_points_meta begin select raise(abort, 'rejected'); end");
+    await expect(catalog.syncGenesysPoints()).rejects.toThrow("rejected");
+    expect(catalog.findByIds([1])[0].effectText).toBe("Stored text");
   });
 
   it("refuses a second worker that holds the previous response while an approved update writes its card data", async () => {

@@ -38,9 +38,9 @@ lock, so no sync step can hold it for long. A sync has two steps:
    leaves a card alone when its family changed after the publication. Only rows
    that differ are written; `cached_at` is the time of the last change.
 
-Before the first list (a new database), no points are live. Cards that no stored
-row refers to are then added in batches before the publication, and stay if that
-publication is rejected.
+Before the first list (a new database), no points are live. Cards of families that
+the catalog does not have are then added in batches before the publication, and
+stay if that publication is rejected.
 
 `genesys_sync_state` controls two syncs that overlap, also in two processes:
 
@@ -53,10 +53,18 @@ publication is rejected.
 - If a sync stops after its publication, the next start (also for an unchanged
   list) or weekly run writes the rest of the card data.
 
-Ordinary card lookups also write in short batches. A lookup does not take an
-artwork from a card that the published list gives other points. In a sync, a
-stored artwork link does not join two cards that the list names with different
-points, unless the engine says that they are one card.
+### Card families and points
+
+A code can be a passcode, an artwork, an engine main or a stored parent. Each rule
+about points first finds the family of the code: the engine main when the engine
+knows the code, else the engine main of its stored parent.
+
+- An ordinary card lookup (also in short batches) puts a code on a card, or moves
+  it there, only when both are one family or the list gives both the same points.
+- A family keeps its published points when it gets a new main.
+- In a sync, a stored artwork link does not join a card to a family that the list
+  gives other points.
+- Each passcode in the list gets points, also one without an image of its own.
 
 ## Scheduling
 
