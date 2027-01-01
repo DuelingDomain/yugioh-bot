@@ -8,6 +8,27 @@ export const MANUAL_OUTAGE_CAP_MS=20_000;
 export type RoomMutation = ((proposal:RemoteActionProposal,idempotencyKey?:string)=>Promise<RemoteRoom|null>) & {
   whileValid?(proposal:RemoteActionProposal,idempotencyKey:string,stillValid:()=>boolean):Promise<RemoteRoom|null>;
 };
+
+type Turn = Pick<RemoteRoom['state'], 'turn' | 'turnSeat'>;
+
+export function fieldMonster(state: RemoteRoom['state'], seat: number, ref?: string) {
+  return state.seats[seat]?.twin.find(card => card.ref === ref && (card.zone === 'monster' || card.zone === 'extra-monster'));
+}
+
+// Check the latest room before each post, including a retry after an outage. Cancellation must still work with missing cards.
+function stillApplicable(room: RemoteRoom | undefined, proposal: RemoteActionProposal, expected?: Turn) {
+  const state = room?.state;
+  if (proposal.type === 'turn.end') return !!state && !!expected && state.turn === expected.turn && state.turnSeat === expected.turnSeat;
+  if (proposal.type === 'attack.resolve') {
+    if (proposal.outcome === 'cancelled') return true;
+    if (state?.attack?.id !== proposal.attackId) return false;
+  } else if (proposal.type !== 'attack.declare') return true;
+  const attack = proposal.type === 'attack.declare' ? proposal : state?.attack;
+  return !!state && !!attack
+    && !!fieldMonster(state, attack.attackerSeat, attack.attackerCardRef)
+    && (attack.direct || !!fieldMonster(state, attack.targetSeat, attack.targetCardRef));
+}
+
 /** The server's last refusal text for a table action, for notices and the Debug view. */
 let lastActionError:{message:string;at:number;code?:string;status?:number}|undefined;
 export function noteRemoteActionError(error:unknown){const {code,status}=(error??{}) as {code?:string;status?:number};lastActionError={message:error instanceof Error?error.message:String(error),at:Date.now(),code,status};}
@@ -52,7 +73,7 @@ export function createRoomMutationQueue(read:()=>RemoteRoom|undefined,post:RoomM
     if (announced.size > 64) announced.delete(announced.values().next().value!);
     try { onPost(proposal, key, now); } catch { /* A preview never blocks a write. */ }
   };
-  const write = async (proposal:RemoteActionProposal, key?:string, prepared?:()=>void, patient=false) => {
+  const write = async (proposal:RemoteActionProposal, key?:string, prepared?:()=>void, patient=false, expected?:Turn) => {
     const now = current();
     const rollback = prepared ?? (now ? beginManualCorrection(now, proposal) : undefined);
     try {
@@ -61,8 +82,15 @@ export function createRoomMutationQueue(read:()=>RemoteRoom|undefined,post:RoomM
         return null;
       }
       if (key) markFieldAction(key, 'writeDequeued');
+      // The server may have saved an attack answer whose reply was lost: its retry (same key) must go out, or the damage is skipped.
+      let sent = false;
+      const send = async () => {
+        if (!(sent && proposal.type === 'attack.resolve') && !stillApplicable(current(), proposal, expected)) return null;
+        sent = true;
+        return post(proposal, key);
+      };
       const result = patient
-        ? await retryThroughOutage(() => post(proposal, key), {valid, capMs: MANUAL_OUTAGE_CAP_MS})
+        ? await retryThroughOutage(send, {valid, capMs: MANUAL_OUTAGE_CAP_MS})
         : await post(proposal, key);
       if (result === SKIPPED || !result) {
         rollback?.();
@@ -122,18 +150,19 @@ export function createRoomMutationQueue(read:()=>RemoteRoom|undefined,post:RoomM
   };
   return {
     transaction,
-    action: (proposal:RemoteActionProposal, idempotencyKey?:string) => {
+    action: (proposal:RemoteActionProposal, idempotencyKey?:string, pressedTurn?:Turn) => {
       if (writeWaiting()) {
         giveUp?.(new Error('Reconnecting… try again in a moment.'));
         return Promise.resolve(null);
       }
       const room = current();
+      const expected = proposal.type === "turn.end" ? pressedTurn ?? room?.state : undefined;
       const rollback = room && beginManualCorrection(room, proposal);
       const key = idempotencyKey ?? crypto.randomUUID();
       if (idempotencyKey) markFieldAction(key, 'writeQueued');
       announce(proposal, key);
       const prior = manual;
-      const run = () => prior.then(() => write(proposal, key, rollback, true));
+      const run = () => prior.then(() => write(proposal, key, rollback, true, expected));
       // A log note can clear a pending placement confirmation in the reducer. A response never touches the board, so it skips the queue.
       const independent = (proposal.type === 'log.note' || proposal.type === 'chain.respond' || proposal.type === 'chain.thinking' || proposal.type === 'chain.ok') && room && !hasPendingTwinConfirmation(room);
       const result = independent ? run() : transaction(run);

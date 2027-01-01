@@ -55,7 +55,7 @@ export function LobbyRulesForm({ ctl, room, rules, host, tournament, className, 
   const rulesLocked = isTournamentTable(room);
   const { formatChoices, format, setFormat, bestOf, setBestOf, banlist, setBanlist, points, setPoints, lp, setLp,
     showCardsSetFromDeck, setPublicityDraft, firstPlayer, setFirstPlayerDraft, matchTime, setMatchTimeDraft, savedMatchTime } = rules;
-  return <form className={cx(room_.panel, className)} aria-label="Rules" onSubmit={e => { e.preventDefault();
+  return <form className={cx(room_.panel, className)} data-dc="box" aria-label="Rules" onSubmit={e => { e.preventDefault();
     void rules.apply(operation).then(saved => { if (saved) onApplied?.(); }); }}>
     {before}
     <fieldset disabled={busy || !host || rulesLocked} className={r.fieldset}>

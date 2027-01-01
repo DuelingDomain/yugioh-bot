@@ -24,7 +24,7 @@ export type SetupHelp = {
   views: SetupView[];
   /** This player finished the setup before (on this device): show the small version. */
   returning: boolean;
-  skip(step: "aim" | "deck"): void;
+  skip(step: "aim"): void;
 };
 
 const Context = createContext<SetupHelp | null>(null);
@@ -56,9 +56,9 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
   const [companion] = useState(companionCameraMode);
 
   // Steps the player passed on purpose, for this table.
-  const [skips, setSkips] = useState({ aim: false, deck: false });
-  useEffect(() => { setSkips({ aim: stored(() => sessionStorage, skipKey(slug, "aim")), deck: stored(() => sessionStorage, skipKey(slug, "deck")) }); }, [slug]);
-  const skip = useCallback((step: "aim" | "deck") => { store(() => sessionStorage, skipKey(slug, step)); setSkips(old => ({ ...old, [step]: true })); }, [slug]);
+  const [skips, setSkips] = useState({ aim: false });
+  useEffect(() => { setSkips({ aim: stored(() => sessionStorage, skipKey(slug, "aim")) }); }, [slug]);
+  const skip = useCallback((step: "aim") => { store(() => sessionStorage, skipKey(slug, step)); setSkips({ [step]: true }); }, [slug]);
 
   // The webcam link of my seat. An unused link runs out after 2 minutes and then leaves the roster.
   const pair = hub.phones.find(item => item.seat === mySeat && item.kind === "desktop");
@@ -84,7 +84,6 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
     pair: byPhone ? (phonePaired ? "paired" : "none") : pair?.paired ? "paired" : expired ? "expired" : pair ? "waiting" : "none",
     stopped: !!roster.data?.modes?.some(item => item.seat === mySeat && item.mode === "off"),
     aimed: !!setup?.cardCheck || skips.aim,
-    deckDone: !!me?.deck || skips.deck,
   };
   const facts = lobbySetup(input);
   const view = views.find(item => item.seat === mySeat);
@@ -132,7 +131,7 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
     const onKey = (event: KeyboardEvent) => {
       const at = keys.current;
       if (!at.active || event.key.toLowerCase() !== "n" || event.ctrlKey || event.metaKey || event.altKey || event.repeat || busyTarget(event.target)) return;
-      if (at.now.step === "aim" || at.now.step === "deck") { event.preventDefault(); at.skip(at.now.step); }
+      if (at.now.step === "aim") { event.preventDefault(); at.skip(at.now.step); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);

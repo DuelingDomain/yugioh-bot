@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { createFieldCalibration, createTwoCardCalibration, fieldMatPoint, hasExtraMonsterZones, onMat, shiftFieldCalibrationRows, swapFieldCalibrationRows, type DetectedQuad, type FieldCalibration, type FieldFormat, type FieldOrientation, type PlayerSide, type ZoneRect } from '@yugidraft/vision';
 import { oppositeSide, turnCalibration } from '@/lib/remote/feed-rotation';
 import { drawFeed } from '@/lib/remote/mat-search';
-import { byAreaDesc, banishedOf, defaultBanished, fieldGridCells, isPlacedCalibration, startGridCorners, withBanished } from '@/lib/remote/zone-grid';
+import { byAreaDesc, banishedOf, defaultBanished, fieldGridCells, isPlacedCalibration, startGridCorners, withBanished,matCornersOf} from '@/lib/remote/zone-grid';
 import { duelFontClasses } from '@/components/duel/fonts';
 import { FieldOrientationControls, FieldOrientationSettings } from './field-orientation';
 import { FitToMatControl } from './fit-to-mat';
@@ -227,7 +227,7 @@ export function FieldCalibrationControl({video,format='normal',defaultSide:camer
         <div className={g.stage}>
           {image?<div ref={imageBox} className={g.image} data-testid="field-calibration-image">
             <img src={image} alt="Your camera view with an adjustable field grid" draggable={false}/>
-            {activity?<PharaohOverlaySvg projected={projected} matCorners={tf.corners} skin={skin} opacity={overlayOpacity} openZones={checking?['M1','S5']:undefined} units={1000} className={g.grid}
+            {activity?<PharaohOverlaySvg projected={projected} matCorners={preview?matCornersOf(preview):tf.corners} skin={skin} opacity={overlayOpacity} openZones={checking?['M1','S5']:undefined} units={1000} className={g.grid}
               svgProps={{role:'img','aria-label':'Field grid viewed from your seat','aria-hidden':undefined,'data-testid':'field-calibration-grid'}}/>
             :<svg className={g.grid} viewBox={`0 0 1000 ${gridHeight}`} preserveAspectRatio="none" role="img" aria-label="Field grid viewed from your seat">
               {shown.map(({cell,points,left,top})=>{const lit=checking&&(cell.zone==='M1'||cell.zone==='S5')?'':undefined;return <g key={cell.zone}><polygon data-zone={cell.zone} data-lit={lit} points={points.map(point=>`${point.x*1000},${point.y*gridHeight}`).join(' ')}/><text data-lit={lit} x={left*1000+inset} y={top*gridHeight+inset*.8} style={{fontSize:label.px*label.unit,strokeWidth:label.px*label.unit*.28}}>{cell.label}</text></g>;})}

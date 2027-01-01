@@ -79,7 +79,7 @@ it("PharaohOverlaySvg: zones, no corner glyphs, state flags, every mat turn and 
 
 it("ZoneGridOverlay: plain grid on the website, Pharaoh HUD inside the Activity", () => {
   const box = { left: 0, top: 0, width: 640, height: 360 };
-  publishZoneGrid({ ownSeat: 0, format: "normal", calibrationNeeded: false, tracks: [] });
+  publishZoneGrid({ ownSeat: 0, format: "normal", tracks: [] });
   const web = render(<ZoneGridOverlay seat={0} box={box} />);
   const plain = screen.getByTestId("zone-grid");
   expect(plain).not.toHaveAttribute("data-pharaoh");

@@ -3,3 +3,8 @@
 .rotate:hover { border-color: var(--duel-chain); }
 .rotate[aria-pressed="true"] { border-color: var(--duel-pen); }
 .rotate:focus-visible { outline: 2px solid var(--duel-chain); outline-offset: 2px; }
+/* Zones switch: the key, and a dot that is lit while the marks show. */
+.key { padding: 0 5px; border: 1px solid var(--duel-rule); border-radius: 4px; font: inherit; font-size: 11px; line-height: 1.5; color: var(--duel-ink-2); }
+.state { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--duel-ink-2); }
+.rotate[aria-pressed="true"] .state { border-color: var(--duel-pen); background: var(--duel-pen); }
+@media (pointer: coarse) { .key { display: none; } }

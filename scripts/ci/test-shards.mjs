@@ -81,7 +81,7 @@ export async function runVitestShard(workspace, files, args = [], env = {}) {
 }
 
 export function saveTimings(lane, index, reports) {
-  if (process.env.GITHUB_EVENT_NAME !== "push" || process.env.GITHUB_REF !== "refs/heads/main") return;
+  if (process.env.GITHUB_REF !== "refs/heads/main" || (process.env.GITHUB_EVENT_NAME !== "push" && process.env.CI_FULL_SUITE !== "true")) return;
   const directory = join(scratch, "test-timings");
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, `${lane}-${index}.json`), JSON.stringify(reports) + "\n");

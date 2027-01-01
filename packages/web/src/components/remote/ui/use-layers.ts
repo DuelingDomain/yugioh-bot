@@ -37,7 +37,11 @@ export function useLayers(keepEscape?: () => boolean, options?: { dismissCardOnF
     const inside = document.activeElement?.closest("[data-layer]");
     setLayer(null);
     const target = opener.current; opener.current = null;
-    if (target && (inside || document.activeElement === document.body)) requestAnimationFrame(() => { if (target.isConnected) target.focus({ preventScroll: true }); });
+    if (target && (inside || document.activeElement === document.body)) requestAnimationFrame(() => {
+      // Answering the last question removes Review. Return to the permanent History button.
+      const destination = target.isConnected ? target : document.querySelector<HTMLElement>('[data-testid="log-button"]');
+      destination?.focus({ preventScroll: true });
+    });
   }, []);
   const toggle = useCallback((id: LayerId, from?: HTMLElement | null) => { if (layerRef.current === id) close(id); else open(id, from); }, [open, close]);
 
@@ -48,7 +52,9 @@ export function useLayers(keepEscape?: () => boolean, options?: { dismissCardOnF
       // A layer that opens by itself (a finished card read) does not take the keyboard from a field the person is typing in.
       const active = document.activeElement;
       if (active?.matches('input,textarea,select,[contenteditable="true"]') && !active.closest("[data-layer]")) return;
-      const target = root.querySelector<HTMLElement>("[data-autofocus]:not(:disabled)")
+      const reviewing = layer === "log" && opener.current?.closest("[data-notice-review]");
+      const target = (reviewing ? root.querySelector<HTMLElement>("[data-notice-prompt] button:enabled") : null)
+        ?? root.querySelector<HTMLElement>("[data-autofocus]:not(:disabled)")
         ?? root.querySelector<HTMLElement>(FIRST)
         ?? root.querySelector<HTMLElement>(FOCUSABLE)
         ?? root;
@@ -61,12 +67,18 @@ export function useLayers(keepEscape?: () => boolean, options?: { dismissCardOnF
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (root.dataset.modal !== "true") close(); return; }
       if (event.key !== "Tab") return;
       if (pushed(root)) return;
-      const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.offsetParent !== null || el === document.activeElement);
+      const review = document.querySelector<HTMLElement>("[data-notice-review]");
+      const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE), ...(review?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])]
+        .filter(el => el.offsetParent !== null || el === document.activeElement);
       if (!items.length) { event.preventDefault(); return; }
-      const first = items[0]; const last = items[items.length - 1]; const active = document.activeElement as HTMLElement | null;
-      if (!root.contains(active)) { event.preventDefault(); first.focus(); }
-      else if (event.shiftKey && active === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
+      const active = document.activeElement as HTMLElement | null;
+      const index = active ? items.indexOf(active) : -1;
+      const next = index < 0 ? 0 : (index + (event.shiftKey ? -1 : 1) + items.length) % items.length;
+      // The compact line precedes the dialog in DOM order. Include it in the Tab loop.
+      if (index < 0 || (event.shiftKey ? index === 0 : index === items.length - 1) || review?.contains(active) || review?.contains(items[next])) {
+        event.preventDefault();
+        items[next].focus();
+      }
     }
     function down(event: PointerEvent) {
       const target = event.target as HTMLElement | null; if (!target) return;

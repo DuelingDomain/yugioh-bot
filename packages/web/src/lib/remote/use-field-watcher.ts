@@ -14,7 +14,7 @@ import { createFieldCalibration, createFieldWatcher, flattenFieldCalibration, FI
 export type CaptureSize = {width:number;height:number};
 const initial:FieldSnapshot={status:'stopped',tracks:[],metrics:{detectorMs:0,recognitionMs:0,dutyPercent:0,intervalMs:333,samples:0,skipped:0,placements:0,latencyMs:0,errors:0}};
 export interface UseFieldWatcherOptions {
-  owner:boolean; active:boolean; seatKey:string; duelKey?:string; sourceKey?:unknown; deviceKey?:string; deviceLabel?:string; captureSize?:CaptureSize;
+  overlay?:boolean|'lab'; owner:boolean; active:boolean; seatKey:string; duelKey?:string; sourceKey?:unknown; deviceKey?:string; deviceLabel?:string; captureSize?:CaptureSize;
   create():Promise<FieldWatcherOptions|null>; onEvent(event:FieldEvent):void;
   onVacancy?:FieldWatcherOptions['onFieldVacant'];
   playerId?:number;
@@ -177,9 +177,13 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
   const warned=useRef(new Set<string>());
   const warnError=useCallback((message:string|undefined,cause?:unknown)=>{if(!message||warned.current.has(message))return;warned.current.add(message);console.warn('[remote field] watcher error:',message,...(cause===undefined?[]:[cause]));},[]);
   const storageKey=fieldCalibrationKey(options.seatKey,options.deviceKey);
-  const hasCalibration=!!calibration?.orientation;
-  // Ready = a side is saved AND the zones were placed on the mat (the lobby reads the same rule).
-  const calibrationNeeded=options.owner&&options.active&&enabled&&loaded===storageKey&&!(hasCalibration&&placed);
+  // A saved mat is dormant until the player turns the overlay on. Only the zone
+  // watcher may emit field events. Feed handles local reads in every other Auto case.
+  // The standalone vision lab has no overlay switch and explicitly runs calibration.
+  const lab=options.overlay==='lab';
+  const zonesReady=!!options.overlay&&loaded===storageKey&&!!calibration?.orientation&&(lab||placed);
+  const calibrationNeeded=lab&&options.owner&&options.active&&enabled&&loaded===storageKey&&!(calibration?.orientation&&placed);
+  const tracking=options.owner&&options.active&&enabled&&zonesReady;
   useEffect(()=>{
     const record=loadFieldCalibrationRecord(options.seatKey,options.deviceKey,options.deviceLabel,options.captureSize);
     setOn(tableAutoDetect(options.detectionDefault,options.playerId,options.duelKey));
@@ -194,16 +198,17 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
     setOn(on);
     saveTableTapChoice(on?'keep':'switch',options.playerId,reason,options.detectionDefault,options.duelKey);
   },[options.playerId,options.detectionDefault,options.duelKey]);
-  // `placed` is true from the calibration dialog; a side flip keeps it, and a grid moved off the first guess counts too.
+  // Only the standalone lab saves by corners alone. Direction and mirror edits preserve the table’s confirmation state.
   const setCalibration=useCallback((grid?:FieldCalibration,markPlaced?:boolean)=>{
-    const next=!!grid&&(markPlaced??(!aspectChanged&&(placedRef.current||isPlacedCalibration(grid))));
+    const next=!!grid&&(markPlaced??(!aspectChanged&&(placedRef.current||lab&&isPlacedCalibration(grid))));
     if(markPlaced===true)setAspectChanged(false);
     gridRef.current=grid;setGrid(grid);setPlaced(next);placedRef.current=next;watcher.current?.setCalibration(grid);clipCalibration(grid);save(grid,next,markPlaced===true);
     // Zones confirmed at the table finish the setup, as in the lobby.
     if(markPlaced===true&&latest.current.owner)markDuelcamSetupCompleted(latest.current.playerId);
-  },[save,aspectChanged]);
+  },[save,aspectChanged,lab]);
   useEffect(()=>{
-    if(!options.owner||!options.active||!enabled||loaded!==storageKey){setSnapshot(initial);return;}
+    setSnapshot(initial);
+    if(!tracking&&!calibrationNeeded)return;
     let cancelled=false,reader:FieldWatcher|null=null;
     // E2E stacks only: a test stands in for the camera reader (see e2e-field-hook.ts).
     {const fake=e2eFieldHook?(window as unknown as {__e2eFieldWatcher?:FieldWatcher}).__e2eFieldWatcher:undefined;if(fake){watcher.current=fake;return()=>{if(watcher.current===fake)watcher.current=null;};}}
@@ -215,12 +220,7 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
         const value=createFieldIdentityGallery(saved,()=>{try{sessionStorage.setItem(galleryKey,JSON.stringify(value.entries()));}catch{/* Memory-only fallback. */}});
         gallery.current={key:galleryKey,value};
       }
-      // Preload confirmed appearances and the seat deck while calibration is
-      // open, before the first watcher sample can request recognition.
-      if(!gridRef.current?.orientation){
-        await config.recognizer.prepare?.({priors:config.getPriors?.(),sessionGallery:gallery.current.value.entries().flatMap(entry=>entry.cardId&&entry.embedding.values.length===config.profile.embedding.dim?[{cardId:entry.cardId,embedding:entry.embedding}]:[]).slice(-512)});
-        return;
-      }
+      if(!gridRef.current?.orientation)return;
       // Developer accounts only: the "Save last 30 s" ring records this watcher's frames, detections and reads (clip-capture.ts).
       const recorded=attachClipRecorder(config,{room:options.duelKey,seat:Number(/\d+$/.exec(options.seatKey)?.[0]),format:config.format,priors:()=>config.getPriors?.(),calibration:()=>gridRef.current});
       if(setMemory.current?.key!==setKey)setMemory.current={key:setKey,value:loadSetMemory(setKey)};
@@ -239,8 +239,8 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
     return()=>{cancelled=true;reader?.dispose();detachClipRecorder();if(watcher.current===reader)watcher.current=null;};
     // Calibration updates the running watcher without resetting physical IDs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[options.owner,options.active,options.sourceKey,enabled,loaded,storageKey,hasCalibration,galleryKey]);
-  return {placed,aspectChanged,getTracks:useCallback(()=>watcher.current?.getSnapshot().tracks??[],[]),getTrack:useCallback((id:string)=>watcher.current?.getSnapshot().tracks.find(t=>t.id===id),[]),enabled,/** The saved detection mode is read: `enabled` is not the player's mode before this. */ settingsLoaded:loaded===storageKey,setEnabled,calibration,setCalibration,calibrationNeeded,snapshot,
+  },[options.owner,options.active,options.sourceKey,enabled,loaded,storageKey,tracking,calibrationNeeded,galleryKey]);
+  return {placed,aspectChanged,getTracks:useCallback(()=>watcher.current?.getSnapshot().tracks??[],[]),getTrack:useCallback((id:string)=>watcher.current?.getSnapshot().tracks.find(t=>t.id===id),[]),enabled,/** The saved detection mode is read: `enabled` is not the player's mode before this. */ settingsLoaded:loaded===storageKey,setEnabled,calibration,setCalibration,calibrationNeeded,zonesReady,tracking,snapshot:tracking?snapshot:initial,
     finishInstantPreview:useCallback((id:string)=>watcher.current?.finishInstantPreview?.(id),[]),
     isRemoved:useCallback((id:string)=>watcher.current?.getSnapshot().tracks.some(t=>t.id===id&&t.removed)??false,[]),
     confirm:useCallback((id:string,cardId?:string,ref?:string,human=true)=>{clipAction('confirm',{trackId:id,cardId,ref,human,zone:watcher.current?.getSnapshot().tracks.find(t=>t.id===id)?.zone});return watcher.current?.confirm(id,cardId,ref,human);},[]),

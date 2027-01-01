@@ -20,6 +20,23 @@ beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 describe("desktop companion calibration", () => {
+  it("starts zone tracking only for the owner with a confirmed overlay, and stops on hide", async () => {
+    saveFieldCalibration(home, grid(.2), DESKTOP, { placed: true });
+    const create = vi.fn(async () => null);
+    const hook = renderHook(({ overlay, owner }) => useFieldWatcher({
+      overlay, owner, active: true, seatKey: home, playerId: 42, deviceKey: DESKTOP, create, onEvent: vi.fn(),
+    }), { initialProps: { overlay: false, owner: true } });
+    expect(hook.result.current.enabled).toBe(true);
+    expect(hook.result.current.tracking).toBe(false);
+    hook.rerender({ overlay: true, owner: false });
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => hook.rerender({ overlay: true, owner: true }));
+    expect(create).toHaveBeenCalledOnce();
+    hook.rerender({ overlay: false, owner: true });
+    expect(hook.result.current.tracking).toBe(false);
+    expect(hook.result.current.placed).toBe(true);
+  });
+
   it("loads the same corners, side and Banished zone on another seat and another guild", () => {
     saveFieldCalibration(home, grid(0.2), DESKTOP, { placed: true });
     const saved = loadFieldCalibrationRecord(home, DESKTOP);
@@ -68,6 +85,24 @@ describe("desktop companion calibration", () => {
     saveFieldCalibration(home, grid(0.25, "bottom"), DESKTOP);
     for (const reader of places) expect(loadFieldCalibration(reader, DESKTOP)?.orientation?.playerSide).toBe("bottom");
     vi.restoreAllMocks();
+  });
+
+  it("keeps an outdated layout unplaced through direction edits and reload until confirmation", () => {
+    localStorage.setItem(fieldCalibrationKey(home, DESKTOP), JSON.stringify({
+      calibration: { ...grid(.2), layout: "old" }, cameraId: DESKTOP, placed: true,
+    }));
+    const mount = () => renderHook(() => useFieldWatcher({
+      overlay: true, owner: true, active: false, seatKey: home, deviceKey: DESKTOP, create: async () => null, onEvent: vi.fn(),
+    }));
+    const first = mount();
+    act(() => first.result.current.setCalibration(grid(.2, "bottom")));
+    expect(first.result.current.zonesReady).toBe(false);
+    first.unmount();
+    const next = mount();
+    act(() => next.result.current.setCalibration(grid(.2)));
+    expect(next.result.current.zonesReady).toBe(false);
+    act(() => next.result.current.setCalibration(grid(.2), true));
+    expect(next.result.current.zonesReady).toBe(true);
   });
 
   it("keeps a side flip made at the table for the next table, without the webcam pointer", async () => {

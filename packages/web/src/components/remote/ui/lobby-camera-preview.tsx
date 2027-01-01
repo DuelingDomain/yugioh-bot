@@ -17,8 +17,7 @@ import { LobbyZonesStep } from "./lobby-zones-step";
 import { LobbyZonesView } from "./lobby-zones-view";
 import { PreviewGrid } from "./lobby-preview-grid";
 import { MatOverlayControls } from "./mat-overlay-controls";
-import { readGridPref, useFieldDebugEnabled, useFieldDeveloper, writeGridPref } from "@/lib/remote/zone-grid";
-import { rememberOverlayBeforeAuto, takeOverlayBeforeAuto } from "./mat-transition";
+import { useFieldDebugEnabled, useFieldDeveloper, useGridPreference } from "@/lib/remote/zone-grid";
 import { defaultSideFor } from "@/lib/remote/zone-grid";
 import { FieldCalibrationControl } from "../field-calibration";
 import { FIELD_CAMERA_CONSTRAINTS, markCameraReady, rememberCameraWanted, readSavedCamera, saveCamera, savedCameraIfPresent } from "./camera-choice";
@@ -26,6 +25,7 @@ import { markDuelcamSetupCompleted, readDuelcamSetup, updateDuelcamSetup, useDue
 import { turnPoint, useFeedRotation } from "@/lib/remote/feed-rotation";
 import { ZonesNudge } from "./zones-nudge";
 import { RotateFeedButton } from "./rotate-feed-button";
+import { ZonesToggle } from "./zones-toggle";
 import { cardReaderInstalled, detectCards, prewarmRecognizer } from "./recognizer";
 import { readableCards, toFeedCards } from "./quads";
 import { useVideoHub } from "./video-hub";
@@ -47,6 +47,8 @@ import { useSetupHelp } from "./setup-help/setup-help";
 import { stageText, type LocalCamera } from "@/lib/remote/setup-help";
 import g from "./activity-greenroom.module.css";
 import { deckSheetRoot } from "./deck-sheet";
+import { useShownDuelcamTheme } from "./duelcam-theme";
+import { duelcamThemeLinkPart } from "@/lib/remote/duelcam-theme";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
@@ -116,6 +118,9 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
   const [phonePlaced,setPhonePlaced]=useState(false);
   const setupUser=room?setupUserOf(room):undefined,{setup}=useDuelcamSetup(setupUser);
   const own=!!room&&!remote,rotation=useFeedRotation(setupUser,own?cameraKey:undefined);
+  const [zonesOn]=useGridPreference(setupUser,true);
+  // Off hides the whole alignment: a detected grid that waits for a confirmation goes with it.
+  useEffect(()=>{if(!zonesOn)setDraft(null);},[zonesOn]);
   /** A detected grid on the picture that is not saved yet. */
   const [draft,setDraft]=useState<FieldCalibration|null>(null);
   const [calibrating,setCalibrating]=useState(false);
@@ -151,13 +156,13 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
         <video ref={video} className={cx(s.video, g.video)} autoPlay playsInline muted aria-label={`${name}'s camera`}
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
-      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live</span>
     </div>
+    <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live</span>
     <p className={g.tileNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note}</p>
   </div>;
   if (!source || !room) return null;
-  const shownGrid = room && (autoDetect || draft) ? <PreviewGrid calibration={draft ?? calibration} guess={!!draft} format={formatOf(room)} kind={camKind} ratio={ratio} activity rotated={rotation.rotated} /> : null;
-  const nudge = own ? <ZonesNudge key={cameraKey} compact video={() => video.current} side={defaultSideFor(camKind)} saved={phonePlaced} skipped={setup.playsWithoutZones} rotation={rotation} draft={draft} onDraft={setDraft}
+  const shownGrid = room && (own ? zonesOn : autoDetect) ? <PreviewGrid calibration={draft ?? calibration} guess={!!draft} format={formatOf(room)} kind={camKind} ratio={ratio} activity rotated={rotation.rotated} /> : null;
+  const nudge = own && zonesOn ? <ZonesNudge key={cameraKey} compact video={() => video.current} side={defaultSideFor(camKind)} saved={phonePlaced} skipped={setup.playsWithoutZones} rotation={rotation} draft={draft} onDraft={setDraft}
     onConfirm={confirmZones} onAdjust={() => setCalibrating(true)} onSkip={goWithoutZones} /> : null;
   const editor = own && calibrating ? <FieldCalibrationControl activity rotated={rotation.rotated} defaultSide={defaultSideFor(camKind)} video={video.current} format={formatOf(room)} initialCalibration={draft ?? calibration} placed={phonePlaced || !!draft} detectCalibrationCards={calibrationCards}
     onSave={confirmZones} onCancel={() => setCalibrating(false)} /> : null;
@@ -170,12 +175,12 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setRatio(el.videoWidth / el.videoHeight); }} />
       </button>
       {shownGrid}
-      <RotateFeedButton rotation={rotation} className={s.rotateCorner} />
-      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? ` · ${sourceName}` : ""}</span>
     </div>
+    <div className={s.viewTools}><RotateFeedButton rotation={rotation} />{own ? <ZonesToggle playerId={setupUser} /> : null}</div>
+    <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? <span className={g.liveSource}> · {sourceName}</span> : null}</span>
     <DockSlot name="status"><p className={g.readNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note || "Click a card on the stage to test the reader."}</p>{nudge}</DockSlot>
     {/* One Playmat zones card in Settings: a status line and one button. Direction, fit and drag all live in the setup screen. */}
-    {autoDetect ? <DockSlot name="advanced"><section className={g.zones} aria-label="Playmat zones" data-testid="activity-playmat-zones" data-saved={phonePlaced || undefined}>
+    {(own ? zonesOn : autoDetect) ? <DockSlot name="advanced"><section className={g.zones} aria-label="Playmat zones" data-testid="activity-playmat-zones" data-saved={phonePlaced || undefined}>
       <div className={g.zonesHead}><span className={g.zonesTitle}>Playmat zones</span>
         <span className={g.zonesState} role="status">{phonePlaced ? <><Check size={13} strokeWidth={2.2} aria-hidden /> Zones saved</> : "Using default layout"}</span></div>
       <SheetButton kind="primary" size="sm" block className={g.zonesGo} onClick={()=>setCalibrating(true)} data-testid="activity-setup-zones">Set up playmat zones</SheetButton>
@@ -212,6 +217,8 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
   /** The open camera is the one the player saved before. */
   const [knownCamera, setKnownCamera] = useState(false);
   const [draft, setDraft] = useState<FieldCalibration | null>(null);
+  const [zonesOn] = useGridPreference(setupUserOf(room), true);
+  useEffect(() => { if (!zonesOn) setDraft(null); }, [zonesOn]);
   const [outlines, setOutlines] = useState<Point[][]>([]);
   const [calibrating, setCalibrating] = useState(false);
   // The large check view (live feed + grid), opened by Expand, a click on the picture, or a saved calibration.
@@ -411,7 +418,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
         data-expandable={live || undefined} onClick={live ? () => setChecking(true) : undefined}>
         <video ref={attach} className={cx(s.video, g.video)} style={rotation.style} autoPlay muted playsInline data-testid="lobby-cam-video" data-pip-cam={live ? "lobby" : undefined}
           onLoadedMetadata={event => { const el = event.currentTarget; if (el.videoWidth && el.videoHeight) setSize({ w: el.videoWidth, h: el.videoHeight }); }} />
-        {live&&(draft||autoDetect&&(calibrated||layoutChanged))?<PreviewGrid calibration={draft??calibration} format={formatOf(room)} kind="webcam" rotated={rotation.rotated} guess={!!draft||!calibrated} ratio={ratio} activity/>:null}
+        {live&&zonesOn?<PreviewGrid calibration={draft??calibration} format={formatOf(room)} kind="webcam" rotated={rotation.rotated} guess={!!draft||!calibrated} ratio={ratio} activity/>:null}
         {outlines.length ? <svg className={s.outlines} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
           {outlines.map((quad, i) => <polygon key={i} points={quad.map(at => { const p = rotation.point(at); return `${p.x},${p.y}`; }).join(" ")} />)}
         </svg> : null}
@@ -423,6 +430,9 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
               : <p className={ui.hint}>{paired ? "A camera window is paired for this seat. This replaces it." : room.solo ? "Your browser asks for permission first." : "Players and spectators at this table will see your video."}</p>}
           </div>
         </div> : null}
+      </div>;
+  // On the full tile, not in the video box: a portrait video is much narrower than its tile.
+  const viewControls = <>
         {live && !room.solo ? <button type="button" className={s.stopShare} data-testid="lobby-cam-stop" onClick={event => {
           event.stopPropagation();
           run.current++;
@@ -431,16 +441,17 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
           setAsked(false); setLive(false); setOutlines([]);
           void release();
         }}>Stop sharing</button> : null}
-        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} /><button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
+        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} /><ZonesToggle playerId={setupUserOf(room)} /><button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" title="Expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
         {live ? <span className={g.liveBadge} title={`${size.w}×${size.h}`}><i aria-hidden />Live<span className={g.liveSource}> · Webcam</span></span> : null}
-      </div>;
+  </>;
   const nudge = <ZonesNudge key={cameraId} compact video={() => video.current} side={defaultSideFor("webcam")} saved={placed && !layoutChanged} check={layoutChanged} skipped={setup.playsWithoutZones} rotation={rotation}
     draft={draft} onDraft={setDraft} onConfirm={confirmZones} onAdjust={() => setCalibrating(true)} onSkip={() => finishSetup(true)} />;
   const controls = <>
       {live && devices.length > 1 ? <SheetSelect label="Camera" placeholder="Choose camera" value={cameraId} compact disabled={starting}
         choices={devices.map((device, i) => ({ value: device.deviceId, label: device.label || `Camera ${i + 1}` }))}
         onChange={id => { saveCamera(id, setupUser, devices.find(device => device.deviceId === id)?.label); void start(id); }} /> : null}
-      {autoDetect ? <details className={s.advanced} data-testid="lobby-cam-advanced" open={calibrated || layoutChanged || undefined}>
+      {zonesOn ? <MatOverlayControls compact /> : null}
+      {zonesOn && autoDetect ? <details className={s.advanced} data-testid="lobby-cam-advanced" open={calibrated || layoutChanged || undefined}>
         <summary>Optional: automatic card zones</summary>
         <LobbyZonesStep live={live} calibrated={calibrated} changed={live&&layoutChanged} onCheck={() => setChecking(true)} rotation={rotation} skipped={setup.playsWithoutZones} calibration={calibration}
           onCalibrate={() => setCalibrating(true)} onSkip={() => finishSetup(true)} onChange={grid => saveCalibration(grid)} />
@@ -452,19 +463,19 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
         {!micWanted ? <SheetButton size="sm" onClick={() => setMicWanted(true)} data-testid="lobby-cam-mic-start">Test microphone</SheetButton> : null}
       </div> : null}
       <CameraLockControl lock={cameraLock} />
-      {autoDetect&&aspectChanged?<p className={ui.hint} role="status">Camera shape changed. Check the zones.</p>:null}
+      {zonesOn&&autoDetect&&aspectChanged?<p className={ui.hint} role="status">Camera shape changed. Check the zones.</p>:null}
       {debugAllowed&&debugEnabled&&cameraLock.debug?<p className={ui.hint} data-testid="lobby-camera-debug">{cameraLock.debug}</p>:null}
     </>;
   const overlays = <>
     {calibrating ? <FieldCalibrationControl rotated={rotation.rotated} defaultSide={defaultSideFor("webcam")} large video={video.current} format={formatOf(room)} placed={placed || !!draft} initialCalibration={draft ?? calibration} detectCalibrationCards={calibrationCards}
       onSave={(grid: FieldCalibration) => { confirmZones(grid); setCalibrating(false); if (autoDetect) setChecking(true); }} onCancel={() => setCalibrating(false)} /> : null}
-    {checking && !calibrating ? <LobbyZonesView rotation={rotation} autoDetect={autoDetect} stream={stream.current} ratio={ratio} format={formatOf(room)} calibration={calibration} calibrated={calibrated} changed={layoutChanged} onConfirm={() => { if (calibration) confirmZones(calibration); }}
+    {checking && !calibrating ? <LobbyZonesView rotation={rotation} autoDetect={autoDetect && zonesOn} stream={stream.current} ratio={ratio} format={formatOf(room)} calibration={calibration} calibrated={calibrated} changed={layoutChanged} onConfirm={() => { if (calibration) confirmZones(calibration); }}
       restoreFocus={() => expandButton.current} onChange={grid => saveCalibration(grid)}
       onRedo={() => { setChecking(false); setCalibrating(true); }} onClose={() => setChecking(false)} /> : null}
   </>;
   return <div className={g.feed} data-testid="lobby-webcam-stage">
-    {view}
-    <DockSlot name="status"><p className={cx(g.readNote, check === "found" && s.checkOn)} role="status" data-testid="lobby-cam-check" data-state={check}>{checkLine}</p>{live ? nudge : null}</DockSlot>
+    {view}{viewControls}
+    <DockSlot name="status"><p className={cx(g.readNote, check === "found" && s.checkOn)} role="status" data-testid="lobby-cam-check" data-state={check}>{checkLine}</p>{live && zonesOn ? nudge : null}</DockSlot>
     <DockSlot name="advanced"><div className={s.controls}>{controls}</div></DockSlot>
     {overlays}
   </div>;
@@ -607,7 +618,8 @@ function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, o
   const [now, setNow] = useState(() => Date.now());
   // Read by screen readers only when a code is made or runs out. The visible countdown is silent.
   const [codeNote, setCodeNote] = useState("");
-  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
+  const theme = useShownDuelcamTheme();
+  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}${duelcamThemeLinkPart(theme)}` : "";
   const { qr, failed } = useQr(url);
   useEffect(() => { if (!pair) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [pair]);
   // A code is done once its phone pairs. A code made while a phone is paired (to replace it) stays until it is used or dropped.
@@ -706,17 +718,16 @@ function OtherSeatTile({ room, index, live: heard, off }: { room: RemoteRoom; in
  * The server side of each choice (webcam, phone, manual) is made here; `mode` follows the room.
  * Mount it only after the room's saved choice has loaded (`hub.rosterReady`), so no camera starts by mistake.
  */
-/** Two things a tournament match needs for Auto-detect: the camera is on and the zones sit on the mat. */
-export function TournamentCheck({ camera, zones, detection = "tap" }: { camera: boolean; zones: boolean; detection?: "auto" | "tap" | "manual" }) {
+/** What a tournament match needs: the camera is on. Mat zones are optional. */
+export function TournamentCheck({ camera, detection = "tap" }: { camera: boolean; zones?: boolean; detection?: "auto" | "tap" | "manual" }) {
   const items = detection === "manual" ? [] : [
     {key:"camera",ok:camera,on:"Camera on",off:"Camera off"},
-    ...(detection==="auto"?[{key:"zones",ok:zones,on:"Zones calibrated",off:"Zones not calibrated"}]:[]),
   ];
   const note = detection === "manual"
     ? "Auto-detect is off with this camera setup. Your opponent sees Manual."
     : detection === "tap" ? "Tap cards to identify them during the match. Your opponent sees your mode."
     : "Auto-detect starts with the match if the camera is on. This check is advice only; it does not stop Ready. Your opponent sees your mode.";
-  return <ul className={s.tcheck} aria-label="Before the match" data-testid="tournament-precheck" data-ready={detection !== "manual" && camera && (detection === "tap" || zones) ? "true" : "false"}>
+  return <ul className={s.tcheck} aria-label="Before the match" data-testid="tournament-precheck" data-ready={detection !== "manual" && camera ? "true" : "false"}>
     {items.map(item => <li key={item.key} data-ok={item.ok ? "true" : "false"} data-testid={`precheck-${item.key}`}>
       {item.ok ? <Check size={14} strokeWidth={2.2} aria-hidden /> : <TriangleAlert size={14} strokeWidth={1.8} aria-hidden />}{item.ok ? item.on : item.off}</li>)}
     <li className={s.tcheckNote} data-testid="precheck-note">{note}</li>
@@ -744,11 +755,8 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const chooseDetection=(on:boolean)=>{
     setAutoDetect(on);
     saveTapChoice(on?"keep":"switch",playerId);
-    // Auto-detect in the lobby does what it does at the table. On remembers the overlay and turns it on; off puts the overlay back as it
-    // was before Auto-detect (off when not known). The saved board choice follows too (the table opens the board from Auto-detect itself).
+    // The saved board choice follows (the table opens the board from Auto-detect itself). The zone overlay stays as the player set it.
     try { localStorage.setItem(`dd-remote-webcam-only:v1:${playerId ?? "local"}`, on ? "0" : "1"); } catch { /* storage blocked */ }
-    if (on) { rememberOverlayBeforeAuto(readGridPref(true, playerId), playerId); writeGridPref(true, true, playerId); }
-    else writeGridPref(true, takeOverlayBeforeAuto(playerId), playerId);
   };
   // Cache the active unexpired pairing code across Phone <-> Webcam <-> No camera switches so switching modes
   // does not mint a brand-new code every time. Clear it only once paired, expired, or explicitly unpaired.

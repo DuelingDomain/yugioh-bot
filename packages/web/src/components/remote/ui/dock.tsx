@@ -6,7 +6,7 @@ import type { MicState } from "./use-voice";
 import s from "./remote-ui.module.css";
 
 export type Transcript = { text: string; live: boolean; result: string; ignored: boolean };
-export type Proposal = { id: number; title: string; sub: string; confirmLabel: string };
+export type Proposal = { id: number; title: string; sub: string; confirmLabel: string | null };
 
 const BARS = 9;
 
@@ -25,7 +25,7 @@ export function VoxSection({ recognition = true, transcript, proposal, samples, 
     document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key);
     return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
   }, [open]);
-  return <section ref={root} className={`${s.dk} ${s.vox} ${proposal ? s.has : ""} ${expanded ? s.sopen : ""}`} aria-label="Voice commands">
+  return <section ref={root} className={`${s.dk} ${s.vox} ${proposal ? s.has : ""} ${expanded ? s.sopen : ""}`} aria-label={recognition ? "Voice commands" : "Attack"}>
     {!recognition ? null
     : <div className={`${s.chip} ${s.tr}`} data-testid="transcript" aria-live="polite">
       <span className={s.who}><Icon name="mic" />Heard</span>
@@ -33,11 +33,11 @@ export function VoxSection({ recognition = true, transcript, proposal, samples, 
       {transcript.result ? <span className={`${s.res} ${transcript.ignored ? s.ig : ""}`}>{transcript.result}</span> : null}
     </div>}
     {children}
-    {proposal ? <div className={`${s.chip} ${s.prop}`} role="group" aria-label="Confirm voice command" data-testid="proposal">
+    {proposal ? <div className={`${s.chip} ${s.prop}`} role="group" aria-label={recognition ? "Confirm voice command" : "Resolve attack"} data-testid="proposal">
       <Icon name="check" className={s.pi} />
       <div className={s.pm}><div className={s.pt}>{proposal.title}</div><div className={s.ps}>{proposal.sub}</div></div>
       <div className={s.pb}>
-        <button type="button" className={`${s.btn} ${s.go}`} onClick={onConfirm} data-testid="proposal-confirm">{proposal.confirmLabel} <kbd>Enter</kbd></button>
+        {proposal.confirmLabel ? <button type="button" className={`${s.btn} ${s.go}`} onClick={onConfirm} data-testid="proposal-confirm">{proposal.confirmLabel} <kbd>Enter</kbd></button> : null}
         <button type="button" className={`${s.btn} ${s.q}`} onClick={onCancel}>Cancel <kbd>Esc</kbd></button>
       </div>
     </div> : null}

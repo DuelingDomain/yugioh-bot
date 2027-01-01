@@ -1,7 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { readTapReason } from "@/lib/remote/tap-offer";
+import type { TapReason } from "@/lib/remote/tap-offer";
 import { useCardDetection } from "@/lib/remote/zone-grid";
 import s from "./remote-ui.module.css";
 
@@ -10,11 +9,10 @@ import s from "./remote-ui.module.css";
  * It is a strip under the video box, never over it: a tap on the feed is the only way to read a card.
  * The Advanced setting is available in the camera controls.
  */
-export function TapModeBanner({ playerId }: { playerId?: number }) {
+export function TapModeBanner({ tapReason }: { tapReason?: TapReason | null }) {
   const detection = useCardDetection();
-  const stored = useSyncExternalStore(() => () => undefined, () => readTapReason(playerId), () => null);
   if (!detection || detection.autoDetect) return null;
-  const reason = stored === "slow" ? "Switched because this computer looked slow." : stored === "player" ? "You turned it off on this computer." : null;
+  const reason = tapReason === "slow" ? "Switched because this computer looked slow." : tapReason === "player" ? "You turned it off on this computer." : null;
   const main = "Auto-detect off — cards are read only when you tap";
   return <div className={s.tapBanner} role="status" data-testid="tap-off-banner" title={reason ? `${main}. ${reason}` : main}>
     <span className={s.tapBannerText}><b>{main}</b> Use the virtual field to move cards.{reason ? <span data-testid="tap-off-reason"> {reason}</span> : null}</span>

@@ -19,14 +19,15 @@ function latestRun(lane, timingSets) {
   const ids = [...new Set(candidates.filter(Boolean))].sort((a, b) => Number(b) - Number(a));
   for (const id of ids) {
     const run = JSON.parse(gh("run", "view", id, "--json", "conclusion,event,headBranch,workflowName,url"));
-    if (run.conclusion !== "success" || run.event !== "push" || run.headBranch !== "main" ||
-        !["Full Suite", "Test"].includes(run.workflowName)) continue;
+    if (run.conclusion !== "success" || run.headBranch !== "main" ||
+        !["Full Suite", "Test"].includes(run.workflowName) ||
+        !(run.event === "push" || (run.workflowName === "Full Suite" && run.event === "workflow_run"))) continue;
     const available = gh("api", "--paginate", `${endpoint}/runs/${id}/artifacts?per_page=100`,
       "--jq", '.artifacts[] | select(.expired == false) | .name').trim().split("\n");
     const artifactNames = timingSets.find(names => names.every(name => available.includes(name)));
     if (artifactNames) return { id, url: run.url, artifactNames };
   }
-  throw new Error(`No successful main push has a complete unexpired ${lane} timing set`);
+  throw new Error(`No successful main run has a complete unexpired ${lane} timing set`);
 }
 
 function download(lane, ...timingSets) {

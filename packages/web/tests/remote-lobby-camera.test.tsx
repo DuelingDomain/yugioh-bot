@@ -53,7 +53,7 @@ it('starts a tournament table in its assigned mode or uses each player’s saved
     const auto = open('auto', 102);
     expect(auto.result.current.enabled).toBe(true);
     expect(open('player', 101).result.current.enabled).toBe(true);
-    expect(open('player', 102).result.current.enabled).toBe(false);
+    expect(open('player', 102).result.current.enabled).toBe(true);
     act(() => auto.result.current.setEnabled(false));
     auto.unmount();
     expect(open('auto', 102).result.current.enabled).toBe(false);

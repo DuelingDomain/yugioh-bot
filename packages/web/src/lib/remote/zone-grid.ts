@@ -1,5 +1,6 @@
 "use client";
 
+import type { TapReason } from "./tap-offer";
 import { useSyncExternalStore } from "react";
 import { normalizeZoneSpacing, fieldZoneCells, createFieldCalibration, fieldMatPoint, FIELD_ROW, onMat, zoneCellAt, type FieldCalibration, type FieldDebug, type FieldFormat, type FieldOrientation, type FieldTrack, type PlayerSide, type ZoneOverrides, type ZoneRect } from "@yugidraft/vision";
 
@@ -65,6 +66,9 @@ export function displayCalibration(calibration: FieldCalibration | undefined, de
   return value;
 }
 
+/** The mat's own four corners (top left first, seen from its owner) in picture coordinates, for art that has a top and a left. */
+export const matCornersOf = (calibration: FieldCalibration) => [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => fieldMatPoint({ x, y }, calibration));
+
 /** Cell corners and centre in normalized picture coordinates, through the calibration's homography. */
 export function projectCell(cell: GridCell, calibration: FieldCalibration) {
   const at = (x: number, y: number) => fieldMatPoint({ x, y }, calibration);
@@ -88,7 +92,6 @@ export function straddledZones(quad: readonly Point[], calibration: FieldCalibra
   }
   if (inside < 12) return null;
   const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  if(ranked.length>1&&/^[MS][1-5]$/.test(ranked[0][0])&&ranked[0][0][0]===ranked[1][0][0])return null;
   return ranked.length > 1 && ranked[1][1] >= inside * .25 ? [ranked[0][0], ranked[1][0]] : null;
 }
 
@@ -97,8 +100,14 @@ export interface ZoneGridState {
   ownSeat: number | null; format: FieldFormat; calibration?: FieldCalibration;
   /** The own zones were placed on the mat (the shared "calibrated" rule), not only a side saved. */
   placed?: boolean;
-  /** Auto-detect waits for the player to calibrate. False until the saved record has loaded, so a calibrated player sees no flash of the grid. */
-  calibrationNeeded?: boolean;
+  /** An unconfirmed grid is only for drawing and editing, never for clicks or tracking. */
+  preview?: FieldCalibration;
+  /** Auto reads this own feed locally, without attaching cards to the board. */
+  localRead?: { onSlow(): void };
+  /** Skip background work on weak devices or after a slow-reader fallback. */
+  clickOnly?: boolean;
+  tapReason?: TapReason | null;
+  onSlowTap?: () => void;
   /** Side to guess for the own feed until the player confirms one. */
   defaultSide?: PlayerSide;
   tracks: readonly { id: string; zone: string; quad: readonly Point[] }[];
@@ -174,14 +183,15 @@ const gridPrefs = new Map<string, boolean>();
 const prefListeners = new Set<() => void>();
 const subscribePrefs = (listener: () => void) => { prefListeners.add(listener); return () => { prefListeners.delete(listener); }; };
 const notifyPrefs = () => { for (const listener of prefListeners) listener(); };
-const gridKey = (own: boolean, playerId?: number) => `dd-zone-grid:v1:${playerId ?? "local"}:${own ? "own" : "opponent"}`;
+// v2: the overlay is off until the person turns it on. Older keys are not read: the old default saved "on" without a click.
+const gridKey = (own: boolean, playerId?: number) => `dd-zone-overlay:v2:${playerId ?? "local"}:${own ? "own" : "opponent"}`;
 export function readGridPref(own: boolean, playerId?: number): boolean {
   const key = gridKey(own, playerId);
   const remembered = gridPrefs.get(key);
   if (remembered !== undefined) return remembered;
   try {
-    return (localStorage.getItem(key) ?? localStorage.getItem(`dd-zone-grid:${own ? "own" : "opponent"}`)) !== "0";
-  } catch { return true; }
+    return localStorage.getItem(key) === "1";
+  } catch { return false; }
 }
 export function writeGridPref(own: boolean, on: boolean, playerId?: number) {
   const key = gridKey(own, playerId);
@@ -190,7 +200,7 @@ export function writeGridPref(own: boolean, on: boolean, playerId?: number) {
   notifyPrefs();
 }
 export function useGridPreference(playerId: number | undefined, own: boolean) {
-  const visible = useSyncExternalStore(subscribePrefs, () => readGridPref(own, playerId), () => true);
+  const visible = useSyncExternalStore(subscribePrefs, () => readGridPref(own, playerId), () => false);
   return [visible, (on: boolean) => writeGridPref(own, on, playerId)] as const;
 }
 

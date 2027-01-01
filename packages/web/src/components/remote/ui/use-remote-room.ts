@@ -35,14 +35,37 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const newest = useCallback((fetched: RemoteRoom) => { const held = roomRef.current; return held && held.slug === slug && held.lastSeq > fetched.lastSeq ? held : fetched; }, [slug]);
   // Set from the room below; a state, so SWR picks up the new hidden-tab rule.
   const [heldSeat, setHeldSeat] = useState(false);
+  // Only a read made by this mount identifies the viewer. Its board can already be behind a socket update.
+  const [access, setAccess] = useState<{ slug: string; viewer?: Pick<RemoteRoom, "devClip" | "isDeveloper" | "skinOwner" | "mySeat"> }>();
+  // Order access by the newest conclusive answer. A pending read or outage cannot supersede a refusal.
+  const readNumber = useRef(0), answered = useRef(0);
+  const checked = useCallback(async (read: () => Promise<RemoteRoom>) => {
+    const request = ++readNumber.current;
+    try {
+      const view = await read();
+      const { devClip, isDeveloper, skinOwner, mySeat } = view;
+      if (request > answered.current && view.slug === slug) {
+        answered.current = request;
+        setAccess({ slug, viewer: { devClip, isDeveloper, skinOwner, mySeat } });
+      }
+      return view;
+    } catch (error) {
+      const status = (error as { status?: number })?.status;
+      if (request > answered.current && (status === 401 || status === 403 || status === 404)) {
+        answered.current = request;
+        setAccess({ slug });
+      }
+      throw error;
+    }
+  }, [slug]);
   const load = useCallback(async () => {
     // The Watch button of the admin list asks for the admin view; the server grants it to the owner list only, and a private table stays closed to everyone else.
-    const watch = async () => { const view = await spectate(slug, watchAsAdmin); spectating.current = !!view.spectator; setWatching(spectating.current); return newest(view); };
+    const watch = async () => { const view = await checked(() => spectate(slug, watchAsAdmin)); spectating.current = !!view.spectator; setWatching(spectating.current); return newest(view); };
     if (spectating.current || watchAsAdmin) return watch();
-    try { return newest(await remoteApi<RemoteRoom>(`/${slug}`)); }
+    try { return newest(await checked(() => remoteApi<RemoteRoom>(`/${slug}`))); }
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
-  }, [slug, newest, watchAsAdmin]);
-  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && (latest.endReason === "game" || latest.endReason === "forfeit") && !latest.solo && !latest.tournamentMatchId ? (latest.mySeat >= 0 ? 2000 : 4000) : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
+  }, [slug, newest, watchAsAdmin, checked]);
+  const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { dedupingInterval: 0, refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && (latest.endReason === "game" || latest.endReason === "forfeit") && !latest.solo && !latest.tournamentMatchId ? (latest.mySeat >= 0 ? 2000 : 4000) : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
     still here (a DuelCam voice-channel lobby frees a seat whose player stopped checking in, see seenFromWebsite). */ refreshWhenHidden: watching || heldSeat });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -53,7 +76,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; endOutage(); }; }, []);
   const lastSeq = useRef(0),tableKey=useRef(slug),socketSeq=useRef(0);
-  if(tableKey.current!==slug){tableKey.current=slug;lastSeq.current=0;socketSeq.current=0;roomRef.current=room?.slug===slug?room:undefined;}
+  if(tableKey.current!==slug){answered.current=++readNumber.current;setAccess(undefined);tableKey.current=slug;lastSeq.current=0;socketSeq.current=0;roomRef.current=room?.slug===slug?room:undefined;}
   const status = room?.status; const mySeat = room?.mySeat;
   const preparingDeckKey = room && room.mySeat >= 0 && (status === "lobby" || room.state.match.phase === "siding")
     ? deckIdsOf(room, room.mySeat).join(",") : "";
@@ -158,7 +181,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
       markFieldState({...snapshot.table,state:snapshot.state} as RemoteRoom,'wsState');
       const held=roomRef.current;
       if(held&&held.slug===slug&&held.lastSeq<=snapshot.table.lastSeq)socketSeq.current=Math.max(socketSeq.current,snapshot.table.lastSeq);
-      const fromSnapshot = (current: RemoteRoom): RemoteRoom => ({ ...snapshot.table, state: snapshot.state, events: snapshot.events, mySeat: current.mySeat, isDeveloper: current.isDeveloper, devClip: current.devClip, recordingEnabled: current.recordingEnabled || (!current.spectator && !!snapshot.table.recorded), /* the web GET decides; a ws that has the env can only add */ unsureNamesEnabled: current.unsureNamesEnabled, voiceEnabled: current.voiceEnabled, voiceDiagnosticsEnabled: current.voiceDiagnosticsEnabled, spectator: current.spectator, spectatorCount: snapshot.table.spectatorCount ?? current.spectatorCount });
+      const fromSnapshot = (current: RemoteRoom): RemoteRoom => ({ ...snapshot.table, state: snapshot.state, events: snapshot.events, mySeat: current.mySeat, isDeveloper: current.isDeveloper, devClip: current.devClip, skinOwner: current.skinOwner, recordingEnabled: current.recordingEnabled || (!current.spectator && !!snapshot.table.recorded), /* the web GET decides; a ws that has the env can only add */ unsureNamesEnabled: current.unsureNamesEnabled, voiceEnabled: current.voiceEnabled, voiceDiagnosticsEnabled: current.voiceDiagnosticsEnabled, spectator: current.spectator, spectatorCount: snapshot.table.spectatorCount ?? current.spectatorCount });
       // The held room moves now, so a patch that follows at once builds on this snapshot.
       const built=held&&held.slug===slug&&held.lastSeq<=snapshot.table.lastSeq?fromSnapshot(held):undefined;
       if(held&&built){
@@ -238,12 +261,12 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
 
   // Bypass an outstanding SWR revalidation: recovery has its own bounded request.
   const refresh=useCallback(async()=>{
-    const refreshed=await remoteApi<RemoteRoom>(`/${slug}`);
+    const refreshed=await checked(()=>remoteApi<RemoteRoom>(`/${slug}`));
     if(tableKey.current!==slug||refreshed.slug!==slug)return;
     if(!roomRef.current||refreshed.lastSeq>=roomRef.current.lastSeq)roomRef.current=refreshed;
     lastSeq.current=Math.max(lastSeq.current,refreshed.lastSeq);
     await mutate(old=>old&&old.lastSeq>refreshed.lastSeq?old:refreshed,{revalidate:false});
-  },[slug,mutate]);
+  },[slug,mutate,checked]);
   const refreshAfterWrite = useMemo(() => {
     let pending: Promise<void> | undefined;
     return () => pending ??= refresh().finally(() => { pending = undefined; });
@@ -323,5 +346,5 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
     dataHandlers.current.add(handler); return () => { dataHandlers.current.delete(handler); };
   }, []);
 
-  return { slug, room, loadError, busy, error, setError, reconnecting, realtime, operation, setBestOf, returnToLobby, joinLobby, action, transaction, mutate, sendData, onData };
+  return { slug, room, loadError, viewer: access?.slug === slug ? access.viewer : undefined, refused: access?.slug === slug && !access.viewer, busy, error, setError, reconnecting, realtime, operation, setBestOf, returnToLobby, joinLobby, action, transaction, mutate, sendData, onData };
 }
