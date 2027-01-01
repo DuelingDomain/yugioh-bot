@@ -4,7 +4,7 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], failRoom: "", duringList: null as null | (() => void), source: "clerk" as "clerk" | "discord_activity" }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], failRoom: "", duringList: null as null | (() => void), removals: 0, source: "clerk" as "clerk" | "discord_activity" }));
 vi.mock("@/lib/session-identity", async () => {
   const { sessionFixture } = await import("./fixtures/session"); const base = sessionFixture(state.auth);
   return { resolveSessionIdentity: async () => {
@@ -19,13 +19,13 @@ vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof impo
   RoomServiceClient: class {
     // "*first": the room that asks first is the one whose video server calls fail.
     async updateParticipant(room: string) { if (state.failRoom === "*first") state.failRoom = room; if (room === state.failRoom) throw new Error("video server down"); }
-    async removeParticipant() {}
+    async removeParticipant() { state.removals++; }
     async listParticipants() { state.duringList?.(); return state.participants.map(identity => ({ identity })); }
   } }));
 
 const GUILD = "cam-guild";
 beforeEach(() => {
-  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.failRoom = ""; state.duringList = null; state.source = "clerk";
+  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.failRoom = ""; state.duringList = null; state.removals = 0; state.source = "clerk";
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
   for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, OWNER_USER_IDS: "101", REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
@@ -128,7 +128,8 @@ async function rememberedPc() {
   const slug = activityTable("instance-1");
   const link = await (await issue(json(`/api/remote/${slug}/phone`, "POST", { kind: "desktop" }), ctx(slug))).json();
   const { credential } = await post({ action: "remember", device: (await redeem(slug, link.token)).device });
-  return { slug, claim: () => post({ action: "claim", credential }), redeem };
+  const replace = () => issue(json(`/api/remote/${slug}/phone`, "POST", { kind: "desktop" }), ctx(slug));
+  return { slug, claim: () => post({ action: "claim", credential }), redeem, replace };
 }
 
 it("forgetting a PC reaches the ws relay for every table, also when the video server fails for one", async () => {
@@ -145,6 +146,28 @@ it("forgetting a PC reaches the ws relay for every table, also when the video se
   state.failRoom = "*first";
   await forgetPcs(json("/api/remote/camera-devices", "DELETE"));
   expect(rechecked.sort()).toEqual([pc.slug, second].sort());
+}, 20_000);
+
+it("forgetting a PC waits for the relay recheck of a camera link that was replaced a moment ago", async () => {
+  const { DELETE: forgetPcs } = await import("../app/api/remote/camera-devices/route");
+  const pc = await rememberedPc();
+  const asked: string[] = [], answered: string[] = [];
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (new URL(url).pathname !== "/internal/remote/video-revoked") return new Response(null, { status: 204 });
+    const { slug } = JSON.parse(init.body);
+    asked.push(slug);
+    await new Promise(resolve => setTimeout(resolve, 100)); // A slow relay.
+    answered.push(slug);
+    return new Response(null, { status: 204 });
+  });
+  await pc.replace(); // The old camera is revoked; its cleanup runs on after this reply.
+  expect(answered).toEqual([]);
+  await forgetPcs(json("/api/remote/camera-devices", "DELETE"));
+  expect(answered).toEqual([pc.slug]);
+  // One cleanup for the one pair: Forget joined the work that was running.
+  expect(asked).toEqual([pc.slug]);
+  expect(state.removals).toBe(1);
 }, 20_000);
 
 it("a PC that is forgotten while its claim runs gets no link", async () => {
