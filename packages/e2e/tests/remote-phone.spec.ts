@@ -209,9 +209,14 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await shot(mobile, "10-phone-revoked");
 
     // Quit match is final: pair again, duel, quit. The phone does not go to another table.
-    const pairing = await (await owner.request.post(`/api/remote/${slug}/phone`, { data: {} })).json() as { token: string };
+    // The PC goes back to Webcam and makes no code by itself; choosing Phone gives a new one.
+    await expect(a.getByRole("radio", { name: "Webcam" })).toBeChecked({ timeout: 60_000 });
+    expect(codes.length, "no code made by itself").toBe(codesAfterScan);
+    await a.getByRole("radio", { name: "Phone" }).click({ force: true });
+    await expect(a.getByTestId("phone-qr")).toBeVisible();
+    const again = await a.getByTestId("phone-pair-url").getAttribute("href");
     await mobile.goto("about:blank");
-    await mobile.goto(`/duels/remote/${slug}/cam#pair=${pairing.token}`);
+    await mobile.goto(again!);
     await mobile.getByTestId("phone-link-start").click({ timeout: 60_000 });
     await showsPhone(b, "lobby-seat-cam-0");
     await expect(a.getByTestId("ready")).toBeEnabled({ timeout: 60_000 });

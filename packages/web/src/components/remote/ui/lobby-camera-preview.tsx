@@ -660,7 +660,11 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
   // Choosing Phone makes the first code at once only if no code was already supplied/cached.
   // A phone that moves here from the last table has its link already: a new code would cancel it.
   const coming = !!phone?.follow && !phone.paired;
-  useEffect(() => { if (!asked.current && !phone?.paired && !coming) { asked.current = true; void issue(); } }, [issue, phone?.paired, coming]);
+  // A seat whose phone was paired here gets no new code by itself when that phone goes (Unpair, revoke).
+  useEffect(() => {
+    if (phone?.paired) asked.current = true;
+    else if (!asked.current && !coming) { asked.current = true; void issue(); }
+  }, [issue, phone?.paired, coming]);
   async function unpair() {
     setBusy(true); setError("");
     try {
