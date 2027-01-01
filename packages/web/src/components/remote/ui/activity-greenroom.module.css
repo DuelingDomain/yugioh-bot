@@ -40,6 +40,7 @@
 .liveBadge i { width: 7px; height: 7px; border-radius: 50%; background: var(--duel-ok); }
 /* A small camera tile: "Live" alone, so the badge does not run into the camera buttons. */
 @container seat (max-width: 520px) { .liveSource { display: none; } }
+@container seat (max-width: 215px) { .liveBadge { gap: 0; padding: 0 7px; font-size: 0; } }
 
 /* The centred view on an empty stage. */
 .hero { position: absolute; inset: 0; display: grid; place-items: center; place-content: safe center; overflow: auto; padding: 16px; }

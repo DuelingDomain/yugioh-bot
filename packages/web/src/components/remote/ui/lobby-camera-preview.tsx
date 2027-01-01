@@ -436,7 +436,7 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
           setAsked(false); setLive(false); setOutlines([]);
           void release();
         }}>Stop sharing</button> : null}
-        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} /><ZonesToggle playerId={setupUserOf(room)} /><button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
+        {live ? <div className={s.viewTools}><RotateFeedButton rotation={rotation} /><ZonesToggle playerId={setupUserOf(room)} /><button type="button" ref={expandButton} className={s.expand} data-testid="lobby-cam-expand" title="Expand" onClick={event => { event.stopPropagation(); setChecking(true); }}><Maximize2 size={13} strokeWidth={1.8} aria-hidden /> Expand</button></div> : null}
         {live ? <span className={g.liveBadge} title={`${size.w}×${size.h}`}><i aria-hidden />Live<span className={g.liveSource}> · Webcam</span></span> : null}
       </div>;
   const nudge = <ZonesNudge key={cameraId} compact video={() => video.current} side={defaultSideFor("webcam")} saved={placed && !layoutChanged} check={layoutChanged} skipped={setup.playsWithoutZones} rotation={rotation}
