@@ -55,7 +55,8 @@ export async function startDevice(device: StoredDevice): Promise<Claim> {
   try { return await call({ action: "start", credential: device.credential }) as Claim; }
   catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
 }
-export type LinkPreview = { table: string; seat: number; name: string; kind: "phone" | "desktop"; trusted: boolean };
+/** `recorded`: the table records this camera. Absent: not known. */
+export type LinkPreview = { table: string; seat: number; name: string; kind: "phone" | "desktop"; trusted: boolean; recorded?: boolean };
 /** Whose seat a camera link is for, before it is used. `trusted`: this browser remembers the same player. Throws with `status`. */
 export async function previewLink(slug: string, token: string): Promise<LinkPreview> {
   const device = readDevice();
@@ -64,4 +65,11 @@ export async function previewLink(slug: string, token: string): Promise<LinkPrev
   const value = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Could not read the camera link"), { status: response.status });
   return value as LinkPreview;
+}
+/** The phone page after its table ended: the link for the player's next table, once there is one. Throws with `status`. */
+export async function followNextTable(slug: string, deviceToken: string): Promise<{ state: "idle" } | { state: "pair"; slug: string; token: string }> {
+  const response = await fetch(`/api/remote/${encodeURIComponent(slug)}/phone/connect`, { method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", body: JSON.stringify({ follow: deviceToken }) });
+  const value = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Could not find the next table"), { status: response.status });
+  return value as { state: "idle" } | { state: "pair"; slug: string; token: string };
 }
