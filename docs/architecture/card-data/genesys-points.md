@@ -28,6 +28,8 @@ late older response from replacing a newer list.
 Other processes (sign-in, duels, lobbies) wait at most 5 s for the SQLite write
 lock, so no sync step can hold it for long:
 
+- All checks of the response run before the first write, against the card families
+  as they will be. A rejected list writes nothing.
 - Card and artwork writes happen before the publication, in batches of about 50 ms
   with a pause between batches. This applies to every catalog writer, not only this
   sync. Only rows that differ are written; `cached_at` is the time of the last change.
@@ -36,7 +38,12 @@ lock, so no sync step can hold it for long:
 - Until the publication, readers see the complete old list. A new card from the
   response can show unknown points during this time.
 - If the sync stops before the publication, the old list stays active and some card
-  data is already current. The next start or weekly run writes the rest.
+  data is already current. `genesys_sync_state` records this, so the next start (also
+  for an unchanged list) or weekly run writes the rest.
+- A sync writes only while no other sync, also in another process, has started to
+  write since its request (a generation number in `genesys_sync_state`). So an older
+  sync stops before its next batch and does not overwrite newer data. When two
+  requests overlap, the first to write wins and the other one fails.
 
 ## Scheduling
 

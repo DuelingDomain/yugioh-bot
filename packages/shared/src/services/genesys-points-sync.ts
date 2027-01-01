@@ -33,7 +33,7 @@ export function createGenesysPointsSync(options: {
       if (closed || scheduled) return;
       scheduled = options.schedule(options.expression ?? DEFAULT_GENESYS_SYNC_CRON, () => { void tick(); },
         { timezone: options.timezone ?? "UTC" });
-      // A restart writes only for a new list; the weekly run also refreshes the card data.
+      // A restart writes only for a new list or an unfinished sync; the weekly run also refreshes the card data.
       await tick(true);
     },
     async stop() {

@@ -119,6 +119,79 @@ export function parseGenesysPointsSnapshot(payload: unknown, options: GenesysSna
   return { ...snapshot, effectiveDate };
 }
 
+/** The list must not be older than the active one, or come from a smaller card catalog. */
+function assertPublishableList(db: Database.Database, snapshot: GenesysPointsSnapshot, expectedRevision?: string): void {
+  const active = createGenesysPointsReader(db);
+  const previous = active.list();
+  if (previous && (snapshot.effectiveDate < previous.effectiveDate
+    || (snapshot.revision !== previous.revision && snapshot.effectiveDate <= previous.effectiveDate))) {
+    invalid("unverified points mapping would replace a newer list");
+  }
+  const minimumCards = Math.ceil(active.cardCount() * (expectedRevision === snapshot.revision ? VERIFIED_CARD_COUNT_RATIO : 1));
+  if (snapshot.cards.length < minimumCards) invalid("incomplete card list");
+}
+
+/** Points for each card family. A family with two values rejects the list. */
+function pointsByCard(snapshot: GenesysPointsSnapshot, canonicalId: (code: number) => number): Map<number, number> {
+  const points = new Map<number, number>();
+  for (const card of snapshot.cards) {
+    for (const code of [card.id, ...card.artworkIds]) {
+      const canonical = canonicalId(code);
+      if (points.has(canonical) && points.get(canonical) !== card.points) invalid("conflicting artwork points");
+      points.set(canonical, card.points);
+    }
+  }
+  return points;
+}
+
+/**
+ * Every check a publication makes, without a write. `canonicalId` must give the card families as they will be
+ * after the source cards are cached, so that a rejected list writes nothing.
+ */
+export function checkGenesysPublication(db: Database.Database, snapshot: GenesysPointsSnapshot, options: {
+  canonicalId: (code: number) => number;
+  expectedRevision?: string;
+}): void {
+  assertPublishableList(db, snapshot, options.expectedRevision);
+  pointsByCard(snapshot, options.canonicalId);
+}
+
+const REPLACED = "Another Genesys points sync replaced this one";
+
+/**
+ * Counts the full syncs that started to write. Read it before the request: a sync may write only while no other
+ * sync has started to write since then, so an older response never replaces newer card data, in any process.
+ */
+export function genesysSyncGeneration(db: Database.Database): number {
+  const state = db.prepare("select generation from genesys_sync_state where id = 1").get() as { generation: number } | undefined;
+  return state?.generation ?? 0;
+}
+
+export function assertGenesysSync(db: Database.Database, generation: number): void {
+  if (genesysSyncGeneration(db) !== generation) throw new Error(REPLACED);
+}
+
+/** True when a full sync started to write and did not publish: it stopped, or it runs now. */
+export function genesysSyncIncomplete(db: Database.Database): boolean {
+  return !!db.prepare("select 1 from genesys_sync_state where id = 1 and complete = 0").get();
+}
+
+/** Take the right to write, before the first write. Returns this sync's generation. */
+export function claimGenesysSync(db: Database.Database, snapshot: GenesysPointsSnapshot, options: {
+  /** `genesysSyncGeneration` from before the request for this response. */
+  seenGeneration: number;
+  expectedRevision?: string;
+}): number {
+  return db.transaction(() => {
+    assertPublishableList(db, snapshot, options.expectedRevision);
+    assertGenesysSync(db, options.seenGeneration);
+    const generation = options.seenGeneration + 1;
+    db.prepare(`insert into genesys_sync_state (id, generation, complete) values (1, ?, 0)
+      on conflict(id) do update set generation = excluded.generation, complete = 0`).run(generation);
+    return generation;
+  }).immediate();
+}
+
 /**
  * Publish one list atomically. The caller caches the source cards first, so newly released cards get points too.
  * Keep card data writes out of this transaction: it holds the write lock, and only changed points rows belong here.
@@ -126,29 +199,18 @@ export function parseGenesysPointsSnapshot(payload: unknown, options: GenesysSna
 export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: GenesysPointsSnapshot, options: {
   canonicalId: (code: number) => number;
   expectedRevision?: string;
+  /** From `claimGenesysSync`: publish only while this sync still has the right to write. */
+  generation?: number;
 }): GenesysPointsList {
   return db.transaction(() => {
+    if (options.generation !== undefined) assertGenesysSync(db, options.generation);
     // Another process may have published while this request was in flight.
-    const active = createGenesysPointsReader(db);
-    const previous = active.list();
-    if (previous && (snapshot.effectiveDate < previous.effectiveDate
-      || (snapshot.revision !== previous.revision && snapshot.effectiveDate <= previous.effectiveDate))) {
-      invalid("unverified points mapping would replace a newer list");
-    }
-    const minimumCards = Math.ceil(active.cardCount() * (options.expectedRevision === snapshot.revision ? VERIFIED_CARD_COUNT_RATIO : 1));
-    if (snapshot.cards.length < minimumCards) invalid("incomplete card list");
+    assertPublishableList(db, snapshot, options.expectedRevision);
     // One query for all families: a lookup per code would keep the write lock longer.
     const families = new Map((db.prepare("select artwork_id, card_id from card_artworks").all() as
       { artwork_id: number; card_id: number }[]).map(row => [row.artwork_id, row.card_id]));
     const canonicalId = (code: number) => families.get(code) ?? options.canonicalId(code);
-    const points = new Map<number, number>();
-    for (const card of snapshot.cards) {
-      for (const code of [card.id, ...card.artworkIds]) {
-        const canonical = canonicalId(code);
-        if (points.has(canonical) && points.get(canonical) !== card.points) invalid("conflicting artwork points");
-        points.set(canonical, card.points);
-      }
-    }
+    const points = pointsByCard(snapshot, canonicalId);
     const update = db.prepare("update card_catalog set genesys_points = ?, genesys_revision = ? where ygoprodeck_id = ?");
     const rows = db.prepare("select ygoprodeck_id, genesys_points, genesys_revision from card_catalog")
       .all() as { ygoprodeck_id: number; genesys_points: number | null; genesys_revision: string | null }[];
@@ -166,6 +228,7 @@ export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: Ge
       values (1, ?, ?, ?, ?) on conflict(id) do update set revision = excluded.revision,
       effective_date = excluded.effective_date, source_url = excluded.source_url, synced_at = excluded.synced_at`)
       .run(list.revision, list.effectiveDate, list.sourceUrl, list.syncedAt);
+    if (options.generation !== undefined) db.prepare("update genesys_sync_state set complete = 1 where id = 1").run();
     return list;
   }).immediate();
 }

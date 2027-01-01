@@ -779,6 +779,12 @@ export function migrate(db: Database.Database) {
     source_url text not null,
     synced_at text not null
   );`);
+  // The full sync that writes card data now: any other stops, and a restart completes an unfinished one.
+  db.exec(`create table if not exists genesys_sync_state (
+    id integer primary key check (id = 1),
+    generation integer not null,
+    complete integer not null check (complete in (0, 1))
+  );`);
   backfillMainArtworkRows(db);
   addColumnIfMissing(db, "card_sets", "card_count", "integer");
   addColumnIfMissing(db, "card_sets", "set_code", "text");

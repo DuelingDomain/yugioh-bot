@@ -37,7 +37,8 @@ function setup() {
   return { db, catalog, urls, payload: (value: unknown) => { payload = value; }, fail: () => { ok = false; } };
 }
 
-describe("Genesys points snapshots", () => {
+// Each first sync writes 14,615 cards in batches with pauses.
+describe("Genesys points snapshots", { timeout: 60_000 }, () => {
   it("accepts missing points only within a complete misc response and hashes list contents consistently", () => {
     const payload = completeSnapshot();
     const first = parseGenesysPointsSnapshot(payload);
@@ -251,7 +252,7 @@ describe("Genesys points snapshots", () => {
     expect(reader.points([1])).toEqual(new Map([[1, 5]]));
   });
 
-  it("writes card data in separate batches, keeps the old list after an interrupted sync, then writes only differences", async () => {
+  it("writes card data in batches without exposing a rejected, interrupted or overtaken sync", async () => {
     const { db, catalog, payload } = setup();
     const first = await catalog.syncGenesysPoints();
     const changed = completeSnapshot();
@@ -273,11 +274,65 @@ describe("Genesys points snapshots", () => {
     expect(catalog.findByIds([14_615])[0]).toMatchObject({ effectText: "New text", genesysPoints: 0 });
     expect(reader.points([1]).get(1)).toBe(7);
 
+    // Every catalog or artwork write raises this revision.
+    const catalogRevision = () => db.prepare("select revision from card_catalog_revision").get();
     const totalChanges = () => (db.prepare("select total_changes() as n").get() as { n: number }).n;
-    const before = totalChanges();
+    const unchanged = catalogRevision();
     await catalog.syncGenesysPoints();
-    expect(totalChanges() - before).toBe(1); // the list's sync time
-  }, 30_000);
+    expect(catalogRevision()).toEqual(unchanged);
+
+    // A new card that joins a pointed card's family with other points: the list is rejected before any write.
+    const conflict = structuredClone(changed);
+    const extra = sourceCard(20_010);
+    extra.card_images.push(changed.data[0].card_images[0]);
+    conflict.data.push(extra);
+    payload(conflict);
+    const beforeRejected = totalChanges();
+    await expect(catalog.syncGenesysPoints()).rejects.toThrow(/conflicting artwork points/);
+    expect(totalChanges()).toBe(beforeRejected);
+    expect(reader.points([1]).get(1)).toBe(7);
+
+    // An unfinished refresh of the same list is completed by the next start.
+    const refreshed = (text: string) => {
+      const next = structuredClone(changed);
+      for (const card of next.data) Object.assign(card, { desc: text });
+      return next;
+    };
+    const text = (id: number) => catalog.findByIds([id])[0].effectText;
+    payload(refreshed("Third text"));
+    db.exec(`create trigger stop_sync before update on card_catalog when new.ygoprodeck_id = 14615
+      begin select raise(abort, 'stopped'); end`);
+    await expect(catalog.syncGenesysPoints()).rejects.toThrow("stopped");
+    db.exec("drop trigger stop_sync");
+    await catalog.syncGenesysPoints({ onlyIfChanged: true });
+    expect(text(14_615)).toBe("Third text");
+
+    // An older sync stops, before its first batch and between batches, when another one writes.
+    let release!: () => void;
+    const slow = createCardCatalogService(db, { identityCatalog: new Map(), fetch: async () => {
+      await new Promise<void>(resolve => { release = resolve; });
+      return { ok: true, status: 200, json: async () => refreshed("Stale text") };
+    } });
+    const late = expect(slow.syncGenesysPoints()).rejects.toThrow(/replaced this one/);
+    payload(refreshed("Fourth text"));
+    await catalog.syncGenesysPoints();
+    const beforeLate = totalChanges();
+    release();
+    await late;
+    expect(totalChanges()).toBe(beforeLate);
+
+    payload(refreshed("Overtaken text"));
+    // The overtaken sync must stop at a batch boundary, long before its last card.
+    db.exec(`create trigger stale_write before update on card_catalog
+      when new.ygoprodeck_id = 14615 and new.effect_text = 'Overtaken text'
+      begin select raise(abort, 'stale write'); end`);
+    const overtaken = expect(catalog.syncGenesysPoints()).rejects.toThrow(/replaced this one/);
+    while (text(1) !== "Overtaken text") await new Promise(resolve => setTimeout(resolve, 1));
+    payload(refreshed("Final text"));
+    await catalog.syncGenesysPoints();
+    await overtaken;
+    expect([text(1), text(14_615)]).toEqual(["Final text", "Final text"]);
+  }, 60_000);
 
   it("invalidates absent cards and stale revisions without guessing zero, and refreshes long-lived readers", async () => {
     const { db, catalog, payload } = setup();

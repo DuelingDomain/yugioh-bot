@@ -9,7 +9,8 @@ import { deckEngineDataDirectory, loadArtworkIdentityCatalog, mainArtworkId, typ
 import { CardDataError, CardFetchError, CardFetchLimitError, fetchCardResource, isCardFetchError } from "./card-fetch.js";
 import { createCardLookupBudget, takeCardLookup, type CardLookupBudget } from "./card-lookup-budget.js";
 import { createImportedCardNameMatcher, normalizeImportedCardName, straightenCardQuotes } from "./card-name-match.js";
-import { createGenesysPointsReader, parseGenesysPointsSnapshot, publishGenesysPointsSnapshot, type GenesysSnapshotOptions } from "./genesys-points.js";
+import { assertGenesysSync, checkGenesysPublication, claimGenesysSync, createGenesysPointsReader, genesysSyncGeneration,
+  genesysSyncIncomplete, parseGenesysPointsSnapshot, publishGenesysPointsSnapshot, type GenesysSnapshotOptions } from "./genesys-points.js";
 
 type CardSet = {
   set_name: string;
@@ -85,6 +86,8 @@ const YGOPRODECK_ARCHETYPES_URL = "https://db.ygoprodeck.com/api/v7/archetypes.p
 const warnedArtworkConflicts = new Set<string>();
 /** Longest time one catalog write batch keeps the SQLite write lock before it commits. */
 const CATALOG_BATCH_MS = 50;
+/** Pause between batches. Longer than the 100 ms a waiting SQLite writer sleeps, so it gets a turn in each pause. */
+const CATALOG_PAUSE_MS = 110;
 const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
 
 function normalizeName(name: string) {
@@ -161,13 +164,13 @@ export function createCardCatalogService(
   let identity = options.identityCatalog;
   const engineIdentity = () => identity ??= loadArtworkIdentityCatalog(deckEngineDataDirectory(db.name));
   const engineCards = () => loadEngineCatalog(deckEngineDataDirectory(db.name));
-  const mainId = (card: YgoprodeckCard): number | undefined => {
+  const mainId = (card: YgoprodeckCard, parentOf: (id: number) => number | undefined): number | undefined => {
     const proven = mainArtworkId(card, engineIdentity());
     if (proven !== undefined) return proven;
     const previous = new Set<number>();
     for (const id of [card.id, ...card.card_images.map((art) => art.id ?? card.id)]) {
-      const art = artworkById.get(id) as ArtworkRow | undefined;
-      if (art) previous.add(art.card_id);
+      const parent = parentOf(id);
+      if (parent !== undefined) previous.add(parent);
     }
     if (previous.size === 1) return [...previous][0];
     // Only engine evidence may merge already distinct artwork families.
@@ -307,6 +310,41 @@ export function createCardCatalogService(
   const artworkById = db.prepare("select * from card_artworks where artwork_id = ?");
   const artworksByCard = db.prepare("select * from card_artworks where card_id = ? order by is_main desc, artwork_id");
 
+  /** The main card an API card belongs to, and the families that move to it. */
+  const planFamily = (card: YgoprodeckCard, parentOf: (id: number) => number | undefined) => {
+    if (card.card_images.length === 0) return undefined;
+    const cardId = mainId(card, parentOf);
+    if (cardId === undefined) return undefined;
+    // A narrower response must not remove previously discovered artworks.
+    const previousParents = new Set<number>([cardId]);
+    for (const id of [card.id, ...card.card_images.map((image) => image.id ?? card.id)]) {
+      const parent = parentOf(id);
+      if (parent !== undefined) previousParents.add(parent);
+    }
+    return { cardId, previousParents };
+  };
+
+  /** The canonical ID of each code as it will be after `upsertCards(cards)`. Reads only. */
+  const familiesAfter = (cards: YgoprodeckCard[]) => {
+    const parents = new Map<number, number>();
+    const members = new Map<number, Set<number>>();
+    const move = (id: number, parent: number) => {
+      members.get(parents.get(id)!)?.delete(id);
+      parents.set(id, parent);
+      if (!members.has(parent)) members.set(parent, new Set());
+      members.get(parent)!.add(id);
+    };
+    const rows = db.prepare("select artwork_id, card_id from card_artworks").all() as Array<{ artwork_id: number; card_id: number }>;
+    for (const row of rows) move(row.artwork_id, row.card_id);
+    for (const card of cards) {
+      const family = planFamily(card, (id) => parents.get(id));
+      if (!family) continue;
+      for (const parent of family.previousParents) for (const id of [...members.get(parent) ?? []]) move(id, family.cardId);
+      for (const id of [family.cardId, ...card.card_images.map((image) => image.id ?? card.id)]) move(id, family.cardId);
+    }
+    return (code: number) => parents.get(code) ?? canonicalCardCode(code, engineIdentity());
+  };
+
   const clearMain = db.prepare("update card_artworks set is_main = 0 where artwork_id = ?");
   const moveArtwork = db.prepare("update card_artworks set card_id = ?, is_main = ? where artwork_id = ?");
   const markEngineArtwork = db.prepare("update card_artworks set source = 'engine' where artwork_id = ?");
@@ -317,18 +355,12 @@ export function createCardCatalogService(
    * not a difference). With `write` false this only reads, and says whether a write is necessary.
    */
   const syncCard = (card: YgoprodeckCard, engine: ReturnType<typeof engineCards>, write: boolean): { cardId?: number; changed: boolean } => {
-    if (card.card_images.length === 0) return { changed: false };
-    const cardId = mainId(card);
-    if (cardId === undefined) return { changed: false };
+    const family = planFamily(card, (id) => (artworkById.get(id) as ArtworkRow | undefined)?.card_id);
+    if (!family) return { changed: false };
+    const { cardId, previousParents } = family;
     let changed = false;
     const apply = (run: () => unknown) => { changed = true; if (write) run(); };
     const images = new Map(card.card_images.map((image) => [image.id ?? card.id, image]));
-    // A narrower response must not remove previously discovered artworks.
-    const previousParents = new Set<number>([cardId]);
-    for (const id of [card.id, ...images.keys()]) {
-      const existing = artworkById.get(id) as { card_id: number } | undefined;
-      if (existing) previousParents.add(existing.card_id);
-    }
     const known = [...previousParents].flatMap((id) => artworksByCard.all(id)) as ArtworkRow[];
     for (const image of known) {
       if (image.source === "engine") continue;
@@ -419,7 +451,7 @@ export function createCardCatalogService(
    * other writers, and not at all for cards that are already current. Each card family is written in one
    * transaction, so an interrupted call leaves whole families and the next call continues.
    */
-  const upsertCards = async (cards: YgoprodeckCard[]): Promise<number[]> => {
+  const upsertCards = async (cards: YgoprodeckCard[], assertCurrent?: () => void): Promise<number[]> => {
     const savedIds = new Set<number>();
     const engine = engineCards();
     let next = 0;
@@ -432,6 +464,7 @@ export function createCardCatalogService(
       return result.changed;
     };
     const writeBatch = db.transaction(() => {
+      assertCurrent?.();
       const start = performance.now();
       do save(true); while (next < cards.length && performance.now() - start < CATALOG_BATCH_MS);
       return performance.now() - start;
@@ -440,8 +473,7 @@ export function createCardCatalogService(
     while (next < cards.length) {
       if (save(false)) {
         const held = writeBatch.immediate();
-        // A waiting writer polls the lock; the pause must be long enough for it to get a turn.
-        if (next < cards.length) await pause(Math.max(CATALOG_BATCH_MS, held));
+        if (next < cards.length) await pause(Math.max(CATALOG_PAUSE_MS, held));
         readingSince = performance.now();
       } else if (performance.now() - readingSince >= CATALOG_BATCH_MS) {
         await pause(0);
@@ -581,15 +613,20 @@ export function createCardCatalogService(
 
   return {
     /** The entire unpaginated TCG points list. Card data is cached in batches; the points are published atomically. */
-    async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string; /** Write nothing when the active list is already this one. */ onlyIfChanged?: boolean } = {}) {
+    async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string; /** Write nothing when the active list is already this one and no sync stopped part way. */ onlyIfChanged?: boolean } = {}) {
+      const seenGeneration = genesysSyncGeneration(db);
       const validation = { ...options, minimumCards: genesys.cardCount(), previousList: genesys.list() };
       const cards = await fetchCardsWith({ format: "genesys", misc: "yes" }, undefined, validation);
       const snapshot = parseGenesysPointsSnapshot({ data: cards }, validation);
       const active = genesys.list();
-      if (options.onlyIfChanged && active?.revision === snapshot.revision) return active;
+      if (options.onlyIfChanged && active?.revision === snapshot.revision && !genesysSyncIncomplete(db)) return active;
+      const { expectedRevision } = options;
+      // Card data commits before the publication, so reject a bad list here, before the first write.
+      checkGenesysPublication(db, snapshot, { canonicalId: familiesAfter(cards), expectedRevision });
+      const generation = claimGenesysSync(db, snapshot, { seenGeneration, expectedRevision });
       // Card data first, in short batches: new cards have unknown points until the publication below.
-      await upsertCards(cards);
-      return publishGenesysPointsSnapshot(db, snapshot, { canonicalId, expectedRevision: options.expectedRevision });
+      await upsertCards(cards, () => assertGenesysSync(db, generation));
+      return publishGenesysPointsSnapshot(db, snapshot, { canonicalId, expectedRevision, generation });
     },
 
     /** One full API dump, one transaction per changed family; callback runs only after commit. */
@@ -608,7 +645,7 @@ export function createCardCatalogService(
         synced += (await upsertCards([card])).length;
         options.onProgress?.(card.id);
         if (performance.now() - runningSince >= CATALOG_BATCH_MS) {
-          await pause(CATALOG_BATCH_MS);
+          await pause(CATALOG_PAUSE_MS);
           runningSince = performance.now();
         }
       }
