@@ -344,3 +344,72 @@ it("a phone choice cancels a webcam that is still opening, and table video stays
   expect(video.getSnapshot()).toMatchObject({ connection: "connected", watching: true, error: "" });
   video.dispose();
 });
+
+/** A connected table with one peer whose camera subscription can fail. The publication is the SDK's own class: it stays "desired" after a failure. */
+async function failingCamera() {
+  // The page's visibility, for a camera that is left off while the tab is hidden.
+  const shown: (() => void)[] = [], page = { hidden: false, get visibilityState() { return this.hidden ? "hidden" : "visible"; },
+    addEventListener: (_: string, listener: () => void) => { shown.push(listener); }, removeEventListener() {} };
+  vi.stubGlobal("document", page);
+  const show = (visible: boolean) => { page.hidden = !visible; for (const listener of shown) listener(); };
+  const sdk = await vi.importActual<typeof import("livekit-client")>("livekit-client");
+  const video = await connected(), room = media.rooms.at(-1);
+  const publication = new sdk.RemoteTrackPublication(sdk.Track.Kind.Video, { sid: "TR_1", name: "camera", source: 1, type: 1, muted: false, width: 1280, height: 720, layers: [], codecs: [] } as never, false);
+  const asked = vi.spyOn(publication, "setSubscribed");
+  const peer = { identity: "remote-user-2", metadata: JSON.stringify({ guildId: "g", tableId: "t", seat: 1, userId: 2 }), connectionQuality: "excellent", trackPublications: new Map([["TR_1", publication]]), getTrackPublication: () => publication };
+  video.setMembers([{ seat: 0, userId: 1 }, { seat: 1, userId: 2 }]);
+  vi.useFakeTimers();
+  room.remoteParticipants.set(peer.identity, peer); room.emit("ParticipantConnected");
+  const sync = () => room.emit("ParticipantConnected");
+  const fail = () => { publication.setSubscriptionError(1 as never); room.emit("TrackSubscriptionFailed", "TR_1", peer); sync(); };
+  return { video, publication, asked, fail, sync, show };
+}
+
+it("asks again after a failed camera subscription, keeps the gap against sync, and stops when the table is left", async () => {
+  const { video, publication, asked, fail, sync, show } = await failingCamera();
+  try {
+    fail(); fail();
+    expect(publication.isDesired).toBe(true);
+    expect(asked.mock.calls).toEqual([[true]]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(asked.mock.calls).toEqual([[true], [false]]);
+    // A room event in the gap does not ask early.
+    await vi.advanceTimersByTimeAsync(20); sync();
+    expect(asked.mock.calls).toEqual([[true], [false]]);
+    await vi.advanceTimersByTimeAsync(780);
+    expect(asked.mock.calls).toEqual([[true], [false], [true]]);
+    // The tab is hidden when the next try ends: the camera stays off until the page is in front again.
+    fail(); show(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(publication.isDesired).toBe(false);
+    show(true);
+    expect(asked.mock.calls.slice(3)).toEqual([[false], [true]]);
+    // Leave during the gap: no room event during the cleanup asks again.
+    fail();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(publication.isDesired).toBe(false);
+    const stopping = video.stop(); sync();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await stopping; sync();
+    expect(asked.mock.calls.slice(5)).toEqual([[false]]);
+  } finally { vi.useRealTimers(); video.dispose(); }
+});
+
+it("does not ask again for a camera whose seat was removed, in the gap or before it", async () => {
+  const { video, asked, fail, sync } = await failingCamera();
+  try {
+    // Removed and back before the first try: the old timer does not interrupt the new request.
+    fail();
+    video.setMembers([{ seat: 0, userId: 1 }]); sync();
+    video.setMembers([{ seat: 0, userId: 1 }, { seat: 1, userId: 2 }]); sync();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked.mock.calls).toEqual([[true], [false], [true]]);
+    asked.mockClear();
+    fail();
+    await vi.advanceTimersByTimeAsync(500);
+    // No room event: the roster changes alone.
+    video.setMembers([{ seat: 0, userId: 1 }]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked.mock.calls).toEqual([[false]]);
+  } finally { vi.useRealTimers(); await video.stop(); video.dispose(); }
+});

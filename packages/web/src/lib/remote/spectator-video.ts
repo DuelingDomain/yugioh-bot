@@ -1,4 +1,4 @@
-import { ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoQuality, type RemoteTrackPublication, type RemoteVideoTrack } from "livekit-client";
+import { ConnectionState, DisconnectReason, Room, RoomEvent, Track, VideoQuality, type RemoteParticipant, type RemoteTrackPublication, type RemoteVideoTrack } from "livekit-client";
 import { remoteDataMessageSchema } from "@yugidraft/shared/remote";
 import { NO_ANSWER, SPECTATOR_READ_GAP_MS, SPECTATOR_READ_TOPIC, participantSeat, type RecognitionAnswer, type VideoMember } from "./video-protocol";
 import { FIELD_TRACKS_TOPIC, FieldTrackCache } from "./field-track-cache";
@@ -6,6 +6,7 @@ import { CAMERA_PUBLISH, lowPlayoutDelay } from "./video-profile";
 import { PEER_VISION_TOPIC, PeerVisionCache } from "./peer-vision";
 import { PEER_PREVIEW_TOPIC, peerPreviews } from "./peer-preview";
 import { WsVideoViewer, isWebRtcAvailable, type WsVideoViewerState } from "./ws-video-viewer";
+import { SubscriptionRetry } from "./subscription-retry";
 import { hasStoppedWatching, spectate, stopWatching, watchAgain } from "./spectator-slot";
 
 export type SpectatorVideoSnapshot = { connection: ConnectionState; feeds: { seat: number; video: RemoteVideoTrack }[]; error: string; /** Seats that send over the relay only, in a form that this browser cannot decode. */ undecodable?: number[]; /** Another tab of this person holds the video: only a click takes it back, else the two tabs would remove each other for ever. */ needsClick?: boolean };
@@ -57,6 +58,7 @@ function phoneSeat(identity: string, metadata: string | undefined, guildId: stri
  */
 export class SpectatorVideo {
   private room = new Room({ adaptiveStream: false, dynacast: false, disconnectOnPageLeave: true });
+  private resubscribe: SubscriptionRetry;
   readonly tracks = new FieldTrackCache();
   /** Each player's reader speed and video rate, for the chip on their feed. */
   readonly vision = new PeerVisionCache();
@@ -105,6 +107,7 @@ export class SpectatorVideo {
     const sync = () => this.sync();
     if (!this.wsMode) this.frameCheck = setInterval(() => void this.checkFrames(), FRAME_CHECK_MS);
     this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
+    this.resubscribe = new SubscriptionRetry(this.room, (participant, publication) => this.mayWatch(participant, publication));
     for (const event of [RoomEvent.TrackPublished, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed, RoomEvent.TrackUnpublished, RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.ParticipantMetadataChanged, RoomEvent.ConnectionStateChanged]) this.room.on(event, sync);
     this.room.on(RoomEvent.Disconnected, reason => {
       if (this.closed) return;
@@ -209,6 +212,10 @@ export class SpectatorVideo {
     } finally { this.checking = false; }
     if (changed) this.sync();
   }
+  /** The subscription policy: the camera of a participant whose seat is known. */
+  private mayWatch(participant: RemoteParticipant, publication: RemoteTrackPublication) {
+    return this.seatOf(participant) !== undefined && publication.source === Track.Source.Camera;
+  }
   /** One feed per seat from both transports, and the state of the better one. */
   private sync() {
     if (this.closed) return;
@@ -217,8 +224,8 @@ export class SpectatorVideo {
     for (const participant of this.wsMode ? [] : this.room.remoteParticipants.values()) {
       const seat = this.seatOf(participant), phone = participant.identity.startsWith("remote-phone-");
       for (const publication of participant.trackPublications.values() as Iterable<RemoteTrackPublication>) {
-        const wanted = seat !== undefined && publication.source === Track.Source.Camera;
-        if (publication.isDesired !== wanted) publication.setSubscribed(wanted);
+        const wanted = this.mayWatch(participant, publication);
+        if (this.resubscribe.allows(publication, wanted) && publication.isDesired !== wanted) publication.setSubscribed(wanted);
         if (!wanted) continue;
         publication.setVideoQuality(this.layer);
         const video = publication.videoTrack as RemoteVideoTrack | undefined;
@@ -329,6 +336,7 @@ export class SpectatorVideo {
       const credentials = await response.json();
       if (!response.ok) throw new Error(credentials.error ?? "Video is unavailable");
       if (this.closed) return;
+      this.resubscribe.resume();
       await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false });
       this.lanes.room.attempts = 0; this.lanes.room.error = ""; this.needsClick = false; this.sync();
     } catch (error) {
@@ -372,14 +380,14 @@ export class SpectatorVideo {
   /** A page that comes back recovers what is down at once, without the wait of a backoff. */
   private shown = () => {
     if (document.visibilityState !== "visible") return;
-    this.away = false; this.visibleSince = Date.now();
+    this.away = false; this.visibleSince = Date.now(); this.resubscribe.resume();
     if (this.closed || this.needsClick) return;
     this.sync(); // A track that a hidden tab took on trust must now show a decoded frame, or the relay covers its seat.
     if (!this.wsMode && this.room.state !== ConnectionState.Connected) { this.reset("room"); void this.recover("room"); }
     // On the website the relay is only brought back here when it was in use: `plan` alone opens it the first time.
     if ((this.wsMode || this.relayOn) && !this.wsViewer?.connected) { this.reset("relay"); this.dropViewer(); void this.recover("relay"); }
   };
-  private leaving = () => { this.away = true; clearTimeout(this.lanes.room.timer); clearTimeout(this.lanes.relay.timer); };
+  private leaving = () => { this.resubscribe.stop(); this.away = true; clearTimeout(this.lanes.room.timer); clearTimeout(this.lanes.relay.timer); };
   /** The person's Try again. A relay link that shows a picture stays. */
   retry() {
     this.needsClick = false; this.reset("room"); this.reset("relay");
@@ -388,6 +396,7 @@ export class SpectatorVideo {
     this.sync();
   }
   dispose() {
+    this.resubscribe.stop();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.shown);
       window.removeEventListener("pageshow", this.shown);
