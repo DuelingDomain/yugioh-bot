@@ -41,12 +41,16 @@ export function confirmedDeployment(api, run) {
 
 // Reruns retain their original creation date. Page through Deploy itself and
 // inspect only runs that could have cut over since the latest known SSH success.
+// GitHub permits reruns for 30 days. Older runs cannot be newer deployments, and
+// log expiry after 90 days refreshes their updated_at, so that date proves nothing.
+const rerunWindow = 31 * 86_400_000;
 export function latestDeployment(api) {
   let latest;
   for (let page = 1; ; page++) {
     const { workflow_runs: runs } = api(`actions/workflows/deploy.yml/runs?per_page=100&page=${page}`);
     for (const run of runs) {
       if (run.head_branch !== "main") continue;
+      if (latest && Date.parse(run.created_at) < Date.parse(latest.time) - rerunWindow) return latest; // newest first
       if (latest && run.status === "completed" && run.updated_at < latest.time) continue;
       // A retry of just Sentry or retention has no SSH job of its own.
       for (let attempt = run.run_attempt; attempt > 0; attempt--) {

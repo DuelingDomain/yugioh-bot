@@ -63,6 +63,20 @@ test("baseline lookup uses the latest confirmed deployment and fetches only a ve
   assert.deepEqual(getBase("ahead", false, healthy), { result: workflowRevision, fetched: [workflowRevision] });
 });
 
+test("stops at runs too old for a rerun, also when log expiry refreshed their date", () => {
+  const latest = { ...deployRun, created_at: "2026-11-22T11:50:00Z" };
+  const expired = { ...deployRun, id: 9, event: "push", display_title: "Old push", created_at: "2026-08-24T12:00:00Z", updated_at: "2026-11-22T13:00:00Z" };
+  const deployment = latestDeployment(path => {
+    if (path.includes("/workflows/")) {
+      assert.match(path, /&page=1$/);
+      return { workflow_runs: [latest, ...Array(99).fill(expired)] };
+    }
+    assert.match(path, /runs\/10\//);
+    return { jobs: healthy };
+  });
+  assert.equal(deployment.run, 10);
+});
+
 test("reuse follows the SSH attempt, including after a reporting-only retry", () => {
   const latest = { ...deployRun, run_attempt: 2 };
   const previous = { ...deployRun, id: 8, updated_at: "2026-11-21T11:00:00Z" };
