@@ -93,7 +93,7 @@ const monster = (ref='paper'): TwinCard => ({ref,cardId:46986414,name:'Dark Magi
 const placementCard=(ref='paper')=>{const {zone,...card}=monster(ref);return card;};
 const observed = (overrides: Partial<CorrectionObservation> = {}): CorrectionObservation => ({id:'outline',ref:'paper',zone:'monster',slot:1,faceDown:false,position:'attack',removed:false,resting:true,...overrides});
 
-it('only Auto-detect shows the grid, and both modes open the GY from the camera', async () => {
+it('the grid that the player turned on shows in both modes, and both open the GY from the camera', async () => {
   act(() => writeGridPref(true,true));
   vi.stubGlobal('ResizeObserver',class { observe() {} disconnect() {} });
   const noop=()=>{};
@@ -115,7 +115,7 @@ it('only Auto-detect shows the grid, and both modes open the GY from the camera'
     Object.defineProperties(feed,{clientWidth:{value:100},clientHeight:{value:100}});
     Object.defineProperties(video,{videoWidth:{value:100},videoHeight:{value:100}});
     fireEvent.loadedMetadata(video);
-    expect(screen.queryByTestId('zone-grid')).toBeNull();
+    expect(screen.getByTestId('zone-grid')).toBeInTheDocument();
     expect(screen.queryByTestId('zone-grid-adjust')).toBeNull();
     await act(async()=>{publishZoneGrid({ownSeat:0,format:'normal',tracks:[]});});
     fireEvent.click(feed,{clientX:90,clientY:50});
