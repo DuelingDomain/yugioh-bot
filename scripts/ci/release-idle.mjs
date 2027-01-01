@@ -50,7 +50,8 @@ export function productionSha(api) {
 
 export function releaseBusy(api) {
   // An older dispatch waiting for approval may be outside the latest 100 runs.
-  for (const status of ["in_progress", "queued", "pending", "waiting", "requested"]) {
+  // Ask in the order a run moves, so one that starts between two requests is still seen.
+  for (const status of ["requested", "waiting", "pending", "queued", "in_progress"]) {
     const { workflow_runs: runs, total_count } = api(`actions/runs?branch=main&status=${status}&per_page=100`);
     if (total_count > runs.length || runs.some(run => run.path === ".github/workflows/deploy.yml" ||
         (run.path === ".github/workflows/test.yml" && run.event === "push"))) return true;

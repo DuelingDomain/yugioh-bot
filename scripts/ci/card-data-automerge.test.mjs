@@ -114,6 +114,9 @@ test("only main release work delays the suite, and the two waits have different 
     for (const event of ["schedule", "workflow_dispatch", "pull_request"]) assert.equal(releaseBusy(busy("test", event, status)), false);
   }
   assert.equal(releaseBusy(() => ({ workflow_runs: [], total_count: 101 })), true);
+  // A rollback that starts between two requests is queued first and in progress later.
+  let asked = 0;
+  assert.equal(releaseBusy(query => busy("deploy", "workflow_dispatch", ++asked <= 3 ? "queued" : "in_progress")(query)), true);
   assert.throws(() => releaseIdle(() => { throw new Error("API error"); }), /API error/);
   const blocked = path => path === "branches/main" ? { commit: { sha } } : busy("test", "push", "queued")(path);
   let waited = 0;
