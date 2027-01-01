@@ -331,10 +331,11 @@ it("a phone choice cancels a webcam that is still opening, and table video stays
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ seat: 0, room: "remote-t", url: "ws://local", token: "test" })));
   let open!: () => void;
   media.opening = new Promise<void>(done => { open = done; });
-  const video = new RemoteVideo({ slug: "t", guildId: "g", seat: 0, members: [{ seat: 0, userId: 1 }] });
+  let pick = 0;
+  const video = new RemoteVideo({ slug: "t", guildId: "g", seat: 0, members: [{ seat: 0, userId: 1 }], cameraPick: () => pick });
   const room = media.rooms.at(-1), starting = video.connect();
   await vi.waitFor(() => expect(room.state).toBe("connected"));
-  await video.suspendCamera();
+  pick++; // A phone takes the seat.
   open(); await starting;
   media.opening = undefined;
   expect(room.localParticipant.publishTrack).not.toHaveBeenCalled();

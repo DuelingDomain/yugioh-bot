@@ -85,3 +85,13 @@ it("does not call the saved camera choice ready while the first roster read fail
   expect(latest.rosterReady).toBe(true);
   expect(latest.phoneMode?.(0)).toBe(true);
 });
+
+it("a player without phone access waits no longer than before: a failed first read counts as read", async () => {
+  const real = await vi.importActual<typeof import("../src/components/remote/ui/video-hub")>("../src/components/remote/ui/video-hub");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+  let latest!: ReturnType<typeof real.useVideoHub>;
+  function Probe() { latest = real.useVideoHub(); return null; }
+  const { phoneCameraAllowed: _, ...normal } = room as RemoteRoom & { phoneCameraAllowed?: boolean };
+  render(<real.VideoHubProvider room={{ ...(normal as RemoteRoom), slug: "normal", status: "lobby", solo: true }}><Probe /></real.VideoHubProvider>);
+  await vi.waitFor(() => expect(latest.rosterReady).toBe(true));
+});

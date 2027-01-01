@@ -7,9 +7,9 @@ import type { SetupView } from "@/lib/remote/setup-help";
 const state = vi.hoisted(() => ({ phones: [] as { seat: number; kind: string; paired: boolean; expiresAt: number }[], help: [] as SetupView[] }));
 vi.mock("@/components/remote/ui/video-hub", () => ({ useVideoHub: () => ({
   phones: state.phones, rosterReady: true, manual: () => false, health: () => ({ label: "Good" }), sourceFor: () => null,
+  roster: { help: state.help, modes: [] },
 }) }));
 vi.mock("@/components/remote/ui/companion-camera", () => ({ companionCameraMode: () => true }));
-vi.mock("swr", () => ({ default: () => ({ data: { help: state.help, modes: [] }, mutate: async () => undefined }) }));
 
 const { noteRosterRead } = await import("@/components/remote/ui/roster-age");
 const { SetupHelpProvider } = await import("@/components/remote/ui/setup-help/setup-help");

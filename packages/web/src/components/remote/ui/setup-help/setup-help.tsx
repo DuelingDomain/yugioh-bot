@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import useSWR from "swr";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { cameraFailed, inOrder, isHardProblem, lobbySetup, resolveSetup, type CamState, type LobbyInput, type SetupNow, type SetupView } from "@/lib/remote/setup-help";
 import { workerInterval } from "@/lib/remote/keep-alive";
@@ -51,8 +50,8 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
   const me = room.seats.find(seat => seat.seat === mySeat);
   const ready = !!me?.ready;
   const enabled = !room.solo && room.status === "lobby" && !!me;
-  const roster = useSWR<{ help?: SetupView[]; modes?: { seat: number; mode: string }[] }>(`remote-phones:${slug}`);
-  const views = useMemo(() => roster.data?.help ?? [], [roster.data]);
+  const roster = hub.roster;
+  const views = useMemo(() => roster?.help ?? [], [roster]);
   const [companion] = useState(companionCameraMode);
 
   // Steps the player passed on purpose, for this table.
@@ -82,7 +81,7 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
     manual, companion: companion || byPhone, local: setup?.local, live,
     health: label === "Frozen" || label === "Lost" ? "frozen" : label === "Weak" || label === "Reconnecting" ? "slow" : "ok",
     pair: byPhone ? (phonePaired ? "paired" : "none") : pair?.paired ? "paired" : expired ? "expired" : pair ? "waiting" : "none",
-    stopped: !!roster.data?.modes?.some(item => item.seat === mySeat && item.mode === "off"),
+    stopped: !!roster?.modes?.some(item => item.seat === mySeat && item.mode === "off"),
     aimed: !!setup?.cardCheck || skips.aim,
   };
   const facts = lobbySetup(input);

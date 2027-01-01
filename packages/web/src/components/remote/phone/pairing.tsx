@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { inActivity, openOutside, publicOrigin } from "@/lib/activity/runtime";
+import { phoneCameraAllowed } from "@/lib/remote/phone-access";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { Icon } from "../ui/icons";
 import { useVideoHub } from "../ui/video-hub";
@@ -11,8 +12,7 @@ import s from "./phone.module.css";
 import { useShownDuelcamTheme } from "../ui/duelcam-theme";
 import { duelcamThemeLinkPart } from "@/lib/remote/duelcam-theme";
 
-/** The server says whether this viewer may pair a phone as their camera. No answer means no. */
-export const phoneCameraAllowed = (room: RemoteRoom) => room.phoneCameraAllowed === true;
+export { phoneCameraAllowed };
 
 /** Outside Discord for a link in the Activity: its frame cannot open a new tab by itself. */
 const outside = (url: string) => (event: MouseEvent) => { if (!inActivity()) return; event.preventDefault(); openOutside(url); };
