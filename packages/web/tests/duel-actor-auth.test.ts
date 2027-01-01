@@ -337,6 +337,7 @@ describe("remote duel API foundation", () => {
   }, 20_000); // Cold dynamic route imports after vi.resetModules: 2-4 s idle, 10 s on a loaded runner.
   it("applies the REMOTE_DUELS_USERS rollout list to rooms, sockets and phones", async () => {
     vi.stubEnv("REMOTE_DUELS", "1"); vi.stubEnv("WS_INTERNAL_SECRET", "remote-secret");
+    vi.stubEnv("OWNER_USER_IDS", String(userId)); // Phone pairing is for the owner list.
     vi.stubEnv("LIVEKIT_URL", "ws://127.0.0.1:7880"); vi.stubEnv("LIVEKIT_API_KEY", "devkey"); vi.stubEnv("LIVEKIT_API_SECRET", "secret");
     const { createRemoteDuelService, canReadRemote } = await import("@yugidraft/shared/services");
     const { GET } = await import("../app/api/remote/route");

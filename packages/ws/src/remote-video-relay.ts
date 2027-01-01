@@ -331,8 +331,10 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
 
   function relayPublisherData(pub: Publisher, message: IncomingData) {
     if (!take(pub.data, maxDataPerSecond)) return;
+    // A camera token speaks on the camera topic only: it cannot put table data in front of the players.
+    if (message.topic !== REMOTE_VIDEO_PHONE_TOPIC) return;
     const payload = message.payload as { type?: unknown; mode?: unknown } | undefined;
-    if (message.topic === REMOTE_VIDEO_PHONE_TOPIC && payload?.type === "status" && (payload.mode === "video" || payload.mode === "scan") && payload.mode !== pub.mode) {
+    if (payload?.type === "status" && (payload.mode === "video" || payload.mode === "scan") && payload.mode !== pub.mode) {
       pub.mode = payload.mode;
       pub.config = undefined; pub.keyframe = undefined;
       for (const viewer of pub.room.viewers) viewer.waiting.add(pub.seat);
