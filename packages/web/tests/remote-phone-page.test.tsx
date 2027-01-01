@@ -224,3 +224,53 @@ it("moves the desktop relay at once and stops, while a LiveKit publish hangs", a
   expect(track.stop).toHaveBeenCalled();
   camera.dispose();
 }, 10_000);
+
+it("keeps no camera and publishes nothing when the start does not complete", async () => {
+  answer = () => credentials("device");
+  vi.mocked(HTMLMediaElement.prototype.play).mockReturnValue(new Promise(() => undefined));
+  const publish = vi.fn(async () => undefined);
+  media.publish = publish;
+  vi.useFakeTimers();
+  const camera = new PhoneCamera("t", { desktop: true });
+  const connected = camera.connect("pair");
+  await vi.advanceTimersByTimeAsync(11_000);
+  await connected;
+  expect(track.stop).toHaveBeenCalled();
+  expect(camera.getSnapshot()).toMatchObject({ stream: null, error: "The camera did not start. Try again." });
+  // A viewer joins: there is no camera that the page shows, so nothing goes out.
+  media.others.set("remote-user-2", { identity: "remote-user-2" });
+  media.events.ParticipantConnected();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(publish).not.toHaveBeenCalled();
+  camera.dispose();
+});
+
+it("after a reload whose join gets no answer, never says connected and retries until Stop", async () => {
+  sessionStorage.setItem("remote-phone:mat", "device");
+  answer = () => credentials("device");
+  media.state = "disconnected"; media.joins = () => new Promise(() => undefined);
+  vi.useFakeTimers();
+  const camera = new PhoneCamera("mat");
+  const claims: string[] = [];
+  camera.subscribe(() => { const now = camera.getSnapshot(); if (now.connection === "connected" && !now.stream) claims.push(now.error); });
+  void camera.connect();
+  await vi.advanceTimersByTimeAsync(1000);
+  // A retry by hand replaces the attempt that hangs.
+  void camera.connect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requests).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(camera.getSnapshot()).toMatchObject({ connection: "Reconnecting…", stream: null, busy: false });
+  // The server answers again: the next attempt starts by itself.
+  media.joins = undefined;
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(camera.getSnapshot()).toMatchObject({ connection: "connected", error: "" });
+  expect(camera.getSnapshot().stream).not.toBeNull();
+  expect(claims).toEqual([]);
+
+  await camera.disconnect();
+  const asked = requests.length;
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(requests.length).toBe(asked);
+  camera.dispose();
+});

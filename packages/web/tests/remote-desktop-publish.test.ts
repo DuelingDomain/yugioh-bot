@@ -189,7 +189,8 @@ it("moves a live camera to another table without a webcam restart or an automati
   expect(stop).not.toHaveBeenCalled();
   expect(media.disconnect.mock.calls).toEqual([[false]]);
   expect(media.publish).toHaveBeenCalledTimes(2);
-  expect(media.publish.mock.calls[1][0]).toBe(media.publish.mock.calls[0][0]);
+  // The old table's copy was stopped: the new room gets a new copy of that webcam.
+  expect(media.publish.mock.calls[1][0]).not.toBe(media.publish.mock.calls[0][0]);
   expect(camera.getSnapshot()).toMatchObject({ stream, connection: "connected", busy: false, error: "", expired: false });
   expect([sessionStorage.getItem("remote-phone:t"), sessionStorage.getItem("remote-phone:u")]).toEqual([null, "d"]);
   // The intended disconnect schedules no reconnect; renewal runs against the new table.

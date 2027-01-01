@@ -15,9 +15,11 @@ const FOLLOW_EVERY_MS=3000;
 const RENEW_MS=20_000;
 /** Time limits: no awaited step may hang. `LEAVE`: how long a room has to confirm that it is left. */
 const REQUEST_MS=8000,ACQUIRE_MS=60_000,PLAY_MS=10_000,PUBLISH_MS=15_000,JOIN_MS=15_000,LEAVE_MS=2000,SEND_MS=3000,FRAME_MS=3000,SETTLE_MS=2000;
+/** The message of a step that took longer than its limit. */
+const SLOW="No answer. Try again.";
 const aborted=()=>new DOMException("Camera session stopped","AbortError");
 /** `work` with a time limit, abandoned when `signal` aborts. A result that arrives after that goes to `discard`. */
-function bounded<T>(work:Promise<T>,ms:number,signal?:AbortSignal,discard?:(value:T)=>void,late="No answer. Try again."):Promise<T>{
+function bounded<T>(work:Promise<T>,ms:number,signal?:AbortSignal,discard?:(value:T)=>void,late=SLOW):Promise<T>{
   return new Promise((resolve,reject)=>{
     let done=false;
     const finish=()=>{done=true;clearTimeout(timer);signal?.removeEventListener("abort",stop);};
@@ -63,6 +65,8 @@ class Generation {
  * for the next table. A publish runs only in `joining`, `live` and `switching`.
  */
 type Phase="idle"|"joining"|"live"|"switching"|"ending"|"waiting";
+/** A server answer that another attempt cannot change. */
+const refused=(status?:number)=>status!==undefined && status>=400 && status<500 && status!==429;
 /** Drops the stored device pass of a table. */
 export function forgetPhonePass(slug:string){sessionStorage.removeItem(`remote-phone:${slug}`);sessionStorage.removeItem(`remote-phone:${slug}:recorded`);}
 type Credentials={url:string;token:string;device:string;userId:number;seat:number;guildId:string;id:string};
@@ -102,7 +106,9 @@ export class PhoneCamera {
   private outgoing?:LocalVideoTrack;
   /** The generation whose LiveKit join is open, and the one whose follow request is open. */
   private joining?:Generation;private asking?:Generation;
-  private followToken="";private cancelPoll?:()=>void;private cancelRetry?:()=>void;private cancelRenewal?:()=>void;private cancelDeadline?:()=>void;
+  private followToken="";private cancelPoll?:()=>void;private cancelRetry?:()=>void;private cancelRenewal?:()=>void;private cancelDeadline?:()=>void;private cancelRepublish?:()=>void;private cancelHeal?:()=>void;
+  /** Failed attempts since the page last was connected: each waits longer for the next. */
+  private failures=0;
   /** The camera started once in this session: a lock or another app can take it, and the page starts it again. */
   private started=false;private renewalError="";
   private credentials?:Credentials;private camera?:LocalVideoTrack;private video?:HTMLVideoElement;
@@ -132,7 +138,7 @@ export class PhoneCamera {
     const video=this.video;
     if(!video?.videoWidth || video.readyState<2)return Promise.resolve();
     this.buffering=(async()=>{
-      const bitmap=await createImageBitmap(video);
+      const bitmap=await bounded(createImageBitmap(video),FRAME_MS,undefined,late=>late.close());
       if(this.closed || video!==this.video){bitmap.close();return;}
       const at=performance.now();this.ring.push({bitmap,at});this.pruneRing(at);
     })().finally(()=>{this.buffering=undefined;});
@@ -186,28 +192,35 @@ export class PhoneCamera {
     });
     return room;
   }
-  /** Leaves the room and takes a new one. True: the old room confirmed in time. `keep`: a copy to move to the next room. */
-  private async leaveRoom(keep?:LocalVideoTrack){
+  /** Leaves the room and takes a new one. True: the old room confirmed in time. */
+  private async leaveRoom(){
     const old=this.room;this.room=this.makeRoom();
-    try{
-      await bounded((async()=>{
-        const participant=old.localParticipant;
-        if(keep && participant.getTrackPublication(Track.Source.Camera))await bounded(participant.unpublishTrack(keep,false),LEAVE_MS/2).catch(()=>undefined);
-        // `false`: LiveKit stops the local tracks on disconnect by default.
-        await old.disconnect(false);
-      })(),LEAVE_MS);
-      return true;
-    }catch{return false;}
+    // `false`: LiveKit stops the local tracks on disconnect by default.
+    try{await bounded(old.disconnect(false),LEAVE_MS);return true;}catch{return false;}
   }
   /** Stops the outgoing copy of the camera: nothing goes out on it after this. */
-  private cut(copy=this.outgoing){if(copy && copy===this.outgoing)this.outgoing=undefined;copy?.stop();return copy;}
+  private cut(copy=this.outgoing){
+    if(copy===this.outgoing){this.stopEncoderWatch?.();this.stopEncoderWatch=undefined;this.outgoing=undefined;}
+    copy?.stop();return copy;
+  }
   /** Turns the webcam off now and abandons every camera step. */
   private dropCamera(){this.life.end();this.life=new Generation();this.queue=Promise.resolve();this.releaseCamera();}
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
   getSnapshot=()=>this.state;
   /** The link to the table is weak: it reconnects, or the relay video is at its lowest quality step. */
   get slow(){return /reconnect/i.test(this.state.connection)||!!this.wsPublisher?.strained;}
-  private patch(value:Partial<PhoneCameraState>){if(this.closed)return;this.state={...this.state,...value};for(const fn of this.listeners)fn();}
+  private patch(value:Partial<PhoneCameraState>){
+    if(this.closed)return;
+    const next={...this.state,...value};
+    // "connected" is a claim: a transport is up and, in video mode, the camera runs.
+    if(next.connection===ConnectionState.Connected && !(this.linked() && (next.mode!=="video" || next.stream)))
+      next.connection=this.phase==="joining" && this.state.connection!==ConnectionState.Connected?this.state.connection:"Reconnecting…";
+    if(next.connection===ConnectionState.Connected && this.state.connection!==ConnectionState.Connected){this.failures=0;if(value.error===undefined)next.error="";}
+    this.state=next;for(const fn of this.listeners)fn();
+  }
+  private linked(){return this.lkConnected() || !!this.wsPublisher?.connected;}
+  /** The next attempt, 2 s doubling to 30 s. It dies with the generation: a manual retry, Stop and a refused pass end it. */
+  private retryLater(work:()=>unknown){this.cancelHeal?.();this.cancelHeal=this.generation.after(Math.min(30_000,2000*2**Math.min(this.failures++,4)),()=>void work());}
   /** A table that takes this camera's status and labels: not while it moves, ends or waits. */
   private sending(){return this.phase==="joining"||this.phase==="live";}
   private owner(p:{identity:string;metadata?:string}){
@@ -230,12 +243,12 @@ export class PhoneCamera {
     this.feedWs();
   }
   /** The relay encodes the camera only in video mode; scan mode sends no picture. */
-  private feedWs(){this.wsPublisher?.setStream(this.video??null,this.state.mode);}
+  private feedWs(){this.wsPublisher?.setStream(this.state.stream?this.video??null:null,this.state.mode);}
   private onWsState(state:WsVideoPublisherState,code?:number){
     if(state!=="live"){this.wsOwnerReady=false;if(this.ownerVia==="ws")this.ownerVia=undefined;}
     if(this.closed || !this.credentials || !this.sending())return;
-    // connect sets its own label when it finishes.
-    const label=this.phase==="joining"?{}:{connection:this.connectionLabel()};
+    // connect sets its own label when it finishes, but a running camera shows at once that it is sent.
+    const label=this.phase==="joining" && !this.state.stream?{}:{connection:this.connectionLabel()};
     this.patch({...label,ownerReady:this.lkOwnerReady||this.wsOwnerReady,...(code===4409?{note:"Another camera is now live for this seat."}:{})});
     if(state==="live")void this.status();
     // The relay revoked this pair (table end): check now, not at the next renewal.
@@ -273,6 +286,8 @@ export class PhoneCamera {
     if(generation.ended)throw aborted();
     if(!ok){
       const message=typeof value.error==="string"?value.error:"Pairing failed",device=typeof body.device==="string"?body.device:"";
+      // The move to the next table replaces this pass: its refusal means nothing now.
+      if(this.phase==="switching" && device)throw aborted();
       // The phone page's own pass was refused: the table probably ended. Keep the camera and ask for the next one.
       if(status===401 && device && !this.options.desktop){this.waitForNext(device);throw aborted();}
       // Final: nothing asks again. 404 on the stored pass: this camera is not allowed any more.
@@ -280,7 +295,7 @@ export class PhoneCamera {
         applyCameraTheme(false);forgetPhonePass(this.slug);await this.stop();
         this.patch({error:status===401?message:"This camera was disconnected.",expired:true,...(status===404 && !this.options.desktop?{ended:"removed" as const}:{})});
       }
-      throw new Error(message);
+      throw Object.assign(new Error(message),{status});
     }
     const c=value as unknown as Credentials;
     this.credentials=c;sessionStorage.setItem(this.storageKey,c.device);
@@ -291,15 +306,18 @@ export class PhoneCamera {
   }
   /** `recorded`: what the link preview said about the table of this new link. */
   async connect(pair?:string,code?:string,recorded?:boolean){
-    if(this.closed || this.reading || this.phase==="joining" || this.phase==="switching")return;
+    // A retry by hand may replace an attempt that hangs, once that attempt no longer holds an unused link.
+    const hanging=this.phase==="joining";
+    if(this.closed || this.reading || this.phase==="switching" || (hanging && !this.credentials))return;
     const generation=this.begin("joining");
+    if(hanging){this.dropRelay();void this.leaveRoom();}
     if(pair||code){
       // A fresh pairing starts clean: nothing of an older session sends or holds the queue.
-      this.dropRelay();this.cut();this.dropCamera();if(this.credentials)void this.leaveRoom();
+      this.failures=0;this.dropRelay();this.cut();this.dropCamera();if(this.credentials)void this.leaveRoom();
       if(!this.options.desktop){this.credentials=undefined;sessionStorage.removeItem(this.storageKey);}
       this.setRecorded(recorded);
     }
-    this.patch({busy:true,error:"",problem:"",expired:false,ended:undefined,waiting:false,connection:"Pairing…"});
+    this.patch({busy:true,error:"",problem:"",expired:false,ended:undefined,waiting:false,connection:pair||code?"Pairing…":"Reconnecting…"});
     try{
       // A fresh QR replaces a previous device capability; reloads resume with the stored scoped capability.
       const device=sessionStorage.getItem(this.storageKey);
@@ -326,8 +344,9 @@ export class PhoneCamera {
       this.startRenewal(generation);
       if(this.state.mode==="video"){
         await this.step(this.life,()=>this.startCamera());if(generation.ended)return;
-        // A slow publish does not keep the page on "Pairing…".
-        if(ready.joined)await Promise.race([this.publish().catch(e=>{if(!generation.ended)this.cameraFailed(e);}),generation.pause(SETTLE_MS)]);
+        // Nor does it keep the page on "Pairing…".
+        // A slow publish retries by itself and is not an error of the camera.
+        if(ready.joined)await Promise.race([this.publish().catch(e=>{if(!generation.ended && (e as Error).message!==SLOW){this.cameraFailed(e);this.republishLater();}}),generation.pause(SETTLE_MS)]);
       }
       if(generation.ended)return;
       void this.status();void this.acquireWake();if(!this.options.desktop)void this.batteryHint();
@@ -343,8 +362,17 @@ export class PhoneCamera {
       this.patch({connection:this.connectionLabel()});
     }catch(e){
       if(generation.ended || this.closed)return;
+      const error=e instanceof Error?e.message:"Could not connect",problem=cameraProblemOf(e),status=(e as {status?:number}).status;
+      // A refusal of the server is final: only the person can change it.
+      if(refused(status)){await this.stop();this.patch({error,connection:"Not paired"});return;}
       this.phase=this.credentials?"live":"idle";
-      this.patch({error:e instanceof Error?e.message:"Could not connect",problem:cameraProblemOf(e),...(this.credentials?{connection:this.connectionLabel()}:{connection:"Not paired"})});
+      const linked=this.linked(),known=!!sessionStorage.getItem(this.storageKey);
+      // A join that is still open must not come alive later by itself: the next attempt starts clean.
+      if(!linked){this.dropRelay();void this.leaveRoom();}
+      // A blocked or missing camera needs the person; anything else is tried again.
+      const again=problem!=="denied" && problem!=="none" && (linked || known || !!pair || !!code);
+      if(again)this.retryLater(()=>linked?this.setCamera(this.state.deviceId):known?this.connect():this.connect(pair,code,recorded));
+      this.patch({error,problem,connection:linked || (known && again)?"Reconnecting…":"Not paired"});
     }
     finally{if(this.generation===generation)this.patch({busy:false});}
   }
@@ -366,28 +394,30 @@ export class PhoneCamera {
   async switchTable(nextSlug:string,pair:string,recorded?:boolean):Promise<boolean>{
     const waiting=this.phase==="waiting";
     if(this.closed || this.reading || !(waiting || (this.phase==="live" && this.credentials)))return false;
-    // A live camera drops its old table's timers and requests at once. A waiting one keeps its 10-minute limit until the new link works.
-    let generation=waiting?this.generation:this.begin("switching");
+    // Nothing of the old table changes until the server accepts the new link: a refusal leaves publish, watch and timers as they are.
+    const before=this.generation;
+    if(!waiting){this.phase="switching";this.cancelRenewal?.();}
     this.patch({busy:true});
     let c:Credentials;
     try{
-      // The new link first: the old room and its session stay untouched until the server accepts it.
-      const {ok,status,value}=await this.post(nextSlug,{pair},generation);
-      if(generation.ended)return false;
+      const {ok,status,value}=await this.post(nextSlug,{pair},before);
+      if(before.ended)return false;
       if(!ok){if(waiting && status===404){await this.endWaiting("removed");return false;}throw new Error("Link refused");}
       c=value as unknown as Credentials;
     }catch{
-      if(generation.ended)return false;
+      if(before.ended)return false;
       if(!waiting){
-        this.phase="live";this.startRenewal(generation);
+        this.phase="live";this.startRenewal(before);
         if(!this.lkConnected())this.scheduleReconnect(2000);
-        // A publish that was still open was abandoned with its copy: send a new one.
+        // LiveKit events were not followed during the move: publish again if nothing is published.
         else if(!this.outgoing && this.state.mode==="video")void this.publish().catch(()=>undefined);
       }
       this.patch({busy:false,connection:waiting?"Waiting":this.connectionLabel()});
       return false;
     }
-    if(waiting)generation=this.begin("switching");
+    const generation=this.begin("switching");
+    // One table only: the old table's copy stops as the relay moves. The new room gets a new copy of the same webcam.
+    this.cut();
     sessionStorage.removeItem(this.storageKey);
     this.slug=nextSlug;this.storageKey=`remote-phone:${nextSlug}`;this.credentials=c;
     sessionStorage.setItem(this.storageKey,c.device);sessionStorage.setItem(`${this.storageKey}:mode`,this.state.mode);
@@ -397,15 +427,13 @@ export class PhoneCamera {
     if(waiting){this.setRecorded(recorded);this.patch({waiting:false,connection:"Pairing…"});}
     // The relay moves at once: it waits for no queue and no LiveKit.
     this.startWs(c);this.feedWs();
-    const copy=this.outgoing,left=this.leaveRoom(copy),room=this.room;
+    void this.leaveRoom();
+    const room=this.room;
     const camera=this.state.mode==="video"?this.step(this.life,async()=>{await this.startCamera();this.feedWs();this.startSampling();}).catch(e=>{if(!generation.ended)this.cameraFailed(e);}):undefined;
     this.phase="live";this.joining=generation;this.startRenewal(generation);
     this.patch({busy:false,connection:this.connectionLabel()});
     const joined=(async()=>{
       try{
-        // The copy moves to the new room only when the old room confirmed that it is left.
-        if(!(await left))this.cut(copy);
-        if(generation.ended)return;
         await bounded(room.connect(c.url,c.token,{autoSubscribe:false}),JOIN_MS,generation.signal);
         await camera;
         if(this.state.mode==="video")await this.publish();
@@ -431,13 +459,14 @@ export class PhoneCamera {
     try{
       const c=await this.exchange(generation,{device:this.credentials.device});
       // The camera (and with it the relay) does not wait for LiveKit.
-      const camera=this.state.mode==="video"?this.step(this.life,()=>this.startCamera()).catch(e=>{if(!generation.ended)this.patch({error:e.message,problem:cameraProblemOf(e)});}):undefined;
+      const camera=this.state.mode==="video"?this.step(this.life,()=>this.startCamera()).catch(e=>{if(!generation.ended)this.cameraFailed(e);}):undefined;
       await bounded(this.room.connect(c.url,c.token,{autoSubscribe:false}),JOIN_MS,generation.signal);
       await camera;
       if(this.state.mode==="video" && !generation.ended)await this.publish();
     }
     catch(e){
       if(generation.ended || this.closed)return;
+      if(refused((e as {status?:number}).status)){await this.stop();this.patch({error:(e as Error).message,connection:"Not paired"});return;}
       // While the relay carries the camera, a LiveKit outage needs no action from the player.
       if(!this.wsPublisher?.connected)this.patch({error:e instanceof Error?e.message:"Reconnecting…"});
       this.scheduleReconnect(3000);
@@ -476,7 +505,12 @@ export class PhoneCamera {
       await this.restartCamera(this.state.deviceId);
     }).catch(e=>this.cameraFailed(e));
   }
-  private cameraFailed(e:unknown){if((e as Error)?.name!=="AbortError")this.patch({error:e instanceof Error?e.message:"Camera unavailable",problem:cameraProblemOf(e)});}
+  private cameraFailed(e:unknown){
+    if((e as Error)?.name==="AbortError")return;
+    const problem=cameraProblemOf(e);
+    this.patch({error:e instanceof Error?e.message:"Camera unavailable",problem});
+    if(this.phase==="live" && problem!=="denied" && problem!=="none")this.retryLater(()=>{if(this.phase==="live" && this.state.mode==="video")return this.setCamera(this.state.deviceId);});
+  }
   /** Only inside a queued step. */
   private async restartCamera(deviceId:string){await this.stopCamera();await this.startCamera(deviceId);if(this.state.mode==="video" && this.lkConnected())await this.publishNow();}
   private setRecorded(recorded:boolean|undefined){
@@ -560,22 +594,30 @@ export class PhoneCamera {
       return open({...any,...size});}).finally(()=>this.patch({asking:false}));
     if(life.ended || !this.credentials){stream.getTracks().forEach(t=>t.stop());return;}
     const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";const camera=new LocalVideoTrack(track,undefined,false);this.camera=camera;
-    const video=document.createElement("video");this.video=video;video.muted=true;video.playsInline=true;video.setAttribute("aria-hidden","true");
-    // Attach visually off-screen so Firefox (which has no MediaStreamTrackProcessor and reads from this <video>)
-    // never pauses decoding or drops frames on a detached element when the tab is behind Discord.
-    Object.assign(video.style,{position:"fixed",left:"-9999px",top:"0",width:"1px",height:"1px",opacity:"0.001",pointerEvents:"none"});
-    document.body?.appendChild(video);
-    // A phone can refuse or never finish to play the hidden element (Low Power Mode); that is not a blocked camera.
-    video.srcObject=stream;const playing=Promise.resolve(video.play());
-    await bounded(this.options.desktop?playing:Promise.race([playing.catch(()=>undefined),life.pause(1500)]),PLAY_MS,life.signal);
-    this.feedWs();this.started=true;
-    // The system took the camera while the page is in front (a call, another app): start it again once.
-    if(!this.options.desktop)track.addEventListener?.("ended",()=>{if(this.camera?.mediaStreamTrack===track && document.visibilityState==="visible")void this.repair();});
-    const settings=track.getSettings();const caps=track.getCapabilities?.()??{};
-    const devices=(await bounded(navigator.mediaDevices.enumerateDevices(),SEND_MS,life.signal).catch(()=>[])).filter(d=>d.kind==="videoinput");
-    if(life.ended)return;
-    this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??video.videoWidth} × ${settings.height??video.videoHeight}`,devices});
-    this.startSampling();
+    try{
+      const video=document.createElement("video");this.video=video;video.muted=true;video.playsInline=true;video.setAttribute("aria-hidden","true");
+      // Attach visually off-screen so Firefox (which has no MediaStreamTrackProcessor and reads from this <video>)
+      // never pauses decoding or drops frames on a detached element when the tab is behind Discord.
+      Object.assign(video.style,{position:"fixed",left:"-9999px",top:"0",width:"1px",height:"1px",opacity:"0.001",pointerEvents:"none"});
+      document.body?.appendChild(video);
+      // A phone can refuse or never finish to play the hidden element (Low Power Mode); that is not a blocked camera.
+      video.srcObject=stream;const playing=Promise.resolve(video.play());
+      await bounded(this.options.desktop?playing:Promise.race([playing.catch(()=>undefined),life.pause(1500)]),PLAY_MS,life.signal,undefined,"The camera did not start. Try again.");
+      // The system took the camera while the page is in front (a call, another app): start it again once.
+      if(!this.options.desktop)track.addEventListener?.("ended",()=>{if(this.camera?.mediaStreamTrack===track && document.visibilityState==="visible")void this.repair();});
+      const settings=track.getSettings();const caps=track.getCapabilities?.()??{};
+      const devices=(await bounded(navigator.mediaDevices.enumerateDevices(),SEND_MS,life.signal).catch(()=>[])).filter(d=>d.kind==="videoinput");
+      if(life.ended)return;
+      this.started=true;
+      // The page shows the camera (with its Stop button) before anything of it is sent.
+      const sent=(this.sending() || this.phase==="switching") && (this.lkConnected() || this.wsPublisher?.connected);
+      this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??video.videoWidth} × ${settings.height??video.videoHeight}`,devices,...(sent?{connection:ConnectionState.Connected}:{})});
+      this.feedWs();this.startSampling();
+    }catch(e){
+      // A start that did not complete leaves no camera behind: the page could not show it or stop it.
+      if(this.camera===camera)this.releaseCamera();
+      throw e;
+    }
   }
   private stopSampling(){
     if(this.meter)clearInterval(this.meter);this.meter=undefined;
@@ -594,6 +636,7 @@ export class PhoneCamera {
   }
   private publish(){return this.enqueue(()=>this.publishNow());}
   private mayPublish(){return this.phase==="joining"||this.phase==="live"||this.phase==="switching";}
+  private republishLater(){this.cancelRepublish?.();this.cancelRepublish=this.generation.after(3000,()=>{if(this.phase==="live" && this.lkConnected() && this.state.mode==="video")void this.publish().catch(()=>undefined);});}
   /** Takes the companion's LiveKit copy down when the last viewer left. The webcam and the relay keep running. */
   private unpublishIdle(){
     return this.enqueue(async()=>{
@@ -606,11 +649,14 @@ export class PhoneCamera {
   }
   private async publishNow(){
     const camera=this.camera,participant=this.room.localParticipant,generation=this.generation;
-    // No video leaves for a table that ended.
-    if(!this.mayPublish())return;
-    if(!camera || participant.getTrackPublication(Track.Source.Camera))return;
+    // No video leaves for a table that ended, or from a camera that the page does not show.
+    if(!this.mayPublish() || !this.state.stream || !camera)return;
+    const publication=participant.getTrackPublication(Track.Source.Camera);
+    if(publication && (!publication.track || publication.track===this.outgoing))return;
     // The companion also sends over the relay: without a LiveKit viewer, this second encode and upload only slows a weak PC or link.
     if(this.options.desktop && !this.hasLiveKitViewer())return;
+    // A late publication of an abandoned copy goes first.
+    if(publication?.track)await bounded(participant.unpublishTrack(publication.track as LocalVideoTrack,false),LEAVE_MS,generation.signal);
     if(this.outgoing?.mediaStreamTrack.readyState==="ended")this.cut();
     if(!this.outgoing){
       const track=camera.mediaStreamTrack.clone();track.contentHint=camera.mediaStreamTrack.contentHint;
@@ -618,9 +664,15 @@ export class PhoneCamera {
       this.outgoing=new LocalVideoTrack(track,undefined,true);
     }
     const copy=this.outgoing;
-    // A publish that is abandoned or late is taken off again, and its copy is stopped.
-    const publish=(options:Parameters<typeof participant.publishTrack>[1])=>bounded(participant.publishTrack(copy,options),PUBLISH_MS,generation.signal,()=>void participant.unpublishTrack(copy,false).catch(()=>undefined))
-      .catch(e=>{if(generation.ended || (e as Error).message==="No answer. Try again.")this.cut(copy);throw e;});
+    // A publish that is abandoned or slow stops its copy, and is taken off if it still arrives.
+    const late=()=>void participant.unpublishTrack(copy,false).catch(()=>undefined).then(()=>{if(!generation.ended)this.republishLater();});
+    const publish=(options:NonNullable<Parameters<typeof participant.publishTrack>[1]>)=>bounded(participant.publishTrack(copy,options),PUBLISH_MS,generation.signal,late).catch(e=>{
+      const slow=(e as Error).message===SLOW;
+      if(generation.ended || slow)this.cut(copy);
+      // A slow publish is tried again with a new copy; H.264 that did not answer goes on as VP8.
+      if(slow && !generation.ended){if(options.videoCodec==="h264")this.h264Broken=true;this.republishLater();}
+      throw e;
+    });
     const base={name:"field-cam",source:Track.Source.Camera,simulcast:false};
     if(!this.options.desktop){await publish({...base,videoCodec:"vp8",videoEncoding:{maxBitrate:3_000_000,maxFramerate:15},degradationPreference:"maintain-resolution"});return;}
     // Low delay: hardware H.264 where the browser has it, and frame rate before resolution. The VP8 backup keeps the same cap.
@@ -649,7 +701,7 @@ export class PhoneCamera {
     if(codec!=="h264" || gone())return;
     // Some browsers take H.264 and then encode nothing: after two empty 5 s checks, publish again as VP8.
     this.stopEncoderWatch=watchEncoder(participant,copy,codec,{
-      closed:gone,connected:()=>this.room.state===ConnectionState.Connected,rate:()=>30,run:work=>this.enqueue(()=>bounded(work(),PUBLISH_MS,generation.signal)),
+      closed:gone,connected:()=>this.room.state===ConnectionState.Connected,rate:()=>30,run:work=>this.enqueue(()=>bounded(work(),PUBLISH_MS+2*LEAVE_MS,generation.signal)),
       fallback:asVp8,republished:()=>{this.h264Broken=true;},
       failed:()=>this.patch({error:"Video could not be sent. Choose the camera again."}),
     });
@@ -673,7 +725,12 @@ export class PhoneCamera {
   }
   // LiveKit publishes only while joined (and, on the desktop, watched); a later join publishes the camera (ConnectionStateChanged,
   // ParticipantConnected). The relay gets it from startCamera.
-  async setCamera(deviceId:string){this.patch({error:"",problem:""});try{await this.step(this.life,()=>this.restartCamera(deviceId));}catch(e){this.cameraFailed(e);}}
+  async setCamera(deviceId:string){
+    if(!this.credentials){await this.connect();return;}
+    this.patch({error:"",problem:""});
+    try{await this.step(this.life,()=>this.restartCamera(deviceId));}catch(e){this.cameraFailed(e);return;}
+    if(this.phase==="live" && !this.linked())await this.connect();
+  }
   async setMode(mode:"video"|"scan"){
     sessionStorage.setItem(`${this.storageKey}:mode`,mode);
     this.patch({mode,error:""});
