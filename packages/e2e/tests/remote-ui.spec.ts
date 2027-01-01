@@ -21,6 +21,12 @@ const bothView = (context: BrowserContext) => context.addInitScript(() => {
 });
 const detectionAdvanced = (page: Page) => page.getByTestId("detection-advanced").locator("summary").click();
 /** The lobby's camera settings are behind Settings under the camera tiles (website and Activity). Opens it when it is closed. */
+/** The zone overlay is off by default. For a test that works with the zone marks; a choice made in the test stays. */
+const showZones = (page: Page, playerId = 101) => page.addInitScript(id => {
+  const key = `dd-zone-overlay:v2:${id}:own`;
+  if (localStorage.getItem(key) === null) localStorage.setItem(key, "1");
+}, playerId);
+
 async function lobbySettings(page: Page) {
   if (!await page.getByTestId("activity-advanced-pop").count()) await page.getByTestId("activity-advanced").click();
 }
@@ -327,6 +333,7 @@ test.describe("remote duels screen, solo", () => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1366, height: 768 });
     await optIntoAutoDetect(page);
+    await showZones(page);
     await fakeCamera(page, "16:9");
     // A stand-in for the card reader: the camera "sees" `untracked` cards that no track follows. A scan counts itself and, when `fixes` is set, clears the difference.
     await page.addInitScript(() => {
@@ -804,7 +811,7 @@ test.describe("remote duels screen, solo", () => {
     await expect(page.getByTestId("reticle")).toHaveCount(0);
   });
 
-  test("zone grid on my camera: shown while the zones need calibration, with a Calibrate link, follows the video through a swap, the toggle is off by default and remembered", async ({ page, context }) => {
+  test("zone grid on my camera: shown while the zones need calibration, with a Calibrate link, follows the video through a swap, the overlay is off until G and then remembered", async ({ page, context }) => {
     test.setTimeout(120_000);
     const slug = await soloTable(context.request, 2);
     await optIntoAutoDetect(page);
@@ -816,6 +823,8 @@ test.describe("remote duels screen, solo", () => {
     const dialog = page.getByRole("dialog", { name: "Calibrate field zones" });
     const grid = page.locator('[data-testid="feed-0"] [data-testid="zone-grid"]');
     // The Master Rule zones, with the two Extra Monster Zones for a normal table, outlined and labelled.
+    await expect(grid).toHaveCount(0);
+    await page.keyboard.press("g");
     await expect(grid).toBeVisible();
     await expect(grid).toHaveAttribute("data-calibrated", "false");
     for (const zone of ["FIELD", "M1", "M5", "GY", "EXTRA", "S3", "DECK", "EMZ1", "EMZ2"]) await expect(grid.locator(`polygon[data-zone="${zone}"]`)).toHaveCount(1);
@@ -1167,6 +1176,7 @@ test.describe("remote lobby camera step", () => {
   test("zones calibrated in the lobby are the ones the table reads, so it does not ask again", async ({ page, context }) => {
     const created = await context.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, solo: true } });
     const slug = (await created.json()).slug as string;
+    await showZones(page);
     await page.goto(`/duels/remote/${slug}`);
     await lobbySettings(page);
     await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
@@ -1220,7 +1230,7 @@ test.describe("remote lobby camera step", () => {
     const status = page.getByTestId("field-watcher-status");
     // Only a state after the record was read with the camera on can show a missing calibration.
     await expect(status).toHaveText(/^(Preparing card reader…|Watching field.*|Reader off|Paused · busy)$/, { timeout: 30_000 });
-    // With the zones calibrated, the grid shows by default.
+    // With the zones calibrated and the overlay on, the grid shows on the table.
     const tableGrid = page.locator('[data-testid="zone-grid"][data-calibrated="true"]');
     await expect(tableGrid.first()).toBeVisible();
     const tableCells = await cells('[data-testid="zone-grid"][data-calibrated="true"] polygon', 1);
@@ -1303,6 +1313,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
       await page.getByTestId("feed-box-0").hover();
       await detectionAdvanced(page);
       await page.getByRole("checkbox", { name: "Auto-detect cards" }).check();
+      await expect(grid).toHaveCount(0); await page.keyboard.press("g");
       await expect(grid).toHaveCount(1); await expect(grid).toHaveAttribute("data-calibrated", "false");
       await page.getByTestId("feed-box-0").hover(); await page.getByRole("button", { name: "Calibrate zones", exact: true }).first().click();
       const dialog = page.getByRole("dialog", { name: "Calibrate field zones", exact: true }); await expect(dialog).toBeVisible();
@@ -1385,6 +1396,7 @@ test.describe("remote duels screen, moving cards by hand", () => {
     test.setTimeout(120_000);
     const slug = await soloTable(context.request, 2); await seed(context, slug);
     await fakeCamera(page, "16:9");
+    await showZones(page);
     await page.goto(`/duels/remote/${slug}`);
     const field = page.getByTestId("field-0");
     await expect(field.locator('[data-zone="m1"]')).toBeVisible();
