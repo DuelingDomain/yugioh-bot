@@ -415,9 +415,12 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
     const art = (id: number) => ({ ...pointed.card_images[0], id });
     // Cards that the engine does not know at the publication. The API main of Barrel Dragon is an alternate art.
     const barrel = { ...JSON.parse(readFileSync(new URL("../fixtures/card-artworks.json", import.meta.url), "utf8"))[0], misc_info: [{}] };
-    const provisional = { ...sourceCard(101_303_084), name: "Mercurium the Living Quicksilver" };
-    const split = { ...sourceCard(30_010), card_images: [art(30_010), art(30_011)] };
-    list.data.push(barrel, provisional, split);
+    const provisional = { ...sourceCard(101_303_084), name: "A card with a provisional passcode" };
+    // White Dragon has points. The engine only treats it as Fallen of Albaz by name: they are two cards.
+    const dragon = list.data.find((card) => card.name === "Fallen of the White Dragon")!;
+    Object.assign(dragon, { id: 73_819_701, card_images: [art(73_819_701)] });
+    const albaz = { ...sourceCard(68_468_459), name: "Fallen of Albaz" };
+    list.data.push(barrel, provisional, albaz);
     // The API names the pointed card by an alternate passcode. One more card has a passcode without an image.
     list.data[0] = { ...pointed, id: 20_001, card_images: [art(20_001)] };
     list.data.push({ ...sourceCard(21_000), card_images: [art(20_000)] });
@@ -458,7 +461,8 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
 
     // The engine now knows the cards. The whole family moves to the new main; it stays one card with its points.
     const later = new Map([...current, [81_480_460, { name: "Barrel Dragon", type: 33 }],
-      [22_984_000, { name: provisional.name, type: 33 }]]);
+      [22_984_000, { name: provisional.name, type: 33 }], [68_468_459, { name: albaz.name, type: 33 }],
+      [73_819_701, { name: dragon.name, type: 33, alias: 68_468_459 }]]);
     const count = () => createGenesysPointsReader(db).cardCount();
     const cards = count();
     await lookup(later, barrel);
@@ -473,10 +477,16 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
     expect(points([1, 751])).toEqual([own, 0]);
 
     // A family that is already split in the database does not block the list, which repairs it.
-    db.prepare("update card_artworks set card_id = 30011, is_main = 1 where artwork_id = 30011").run();
+    db.prepare("update card_artworks set card_id = 81480461, is_main = 1 where artwork_id = 81480461").run();
     const whole = count();
     await serve(later, () => list.data).syncGenesysPoints();
-    expect([count(), points([30_010, 30_011])]).toEqual([whole - 1, [0, 0]]);
+    expect([count(), points([81_480_460, 81_480_461])]).toEqual([whole - 1, [0, 0]]);
+
+    // A broken response that puts Albaz under White Dragon cannot lower the minimum card count.
+    const broken = list.data.filter((card) => card !== albaz).map((card) => card === dragon
+      ? { ...card, card_images: [...card.card_images, art(68_468_459)] } : card);
+    await expect(serve(later, () => broken).syncGenesysPoints()).rejects.toThrow(/incomplete card list/);
+    expect(points([68_468_459, 73_819_701])).toEqual([0, 30]);
   });
 
   it("changes no stored card before it accepts the first list", async () => {

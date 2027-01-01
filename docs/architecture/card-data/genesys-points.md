@@ -68,9 +68,11 @@ knows the code, else the engine main of its stored parent.
   families that the list has as one card join.
 - Each passcode in the list gets points, also one without an image of its own.
 
-The publication rejects a list with fewer cards than the active one. It counts
-the active cards as the new list groups them, so a card that is stored as two
-families counts once and does not block later lists.
+The publication rejects a list with fewer cards than the active one. Two stored
+families count as one card only when the engine proves it: it has one original
+card for both (by code, or by the stored name for a code that it does not know).
+How the new list groups them is not proof. So a split family does not block later
+lists, and a wrong response cannot lower the minimum.
 
 ## Scheduling
 

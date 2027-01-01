@@ -116,6 +116,23 @@ function normalizeName(name: string) {
   return name.trim().toLowerCase();
 }
 
+const engineNames = new WeakMap<CardIdentityCatalog, Map<string, number | null>>();
+/** The engine's original card with this name, when there is exactly one. */
+function engineOriginal(name: string, identity: CardIdentityCatalog): number | undefined {
+  let originals = engineNames.get(identity);
+  if (!originals) {
+    originals = new Map();
+    for (const [id, card] of identity) {
+      // A card that is only treated as another name is an original of its own name.
+      if (canonicalCardCode(id, identity) !== id) continue;
+      const key = normalizeName(card.name);
+      originals.set(key, originals.has(key) ? null : id);
+    }
+    engineNames.set(identity, originals);
+  }
+  return originals.get(normalizeName(name)) ?? undefined;
+}
+
 function isTransientFetchFailure(error: unknown): error is CardFetchError {
   return isCardFetchError(error) && !(error instanceof CardFetchLimitError) && (error.status == null || error.status === 429 || (error.status >= 500 && error.status < 600));
 }
@@ -394,6 +411,15 @@ export function createCardCatalogService(
       const other = listed.get(familyOf(parent, noParent));
       return other === undefined || other === own ? parent : undefined;
     }, { oneCard: true });
+  };
+
+  /**
+   * The engine's card of a stored family: the original of its main code, or, when the engine does not know that
+   * code, the one engine original with the stored name. An alias to a card with another name is not the same card.
+   */
+  const engineCardOf = (main: number, name: string): number => {
+    const engine = engineIdentity();
+    return engine.has(main) ? familyOf(main, noParent) : engineOriginal(name, engine) ?? main;
   };
 
   /** A family is listed when the published list gave points to one of its codes. */
@@ -793,7 +819,7 @@ export function createCardCatalogService(
      */
     async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string; /** Write nothing when the active list is already this one and no sync stopped part way. */ onlyIfChanged?: boolean } = {}) {
       const seenGeneration = genesysSyncGeneration(db);
-      // The publication compares the size with the active list, after it knows which families are one card.
+      // The publication compares the size with the active list; it counts a proven split family once.
       const validation = { ...options, previousList: genesys.list() };
       const cards = await fetchCardsWith({ format: "genesys", misc: "yes" }, undefined, validation);
       const snapshot = parseGenesysPointsSnapshot({ data: cards }, validation);
@@ -812,8 +838,7 @@ export function createCardCatalogService(
       engineCards();
       const plan = planFamilies(cards, listed);
       const list = publishGenesysPointsSnapshot(db, snapshot, { canonicalId, expectedRevision: options.expectedRevision,
-        seenGeneration, applyFamilies: () => applyFamilies(cards, listed, plan),
-        listedCard: (code) => listed.get(familyOf(code, noParent)) });
+        seenGeneration, applyFamilies: () => applyFamilies(cards, listed, plan), cardOf: engineCardOf });
       const generation = seenGeneration + 1;
       const parents = (card: YgoprodeckCard) => listParents(card, listed, storedFamilies.parentOf);
       await upsertCards(cards, {
