@@ -9,8 +9,7 @@ import { deckEngineDataDirectory, loadArtworkIdentityCatalog, mainArtworkId, typ
 import { CardDataError, CardFetchError, CardFetchLimitError, fetchCardResource, isCardFetchError } from "./card-fetch.js";
 import { createCardLookupBudget, takeCardLookup, type CardLookupBudget } from "./card-lookup-budget.js";
 import { createImportedCardNameMatcher, normalizeImportedCardName, straightenCardQuotes } from "./card-name-match.js";
-import { assertGenesysSync, checkGenesysPublication, claimGenesysSync, createGenesysPointsReader, genesysSyncGeneration,
-  genesysSyncIncomplete, parseGenesysPointsSnapshot, publishGenesysPointsSnapshot, type GenesysSnapshotOptions } from "./genesys-points.js";
+import { assertGenesysSync, completeGenesysSync, createGenesysPointsReader, genesysSyncGeneration, genesysSyncIncomplete, parseGenesysPointsSnapshot, publishGenesysPointsSnapshot, type GenesysSnapshotOptions } from "./genesys-points.js";
 
 type CardSet = {
   set_name: string;
@@ -324,38 +323,126 @@ export function createCardCatalogService(
     return { cardId, previousParents };
   };
 
-  /** The canonical ID of each code as it will be after `upsertCards(cards)`. Reads only. */
-  const familiesAfter = (cards: YgoprodeckCard[]) => {
-    const parents = new Map<number, number>();
+  type ParentOf = (id: number) => number | undefined;
+  /** Stored card families, read from the database or from a copy in memory. */
+  interface Families {
+    parentOf: ParentOf;
+    isMain: (id: number) => boolean;
+    members: (parent: number) => number[];
+    hasRow: (id: number) => boolean;
+  }
+  const storedFamilies: Families = {
+    parentOf: (id) => (artworkById.get(id) as ArtworkRow | undefined)?.card_id,
+    isMain: (id) => (artworkById.get(id) as ArtworkRow | undefined)?.is_main === 1,
+    members: (parent) => (artworksByCard.all(parent) as ArtworkRow[]).map((row) => row.artwork_id),
+    hasRow: (id) => !!catalogRowById.get(id),
+  };
+
+  /** The codes that caching the card would add or give to another card, and undefined when there are none. */
+  const familyChange = (card: YgoprodeckCard, stored: Families, parentOf: ParentOf = stored.parentOf) => {
+    const family = planFamily(card, parentOf);
+    if (!family) return undefined;
+    const { cardId, previousParents } = family;
+    const ids = new Set([cardId, ...card.card_images.map((image) => image.id ?? card.id),
+      ...[...previousParents].flatMap(stored.members)]);
+    const differs = [...ids].some((id) => !stored.hasRow(id) || stored.parentOf(id) !== cardId || stored.isMain(id) !== (id === cardId));
+    return differs ? { cardId, ids } : undefined;
+  };
+
+  /**
+   * A full list names each card with its points. A stored mapping must not join two cards that the list names with
+   * different points, unless the engine says they are one card: otherwise one bad mapping rejects every later list.
+   */
+  const listParents = (card: YgoprodeckCard, points: ReadonlyMap<number, number>, parentOf: ParentOf): ParentOf => (id) => {
+    const parent = parentOf(id);
+    if (parent === undefined || !points.has(parent) || points.get(parent) === points.get(card.id)
+      || canonicalCardCode(parent, engineIdentity()) === canonicalCardCode(card.id, engineIdentity())) return parent;
+    return undefined;
+  };
+
+  /**
+   * An ordinary response, which names only some cards, does not take an artwork from a card that the published
+   * list gives other points. Only a publication changes that.
+   */
+  const withoutForeignArtworks = (card: YgoprodeckCard): YgoprodeckCard => {
+    const revision = genesys.list()?.revision;
+    if (!revision) return card;
+    const published = (id: number) => {
+      const row = catalogRowById.get(id) as { genesys_points: number | null; genesys_revision: string | null } | undefined;
+      return row?.genesys_revision === revision ? row.genesys_points : undefined;
+    };
+    const own = published(card.id) ?? published(canonicalCardCode(card.id, engineIdentity()));
+    if (own === undefined) return card;
+    const images = card.card_images.filter((image) => {
+      const parent = storedFamilies.parentOf(image.id ?? card.id);
+      if (parent === undefined) return true;
+      const other = published(parent);
+      return other === undefined || other === own
+        || canonicalCardCode(parent, engineIdentity()) === canonicalCardCode(card.id, engineIdentity());
+    });
+    return images.length === card.card_images.length ? card : { ...card, card_images: images };
+  };
+
+  /** Rises with every card and artwork write, from any process. */
+  const catalogRevision = () =>
+    (db.prepare("select revision from card_catalog_revision where id = 1").get() as { revision: number }).revision;
+
+  /** The cards of a list that add codes or move artworks, in list order. Reads only, and works in memory. */
+  const planFamilies = (cards: YgoprodeckCard[], points: ReadonlyMap<number, number>) => {
+    const revision = catalogRevision();
+    const mapping = new Map<number, { parent: number; main: boolean }>();
     const members = new Map<number, Set<number>>();
-    const move = (id: number, parent: number) => {
-      members.get(parents.get(id)!)?.delete(id);
-      parents.set(id, parent);
+    const move = (id: number, parent: number, main: boolean) => {
+      members.get(mapping.get(id)?.parent!)?.delete(id);
+      mapping.set(id, { parent, main });
       if (!members.has(parent)) members.set(parent, new Set());
       members.get(parent)!.add(id);
     };
-    const rows = db.prepare("select artwork_id, card_id from card_artworks").all() as Array<{ artwork_id: number; card_id: number }>;
-    for (const row of rows) move(row.artwork_id, row.card_id);
+    for (const row of db.prepare("select artwork_id, card_id, is_main from card_artworks").all() as
+      Array<{ artwork_id: number; card_id: number; is_main: number }>) move(row.artwork_id, row.card_id, row.is_main === 1);
+    const rows = new Set((db.prepare("select ygoprodeck_id from card_catalog").all() as Array<{ ygoprodeck_id: number }>)
+      .map((row) => row.ygoprodeck_id));
+    const planned: Families = {
+      parentOf: (id) => mapping.get(id)?.parent,
+      isMain: (id) => mapping.get(id)?.main === true,
+      members: (parent) => [...members.get(parent) ?? []],
+      hasRow: (id) => rows.has(id),
+    };
+    const changed: YgoprodeckCard[] = [];
     for (const card of cards) {
-      const family = planFamily(card, (id) => parents.get(id));
-      if (!family) continue;
-      for (const parent of family.previousParents) for (const id of [...members.get(parent) ?? []]) move(id, family.cardId);
-      for (const id of [family.cardId, ...card.card_images.map((image) => image.id ?? card.id)]) move(id, family.cardId);
+      const change = familyChange(card, planned, listParents(card, points, planned.parentOf));
+      if (!change) continue;
+      changed.push(card);
+      for (const id of change.ids) {
+        move(id, change.cardId, id === change.cardId);
+        rows.add(id);
+      }
     }
-    return (code: number) => parents.get(code) ?? canonicalCardCode(code, engineIdentity());
+    return { revision, changed };
+  };
+
+  /**
+   * Add new codes and move artworks. Call it inside the publication transaction, so that families and points
+   * change together. The plan is from before the lock; it is made again when a card row changed since.
+   */
+  const applyFamilies = (cards: YgoprodeckCard[], points: ReadonlyMap<number, number>,
+    plan: ReturnType<typeof planFamilies>) => {
+    const { changed } = plan.revision === catalogRevision() ? plan : planFamilies(cards, points);
+    const engine = engineCards();
+    for (const card of changed) syncCard(card, engine, true, listParents(card, points, storedFamilies.parentOf));
   };
 
   const clearMain = db.prepare("update card_artworks set is_main = 0 where artwork_id = ?");
   const moveArtwork = db.prepare("update card_artworks set card_id = ?, is_main = ? where artwork_id = ?");
   const markEngineArtwork = db.prepare("update card_artworks set source = 'engine' where artwork_id = ?");
-  const copyPoints = db.prepare("update card_catalog set genesys_points = ?, genesys_revision = ? where ygoprodeck_id = ?");
 
   /**
    * Bring one API card and its artwork family up to date, writing only rows that differ (`cached_at` alone is
    * not a difference). With `write` false this only reads, and says whether a write is necessary.
    */
-  const syncCard = (card: YgoprodeckCard, engine: ReturnType<typeof engineCards>, write: boolean): { cardId?: number; changed: boolean } => {
-    const family = planFamily(card, (id) => (artworkById.get(id) as ArtworkRow | undefined)?.card_id);
+  const syncCard = (card: YgoprodeckCard, engine: ReturnType<typeof engineCards>, write: boolean,
+    parentOf: ParentOf = storedFamilies.parentOf): { cardId?: number; changed: boolean } => {
+    const family = planFamily(card, parentOf);
     if (!family) return { changed: false };
     const { cardId, previousParents } = family;
     let changed = false;
@@ -436,13 +523,6 @@ export function createCardCatalogService(
         if (source === "engine") markEngineArtwork.run(artworkId);
       });
     }
-
-    // A family that gets a new main keeps its published Genesys points until the next publication.
-    const revision = genesys.list()?.revision;
-    if (revision && rows.get(cardId)?.genesys_revision !== revision) {
-      const donor = [...rows.values()].find((row) => row?.genesys_revision === revision);
-      if (donor) apply(() => copyPoints.run(donor.genesys_points, revision, cardId));
-    }
     return { cardId, changed };
   };
 
@@ -451,12 +531,21 @@ export function createCardCatalogService(
    * other writers, and not at all for cards that are already current. Each card family is written in one
    * transaction, so an interrupted call leaves whole families and the next call continues.
    */
-  const upsertCards = async (cards: YgoprodeckCard[], assertCurrent?: () => void): Promise<number[]> => {
+  const upsertCards = async (cards: YgoprodeckCard[], limits: {
+    /** Runs in each write batch, and stops the call when it throws. */
+    assertCurrent?: () => void;
+    /** Leave this card unchanged. Asked again inside the write batch. */
+    skips?: (card: YgoprodeckCard) => boolean;
+    parents?: (card: YgoprodeckCard) => ParentOf;
+  } = {}): Promise<number[]> => {
     const savedIds = new Set<number>();
     const engine = engineCards();
     let next = 0;
     const save = (write: boolean) => {
-      const result = syncCard(cards[next], engine, write);
+      // A list sync gives its own rule in `parents`; every other caller has only part of the cards.
+      const card = limits.parents ? cards[next] : withoutForeignArtworks(cards[next]);
+      if (limits.skips?.(cards[next])) { next++; return false; }
+      const result = syncCard(card, engine, write, limits.parents?.(card));
       if (write || !result.changed) {
         if (result.cardId !== undefined) savedIds.add(result.cardId);
         next++;
@@ -464,7 +553,7 @@ export function createCardCatalogService(
       return result.changed;
     };
     const writeBatch = db.transaction(() => {
-      assertCurrent?.();
+      limits.assertCurrent?.();
       const start = performance.now();
       do save(true); while (next < cards.length && performance.now() - start < CATALOG_BATCH_MS);
       return performance.now() - start;
@@ -612,7 +701,10 @@ export function createCardCatalogService(
   };
 
   return {
-    /** The entire unpaginated TCG points list. Card data is cached in batches; the points are published atomically. */
+    /**
+     * The entire unpaginated TCG points list. New codes, card families and points are published in one
+     * transaction; the other card data follows in batches, and does not change a family.
+     */
     async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string; /** Write nothing when the active list is already this one and no sync stopped part way. */ onlyIfChanged?: boolean } = {}) {
       const seenGeneration = genesysSyncGeneration(db);
       const validation = { ...options, minimumCards: genesys.cardCount(), previousList: genesys.list() };
@@ -620,13 +712,25 @@ export function createCardCatalogService(
       const snapshot = parseGenesysPointsSnapshot({ data: cards }, validation);
       const active = genesys.list();
       if (options.onlyIfChanged && active?.revision === snapshot.revision && !genesysSyncIncomplete(db)) return active;
-      const { expectedRevision } = options;
-      // Card data commits before the publication, so reject a bad list here, before the first write.
-      checkGenesysPublication(db, snapshot, { canonicalId: familiesAfter(cards), expectedRevision });
-      const generation = claimGenesysSync(db, snapshot, { seenGeneration, expectedRevision });
-      // Card data first, in short batches: new cards have unknown points until the publication below.
-      await upsertCards(cards, () => assertGenesysSync(db, generation));
-      return publishGenesysPointsSnapshot(db, snapshot, { canonicalId, expectedRevision, generation });
+      const points = new Map(snapshot.cards.map((card) => [card.id, card.points]));
+      // Before the first list, no points are live: add the cards that nothing stored refers to, in batches.
+      if (!active) await upsertCards(cards, { skips: (card) => [card.id, ...card.card_images.map((image) => image.id ?? card.id)]
+        .some((id) => hasCatalogRow(id) || !!artworkById.get(id)) });
+      // Find the family changes, and read the engine files, before the publication takes the write lock.
+      engineCards();
+      const plan = planFamilies(cards, points);
+      const list = publishGenesysPointsSnapshot(db, snapshot, { canonicalId, expectedRevision: options.expectedRevision,
+        seenGeneration, applyFamilies: () => applyFamilies(cards, points, plan) });
+      const generation = seenGeneration + 1;
+      const parents = (card: YgoprodeckCard) => listParents(card, points, storedFamilies.parentOf);
+      await upsertCards(cards, {
+        assertCurrent: () => assertGenesysSync(db, generation),
+        // A family that changed after the publication waits for the next publication.
+        skips: (card) => !!familyChange(card, storedFamilies, parents(card)),
+        parents,
+      });
+      completeGenesysSync(db, generation);
+      return list;
     },
 
     /** One full API dump, one transaction per changed family; callback runs only after commit. */

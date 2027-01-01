@@ -144,23 +144,11 @@ function pointsByCard(snapshot: GenesysPointsSnapshot, canonicalId: (code: numbe
   return points;
 }
 
-/**
- * Every check a publication makes, without a write. `canonicalId` must give the card families as they will be
- * after the source cards are cached, so that a rejected list writes nothing.
- */
-export function checkGenesysPublication(db: Database.Database, snapshot: GenesysPointsSnapshot, options: {
-  canonicalId: (code: number) => number;
-  expectedRevision?: string;
-}): void {
-  assertPublishableList(db, snapshot, options.expectedRevision);
-  pointsByCard(snapshot, options.canonicalId);
-}
-
 const REPLACED = "Another Genesys points sync replaced this one";
 
 /**
- * Counts the full syncs that started to write. Read it before the request: a sync may write only while no other
- * sync has started to write since then, so an older response never replaces newer card data, in any process.
+ * Counts the full syncs that published. Read it before the request: a sync may publish only while no other sync
+ * published since then, and may write its batches only while no other sync published after it.
  */
 export function genesysSyncGeneration(db: Database.Database): number {
   const state = db.prepare("select generation from genesys_sync_state where id = 1").get() as { generation: number } | undefined;
@@ -171,41 +159,32 @@ export function assertGenesysSync(db: Database.Database, generation: number): vo
   if (genesysSyncGeneration(db) !== generation) throw new Error(REPLACED);
 }
 
-/** True when a full sync started to write and did not publish: it stopped, or it runs now. */
+/** True when a full sync published and did not write all its card data: it stopped, or it runs now. */
 export function genesysSyncIncomplete(db: Database.Database): boolean {
   return !!db.prepare("select 1 from genesys_sync_state where id = 1 and complete = 0").get();
 }
 
-/** Take the right to write, before the first write. Returns this sync's generation. */
-export function claimGenesysSync(db: Database.Database, snapshot: GenesysPointsSnapshot, options: {
-  /** `genesysSyncGeneration` from before the request for this response. */
-  seenGeneration: number;
-  expectedRevision?: string;
-}): number {
-  return db.transaction(() => {
-    assertPublishableList(db, snapshot, options.expectedRevision);
-    assertGenesysSync(db, options.seenGeneration);
-    const generation = options.seenGeneration + 1;
-    db.prepare(`insert into genesys_sync_state (id, generation, complete) values (1, ?, 0)
-      on conflict(id) do update set generation = excluded.generation, complete = 0`).run(generation);
-    return generation;
-  }).immediate();
+/** The sync of this generation wrote all its card data. */
+export function completeGenesysSync(db: Database.Database, generation: number): void {
+  db.prepare("update genesys_sync_state set complete = 1 where id = 1 and generation = ?").run(generation);
 }
 
 /**
- * Publish one list atomically. The caller caches the source cards first, so newly released cards get points too.
- * Keep card data writes out of this transaction: it holds the write lock, and only changed points rows belong here.
+ * Publish one list atomically. `applyFamilies` adds new codes and moves artworks in the same transaction, so a
+ * rejected list changes no family and no points. Keep other card data out: this transaction holds the write lock.
  */
 export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: GenesysPointsSnapshot, options: {
   canonicalId: (code: number) => number;
   expectedRevision?: string;
-  /** From `claimGenesysSync`: publish only while this sync still has the right to write. */
-  generation?: number;
+  applyFamilies?: () => void;
+  /** `genesysSyncGeneration` from before the request. Publishing takes the next generation for the batches. */
+  seenGeneration?: number;
 }): GenesysPointsList {
   return db.transaction(() => {
-    if (options.generation !== undefined) assertGenesysSync(db, options.generation);
     // Another process may have published while this request was in flight.
     assertPublishableList(db, snapshot, options.expectedRevision);
+    if (options.seenGeneration !== undefined) assertGenesysSync(db, options.seenGeneration);
+    options.applyFamilies?.();
     // One query for all families: a lookup per code would keep the write lock longer.
     const families = new Map((db.prepare("select artwork_id, card_id from card_artworks").all() as
       { artwork_id: number; card_id: number }[]).map(row => [row.artwork_id, row.card_id]));
@@ -228,7 +207,10 @@ export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: Ge
       values (1, ?, ?, ?, ?) on conflict(id) do update set revision = excluded.revision,
       effective_date = excluded.effective_date, source_url = excluded.source_url, synced_at = excluded.synced_at`)
       .run(list.revision, list.effectiveDate, list.sourceUrl, list.syncedAt);
-    if (options.generation !== undefined) db.prepare("update genesys_sync_state set complete = 1 where id = 1").run();
+    if (options.seenGeneration !== undefined) {
+      db.prepare(`insert into genesys_sync_state (id, generation, complete) values (1, ?, 0)
+        on conflict(id) do update set generation = excluded.generation, complete = 0`).run(options.seenGeneration + 1);
+    }
     return list;
   }).immediate();
 }

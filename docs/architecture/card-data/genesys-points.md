@@ -2,8 +2,8 @@
 
 `createCardCatalogService(db).syncGenesysPoints()` downloads the complete **TCG**
 YGOPRODeck response from `format=genesys&misc=yes`. It validates before writing,
-caches source cards and artworks, and then atomically publishes points, their
-revision, and `genesys_points_meta`. Ordinary catalog refreshes preserve points. A missing
+atomically publishes points, their revision, `genesys_points_meta` and new or
+moved artworks, and then caches the other card data. Ordinary catalog refreshes preserve points. A missing
 points property means zero only in an accepted complete response; missing misc
 data, invalid values, pagination, shrinking responses and unverified point changes
 leave the last successful snapshot unchanged. Cards absent from an accepted new
@@ -26,24 +26,37 @@ late older response from replacing a newer list.
 ## Write lock
 
 Other processes (sign-in, duels, lobbies) wait at most 5 s for the SQLite write
-lock, so no sync step can hold it for long:
+lock, so no sync step can hold it for long. A sync has two steps:
 
-- All checks of the response run before the first write, against the card families
-  as they will be. A rejected list writes nothing.
-- Card and artwork writes happen before the publication, in batches of about 50 ms
-  with a pause between batches. This applies to every catalog writer, not only this
-  sync. Only rows that differ are written; `cached_at` is the time of the last change.
-- The publication is one short transaction that writes only changed points rows and
-  `genesys_points_meta`. A new list changes the revision on every card row.
-- Until the publication, readers see the complete old list. A new card from the
-  response can show unknown points during this time.
-- If the sync stops before the publication, the old list stays active and some card
-  data is already current. `genesys_sync_state` records this, so the next start (also
-  for an unchanged list) or weekly run writes the rest.
-- A sync writes only while no other sync, also in another process, has started to
-  write since its request (a generation number in `genesys_sync_state`). So an older
-  sync stops before its next batch and does not overwrite newer data. When two
-  requests overlap, the first to write wins and the other one fails.
+1. **Publication**, one short transaction. It adds new cards and artworks, moves
+   artworks to another card family, and writes changed points rows and
+   `genesys_points_meta`. All checks run inside it against the current rows. A
+   rejected list changes no family and no points. The sync finds the family
+   changes before the lock, and finds them again inside it when a card row changed.
+2. **Card data** (names, text, sets, images), in batches of about 50 ms with a
+   pause between batches. This step does not change a family or a point value. It
+   leaves a card alone when its family changed after the publication. Only rows
+   that differ are written; `cached_at` is the time of the last change.
+
+Before the first list (a new database), no points are live. Cards that no stored
+row refers to are then added in batches before the publication, and stay if that
+publication is rejected.
+
+`genesys_sync_state` controls two syncs that overlap, also in two processes:
+
+- It counts publications. A sync publishes only if no other sync published since
+  its request, and writes its batches only until another sync publishes. So an
+  older request does not replace newer data. The publication also rejects a list
+  that is older than the active one.
+- The sync cannot tell the age of card data in a response with the active list.
+  A later request that receives old card data from the source writes that data.
+- If a sync stops after its publication, the next start (also for an unchanged
+  list) or weekly run writes the rest of the card data.
+
+Ordinary card lookups also write in short batches. A lookup does not take an
+artwork from a card that the published list gives other points. In a sync, a
+stored artwork link does not join two cards that the list names with different
+points, unless the engine says that they are one card.
 
 ## Scheduling
 

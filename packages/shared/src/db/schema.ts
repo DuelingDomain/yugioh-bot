@@ -779,7 +779,7 @@ export function migrate(db: Database.Database) {
     source_url text not null,
     synced_at text not null
   );`);
-  // The full sync that writes card data now: any other stops, and a restart completes an unfinished one.
+  // Counts published full syncs, so that only the newest writes card data. complete = 0 until it wrote all.
   db.exec(`create table if not exists genesys_sync_state (
     id integer primary key check (id = 1),
     generation integer not null,
