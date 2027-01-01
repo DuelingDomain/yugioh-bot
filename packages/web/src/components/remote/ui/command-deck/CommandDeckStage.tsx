@@ -98,21 +98,27 @@ export function CommandDeckStage({
   const is3Way = seatCount === 3;
   const is4Way = seatCount >= 4;
 
+  const activeSpotlight = (is3Way || is4Way) && spotlightSeat !== null && seatIds.includes(spotlightSeat)
+    ? spotlightSeat
+    : (is3Way || is4Way) && compact && spotlightSeat === null ? (seatIds.includes(mySeat) ? mySeat : seatIds[0]) : null;
+
   // Exit spotlight on Escape or if seat count drops to <= 2.
   useEffect(() => {
-    if (spotlightSeat === null && !compact) return;
     if (!is3Way && !is4Way) {
       setSpotlightSeat(null);
       return;
     }
+    if (activeSpotlight === null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
         setSpotlightSeat(-1);
       }
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [spotlightSeat, is3Way, is4Way, compact]);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [activeSpotlight, is3Way, is4Way]);
 
   const layoutMode = practice || seatCount === 1
     ? "practice"
@@ -121,10 +127,6 @@ export function CommandDeckStage({
       : is3Way
         ? "3-way"
         : "4-way";
-
-  const activeSpotlight = (is3Way || is4Way) && spotlightSeat !== null && seatIds.includes(spotlightSeat)
-    ? spotlightSeat
-    : (is3Way || is4Way) && compact && spotlightSeat === null ? (seatIds.includes(mySeat) ? mySeat : seatIds[0]) : null;
 
   const nameOf = (seat: number) => players.find(p => p.seat === seat)?.name ?? `Seat ${seat + 1}`;
 
