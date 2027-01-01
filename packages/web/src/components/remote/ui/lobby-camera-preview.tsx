@@ -174,7 +174,7 @@ function SeatFeed({ seat, name, room, cameraKey, camKind = "phone", autoDetect =
       </button>
       {shownGrid}
       <div className={s.viewTools}><RotateFeedButton rotation={rotation} />{own ? <ZonesToggle playerId={setupUser} /> : null}</div>
-      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? ` · ${sourceName}` : ""}</span>
+      <span className={g.liveBadge} title={`${name} · ${hub.health(seat).label}`}><i aria-hidden />Live{sourceName ? <span className={g.liveSource}> · {sourceName}</span> : null}</span>
     </div>
     <DockSlot name="status"><p className={g.readNote} role="status" data-testid={`lobby-phone-read-${seat}`}>{note || "Click a card on the stage to test the reader."}</p>{nudge}</DockSlot>
     {/* One Playmat zones card in Settings: a status line and one button. Direction, fit and drag all live in the setup screen. */}
