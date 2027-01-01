@@ -3,6 +3,8 @@ import { useCallback, useState } from "react";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { inActivity, openOutside, publicOrigin } from "@/lib/activity/runtime";
 import { useVideoHub } from "./video-hub";
+import { useShownDuelcamTheme } from "./duelcam-theme";
+import { duelcamThemeLinkPart } from "@/lib/remote/duelcam-theme";
 
 /** Discord's Activity frame has no camera permission today. A runtime check, so the in-frame webcam comes back by itself if Discord ever allows it. */
 export function cameraAllowedInFrame(): boolean {
@@ -19,6 +21,7 @@ export const companionCameraMode = () => typeof document !== "undefined" && inAc
  */
 export function useCompanionCamera(room: RemoteRoom) {
   const hub = useVideoHub();
+  const theme = useShownDuelcamTheme();
   const pair = hub.phones.find(item => item.seat === room.mySeat && item.kind === "desktop");
   const source = pair?.paired ? hub.sourceFor(room.mySeat) : null;
   const [busy, setBusy] = useState(false);
@@ -31,11 +34,11 @@ export function useCompanionCamera(room: RemoteRoom) {
       const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "desktop" }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      openOutside(`${publicOrigin()}/duels/remote/${room.slug}/cam#pair=${encodeURIComponent(data.token)}&mode=desktop`);
+      openOutside(`${publicOrigin()}/duels/remote/${room.slug}/cam#pair=${encodeURIComponent(data.token)}&mode=desktop${duelcamThemeLinkPart(theme)}`);
       setOpened({ expiresAt: data.expiresAt }); await hub.refreshPhones();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open the camera page"); }
     finally { setBusy(false); }
-  }, [api, room.slug, hub]);
+  }, [api, room.slug, hub, theme]);
   const stop = useCallback(async () => {
     setBusy(true); setError("");
     try {

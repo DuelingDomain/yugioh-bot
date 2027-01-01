@@ -93,3 +93,30 @@ export function holdDuelcamThemeAttribute(theme: DuelcamThemeId) {
   else root.setAttribute(DUELCAM_THEME_ATTR, theme);
   return () => { if (--holders === 0) root.removeAttribute(DUELCAM_THEME_ATTR); };
 }
+
+/*
+ * The camera window (another browser or a phone) has no saved choice. The link that opens it names the theme
+ * (`&theme=`), and it shows only when the server says that the seat's player may use themes.
+ */
+const CAMERA_KEY = "dd-duelcam-camera-theme";
+export const duelcamThemeLinkPart = (theme: DuelcamThemeId) => theme === "default" ? "" : `&theme=${theme}`;
+
+/** Reads the theme of a camera link before the page removes the pairing part of the URL. A reload keeps it. */
+export function rememberCameraTheme() {
+  try {
+    const hash = new URLSearchParams(location.hash.slice(1)), query = new URLSearchParams(location.search);
+    const theme = hash.get("theme") ?? query.get("theme");
+    if (isThemeId(theme)) sessionStorage.setItem(CAMERA_KEY, theme);
+    else if (hash.has("pair") || query.has("pair")) sessionStorage.removeItem(CAMERA_KEY);
+  } catch { /* no storage: the default theme */ }
+}
+
+/** Applies the link's theme on the camera page. `entitled` is the server's answer for the seat's player. */
+export function applyCameraTheme(entitled: unknown) {
+  try {
+    const theme = sessionStorage.getItem(CAMERA_KEY);
+    if (!isThemeId(theme) || theme === "default") return;
+    if (entitled === true) document.documentElement.setAttribute(DUELCAM_THEME_ATTR, theme);
+    else document.documentElement.removeAttribute(DUELCAM_THEME_ATTR);
+  } catch { /* no page or no storage: nothing to colour */ }
+}
