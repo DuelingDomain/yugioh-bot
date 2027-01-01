@@ -90,3 +90,4 @@
 /* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
 :global(html[data-duelcam-theme]) .root { --o-rule: rgb(var(--dc-border-rgb) / .58); --o-rule-lo: rgb(var(--dc-border-rgb) / .32); --o-gold: var(--dc-turn); --o-pen: var(--dc-accent); }
 :global(html[data-duelcam-theme]) .move, :global(html[data-duelcam-theme]) .order { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .root { --o-ink: var(--dc-ink); --o-ink-2: var(--dc-ink2); --o-ink-3: var(--dc-ink3); --o-pen-ink: var(--dc-accent); --o-loss: var(--dc-loss); background: var(--dc-ground); color-scheme: var(--dc-scheme); }

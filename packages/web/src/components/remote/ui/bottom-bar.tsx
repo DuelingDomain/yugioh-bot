@@ -22,8 +22,8 @@ export type BarVoice = {
  * History, Back and whose turn it is. Centre: only the ONE shared phase track (the turn player's). Right: the signals, More,
  * the mic and the violet Pass turn. Surrender and Quit match are in More, never beside OK.
  */
-export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, commands, onSurrender, onQuit, exit, menuLabel, practice = false, activity }: {
-  players: Player[]; turnSeat: number; turn: number; phase: string; canAct: boolean; nextSeat: number; passHot: boolean;
+export function BottomBar({ players, turnSeat, turn, phase, canAct, canPass = canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, commands, onSurrender, onQuit, exit, menuLabel, practice = false, activity }: {
+  players: Player[]; turnSeat: number; turn: number; phase: string; canAct: boolean; canPass?: boolean; nextSeat: number; passHot: boolean;
   /** The turn is mine (never true on a solo test table, where one person plays every seat). */ mine: boolean; turnIn: boolean;
   /** The phase before this one in this turn (`previousYgoPhase`), or null on the first phase. */ backTo: string | null;
   /** The phase the player is about to go back to (asks first). */ ask: string | null; onAsk: (id: string) => void; onAskYes: (id: string) => void; onAskNo: () => void;
@@ -44,7 +44,7 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
   // DuelCam, every width: More holds Surrender and Quit match, and the signals when the right region is too narrow for them.
   const [more, setMore] = useState(false);
   const voiceRef = useRef<HTMLDivElement>(null), commandsRef = useRef<HTMLDivElement>(null), moreRef = useRef<HTMLDivElement>(null), leftRef = useRef<HTMLDivElement>(null), moreBtn = useRef<HTMLButtonElement>(null);
-  const shown = open || !!commands?.pending;
+  const shown = !more && (open || !!commands?.pending);
   // The popover closes on a press outside it or on Escape. A press that closes it still reaches what was pressed.
   useEffect(() => {
     if (!open) return;
@@ -57,9 +57,13 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
     if (!more) return;
     // DuelCam on a phone: More also shows the left region, so a press there must reach its button before More closes.
     const away = (event: PointerEvent) => { if (!moreRef.current?.contains(event.target as Node) && !leftRef.current?.contains(event.target as Node)) setMore(false); };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); setMore(false); } };
-    document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
+    // Capture before the table can cancel or confirm a hidden attack.
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); setMore(false); }
+      if (event.key === "Enter" && (event.target === document.body || (event.target as HTMLElement)?.id === "stage")) event.preventDefault();
+    };
+    document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key, true);
+    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key, true); };
   }, [more]);
   const micLabel = voice ? (voice.muted ? "Unmute microphone" : "Mute microphone") : "";
   const turnBox = <div className={s.bturn}>
@@ -83,7 +87,9 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
   const moreButton = <button type="button" ref={moreBtn} className={`${s.bmoreBtn} ${menuLabel ? s.bmoreNamed : ""} ${more ? s.on : ""}`} aria-haspopup="true" aria-expanded={more} aria-controls="bar-more-panel" aria-label={menuName} title={activity ? menuName : undefined} data-testid="bar-more"
     onClick={() => setMore(v => !v)}>{menuLabel ? <><Icon name="flag" /><span>{menuLabel}</span></> : <Icon name="dots" />}</button>;
   const nextName = practice ? `Your turn ${turn + 1}` : next?.name ?? "";
-  const passTitle = canAct && practice ? `Pass turn: your turn ${turn + 1} starts` : canAct ? `Pass turn to ${next?.name ?? "the next player"}` : turnSeat < 0 ? "No player has the turn yet" : mine ? "You cannot pass the turn now" : `It is ${current?.name ?? "another player"}'s turn`;
+  const skipping = canPass && current?.eliminated;
+  const passTitle = skipping ? `${current.name} is out. Pass their turn to ${nextName} (P)`
+    : canPass && practice ? `Pass turn: your turn ${turn + 1} starts` : canPass ? `Pass turn to ${next?.name ?? "the next player"}` : turnSeat < 0 ? "No player has the turn yet" : mine ? "You cannot pass the turn now" : `It is ${current?.name ?? "another player"}'s turn`;
   const voiceControl = <>
     {voice ? <div className={s.bvoice} ref={voiceRef} data-testid="mic" data-mic={voice.state}>
       <button type="button" className={`${s.bmic} ${s[voice.state] ?? ""}`} aria-pressed={voice.muted} aria-label={micLabel} title={micLabel} data-testid="mic-button" onClick={voice.onMute}>
@@ -96,9 +102,9 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
     </div> : null}
   </>;
   // The accent and the End Phase pulse are only for a player who may pass now; anyone else gets the quiet disabled outline.
-  const passButton = <button type="button" className={`${s.pass} ${passHot && canAct ? s.hot : ""}`} disabled={!canAct} title={passTitle} data-primary={canAct || undefined} data-testid="pass-turn" onClick={onPass} data-turn-in={turnIn || undefined}>
-    <span>Pass turn</span><Icon name="next" /><span className={s.pip} style={{ "--c": next?.color } as React.CSSProperties} /><span>{nextName}</span></button>;
-  return <div ref={dockRef} className={`${s.bar} ${mine ? s.mine : ""}`} data-activity={activity ? "" : undefined} data-testid="rail" data-mine={mine || undefined} data-more={activity && more ? "" : undefined} role="group" aria-label="Turn, undo and voice">
+  const passButton = <button type="button" className={`${s.pass} ${passHot && canPass ? s.hot : ""}`} disabled={!canPass} title={passTitle} aria-label={skipping ? passTitle : undefined} aria-keyshortcuts="P" data-primary={canPass || undefined} data-testid="pass-turn" onClick={onPass} data-turn-in={turnIn || undefined}>
+    <span>{skipping ? `Pass for P${turnSeat + 1}` : "Pass turn"}</span><Icon name="next" /><span className={s.pip} style={{ "--c": next?.color } as React.CSSProperties} /><span>{nextName}</span></button>;
+  return <div ref={dockRef} className={`${s.bar} ${mine ? s.mine : ""}`} data-dc="hud" data-activity={activity ? "" : undefined} data-testid="rail" data-mine={mine || undefined} data-more={activity && more ? "" : undefined} role="group" aria-label="Turn, undo and voice">
     <span className={s.sr} role="status" aria-live="polite" data-testid="rail-live">{mine ? "Your turn. " : ""}{current?.name ?? "Table"}&apos;s turn, turn {turn}, {PHASE_LONG[phase] ?? phase}.</span>
     {activity ? <>
       <div ref={leftRef} className={s.dleft} data-testid="dock-left" onClick={closeMoreOnButton}>

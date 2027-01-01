@@ -47,6 +47,8 @@ import { useSetupHelp } from "./setup-help/setup-help";
 import { stageText, type LocalCamera } from "@/lib/remote/setup-help";
 import g from "./activity-greenroom.module.css";
 import { deckSheetRoot } from "./deck-sheet";
+import { useShownDuelcamTheme } from "./duelcam-theme";
+import { duelcamThemeLinkPart } from "@/lib/remote/duelcam-theme";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
@@ -628,9 +630,10 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
   const [now, setNow] = useState(() => Date.now());
   // Read by screen readers only when a code is made or runs out. The visible countdown is silent.
   const [codeNote, setCodeNote] = useState("");
+  const theme = useShownDuelcamTheme();
   const codePage = typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam` : "";
   // The token is in the fragment, which never reaches a server log.
-  const url = pair && codePage ? `${codePage}#pair=${encodeURIComponent(pair.token)}` : "";
+  const url = pair && codePage ? `${codePage}#pair=${encodeURIComponent(pair.token)}${duelcamThemeLinkPart(theme)}` : "";
   // In Discord a link goes through Discord's own link dialog, so it opens the page without the token: the code is typed there.
   const linkUrl = inActivity() ? codePage : url;
   const { qr, failed } = useQr(url);

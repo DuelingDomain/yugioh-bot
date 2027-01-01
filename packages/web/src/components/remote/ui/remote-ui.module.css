@@ -2530,6 +2530,7 @@
 /* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
 :global(html[data-duelcam-theme]) .btn.go:hover, :global(html[data-duelcam-theme]) :is(.bbar,.srow) .btn.go:hover{color:var(--on-accent)}
 :global(html[data-duelcam-theme]) .kLp{color:var(--warn)!important;border-color:rgb(var(--warn-rgb)/.6)!important}
+:global(html[data-duelcam-theme]) .spill[aria-pressed=true]:hover{color:var(--on-accent)}
 :global(html[data-duelcam-theme]) .consentCard{border-color:var(--line2)}
 :global(html[data-duelcam-theme="print"]) .zc .pl{text-shadow:none}
 :global(html[data-duelcam-theme="print"]) .field[data-rows] .zc[data-z=ban]{border-color:rgb(151 38 95/.75)}

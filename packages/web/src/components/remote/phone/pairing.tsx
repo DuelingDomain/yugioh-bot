@@ -8,6 +8,8 @@ import { useVideoHub } from "../ui/video-hub";
 import { companionCameraMode, useCompanionCamera } from "../ui/companion-camera";
 import { NO_CAMERA_ENABLED } from "../ui/hidden-controls";
 import s from "./phone.module.css";
+import { useShownDuelcamTheme } from "../ui/duelcam-theme";
+import { duelcamThemeLinkPart } from "@/lib/remote/duelcam-theme";
 
 /** The server says whether this viewer may pair a phone as their camera. No answer means no. */
 export const phoneCameraAllowed = (room: RemoteRoom) => room.phoneCameraAllowed === true;
@@ -26,7 +28,8 @@ export function usePhonePair(room: RemoteRoom, { portal = false }: { portal?: bo
   const phone=hub.phones.find(p=>p.seat===room.mySeat&&p.kind!=="desktop");
   /** The pair that was there when the code was asked: only a newer one closes the QR. */
   const replaced=useRef<string|undefined>(undefined);
-  const url=pair&&typeof location!=="undefined"?`${publicOrigin()}/duels/remote/${room.slug}/cam#pair=${encodeURIComponent(pair.token)}`:"";
+  const theme=useShownDuelcamTheme();
+  const url=pair&&typeof location!=="undefined"?`${publicOrigin()}/duels/remote/${room.slug}/cam#pair=${encodeURIComponent(pair.token)}${duelcamThemeLinkPart(theme)}`:"";
   useEffect(()=>{if(!url){setQr("");return;}let live=true;void import("qrcode").then(q=>q.toDataURL(url,{width:260,margin:2,errorCorrectionLevel:"L"})).then(value=>{if(live)setQr(value);}).catch(()=>setError("Could not draw the QR. Open the camera link or use the short code."));return()=>{live=false;};},[url]);
   useEffect(()=>{if(!open)return;const timer=setInterval(()=>setNow(Date.now()),1000);const before=document.activeElement as HTMLElement|null;
     dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus();

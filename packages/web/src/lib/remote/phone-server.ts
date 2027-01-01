@@ -9,10 +9,13 @@ import { createRemoteDuelService, isPhonePairActive, remoteHasNoIdleLimit, REMOT
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
+import { isOwnerUser } from "@/lib/owner-access";
 
 /** `phone`: the QR / code camera page. `desktop`: the browser webcam companion that the DuelCam Activity opens (2-minute link, no code). */
 export type PairKind = "phone" | "desktop";
 type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_at: number | null };
+/** The DuelCam colour themes are the site owner's only: the camera page is told so for the seat's player. */
+const themeAccess = (userId: number) => isOwnerUser(userId) ? { duelcamThemes: true } : {};
 /** The Activity opens the desktop companion with a short single-use link; Discord sees the full URL, so it must die fast. */
 export const DESKTOP_PAIR_TTL_MS = 2 * 60_000;
 /** After a finished match, the phone can move to the rematch or lobby table for this long. */
@@ -338,7 +341,7 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     return invalid();
   }
   return { url:c.url, token:jwt, room:`remote-${slug}`, seat:p.seat, userId:p.user_id, guildId:p.guild_id, id:p.id, kind:p.kind ?? "phone",
-    device:createRemotePhoneToken("device",claimsFor(p,p.device_expires_at),secret()) };
+    device:createRemotePhoneToken("device",claimsFor(p,p.device_expires_at),secret()), ...themeAccess(p.user_id) };
 }
 
 /**
@@ -610,7 +613,7 @@ export function previewPair(slug: string, token: unknown, credential?: unknown) 
   assertFollowPair(db, p);
   let trusted = false;
   if (credential !== undefined && cameraDevicesEnabled()) { try { trusted = deviceFor(credential).user_id === p.user_id; } catch { trusted = false; } }
-  return { table: p.slug, seat: p.seat, name: room.seats.find(s => s.seat === p.seat)?.displayName ?? "A player", kind: p.kind ?? "phone", trusted, recorded: room.recordingEnabled === true || isRemoteRecordingPossible() };
+  return { table: p.slug, seat: p.seat, name: room.seats.find(s => s.seat === p.seat)?.displayName ?? "A player", kind: p.kind ?? "phone", trusted, recorded: room.recordingEnabled === true || isRemoteRecordingPossible(), ...themeAccess(p.user_id) };
 }
 /** Per-IP ceiling for the credential endpoint: one open companion asks about 100 times in 5 minutes while it waits, 200 while its camera is live. */
 export function limitCameraDeviceAttempts(request: Request) {

@@ -1,8 +1,8 @@
 /**
  * DuelCam colour themes. One theme applies to every DuelCam screen through `html[data-duelcam-theme]`; the default
  * theme sets no attribute at all. The token values are in components/remote/ui/duelcam-themes.css.
- * The five new themes are locked: only the site owner (the server's flag in the room answer) can choose them.
- * Each viewer's choice is saved per player in this browser, and only changes what that viewer sees.
+ * The five new themes are locked: only the site owner can choose them. The permission is the server's current
+ * answer, kept in memory only. The browser saves the theme id alone, per player; it changes that viewer's screen only.
  */
 export const DUELCAM_THEMES = [
   { id: "default", name: "Default", swatch: ["#0e1729", "#6d52f5", "#e8b94f", "#eceaf4"] },
@@ -17,24 +17,14 @@ export type DuelcamThemeId = (typeof DUELCAM_THEMES)[number]["id"];
 export const DUELCAM_THEME_ATTR = "data-duelcam-theme";
 export const duelcamThemeKey = (userId: number) => `dd-duelcam-theme:v1:${userId}`;
 
-export type DuelcamThemeState = { theme: DuelcamThemeId; unlocked: boolean };
-const LOCKED: DuelcamThemeState = { theme: "default", unlocked: false };
 const isThemeId = (value: unknown): value is DuelcamThemeId => DUELCAM_THEMES.some(item => item.id === value);
 
-/**
- * What a room answer says about the owner: true (owner), false (the server says no) or null (it cannot tell: the
- * viewer has no seat, so the server sends no owner flag for an owner either).
- */
-export function duelcamOwnerAnswer(room: { devClip?: boolean; isDeveloper?: boolean; skinOwner?: boolean; mySeat?: number; spectator?: boolean }): boolean | null {
-  if (room.devClip === true || room.isDeveloper === true || room.skinOwner === true) return true;
-  return room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator ? false : null;
-}
-
-/** The theme the viewer sees: the saved choice only while the themes are unlocked for this player. */
-export const shownDuelcamTheme = (state: DuelcamThemeState): DuelcamThemeId => state.unlocked ? state.theme : "default";
+/** The theme on screen: the saved choice only while the server says that this viewer may use themes. */
+export const shownDuelcamTheme = (saved: DuelcamThemeId, allowed: boolean): DuelcamThemeId => allowed ? saved : "default";
 
 const listeners = new Set<() => void>();
-const cache = new Map<number, { raw: string | null; state: DuelcamThemeState }>();
+/** Choices that storage did not take: they last for this visit. */
+const unsaved = new Map<number, DuelcamThemeId>();
 export function subscribeDuelcamTheme(listener: () => void) {
   listeners.add(listener);
   const storage = (event: StorageEvent) => { if (!event.key || event.key.startsWith("dd-duelcam-theme:")) listener(); };
@@ -42,54 +32,69 @@ export function subscribeDuelcamTheme(listener: () => void) {
   return () => { listeners.delete(listener); if (typeof window !== "undefined") window.removeEventListener("storage", storage); };
 }
 
-/** The saved state of one player. The same object until the stored value changes (useSyncExternalStore). */
-export function readDuelcamTheme(userId: number): DuelcamThemeState {
-  let raw: string | null = null;
-  try { raw = localStorage.getItem(duelcamThemeKey(userId)); }
-  catch { return cache.get(userId)?.state ?? LOCKED; }
-  const known = cache.get(userId);
-  if (known && known.raw === raw) return known.state;
-  let state = LOCKED;
-  try {
-    const value = JSON.parse(raw ?? "null") as Partial<DuelcamThemeState> | null;
-    if (value) state = { theme: isThemeId(value.theme) ? value.theme : "default", unlocked: value.unlocked === true };
-  } catch { /* a damaged value reads as the default theme */ }
-  cache.set(userId, { raw, state });
-  return state;
-}
-
-function write(userId: number, state: DuelcamThemeState) {
-  let raw: string | null = JSON.stringify(state);
-  try { localStorage.setItem(duelcamThemeKey(userId), raw); }
-  catch { raw = null; /* storage blocked: the choice lasts for this visit */ }
-  cache.set(userId, { raw, state });
+let owner = false;
+export const duelcamThemeOwner = () => owner;
+/** The current server answer for the table on screen (the owner rule of the overlay skins). Never saved. */
+export function setDuelcamThemeOwner(value: boolean) {
+  if (owner === value) return;
+  owner = value;
   listeners.forEach(listener => listener());
 }
 
-/** Applies the server's answer for this player. A "no" locks the themes again; "cannot tell" changes nothing. */
-export function reportDuelcamOwner(userId: number, owner: boolean | null) {
-  if (owner === null) return;
-  const state = readDuelcamTheme(userId);
-  if (state.unlocked !== owner) write(userId, { ...state, unlocked: owner });
+/** The saved theme of one player. It gives no permission: see shownDuelcamTheme. */
+export function readDuelcamTheme(userId: number): DuelcamThemeId {
+  const kept = unsaved.get(userId);
+  if (kept) return kept;
+  try {
+    const value = localStorage.getItem(duelcamThemeKey(userId));
+    return isThemeId(value) ? value : "default";
+  } catch { return "default"; }
 }
 
 export function chooseDuelcamTheme(userId: number, theme: DuelcamThemeId) {
-  const state = readDuelcamTheme(userId);
-  if (state.unlocked) write(userId, { ...state, theme });
+  if (!owner) return;
+  try { localStorage.setItem(duelcamThemeKey(userId), theme); unsaved.delete(userId); }
+  catch { unsaved.set(userId, theme); }
+  listeners.forEach(listener => listener());
 }
 
-/** Runs while the page HTML is read, so a reload does not show the default colours first. */
-export const duelcamThemeBootScript = (userId: number) =>
-  `try{var v=JSON.parse(localStorage.getItem(${JSON.stringify(duelcamThemeKey(Math.trunc(userId)))})||"null");` +
-  `if(v&&v.unlocked&&/^(${DUELCAM_THEMES.slice(1).map(item => item.id).join("|")})$/.test(v.theme))` +
-  `document.documentElement.setAttribute("${DUELCAM_THEME_ATTR}",v.theme)}catch(e){}`;
-
-let holders = 0;
-/** Puts the theme on <html> for one DuelCam screen. The returned function takes it off again when no screen is left. */
+const holds: { theme: DuelcamThemeId }[] = [];
+function applyHeldTheme() {
+  const theme = holds.find(item => item.theme !== "default")?.theme;
+  if (theme) document.documentElement.setAttribute(DUELCAM_THEME_ATTR, theme);
+  else document.documentElement.removeAttribute(DUELCAM_THEME_ATTR);
+}
+/** Puts the theme on <html> for one DuelCam screen. Screens can nest (Activity). The returned function lets it go. */
 export function holdDuelcamThemeAttribute(theme: DuelcamThemeId) {
-  holders++;
-  const root = document.documentElement;
-  if (theme === "default") root.removeAttribute(DUELCAM_THEME_ATTR);
-  else root.setAttribute(DUELCAM_THEME_ATTR, theme);
-  return () => { if (--holders === 0) root.removeAttribute(DUELCAM_THEME_ATTR); };
+  const hold = { theme };
+  holds.push(hold);
+  applyHeldTheme();
+  return () => { holds.splice(holds.indexOf(hold), 1); applyHeldTheme(); };
+}
+
+/*
+ * The camera window (another browser or a phone) has no saved choice. The link that opens it names the theme
+ * (`&theme=`), and it shows only when the server says that the seat's player may use themes.
+ */
+const CAMERA_KEY = "dd-duelcam-camera-theme";
+export const duelcamThemeLinkPart = (theme: DuelcamThemeId) => theme === "default" ? "" : `&theme=${theme}`;
+
+/** Reads the theme of a camera link before the page removes the pairing part of the URL. A reload keeps it. */
+export function rememberCameraTheme() {
+  try {
+    const hash = new URLSearchParams(location.hash.slice(1)), query = new URLSearchParams(location.search);
+    const theme = hash.get("theme") ?? query.get("theme");
+    if (isThemeId(theme)) sessionStorage.setItem(CAMERA_KEY, theme);
+    else if (hash.has("pair") || query.has("pair")) sessionStorage.removeItem(CAMERA_KEY);
+  } catch { /* no storage: the default theme */ }
+}
+
+/** Applies the link's theme on the camera page. `entitled` is the server's answer for the seat's player. */
+export function applyCameraTheme(entitled: unknown) {
+  try {
+    const theme = sessionStorage.getItem(CAMERA_KEY);
+    if (!isThemeId(theme) || theme === "default") return;
+    if (entitled === true) document.documentElement.setAttribute(DUELCAM_THEME_ATTR, theme);
+    else document.documentElement.removeAttribute(DUELCAM_THEME_ATTR);
+  } catch { /* no page or no storage: nothing to colour */ }
 }
