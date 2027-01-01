@@ -9,27 +9,27 @@ import { Icon } from "./icons";
 import s from "./duelcam-theme.module.css";
 import "./duelcam-themes.css";
 
-const Viewer = createContext<{ userId: number; owner: boolean } | null>(null);
+const Viewer = createContext<{ userId: number } | null>(null);
 
-/** The saved theme and whether the viewer may use it now: a table's room answer, or `viewer.owner` from the server page. */
-function useViewerTheme(viewer: { userId: number; owner: boolean } | null) {
+/** The saved theme and whether the viewer may use it now: the current room or replay answer. */
+function useViewerTheme(viewer: { userId: number } | null) {
   const saved = useSyncExternalStore(subscribeDuelcamTheme, (): DuelcamThemeId => viewer ? readDuelcamTheme(viewer.userId) : "default", (): DuelcamThemeId => "default");
   const answered = useSyncExternalStore(subscribeDuelcamTheme, duelcamThemeOwner, () => false);
-  const allowed = !!viewer && (viewer.owner || answered);
+  const allowed = !!viewer && answered;
   return { allowed, shown: shownDuelcamTheme(saved, allowed) };
 }
 
 /**
  * Wraps a DuelCam screen: the viewer's saved theme colours the whole document while the screen is open and the server
- * allows it. `owner` is for a screen with no room answer (the replay page).
+ * allows it.
  */
-export function DuelcamThemeScope({ userId, owner = false, children }: { userId: number; owner?: boolean; children: ReactNode }) {
-  const { shown } = useViewerTheme({ userId, owner });
+export function DuelcamThemeScope({ userId, children }: { userId: number; children: ReactNode }) {
+  const { shown } = useViewerTheme({ userId });
   useLayoutEffect(() => holdDuelcamThemeAttribute(shown), [shown]);
-  return <Viewer.Provider value={useMemo(() => ({ userId, owner }), [userId, owner])}>{children}</Viewer.Provider>;
+  return <Viewer.Provider value={useMemo(() => ({ userId }), [userId])}>{children}</Viewer.Provider>;
 }
 
-/** The table screen passes the current owner answer here. It ends with the screen. */
+/** The table or replay screen passes the current owner answer here. It ends with the screen. */
 export function useDuelcamThemeAccess(owner: boolean) {
   useLayoutEffect(() => { setDuelcamThemeOwner(owner); return () => setDuelcamThemeOwner(false); }, [owner]);
 }

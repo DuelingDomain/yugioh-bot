@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PhoneCamera, forgetPhonePass, initialPhoneState } from "@/lib/remote/phone-capture";
 import { PHONE_ZONES, type PhoneZone } from "@/lib/remote/phone-protocol";
+import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
 import { previewLink, type LinkPreview } from "@/lib/remote/camera-device-client";
 import type { CamState } from "@/lib/remote/setup-help";
 import { workerInterval } from "@/lib/remote/keep-alive";
@@ -55,6 +56,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   const [opened, setOpened] = useState<"code" | "confirm" | "linkerror" | "link" | "expired">("code");
   const [linkInfo, setLinkInfo] = useState<LinkPreview | null>(null);
   const reading = useRef<AbortController | undefined>(undefined);
+  useEffect(() => opened === "confirm" ? applyCameraTheme(linkInfo?.duelcamThemes) : undefined, [opened, linkInfo]);
   const readLink = useCallback((token: string) => {
     setOpened("confirm"); setLinkInfo(null);
     reading.current?.abort();
@@ -152,7 +154,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
       <span className={s.gem} aria-hidden="true" />
       <div>
         <h1>Phone camera</h1>
-        <div className={s.status} role="status" data-testid="phone-connection"><i data-on={paired && !problem} /><span>{problem ? "Camera off" : paired ? `${state.connection} · camera only` : state.connection}</span></div>
+        <div className={s.status} role="status" data-testid="phone-connection"><i data-on={state.connection === "connected" && !problem} /><span>{problem ? "Camera off" : paired ? `${state.connection} · camera only` : state.connection}</span></div>
       </div>
       <span className={s.seat}>Table {table}</span>
     </header>
@@ -209,7 +211,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
           <Notice recorded={state.recorded} />
           <p className={s.help}>Put the phone above your mat, sideways. Use a charger.</p>
           {state.error ? <p role="alert" className={s.error}>{plainError(state.error)}</p> : null}
-          {!state.stream && !state.busy && state.error ? <button className={s.primary} data-testid="phone-camera-retry" onClick={retry}>Try again</button> : null}
+          {/^reconnecting/i.test(state.connection) || (!state.busy && !state.stream && state.error) ? <button className={s.primary} data-testid="phone-camera-retry" onClick={retry}>Try again</button> : null}
           <div className={s.meters}>
             <label>Light<meter min={0} max={100} low={25} value={state.light} /><b>{state.light}%</b></label>
             <label>Sharpness<meter min={0} max={600} low={60} value={state.sharpness} /><b>{state.sharpness}</b></label>

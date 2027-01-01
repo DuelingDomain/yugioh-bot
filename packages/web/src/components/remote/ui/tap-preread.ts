@@ -102,6 +102,7 @@ export function watchTapFeed(options: {
   format: FieldFormat;
   calibration?: FieldCalibration;
   /** Position-free Auto. Exposes only live reads and never binds to a twin. */
+  onSlowTap?: () => void;
   local?: { seat: number; onReads(reads: LocalRead[]): void; onSlow(): void };
   field?: { scope: string; seat: number; current(ref: string): CardOrigin | undefined; recover(point: Pt, identity: Identity): CardOrigin | undefined };
   tracked(point: Pt): boolean;
@@ -303,10 +304,11 @@ export function watchTapFeed(options: {
         signal.throwIfAborted();
         syncFrameSize();
         if (document.hidden || current !== tracker) return;
-        if (local) {
+        const onSlow = local?.onSlow ?? options.onSlowTap;
+        if (onSlow) {
           const ended = performance.now();
           slow.see(ended, { samples: ++passes, detectorMs: ended - started });
-          if (slow.slow(ended)) { local.onSlow(); return; }
+          if (slow.slow(ended)) { onSlow(); return; }
         }
         if (found.status !== "ready") { deferRetry(found.timedOut); return; }
         pixels.scene?.mark();

@@ -198,20 +198,20 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   const closedByHost = !!room && !tournament && !room.spectator && room.status === "ended" && room.startedAt === null && room.endReason === "creator-left"
     && room.seats.find(seat => seat.seat === room.mySeat)?.userId !== room.createdBy;
   useEffect(() => { if (closedByHost) router.replace(remotePath("/duels?notice=closed")); }, [closedByHost, router]);
-  const isDeveloper = room?.isDeveloper === true;
+  const isDeveloper = ctl.viewer?.isDeveloper === true;
   useEffect(() => { setFieldDeveloper(isDeveloper); return () => setFieldDeveloper(false); }, [isDeveloper]);
-  const devClip = room?.devClip === true;
+  const devClip = ctl.viewer?.devClip === true;
   useEffect(() => { setFieldClipOwner(devClip); return () => setFieldClipOwner(false); }, [devClip]);
   // The Reading model is the owner's choice only. `devClip` is the server's owner flag that the Activity gets too.
   // A layout effect: it runs before the camera's effects, so the reader does not start and then restart.
   const ownerFlag = devClip || isDeveloper, readerOwner = ownerFlag && !ctl.refused;
   useLayoutEffect(() => { setReaderSwitchAllowed(readerOwner); return () => setReaderSwitchAllowed(false); }, [readerOwner]);
   // The locked playmat overlays and themes are the owner's too, also while watching. A refused read ends it, though the old room stays on screen.
-  const skinOwner = matOverlayOwnerOf(room, !!ctl.refused);
+  const skinOwner = matOverlayOwnerOf(ctl.viewer, !!ctl.refused);
   useLayoutEffect(() => { setMatOverlayOwner(skinOwner); return () => setMatOverlayOwner(false); }, [skinOwner]);
   useDuelcamThemeAccess(skinOwner);
   // Only when the server's answer is about my own seat: a spectator's answer says nothing about who this is.
-  const notOwner = !!room && room.mySeat >= 0 && !ownerFlag;
+  const notOwner = !!ctl.viewer && ctl.viewer.mySeat >= 0 && !ownerFlag;
   useEffect(() => { if (notOwner) forgetSavedCurrentReader(); }, [notOwner]);
   if (!room) return <div className={`${duelFontClasses} ${s.app}`} data-mode="1v1"><div className={s.shell} style={{ display: "grid", placeItems: "center", alignContent: "center", gap: 12 }}>
     <p role="status" data-testid="remote-load-note" style={{ color: "var(--ink2)", maxWidth: 520, padding: "0 16px", textAlign: "center" }}>{ctl.loadError ? `${ctl.loadError.message.replace(/\.$/, "")}. Join an open seat to enter.` : "Loading table…"}</p>
@@ -365,8 +365,10 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   }, [overlayError]);
   useEffect(() => { setOverlayError(null); }, [match.phase, match.games.length]);
   // A background video error must not replace the reason the player's companion link failed.
-  const cameraError = companion.error || hub.error;
-  useEffect(() => { if (cameraError) fail(cameraError); }, [cameraError, fail]);
+  useEffect(() => {
+    if (hub.error) setFailure(current => current && current.text === companion.error ? current : { text: hub.error, ms: 5000 });
+  }, [hub.error, companion.error]);
+  useEffect(() => { if (companion.error) fail(companion.error); }, [companion.error, fail]);
   // One calm notice while the server is out of reach (a restart): writes retry by themselves, so nothing else is shown.
   useEffect(() => {
     if (ctl.reconnecting) fail("Reconnecting…");
@@ -2815,7 +2817,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         onLog: el => toggleDrawerTab("log", el),
         settingsOpen: layers.layer === "log" && drawerTab === "settings",
         onSettings: el => toggleDrawerTab("settings", el),
-        detection: !room.spectator && mySeat >= 0 && detection?.seat === mySeat && !noCamera(mySeat) ? detection : undefined,
+        detection: playing && detection?.seat === mySeat && !noCamera(mySeat) ? detection : undefined,
         zones: zoneGrid.ownSeat !== null ? { on: zonesOn, onToggle: toggleOverlay, testId: ownControls ? "cd-zones-toggle" : "top-zones-toggle" } : undefined,
         give: control.canGive ? { active: control.giving, onGive: control.giveFromHand } : undefined,
         field: fieldAvailable ? { open: field.open, onToggle: field.toggle } : undefined,

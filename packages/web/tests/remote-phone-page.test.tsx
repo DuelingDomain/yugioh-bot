@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const media = vi.hoisted(() => ({ options: undefined as unknown, state: "connected", events: {} as Record<string, () => void>, sending: () => undefined as void,
-  joins: undefined as undefined | (() => Promise<void>), leaves: undefined as undefined | (() => Promise<void>), publish: async () => undefined as void, others: new Map<string, { identity: string }>() }));
+  joins: undefined as undefined | (() => Promise<void>), leaves: undefined as undefined | (() => Promise<void>), publish: async (_copy?: unknown) => undefined as void, others: new Map<string, { identity: string }>() }));
 vi.mock("livekit-client", () => ({
   Room: class {
     remoteParticipants = media.others;
@@ -13,15 +13,16 @@ vi.mock("livekit-client", () => ({
     on(event: string, handler: () => void) { media.events[event] = handler; return this; }
     async connect() { media.sending(); await media.joins?.(); media.state = "connected"; }
     async disconnect() { await media.leaves?.(); media.state = "disconnected"; }
-    localParticipant = { publishTrack: () => media.publish(), unpublishTrack: async () => undefined, getTrackPublication: () => undefined, publishData: async () => undefined };
+    localParticipant = { publishTrack: (copy: unknown) => media.publish(copy), unpublishTrack: async () => undefined, getTrackPublication: () => undefined, publishData: async () => undefined };
   },
-  LocalVideoTrack: class { constructor(public mediaStreamTrack: MediaStreamTrack) {} stop() { this.mediaStreamTrack.stop(); } },
+  LocalVideoTrack: class { constructor(public mediaStreamTrack: MediaStreamTrack, _constraints?: unknown, public isUserProvided?: boolean) {} stop() { this.mediaStreamTrack.stop(); } },
   RoomEvent: new Proxy({}, { get: (_, key) => String(key) }), ConnectionState: { Connected: "connected", Disconnected: "disconnected" }, Track: { Source: { Camera: "camera" } },
   VideoPreset: class {}, VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
 }));
 vi.mock("@/lib/remote/keep-alive", () => ({ holdWebLock: () => () => undefined, workerInterval: () => () => undefined }));
 
 import { PhoneCamera } from "../src/lib/remote/phone-capture";
+import { WsVideoPublisher } from "../src/lib/remote/ws-video-publisher";
 import { PhoneCameraPage } from "../src/components/remote/phone/camera-page";
 
 let track: { contentHint: string; readyState: string; muted: boolean; getSettings: () => object; stop: ReturnType<typeof vi.fn>; clone: () => object };
@@ -224,3 +225,88 @@ it("moves the desktop relay at once and stops, while a LiveKit publish hangs", a
   expect(track.stop).toHaveBeenCalled();
   camera.dispose();
 }, 10_000);
+
+it("keeps no camera and publishes nothing when the start does not complete", async () => {
+  answer = () => credentials("device");
+  vi.mocked(HTMLMediaElement.prototype.play).mockReturnValue(new Promise(() => undefined));
+  const publish = vi.fn(async () => undefined);
+  media.publish = publish;
+  vi.useFakeTimers();
+  const camera = new PhoneCamera("t", { desktop: true });
+  const connected = camera.connect("pair");
+  await vi.advanceTimersByTimeAsync(11_000);
+  await connected;
+  expect(track.stop).toHaveBeenCalled();
+  expect(camera.getSnapshot()).toMatchObject({ stream: null, error: "The camera did not start. Try again." });
+  // A viewer joins: there is no camera that the page shows, so nothing goes out.
+  media.others.set("remote-user-2", { identity: "remote-user-2" });
+  media.events.ParticipantConnected();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(publish).not.toHaveBeenCalled();
+  camera.dispose();
+});
+
+it("after a reload whose join gets no answer, never says connected and retries until Stop", async () => {
+  sessionStorage.setItem("remote-phone:mat", "device");
+  answer = () => credentials("device");
+  media.state = "disconnected"; media.joins = () => new Promise(() => undefined);
+  vi.useFakeTimers();
+  const camera = new PhoneCamera("mat");
+  const claims: string[] = [];
+  camera.subscribe(() => { const now = camera.getSnapshot(); if (now.connection === "connected" && !now.stream) claims.push(now.error); });
+  void camera.connect();
+  await vi.advanceTimersByTimeAsync(1000);
+  // A retry by hand replaces the attempt that hangs.
+  void camera.connect();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(requests).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(16_000);
+  expect(camera.getSnapshot()).toMatchObject({ connection: "Reconnecting…", stream: null, busy: false });
+  // The server answers again: the next attempt starts by itself.
+  media.joins = undefined;
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(camera.getSnapshot()).toMatchObject({ connection: "connected", error: "" });
+  expect(camera.getSnapshot().stream).not.toBeNull();
+  expect(claims).toEqual([]);
+
+  await camera.disconnect();
+  const asked = requests.length;
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(requests.length).toBe(asked);
+  camera.dispose();
+});
+
+it("starts an ended camera again for the preview, the relay and LiveKit at once, and nothing after Stop", async () => {
+  answer = () => credentials("device");
+  /** A camera that the system can take, with its own copies. */
+  const device = () => {
+    const ends: (() => void)[] = [];
+    const camera = { contentHint: "", readyState: "live", muted: false, getSettings: () => ({}), stop: vi.fn(), clone: () => ({ ...camera, of: camera, stop: vi.fn() }),
+      addEventListener: (_: string, listener: () => void) => { ends.push(listener); }, end: () => { camera.readyState = "ended"; ends.forEach(listener => listener()); } };
+    return camera;
+  };
+  const first = device(), second = device();
+  const stream = (camera: object) => ({ getVideoTracks: () => [camera], getTracks: () => [camera] });
+  getUserMedia.mockReset().mockResolvedValueOnce(stream(first)).mockResolvedValueOnce(stream(second));
+  const relay = vi.spyOn(WsVideoPublisher.prototype, "setStream");
+  const publish = vi.fn(async (_copy?: unknown) => undefined);
+  media.publish = publish;
+  const camera = new PhoneCamera("mat");
+  await camera.connect("pair");
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ isUserProvided: true }));
+
+  first.end();
+  await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+  const preview = camera.getSnapshot().stream!;
+  expect(preview.getVideoTracks()[0]).toBe(second);
+  expect((relay.mock.calls.at(-1)![0] as HTMLVideoElement).srcObject).toBe(preview);
+  expect(publish.mock.calls[1][0]).toMatchObject({ mediaStreamTrack: { of: second, readyState: "live" } });
+
+  await camera.disconnect();
+  second.end();
+  document.dispatchEvent(new Event("visibilitychange"));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+  expect(camera.getSnapshot().stream).toBeNull();
+  camera.dispose();
+});
