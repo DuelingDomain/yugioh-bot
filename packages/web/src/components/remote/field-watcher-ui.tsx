@@ -22,9 +22,9 @@ export type FieldWatcherUIProps={
   statusLabel:string;statusTitle?:string;/** Something waits for the player: the chip is drawn loud, and with `onStatusAction` it is a button (open the notices, or resume). */attention?:boolean;onStatusAction?():void;statusExtra?:ReactNode;calibrated:boolean;calibrationDisabled:boolean;onCalibrate():void;
   prompts:readonly FieldWatcherPrompt[];pending:boolean;onChoose(promptId:string,cardId:string):void;onDismiss(promptId:string):void;
   pileDeck?:readonly number[];onPileChoose?(promptId:string,card:{cardId:number;name:string}):void;onPileOpen?(zone:PublicPile):void;
-  showZoneNotices?:boolean;
+  showZoneNotices?:boolean;onOpenNotices?():void;
   notice?:ReactNode;noticeTestId?:string;noticePrompt?:string;
-  decisions?:readonly {key:string;prompt:string;node:ReactNode;size?:number}[];
+  decisions?:readonly {key:string;prompt:string;node:ReactNode;size?:number;deferred?:boolean}[];
   /** Older notices that still have an Undo, shown under the newest (the dock only). `onNoticeHold` is true while the pointer or the keyboard is on any notice: their timers stop. */
   kept?:readonly {key:string;node:ReactNode}[];onNoticeHold?(held:boolean):void;
   /** The notification stack beside the field. Prompts and notices go there, never over the camera. */
@@ -97,7 +97,7 @@ function WatcherStatus({label,title,attention,onAction,extra}:{label:string;titl
   const context=useMemo(()=>({slot,onWarn:setReaderWarn}),[slot]);
   const tone=healthTone(label);
   return <div className={table.statusRow}>
-    <HealthPill label={pillLabel(label,attention)} tone={tone==='good'&&readerWarn?'warning':tone} attention={attention} onAction={attention?onAction:undefined} live testId="field-watcher-status" tipTestId="field-watcher-details" slotRef={setSlot} details={<>
+    <HealthPill label={pillLabel(label,attention)} tone={tone==='good'&&readerWarn?'warning':tone} attention={attention} onAction={attention?onAction:undefined} testId="field-watcher-status" tipTestId="field-watcher-details" slotRef={setSlot} details={<>
       {attention&&onAction?<p>Click to {actionHint(label)}.</p>:null}
       <p>{label}</p>{title?<p>{title}</p>:null}
     </>}/>
@@ -105,12 +105,14 @@ function WatcherStatus({label,title,attention,onAction,extra}:{label:string;titl
   </div>;
 }
 /** Feed watcher presentation, independent of recognition and table actions. */
-export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusTitle,statusExtra,attention,onStatusAction,calibrated,calibrationDisabled,onCalibrate,prompts,pending,onChoose,onDismiss,pileDeck=[],onPileChoose,onPileOpen,notice,noticeTestId,noticePrompt,decisions=[],showZoneNotices=false,kept=[],onNoticeHold,dock,zoneSeat,keepUnresolved=false,onWrong,onNotACard,changes=[],onChanged}:FieldWatcherUIProps) {
+export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusTitle,statusExtra,attention,onStatusAction,calibrated,calibrationDisabled,onCalibrate,prompts,pending,onChoose,onDismiss,pileDeck=[],onPileChoose,onPileOpen,notice,noticeTestId,noticePrompt,decisions=[],onOpenNotices,showZoneNotices=false,kept=[],onNoticeHold,dock,zoneSeat,keepUnresolved=false,onWrong,onNotACard,changes=[],onChanged}:FieldWatcherUIProps) {
   const [collapsed,setCollapsed]=useState<ReadonlySet<string>>(new Set());
   const visible=enabled?prompts:prompts.filter(p=>p.pile);
   const prompt=visible.find(p=>!collapsed.has(promptKey(p))),description=useId();
   const ignored=visible.filter(p=>collapsed.has(promptKey(p)));
   const waiting=visible.length-ignored.length;
+  const cardCount=waiting+decisions.reduce((n,item)=>n+(item.deferred||item.key==='sync'?0:item.size??1),0)+(noticePrompt?1:0);
+  const label=cardCount?`${cardCount} card${cardCount===1?'':'s'} need${cardCount===1?'s':''} you`:statusLabel;
   const ignore=(id:string)=>{if(keepUnresolved){const p=prompts.find(p=>p.id===id);if(p)setCollapsed(before=>new Set([...before,promptKey(p)]));}else onDismiss(id);};
   const bubble=useRef<HTMLDivElement>(null),toast=useRef<HTMLDivElement>(null);
   const [promptStyle,setPromptStyle]=useState<CSSProperties>({visibility:'hidden'}),[noticeStyle,setNoticeStyle]=useState<CSSProperties>({visibility:'hidden'});
@@ -171,8 +173,8 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
       </details>
       {enabled && showZoneNotices && calibrated ? <button type="button" className={table.fzbtn} disabled={calibrationDisabled} onClick={onCalibrate}>Recalibrate</button> : null}
     </div>,controls):null}
-    {status?createPortal(<WatcherStatus label={status===deckStatus&&!enabled&&!attention?'Auto-detect off · tap to read':statusLabel} title={statusTitle} attention={!!attention} onAction={onStatusAction} extra={statusExtra}/>,status):null}
-    {createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.announcement}`} role="status" aria-label="Card detection updates" aria-atomic="true">{prompt?`New card needs a choice in ${zoneName(prompt.zone)}. ${waiting>1?`${waiting-1} more waiting.`:''}`:''}</div>,document.body)}
+    {status?createPortal(<WatcherStatus label={status===deckStatus&&!enabled&&!attention&&!cardCount?'Auto-detect off · tap to read':label} title={statusTitle} attention={!!cardCount||!!attention} onAction={cardCount?onOpenNotices:onStatusAction} extra={statusExtra}/>,status):null}
+    {!dock&&createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.announcement}`} role="status" aria-label="Card detection updates" aria-atomic="true">{prompt?`New card needs a choice in ${zoneName(prompt.zone)}. ${waiting>1?`${waiting-1} more waiting.`:''}`:''}</div>,document.body)}
     {prompt?createPortal(<div ref={bubble} className={`${duelFontClasses} ${s.theme} ${s.prompt} ${dock?s.docked:''}`} style={dock?undefined:promptStyle} role="group" tabIndex={prompt.pile?0:undefined} aria-label={prompt.title??'New card?'} aria-describedby={description} aria-busy={pending} data-testid="field-watcher-prompt"
       data-notice-prompt={`${prompt.title??'New card?'} · ${zoneName(prompt.zone)}`} data-notice-action="Choose card" data-notice-size={waiting} onClick={stop} onPointerDown={stop} onKeyDown={event=>{event.stopPropagation();if(event.key==='Enter'&&prompt.pile&&event.target===event.currentTarget&&!pending){event.preventDefault();event.currentTarget.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Enter"]')?.click();}if(event.key==='Escape'&&!pending&&!prompt.presence){event.preventDefault();ignore(prompt.id);}}}>
       <header><strong>{prompt.title??'New card?'}</strong>{waiting>1?<span className={s.queue}>+{waiting-1} more</span>:null}</header>
@@ -184,14 +186,14 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
       <div className={s.promptActions}>
       {onWrong?<button type="button" className={`${table.btn} ${table.q}`} disabled={pending} onClick={()=>onWrong(prompt.id)}>Wrong card</button>:null}
       {!prompt.presence&&onNotACard?<button type="button" className={`${table.btn} ${table.q}`} disabled={pending} onClick={()=>onNotACard(prompt.id)}>Not a card</button>:null}
-      <button type="button" className={`${table.btn} ${table.q} ${s.dismiss}`} disabled={pending} onClick={()=>prompt.presence?onDismiss(prompt.id):ignore(prompt.id)}>{prompt.presence?'Not a card':keepUnresolved?'Later':'Dismiss'}</button>
-      {prompt.presence&&keepUnresolved?<button type="button" className={`${table.btn} ${table.q}`} disabled={pending} onClick={()=>ignore(prompt.id)}>Later</button>:null}
+      <button type="button" className={`${table.btn} ${table.q} ${s.dismiss}`} data-notice-dismiss={!prompt.presence?(keepUnresolved?"Later":"Dismiss"):undefined} disabled={pending} onClick={()=>prompt.presence?onDismiss(prompt.id):ignore(prompt.id)}>{prompt.presence?'Not a card':keepUnresolved?'Later':'Dismiss'}</button>
+      {prompt.presence&&keepUnresolved?<button type="button" className={`${table.btn} ${table.q}`} data-notice-dismiss="Later" disabled={pending} onClick={()=>ignore(prompt.id)}>Later</button>:null}
       </div>
       </>}
     </div>,dock??document.body):null}
-    {decisions.map(item=>createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.notice} ${dock?s.docked:''}`} data-notice-prompt={item.prompt} data-notice-size={item.size} onClick={stop} onPointerDown={stop} onKeyDown={stop}>{item.node}</div>,dock??document.body,item.key))}
-    {notice?createPortal(<div ref={toast} className={`${duelFontClasses} ${s.theme} ${s.notice} ${dock?s.docked:''}`} style={dock?undefined:noticeStyle} role="status" data-testid={noticeTestId} data-notice-prompt={noticePrompt} onClick={stop} onPointerDown={stop} onKeyDown={stop} {...hold}>{notice}</div>,dock??document.body):null}
-    {dock?kept.filter(item=>item.node).map((item,index)=>createPortal(<div key={item.key} className={`${duelFontClasses} ${s.theme} ${s.notice} ${s.docked}`} style={{order:index+1}} role="status" data-testid="field-notice-kept" onClick={stop} onPointerDown={stop} onKeyDown={stop} {...hold}>{item.node}</div>,dock,item.key)):null}
+    {decisions.map(item=>createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.notice} ${dock?s.docked:''}`} data-notice-prompt={item.deferred?undefined:item.prompt} data-notice-size={item.size} onClick={stop} onPointerDown={stop} onKeyDown={stop}>{item.node}</div>,dock??document.body,item.key))}
+    {notice?createPortal(<div ref={toast} className={`${duelFontClasses} ${s.theme} ${s.notice} ${dock?s.docked:''}`} style={dock?undefined:noticeStyle} role={dock?undefined:"status"} data-testid={noticeTestId} data-notice-prompt={noticePrompt} onClick={stop} onPointerDown={stop} onKeyDown={stop} {...hold}>{notice}</div>,dock??document.body):null}
+    {dock?kept.filter(item=>item.node).map((item,index)=>createPortal(<div key={item.key} className={`${duelFontClasses} ${s.theme} ${s.notice} ${s.docked}`} style={{order:index+1}} data-testid="field-notice-kept" onClick={stop} onPointerDown={stop} onKeyDown={stop} {...hold}>{item.node}</div>,dock,item.key)):null}
   </>;
 }
 
@@ -210,7 +212,7 @@ function PilePrompt({id,pile,deck,pending,onPick,onOpen,onNotACard,onLater}:{
       <button type="button" className={`${table.btn} ${table.sm}`} aria-keyshortcuts={!guess?'Enter':undefined} aria-expanded={search} disabled={pending} onClick={()=>setSearch(value=>!value)}>Pick card…{!guess?<> <kbd aria-hidden="true">Enter</kbd></>:null}</button>
       <button type="button" className={`${table.btn} ${table.sm}`} disabled={pending} onClick={()=>{setSearch(false);onNotACard();}}>Not a card</button>
       <button type="button" className={`${table.btn} ${table.sm}`} disabled={pending} onClick={()=>{setSearch(false);onOpen();}}>{gy?'Remove a GY card…':'Remove a banished card…'}</button>
-      <button type="button" className={s.pileLater} disabled={pending} onClick={onLater}>Later</button>
+      <button type="button" data-notice-dismiss="Later" className={s.pileLater} disabled={pending} onClick={onLater}>Later</button>
     </div>
     {search?<PileCardSearch deck={deck} disabled={pending} onPick={card=>onPick({cardId:card.id,name:card.name})} />:null}
   </div>;

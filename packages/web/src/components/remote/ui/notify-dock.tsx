@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Icon } from "./icons";
 import s from "./remote-ui.module.css";
@@ -8,7 +8,7 @@ import s from "./remote-ui.module.css";
 type Offset = { dx: number; dy: number };
 /** The portals stay mounted in History, including while the drawer is closed.
  * Only an unanswered decision supplies a prompt. Never copy actions out of their owner. */
-type Summary = { count: number; waiting: number; prompt?: string; action?: string };
+type Summary = { count: number; waiting: number; prompt?: string; action?: string; dismiss?: HTMLButtonElement | null };
 export function useNoticeHistory() {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [summary, setSummary] = useState<Summary>({ count: 0, waiting: 0 });
@@ -26,22 +26,27 @@ export function useNoticeHistory() {
           waiting += size;
         }
       }
-      setSummary({ count, waiting, prompt: first?.dataset.noticePrompt, action: first?.dataset.noticeAction });
+      setSummary({ count, waiting, prompt: first?.dataset.noticePrompt, action: first?.dataset.noticeAction,
+        dismiss: first?.querySelector<HTMLButtonElement>("button[data-notice-dismiss]:enabled") });
     };
     read();
     const observer = new MutationObserver(read);
-    observer.observe(slot, { childList: true, subtree: true, attributeFilter: ["data-notice-prompt", "data-notice-action", "data-notice-size"] });
+    observer.observe(slot, { childList: true, subtree: true, attributeFilter: ["data-notice-prompt", "data-notice-action", "data-notice-size", "disabled"] });
     return () => observer.disconnect();
   }, [slot]);
   return { slot, setSlot, ...summary };
 }
 
-export function NoticePrompt({ summary, onOpen }: { summary: Summary; onOpen: () => void }) {
-  if (!summary.prompt) return null;
-  return <div className={s.noticePrompt} role="status" data-testid="notice-prompt">
-    <span className={s.ndCount}>{summary.waiting}</span>
-    <span title={summary.prompt}>{summary.prompt}</span>
-    <button type="button" className={`${s.btn} ${s.sm}`} data-layer-opener onClick={onOpen}>{summary.action ?? "Review"}</button>
+/** Stay mounted and initially empty so arrivals in the hidden drawer are announced once. */
+export function NoticePrompt({ summary, onOpen, failure }: { summary: Summary; onOpen: (from: HTMLElement) => void; failure?: ReactNode }) {
+  return <div className={s.noticeBar} data-notice-bar="" role="status" aria-live="polite" aria-atomic="true" aria-label="Card detection updates">
+    {summary.prompt ? <div className={s.noticePrompt} data-testid="notice-prompt" data-notice-review="" data-layer-opener>
+      <span className={s.ndCount}>{summary.waiting}</span>
+      <span title={summary.prompt}>{summary.prompt}</span>
+      <button type="button" className={`${s.btn} ${s.sm}`} onClick={event => onOpen(event.currentTarget)}>{summary.action ?? "Review"}</button>
+      {summary.dismiss ? <button type="button" className={`${s.btn} ${s.sm}`} onClick={() => summary.dismiss?.click()}>{summary.dismiss.dataset.noticeDismiss || "Dismiss"}</button> : null}
+    </div> : null}
+    {failure ? <div className={s.noticeFailure} data-testid="notice-failure">{failure}</div> : null}
   </div>;
 }
 /** With less room than this, a card choice shrinks and its text scrolls. */

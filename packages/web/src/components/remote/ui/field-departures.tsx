@@ -192,22 +192,22 @@ function FieldDepartureChip({ item, choose, dismiss, destination }: { item: Depa
     {[primary, ...DESTINATIONS.filter(([choice]) => likely.includes(choice))].map(button)}
     <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Less' : 'More…'}</button>
     {expanded ? <div className={s.departureOptions}>
-      {DESTINATIONS.filter(([choice]) => choice !== primary[0] && !likely.includes(choice)).map(button)}
+      {DESTINATIONS.filter(([choice]) => choice !== primary[0] && !likely.includes(choice) && (quiet || countdown || choice !== 'keep')).map(button)}
     </div> : null}
   </>;
   return <div className={s.departureChip} role="group" aria-label={question} data-quiet={quiet || undefined}
     data-notice-prompt={item.error || (!quiet && !countdown && !item.busy ? question : undefined)}>
     <div className={s.departureHeading}>
-      <b role="status">{question}</b>
+      <b>{question}</b>
       {countdown ? <span className={s.departureStatus}>→ {primary[1]} in {item.secondsLeft} s</span>
         : item.busy ? <span>Saving…</span> : null}
       {quiet ? <>
         <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} aria-expanded={opened} onClick={() => setOpened(!opened)}>{opened ? 'Close' : 'Choose'}</button>
-        <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} disabled={item.busy} onClick={() => dismiss(item.ref)}>Dismiss</button>
-      </> : null}
+        <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} disabled={item.busy} data-notice-dismiss="" onClick={() => dismiss(item.ref)}>Dismiss</button>
+      </> : countdown ? null : <button type="button" className={`${s.btn} ${s.sm} ${s.q}`} disabled={item.busy} data-notice-dismiss="Still here" onClick={() => void choose(item.ref, "keep")}>Still here</button>}
     </div>
     {quiet ? (opened ? <div className={s.departureOptions}>{choices}</div> : null) : choices}
-    {item.error ? <span role="alert">{item.error}</span> : null}
+    {item.error ? <span className={s.departureError}>{item.error}</span> : null}
   </div>;
 }
 

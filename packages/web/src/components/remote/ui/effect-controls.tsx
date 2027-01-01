@@ -47,7 +47,7 @@ export function EffectControls({room,act,docks,onOpen}:{room:RemoteRoom;act:Act;
     await act({type:"twin.place",actorSeat:seat,seat,zone,card:{ref:crypto.randomUUID(),faceUp:false,position:monster ? "defense" : "attack",slot}});
   }
   const notice=(key:string,text:string,actions?:ReactNode,label?:string)=><div key={key} className={s.effectNotice} role="group" aria-label={label ?? text} data-testid="effect-notice">
-    <p role="status">{text}</p>
+    <p>{text}</p>
     {actions && (room.solo || !room.state.seats[room.mySeat]?.eliminated) ? <div>{actions}</div> : null}
   </div>;
   for(const [seat,context] of Object.entries(tracking.contexts)) if(owns(Number(seat))) put(Number(seat),notice("context:"+seat,`Your next Set comes from ${context.source.name}.`,<>
