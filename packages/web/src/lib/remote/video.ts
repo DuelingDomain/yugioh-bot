@@ -25,6 +25,7 @@ import { recognitionGeneration } from '@/components/remote/ui/recognition-backen
 import { PHONE_TOPIC } from "./phone-protocol";
 import { REMOTE_VIDEO_ROOM_SEAT } from "@yugidraft/shared/ws/remote-video-protocol";
 import { TableLink } from "./table-link";
+import { retryFailedSubscriptions } from "./subscription-retry";
 import { WsVideoViewer, isWebRtcAvailable, unwrapDataBytes, wrapDataBytes, type WsVideoData, type WsVideoViewerState } from "./ws-video-viewer";
 
 /**
@@ -135,6 +136,7 @@ export class RemoteVideo {
     this.room.on(RoomEvent.ParticipantConnected, () => { this.options.onPhonePresence?.(); this.visionSent = undefined; });
     const sync = () => this.sync();
     this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
+    retryFailedSubscriptions(this.room);
     for (const event of [RoomEvent.TrackPublished, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed, RoomEvent.TrackUnpublished, RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected, RoomEvent.TrackMuted, RoomEvent.TrackUnmuted,
       RoomEvent.ConnectionQualityChanged, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished,

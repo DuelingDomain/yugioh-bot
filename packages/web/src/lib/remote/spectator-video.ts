@@ -6,6 +6,7 @@ import { CAMERA_PUBLISH, lowPlayoutDelay } from "./video-profile";
 import { PEER_VISION_TOPIC, PeerVisionCache } from "./peer-vision";
 import { PEER_PREVIEW_TOPIC, peerPreviews } from "./peer-preview";
 import { WsVideoViewer, isWebRtcAvailable, type WsVideoViewerState } from "./ws-video-viewer";
+import { retryFailedSubscriptions } from "./subscription-retry";
 import { hasStoppedWatching, spectate, stopWatching, watchAgain } from "./spectator-slot";
 
 export type SpectatorVideoSnapshot = { connection: ConnectionState; feeds: { seat: number; video: RemoteVideoTrack }[]; error: string; /** Seats that send over the relay only, in a form that this browser cannot decode. */ undecodable?: number[]; /** Another tab of this person holds the video: only a click takes it back, else the two tabs would remove each other for ever. */ needsClick?: boolean };
@@ -105,6 +106,7 @@ export class SpectatorVideo {
     const sync = () => this.sync();
     if (!this.wsMode) this.frameCheck = setInterval(() => void this.checkFrames(), FRAME_CHECK_MS);
     this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
+    retryFailedSubscriptions(this.room);
     for (const event of [RoomEvent.TrackPublished, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed, RoomEvent.TrackUnpublished, RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.ParticipantConnected, RoomEvent.ParticipantDisconnected, RoomEvent.ParticipantMetadataChanged, RoomEvent.ConnectionStateChanged]) this.room.on(event, sync);
     this.room.on(RoomEvent.Disconnected, reason => {
       if (this.closed) return;

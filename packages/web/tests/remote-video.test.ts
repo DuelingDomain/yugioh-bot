@@ -324,3 +324,28 @@ it("keeps a table camera request made during the lobby receive-only join", async
   await video.stop();
   video.dispose();
 });
+
+it("asks again after a failed camera subscription, and stops when the table is left", async () => {
+  // The SDK's own publication class: it stays "desired" after a failed subscription.
+  const sdk = await vi.importActual<typeof import("livekit-client")>("livekit-client");
+  const video = await connected(), room = media.rooms.at(-1);
+  const publication = new sdk.RemoteTrackPublication(sdk.Track.Kind.Video, { sid: "TR_1", name: "camera", source: 1, type: 1, muted: false, width: 1280, height: 720, layers: [], codecs: [] } as never, false);
+  const asked = vi.spyOn(publication, "setSubscribed");
+  const peer = { identity: "remote-user-2", metadata: JSON.stringify({ guildId: "g", tableId: "t", seat: 1, userId: 2 }), connectionQuality: "excellent", trackPublications: new Map([["TR_1", publication]]), getTrackPublication: () => publication };
+  video.setMembers([{ seat: 0, userId: 1 }, { seat: 1, userId: 2 }]);
+  vi.useFakeTimers();
+  try {
+    room.remoteParticipants.set(peer.identity, peer); room.emit("ParticipantConnected");
+    const fail = () => { publication.setSubscriptionError(1 as never); room.emit("TrackSubscriptionFailed", "TR_1", peer); room.emit("ParticipantConnected"); };
+    fail();
+    expect(publication.isDesired).toBe(true);
+    expect(asked.mock.calls).toEqual([[true]]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(asked.mock.calls).toEqual([[true], [false]]);
+    await vi.advanceTimersByTimeAsync(800);
+    expect(asked.mock.calls).toEqual([[true], [false], [true]]);
+    fail(); await video.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked.mock.calls).toHaveLength(3);
+  } finally { vi.useRealTimers(); video.dispose(); }
+});
