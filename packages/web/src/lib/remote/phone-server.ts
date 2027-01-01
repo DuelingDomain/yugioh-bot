@@ -20,7 +20,7 @@ const RELAY_TRIES = 3, RELAY_TIMEOUT_MS = 600, RELAY_RETRY_MS = 100;
 const CONFIRM_LIMIT_MS = 5_000;
 /** `phone`: the QR / code camera page. `desktop`: the browser webcam companion that the DuelCam Activity opens (2-minute link, no code). */
 export type PairKind = "phone" | "desktop";
-type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_to: string | null; consent_slug: string | null };
+type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_to: string | null; consent_slug: string | null; unconfirmed: number | null };
 /** The DuelCam colour themes are the site owner's only: the camera page is told so for the seat's player. */
 const themeAccess = (userId: number) => isOwnerUser(userId) ? { duelcamThemes: true } : {};
 /** The Activity opens the desktop companion with a short single-use link; Discord sees the full URL, so it must die fast. */
@@ -90,7 +90,9 @@ function database() {
     // The next table that this player asked for (Return to lobby, Join lobby). A Rematch vote is read from the vote itself.
     ["returned_to", "TEXT"],
     // A follow pair only: the table that the player's consent was checked for. Without it the pair gets no video.
-    ["consent_slug", "TEXT"]] as const;
+    ["consent_slug", "TEXT"],
+    // The player removed this camera. While `cleanup_pending` stays 1, their PC still shows it.
+    ["unconfirmed", "INTEGER"]] as const;
   const columns = () => new Set((db.prepare("PRAGMA table_info(remote_phone_pairs)").all() as { name: string }[]).map(c => c.name));
   const present = columns();
   if (added.some(([name]) => !present.has(name))) db.transaction(() => {
@@ -249,6 +251,8 @@ const seatPairs = (userId: number, slug: string) => database().prepare(`WITH REC
  * pairs that an earlier request revoked. Other pending pairs of the player are only started; the cleanup loop retries them.
  */
 async function finishRevoke(userId: number, mine: Pair[]) {
+  const mark = database().prepare("UPDATE remote_phone_pairs SET unconfirmed=1 WHERE id=? AND cleanup_pending=1");
+  for (const p of mine) mark.run(p.id);
   const pending = database().prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1").all(userId) as Pair[];
   for (const p of pending) if (!mine.some(own => own.id === p.id)) void cleanupPair(p).catch(error => report(error, { tags: { operation: "phone-cleanup" } }));
   // At the limit the answer is "not confirmed"; the steps that still run go on and clear their own rows.
@@ -258,6 +262,16 @@ async function finishRevoke(userId: number, mine: Pair[]) {
     new Promise<false>(resolve => { timer = setTimeout(resolve, CONFIRM_LIMIT_MS, false); }),
   ]).finally(() => clearTimeout(timer));
   remoteAssert(confirmed, "The camera is revoked, but the video server did not confirm it yet. Try again.", 503, "PHONE_REVOKE_UNCONFIRMED");
+}
+const unconfirmedPairs = (userId: number) => database()
+  .prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1 AND unconfirmed=1").all(userId) as Pair[];
+/** Cameras that the user removed and the video servers have not confirmed yet. A reloaded PC reads them here. */
+export function unremovedPhones(userId: number, seat: number) {
+  return unconfirmedPairs(userId).map(p => ({ id: p.id, seat, userId, paired: !!p.used_at, mode: p.mode, expiresAt: p.expires_at, kind: p.kind ?? "phone" }));
+}
+/** The retry of an unconfirmed removal: it asks the video servers again and revokes nothing new. */
+export async function confirmRemoval(userId: number) {
+  await finishRevoke(userId, unconfirmedPairs(userId));
 }
 /** The database part of a revoke; the caller holds the transaction. `phoneOnly`: a webcam companion stays. */
 function revokeSeatPhones(db: ReturnType<typeof database>, slug: string, userId: number, phoneOnly = false) {
@@ -304,7 +318,7 @@ function insertPair(room: RemoteRoom, userId: number, options: IssueOptions) {
     code_hash: hash(follow ? randomBytes(32).toString("hex") : code),
     expires_at: follow ? Math.min(now + REMOTE_PHONE_PAIR_TTL_MS, follow.until) : now + (kind === "desktop" ? DESKTOP_PAIR_TTL_MS : REMOTE_PHONE_PAIR_TTL_MS),
     used_at: null, revoked: 0, device_expires_at: follow?.deviceExpiresAt ?? now + 12 * 60 * 60_000, mode: "video", cleanup_pending:0, kind, device_id: options.deviceId ?? null,
-    table_ended_at: null, follow_of: follow?.of ?? null, returned_to: null, consent_slug: follow ? room.slug : null };
+    table_ended_at: null, follow_of: follow?.of ?? null, returned_to: null, consent_slug: follow ? room.slug : null, unconfirmed: null };
   db.transaction(()=>{
   if (!follow) endFollows(db, userId, room.slug);
   db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(room.slug,userId);

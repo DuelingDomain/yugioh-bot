@@ -1,4 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { authenticatePlayer } from "../stack/login-auth.mjs";
 
 const BASE = "http://localhost:3436";
@@ -152,15 +154,24 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await showsPhone(a, "feed-0");
     await showsPhone(b, "feed-0");
 
-    // The phone page goes away (a locked or closed phone), then comes back: no new scan.
-    await mobile.goto("about:blank");
-    await expect(a.getByTestId("phone-lost")).toBeVisible({ timeout: 60_000 });
-    await expect(b.getByTestId("phone-lost-0")).toBeVisible({ timeout: 60_000 });
-    await shot(a, "5-duel-phone-stopped"); await shot(b, "6-duel-opponent-notice");
-    await mobile.goBack();
+    // The phone page goes away (a locked or closed phone), then comes back: no new scan. Five times in one duel.
+    for (let round = 1; round <= 5; round++) await test.step(`phone page away and back ${round}`, async () => {
+      await mobile.goto("about:blank");
+      await expect(a.getByTestId("phone-lost")).toBeVisible({ timeout: 60_000 });
+      await expect(b.getByTestId("phone-lost-0")).toBeVisible({ timeout: 60_000 });
+      if (round === 1) { await shot(a, "5-duel-phone-stopped"); await shot(b, "6-duel-opponent-notice"); }
+      const back = Date.now();
+      await mobile.goBack();
+      await showsPhone(a, "feed-0");
+      await showsPhone(b, "feed-0");
+      await expect(a.getByTestId("phone-lost")).toHaveCount(0);
+      console.log(`reload ${round}: both screens show the phone after ${Date.now() - back} ms`);
+    });
+
+    // Each viewer reloads in the duel: the phone's picture moves again for both (WebRTC for the owner, relay for the guest).
+    await a.reload(); await showsPhone(a, "feed-0");
+    await b.reload(); await showsPhone(b, "feed-0");
     await showsPhone(a, "feed-0");
-    await showsPhone(b, "feed-0");
-    await expect(a.getByTestId("phone-lost")).toHaveCount(0);
 
     const concede = async () => {
       const room = await (await guest.request.get(`/api/remote/${slug}`)).json();
@@ -202,20 +213,28 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await shot(a, "9-lobby-phone-back");
     expect(codes.length, "no new code after the scan").toBe(codesAfterScan);
 
-    // Unpair ends it. First the server does the revoke but says it is not confirmed: the PC keeps the phone and offers a retry.
-    await a.route(`**/api/remote/${slug}/phone`, async route => {
-      if (route.request().method() !== "DELETE") return route.fallback();
-      await route.fetch();
-      await route.fulfill({ status: 503, json: { error: "Not confirmed", code: "PHONE_REVOKE_UNCONFIRMED" } });
-    }, { times: 1 });
-    await a.getByTestId("lobby-phone-unpair").click();
-    const unconfirmed = a.getByTestId("camera-off-unconfirmed");
-    await expect(unconfirmed).toBeVisible();
-    await a.waitForTimeout(3000); // Two roster reads later the phone is still shown as the camera.
-    await expect(a.getByTestId("lobby-phone-unpair")).toBeVisible();
-    await shot(a, "9b-lobby-revoke-unconfirmed");
-    await unconfirmed.getByRole("button", { name: "Try again" }).click();
-    await expect(unconfirmed).toHaveCount(0);
+    // Unpair while the video relay does not answer (the ws server is stopped): the removal is not confirmed, so the PC
+    // keeps the phone, also after a reload, and offers a retry.
+    const relay = Number(readFileSync(join(test.info().outputDir, "../../ws.pid"), "utf8"));
+    const unconfirmed = a.getByTestId("camera-off-unconfirmed"), retry = unconfirmed.getByRole("button", { name: "Try again" });
+    process.kill(relay, "SIGSTOP");
+    try {
+      await a.getByTestId("lobby-phone-unpair").click();
+      await expect(unconfirmed).toBeVisible({ timeout: 30_000 });
+      await expect(a.getByTestId("lobby-phone-unpair")).toBeVisible();
+      await a.reload();
+      await expect(unconfirmed).toBeVisible({ timeout: 60_000 });
+      await expect(a.getByTestId("lobby-phone-unpair")).toBeVisible();
+      await shot(a, "9b-lobby-revoke-unconfirmed");
+      const again = a.waitForResponse(response => response.url().includes("/phone?pending=1"), { timeout: 30_000 });
+      await retry.click();
+      expect((await again).status()).toBe(503);
+      await expect(unconfirmed).toBeVisible();
+    } finally { process.kill(relay, "SIGCONT"); }
+    // The relay is back: the retry confirms it (the server's own cleanup loop can be first).
+    await retry.click({ timeout: 2000 }).catch(() => undefined);
+    await expect(unconfirmed).toHaveCount(0, { timeout: 30_000 });
+    await expect(a.getByTestId("lobby-phone-unpair")).toHaveCount(0);
     await expect.poll(() => playsPhone(b, "lobby-seat-cam-0")).toBe(false);
     await expect(mobile.getByText("This phone was disconnected")).toBeVisible({ timeout: 60_000 });
     await shot(mobile, "10-phone-revoked");

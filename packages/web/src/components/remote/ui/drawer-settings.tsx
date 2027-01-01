@@ -51,7 +51,7 @@ function RememberedPcsRow({ compact = false }: { compact?: boolean }) {
   if (!devices.length) return null;
   const forget = async () => {
     setBusy(true);
-    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }), () => void forget())) { clearDevice(); setDevices([]); } }
+    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }))) { clearDevice(); setDevices([]); } }
     catch { /* The row stays: the PC is still remembered. */ }
     finally { setBusy(false); }
   };

@@ -23,6 +23,8 @@ const secret = process.env.E2E_AUTH_SECRET;
 if (!secret || secret.length < 32) throw new Error("Use playwright.remote-video.config.ts for throwaway auth");
 const env = {
   ...process.env, DATABASE_PATH: databasePath, REMOTE_DUELS: "1", REMOTE_OPENING_ROLL: process.env.REMOTE_OPENING_ROLL ?? "0", REMOTE_CAMERA_GATE: process.env.REMOTE_CAMERA_GATE ?? "0", DUEL_DATA_DIR: dataDirectory,
+  // Phone pairing is for the owner list; the cross-client test pairs both players.
+  OWNER_USER_IDS: "101,102",
   DISCORD_GUILD_ID: "900000000000000001", DOTENV_CONFIG_PATH: resolve(directory, "none.env"),
   WS_INTERNAL_SECRET: secret, WS_PORT: String(ws), WS_INTERNAL_PORT: String(internal),
   WS_INTERNAL_URL: `http://127.0.0.1:${internal}`, WEB_URL: `http://localhost:${web}`, NEXT_PUBLIC_WS_URL: `http://localhost:${ws}`,

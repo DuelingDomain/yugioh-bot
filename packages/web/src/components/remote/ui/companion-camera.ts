@@ -39,10 +39,10 @@ export function useCompanionCamera(room: RemoteRoom) {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open the camera page"); }
     finally { setBusy(false); }
   }, [api, room.slug, hub, theme]);
-  const stop = useCallback(async function stopCamera(): Promise<boolean> {
+  const stop = useCallback(async () => {
     setBusy(true); setError("");
     try {
-      if (!await hub.removeCamera(() => fetch(api, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "off" }) }), () => void stopCamera())) return false;
+      if (!await hub.removeCamera(() => fetch(api, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "off" }) }))) return false;
       setOpened(null); await hub.refreshPhones();
       return true;
     } catch (e) { setError(e instanceof Error ? e.message : "Could not stop the camera"); return false; }

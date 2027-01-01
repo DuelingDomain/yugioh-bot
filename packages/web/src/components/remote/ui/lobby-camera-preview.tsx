@@ -536,7 +536,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone, website = false
 
   async function forget() {
     setBusy(true); setError("");
-    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }), () => void forget())) await remembered.mutate(); }
+    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }))) await remembered.mutate(); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not forget the PCs"); }
     finally { setBusy(false); }
   }
@@ -668,7 +668,7 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
   async function unpair() {
     setBusy(true); setError("");
     try {
-      if (!await hub.removeCamera(() => fetch(api, { method: "DELETE" }), () => void unpair())) return;
+      if (!await hub.removeCamera(() => fetch(api, { method: "DELETE" }))) return;
       setPair(null); onPairChange?.(null); hub.clearPhoneScan("Phone pairing revoked"); await hub.refreshPhones(); onUnpaired();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not unpair the phone"); }
     finally { setBusy(false); }
@@ -859,12 +859,12 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
         // A code that nobody scanned still holds the seat for the phone, so it is cancelled like a paired phone. A code
         // that the panel is still making lands first, then goes with it.
         await issuing.current.catch(() => undefined);
-        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }), () => void choose(next))) return;
+        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }))) return;
         setIssued(null);
         hub.clearPhoneScan();
-        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) }), () => void choose(next))) return;
+        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) }))) return;
       } else if (next === "manual") {
-        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "manual" }) }), () => void choose(next))) return;
+        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "manual" }) }))) return;
         // No camera still joins table video receive-only, so this player sees the opponents.
         if (!room.solo) await hub.receivePhone();
       }

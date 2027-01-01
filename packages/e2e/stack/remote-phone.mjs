@@ -1,9 +1,10 @@
 // Isolated stack for the phone camera test.
-// Focused media stack: shared DB + actual ws + Next dev. No engine, worker or external auth.
+// Focused media stack: shared DB + actual ws + a Next production build (E2E_PHONE_DEV=1: Next dev). No engine, worker
+// or external auth.
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const directory = resolve(root, "packages/e2e/.stack-remote-phone");
@@ -15,6 +16,7 @@ for (const port of [3436, 3437, 4437, ...(process.env.LIVEKIT_URL ? [] : [7890, 
 mkdirSync(directory, { recursive: true });
 process.env.E2E_WEB_PORT = "3436";
 const { seedDatabase } = await import("./seed.mjs");
+const { withPreservedFiles } = await import("./build.mjs");
 const databasePath = resolve(directory, "phone.sqlite");
 await seedDatabase({ databasePath });
 const secret = process.env.E2E_AUTH_SECRET;
@@ -44,12 +46,23 @@ process.once("SIGTERM", () => stop()); process.once("SIGINT", () => stop());
 function run(args, cwd) {
   const child = spawn(process.execPath, args, { cwd, env, stdio: "inherit" }); children.push(child);
   child.once("error", () => stop(1)); child.once("exit", () => { if (!stopping) stop(1); });
+  return child;
 }
+const webDirectory = resolve(root, "packages/web"), next = resolve(root, "node_modules/next/dist/bin/next");
+const dev = process.env.E2E_PHONE_DEV === "1";
+// A dev server compiles each route on its first visit; under load that fails the camera's time limits.
+if (!dev && process.env.E2E_PHONE_SKIP_BUILD !== "1") await withPreservedFiles(["next-env.d.ts", "tsconfig.json"].map(file => resolve(webDirectory, file)), () => new Promise((done, fail) => {
+  const build = spawn(process.execPath, [next, "build"], { cwd: webDirectory, env: { ...env, NODE_ENV: "production", SKIP_NEXT_TYPECHECK: "1" }, stdio: "inherit" });
+  children.push(build);
+  build.once("error", fail); build.once("exit", code => code === 0 ? done() : fail(new Error(`next build failed (${code})`)));
+}));
 if (!process.env.LIVEKIT_URL) {
   const sfu = spawn("docker", ["run", "--rm", "-p", "127.0.0.1:7890:7890/tcp", "-p", "127.0.0.1:7891:7891/tcp", "-p", "127.0.0.1:7892:7892/udp", "livekit/livekit-server:v1.13.11", "--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1", "--config-body", JSON.stringify({port:7890,rtc:{tcp_port:7891,udp_port:7892,use_external_ip:false},keys:{devkey:"secret"},logging:{level:"warn"}})], {stdio:"inherit"});
   children.push(sfu);sfu.once("error",()=>stop(1));sfu.once("exit",()=>{if(!stopping)stop(1);});
 }
-run([resolve(root, "node_modules/tsx/dist/cli.mjs"), "src/server.ts"], resolve(root, "packages/ws"));
+// The test stops and continues the ws server to make a camera removal that is not confirmed. One process, so no tsx CLI.
+const ws = run(["--import", "tsx", "src/server.ts"], resolve(root, "packages/ws"));
+writeFileSync(resolve(directory, "ws.pid"), String(ws.pid));
 // Direct Next CLI avoids leaving npm's grandchildren behind when Playwright terminates the stack.
 // Turbopack, like the production build: the webpack dev server rejects a global rule in room.module.css.
-run([resolve(root, "node_modules/next/dist/bin/next"), "dev", "-p", "3436"], resolve(root, "packages/web"));
+run([next, dev ? "dev" : "start", "-p", "3436"], webDirectory);
