@@ -17,6 +17,7 @@ beforeEach(() => {
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
   seedIdentity(state.db, { guildId: GUILD, userId: 202, playerId: 2, name: "Kaiba" });
+  seedIdentity(state.db, { guildId: GUILD, userId: 303, playerId: 3, name: "Joey" });
   // The pair table as a database of the previous release has it: the new columns are added at first use.
   state.db.exec(`CREATE TABLE remote_phone_pairs (
     id TEXT PRIMARY KEY, slug TEXT NOT NULL, guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, seat INTEGER NOT NULL,
@@ -34,10 +35,11 @@ const signIn = (id: number) => state.auth.mockResolvedValue({ user: { id: String
 const json = (path: string, method: string, body?: unknown) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 const ctx = (slug: string) => ({ params: Promise.resolve({ slug }) });
 
-it("the owner's phone follows its player to the next table after a match, until revoke, leave or 10 minutes; others cannot pair", async () => {
+/** The routes and helpers that every test here uses. */
+async function harness() {
   const phone = await import("../app/api/remote/[slug]/phone/route");
   const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
-  const { GET: readRoom } = await import("../app/api/remote/[slug]/route");
+  const { POST: toLobby } = await import("../app/api/remote/[slug]/lobby/route");
   const remote = createRemoteDuelService(state.db!);
   const post = async (slug: string, body: Record<string, unknown>) => {
     const response = await connect(json(`/api/remote/${slug}/phone/connect`, "POST", body), ctx(slug));
@@ -51,18 +53,23 @@ it("the owner's phone follows its player to the next table after a match, until 
   };
   const end = (slug: string, reason = "game", at = Date.now()) =>
     state.db!.prepare("update remote_tables set status='ended',ended_at=?,end_reason=? where slug=?").run(at, reason, slug);
-  const { POST: toLobby } = await import("../app/api/remote/[slug]/lobby/route");
   const nextTable = async (slug: string) => {
     expect((await toLobby(json(`/api/remote/${slug}/lobby`, "POST", {}), ctx(slug))).status).toBe(200);
     return remote.get(slug, GUILD, 101).rematch!.slug!;
   };
-  const paired = async () => {
-    const slug = table();
+  const pairAt = async (slug: string) => {
     const link = await (await issue(slug)).json();
     const camera = await post(slug, { pair: link.token });
     expect(camera.status).toBe(200);
     return { slug, device: camera.body.device as string, link: link.token as string };
   };
+  const paired = () => pairAt(table());
+  return { phone, remote, post, issue, table, end, nextTable, pairAt, paired };
+}
+
+it("the owner's phone follows its player to the next table after a match, until revoke, leave or 10 minutes; others cannot pair", async () => {
+  const { phone, remote, post, issue, table, end, nextTable, pairAt, paired } = await harness();
+  const { GET: readRoom } = await import("../app/api/remote/[slug]/route");
 
   // Only the owner list: another seated player gets no button and no link.
   signIn(202);
@@ -139,26 +146,22 @@ it("the owner's phone follows its player to the next table after a match, until 
   end(idle.slug, "idle");
   expect((await post(idle.slug, { follow: idle.device })).status).toBe(401);
 
-  // Not back yet: the opponent pressed Return to lobby. The phone waits until its player presses it too, or acts there.
-  const away = await paired();
-  end(away.slug);
-  remote.returnToLobby(away.slug, GUILD, 202);
-  expect((await post(away.slug, { follow: away.device })).body).toEqual({ state: "idle" });
-  const awayNext = remote.get(away.slug, GUILD, 101).rematch!.slug!;
-  // Server-made seat events (a host resizes the lobby) are not the player; their own Join lobby press is, also when seated.
-  remote.configure(awayNext, GUILD, 101, { bestOf: 3 });
-  expect((await post(away.slug, { follow: away.device })).body).toEqual({ state: "idle" });
+  // Not back yet: the opponent pressed Return to lobby. A host who resizes that lobby moves the player's seat, which makes
+  // server-made seat events for that player. Only their own Join lobby press is a yes.
+  const wide = remote.create({ guildId: GUILD, userId: 202, displayName: "Kaiba", gameId: "ygo", seatCount: 3 }).slug;
+  remote.join(wide, GUILD, 303, "Joey", 1); remote.join(wide, GUILD, 101, "Yugi", 2);
+  const away = await pairAt(wide);
+  end(wide);
+  remote.returnToLobby(wide, GUILD, 202);
+  expect((await post(wide, { follow: away.device })).body).toEqual({ state: "idle" });
+  const awayNext = remote.get(wide, GUILD, 101).rematch!.slug!;
+  remote.leave(awayNext, GUILD, 303);
+  expect(remote.resizeLobby(awayNext, GUILD, 202, 2).mySeat).toBe(0);
+  expect(remote.get(awayNext, GUILD, 101).mySeat).toBe(1);
+  expect((await post(wide, { follow: away.device })).body).toEqual({ state: "idle" });
   const { POST: seat } = await import("../app/api/remote/[slug]/seat/route");
   expect((await seat(json(`/api/remote/${awayNext}/seat`, "POST", {}), ctx(awayNext))).status).toBe(200);
-  expect((await post(away.slug, { follow: away.device })).body).toMatchObject({ state: "pair", slug: awayNext });
-
-  // Quit match: never, also when the quitter comes back to the lobby.
-  const quit = await paired();
-  state.db!.prepare(`insert into remote_events(table_id,seq,idempotency_key,actor_seat,user_id,action_json,created_at)
-    select id,last_seq+1,'quit',0,101,'{"type":"player.leave"}',? from remote_tables where slug=?`).run(Date.now(), quit.slug);
-  end(quit.slug, "forfeit");
-  await nextTable(quit.slug);
-  expect((await post(quit.slug, { follow: quit.device })).status).toBe(401);
+  expect((await post(wide, { follow: away.device })).body).toMatchObject({ state: "pair", slug: awayNext });
 
   // A follow link is its own kind. A webcam choice after the offer stops it; Revoke on the first table stops the camera that moved.
   const { verifyRemotePhoneToken } = await import("@yugidraft/shared/ws");
@@ -179,7 +182,9 @@ it("the owner's phone follows its player to the next table after a match, until 
   expect(isPhonePairActive(state.db!, claims)).toBe(true);
   // Leaving another lobby does not touch the camera of this table.
   const other = remote.create({ guildId: GUILD, userId: 202, displayName: "Kaiba", gameId: "ygo", seatCount: 2 }).slug;
-  remote.join(other, GUILD, 101, "Yugi"); remote.leave(other, GUILD, 101);
+  remote.join(other, GUILD, 101, "Yugi");
+  await phone.PATCH(json(`/api/remote/${other}/phone`, "PATCH", { mode: "webcam" }), ctx(other)); // nor a camera choice there
+  remote.leave(other, GUILD, 101);
   expect(isPhonePairActive(state.db!, claims)).toBe(true);
   vi.stubEnv("OWNER_USER_IDS", ""); // the relay asks the owner rule too
   expect(isPhonePairActive(state.db!, claims)).toBe(false);
@@ -193,10 +198,74 @@ it("the owner's phone follows its player to the next table after a match, until 
   state.whileRoom = () => phone.DELETE(json(`/api/remote/${race.slug}/phone`, "DELETE"), ctx(race.slug));
   expect((await post(race.slug, { device: race.device })).status).toBe(401);
 
-  // The owner list is checked again at every use.
+  // Webcam closes an open QR code.
+  const stale = table();
+  const staleLink = await (await issue(stale)).json();
+  await phone.PATCH(json(`/api/remote/${stale}/phone`, "PATCH", { mode: "webcam" }), ctx(stale));
+  expect((await post(stale, { pair: staleLink.token })).status).toBe(401);
+
+  // The owner list is checked again at every use, and the phone choice goes with it.
   const removed = await paired();
   end(removed.slug);
   await nextTable(removed.slug);
   vi.stubEnv("OWNER_USER_IDS", "");
   expect((await post(removed.slug, { follow: removed.device })).status).toBe(404);
+  expect(state.db!.prepare("select count(*) as n from remote_phone_modes where user_id=101 and mode='phone'").get()).toEqual({ n: 0 });
+}, 30_000);
+
+it("a follow needs a yes for that one next table: a declined rematch or a closed lobby grants nothing", async () => {
+  signIn(101);
+  const { remote, post, end, nextTable, pairAt, paired } = await harness();
+
+  // A database that holds an older trigger of the same name gets the current one.
+  const declined = await paired();
+  state.db!.exec(`DROP TRIGGER remote_phone_follow_closed;
+    CREATE TRIGGER remote_phone_follow_closed AFTER UPDATE OF status ON remote_tables WHEN NEW.status='ended' BEGIN UPDATE remote_phone_pairs SET table_ended_at=NULL; END;`);
+  expect((await post(declined.slug, { follow: declined.device })).body).toEqual({ state: "idle" }); // the first use replaces it
+  expect(state.db!.prepare("select sql from sqlite_master where name='remote_phone_follow_closed'").pluck().get()).toContain("creator-left");
+  end(declined.slug);
+  expect((await post(declined.slug, { follow: declined.device })).body).toEqual({ state: "idle" });
+
+  // The player asks for a rematch, the opponent says no and opens a lobby: that yes was not for the lobby.
+  remote.rematch(declined.slug, GUILD, 101, "request");
+  remote.rematch(declined.slug, GUILD, 202, "decline");
+  remote.returnToLobby(declined.slug, GUILD, 202);
+  expect((await post(declined.slug, { follow: declined.device })).body).toEqual({ state: "idle" });
+
+  // An accepted rematch is a yes of both.
+  const voted = await paired();
+  end(voted.slug);
+  remote.rematch(voted.slug, GUILD, 101, "request");
+  const next = remote.rematch(voted.slug, GUILD, 202, "accept").rematch!.slug!;
+  expect((await post(voted.slug, { follow: voted.device })).body).toMatchObject({ state: "pair", slug: next });
+
+  // A lobby that the player asked for closes, and another takes its place: the player is asked again.
+  const hosted = remote.create({ guildId: GUILD, userId: 202, displayName: "Kaiba", gameId: "ygo", seatCount: 2 }).slug;
+  remote.join(hosted, GUILD, 101, "Yugi");
+  const camera = await pairAt(hosted);
+  end(hosted);
+  const closed = await nextTable(hosted);
+  remote.leave(closed, GUILD, 202);
+  remote.returnToLobby(hosted, GUILD, 202);
+  expect((await post(hosted, { follow: camera.device })).body).toEqual({ state: "idle" });
+  const replaced = await nextTable(hosted);
+  expect(replaced).not.toBe(closed);
+  expect((await post(hosted, { follow: camera.device })).body).toMatchObject({ state: "pair", slug: replaced });
+}, 30_000);
+
+it("Quit match stops the phone at once, also while the others play on", async () => {
+  signIn(101);
+  const { remote, post, pairAt } = await harness();
+  const { POST: actions } = await import("../app/api/remote/[slug]/actions/route");
+  const slug = remote.create({ guildId: GUILD, userId: 101, displayName: "Yugi", gameId: "ygo", seatCount: 3 }).slug;
+  remote.join(slug, GUILD, 202, "Kaiba", 1); remote.join(slug, GUILD, 303, "Joey", 2);
+  for (const id of [101, 202, 303]) remote.ready(slug, GUILD, id, true);
+  const started = remote.start(slug, GUILD, 101);
+  const camera = await pairAt(slug);
+  const quit = await actions(json(`/api/remote/${slug}/actions`, "POST", { baseSeq: started.lastSeq,
+    action: { type: "player.leave", quitMatch: true, actorSeat: 0, idempotencyKey: "phone-quit" } }), ctx(slug));
+  expect(quit.status).toBe(200);
+  expect(remote.get(slug, GUILD, 101).status).toBe("active");
+  expect(state.db!.prepare("select revoked from remote_phone_pairs where slug=? and used_at is not null").pluck().all(slug)).toEqual([1]);
+  expect((await post(slug, { device: camera.device })).status).toBe(401);
 }, 30_000);

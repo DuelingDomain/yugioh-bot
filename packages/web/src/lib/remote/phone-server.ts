@@ -5,7 +5,7 @@ import { phoneCameraAllowed } from "@yugidraft/shared/access/owner-access";
 import { isRemoteRecordingPossible } from "@yugidraft/shared/access/remote-record-users";
 import { recordProductEvent } from "@yugidraft/shared/analytics";
 import { createRemotePhoneToken, verifyRemotePhoneToken, REMOTE_PHONE_PAIR_TTL_MS, type RemotePhoneClaims } from "@yugidraft/shared/ws";
-import { createRemoteDuelService, isPhonePairActive, remoteHasNoIdleLimit, REMOTE_NO_IDLE_LIMIT_SQL, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
+import { createRemoteDuelService, phonePairMayPublish, remoteHasNoIdleLimit, remoteSeatQuit, REMOTE_NO_IDLE_LIMIT_SQL, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
@@ -13,23 +13,48 @@ import { isOwnerUser } from "@/lib/owner-access";
 
 /** `phone`: the QR / code camera page. `desktop`: the browser webcam companion that the DuelCam Activity opens (2-minute link, no code). */
 export type PairKind = "phone" | "desktop";
-type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_at: number | null };
+type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_to: string | null };
 /** The DuelCam colour themes are the site owner's only: the camera page is told so for the seat's player. */
 const themeAccess = (userId: number) => isOwnerUser(userId) ? { duelcamThemes: true } : {};
 /** The Activity opens the desktop companion with a short single-use link; Discord sees the full URL, so it must die fast. */
 export const DESKTOP_PAIR_TTL_MS = 2 * 60_000;
 /** After a finished match, the phone can move to the rematch or lobby table for this long. */
 export const PHONE_FOLLOW_WINDOW_MS = 10 * 60_000;
-/**
- * Ends follows in one statement: the older phones lose their mark, and the links and cameras that came from a follow are
- * revoked. One user has one chain, so this kills its root and every successor.
- */
+/** Ends follows in one statement: the older phones lose their mark, and the links and cameras that came from a follow are revoked. */
 const END_FOLLOWS = `UPDATE remote_phone_pairs SET table_ended_at=NULL,
   cleanup_pending=CASE WHEN follow_of IS NOT NULL AND revoked=0 AND used_at IS NOT NULL THEN 1 ELSE cleanup_pending END,
   revoked=CASE WHEN follow_of IS NULL THEN revoked ELSE 1 END
   WHERE (table_ended_at IS NOT NULL OR follow_of IS NOT NULL) AND`;
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const secret = () => { const value = process.env.WS_INTERNAL_SECRET; if (!value) throw new Error("Missing phone signing secret"); return value; };
+const FOLLOW_TRIGGERS: [string, string][] = [
+  // BEFORE, so the mark is set before `remote_phone_table_ended` revokes the pair (SQLite gives two AFTER triggers no order).
+  // A table that an Undo opened again and that ends again moves the mark. Only a match that can have a rematch is marked.
+  ["remote_phone_follow_mark", `CREATE TRIGGER remote_phone_follow_mark BEFORE UPDATE OF status ON remote_tables
+    WHEN NEW.status='ended' AND OLD.status<>'ended' AND NEW.end_reason IN ('game','forfeit') AND NEW.solo=0 AND NEW.tournament_match_id IS NULL BEGIN
+    UPDATE remote_phone_pairs SET table_ended_at=NEW.ended_at WHERE slug=NEW.slug AND kind='phone' AND (revoked=0 OR table_ended_at IS NOT NULL);
+    END`],
+  // Leave and Close table of a rematch or lobby table: no phone of that player comes to it any more. Cameras of other
+  // tables are not touched (`remote_phone_seat_left` already revokes the ones bound to the left table).
+  ["remote_phone_follow_left", `CREATE TRIGGER remote_phone_follow_left AFTER DELETE ON remote_seats BEGIN
+    UPDATE remote_phone_pairs SET table_ended_at=NULL WHERE user_id=OLD.user_id AND table_ended_at IS NOT NULL AND EXISTS(
+      SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id JOIN remote_tables n ON n.slug=r.new_slug
+      WHERE o.slug=remote_phone_pairs.slug AND n.id=OLD.table_id);
+    END`],
+  ["remote_phone_follow_closed", `CREATE TRIGGER remote_phone_follow_closed AFTER UPDATE OF status ON remote_tables
+    WHEN NEW.status='ended' AND NEW.end_reason='creator-left' BEGIN
+    UPDATE remote_phone_pairs SET table_ended_at=NULL WHERE user_id=NEW.created_by AND table_ended_at IS NOT NULL AND EXISTS(
+      SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=NEW.slug);
+    END`],
+];
+/** An older definition is dropped and made again (`IF NOT EXISTS` would keep it). A current database is only read. */
+function replaceTriggers(db: ReturnType<typeof getDb>) {
+  const stored = (name: string) => (db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(name) as { sql: string } | undefined)?.sql;
+  if (FOLLOW_TRIGGERS.every(([name, sql]) => stored(name) === sql)) return;
+  db.transaction(() => {
+    for (const [name, sql] of FOLLOW_TRIGGERS) if (stored(name) !== sql) { db.exec(`DROP TRIGGER IF EXISTS ${name}`); db.exec(sql); }
+  }).immediate();
+}
 /** Additive web-owned schema; no game events/images are stored here. */
 function database() {
   const db = getDb();
@@ -53,7 +78,9 @@ function database() {
   // two processes that start together do not add a column twice.
   const added = [["kind", "TEXT NOT NULL DEFAULT 'phone'"], ["device_id", "TEXT"],
     // Follow to the next table. `table_ended_at`: this pair was live when its match ended. `follow_of`: the older pair that this link continues.
-    ["table_ended_at", "INTEGER"], ["follow_of", "TEXT"], ["returned_at", "INTEGER"]] as const;
+    ["table_ended_at", "INTEGER"], ["follow_of", "TEXT"],
+    // The next table that this player asked for (Return to lobby, Join lobby). A Rematch vote is read from the vote itself.
+    ["returned_to", "TEXT"]] as const;
   const columns = () => new Set((db.prepare("PRAGMA table_info(remote_phone_pairs)").all() as { name: string }[]).map(c => c.name));
   const present = columns();
   if (added.some(([name]) => !present.has(name))) db.transaction(() => {
@@ -61,24 +88,7 @@ function database() {
     for (const [name, type] of added) if (!now.has(name)) db.exec(`ALTER TABLE remote_phone_pairs ADD COLUMN ${name} ${type}`);
   }).immediate();
   db.exec("CREATE INDEX IF NOT EXISTS remote_phone_user ON remote_phone_pairs(user_id)");
-  // BEFORE, so the mark is set before `remote_phone_table_ended` revokes the pair (SQLite gives two AFTER triggers no order).
-  // A table that an Undo opened again and that ends again moves the mark. Only a match that can have a rematch is marked.
-  db.exec(`CREATE TRIGGER IF NOT EXISTS remote_phone_follow_mark BEFORE UPDATE OF status ON remote_tables
-    WHEN NEW.status='ended' AND OLD.status<>'ended' AND NEW.end_reason IN ('game','forfeit') AND NEW.solo=0 AND NEW.tournament_match_id IS NULL BEGIN
-    UPDATE remote_phone_pairs SET table_ended_at=NEW.ended_at WHERE slug=NEW.slug AND kind='phone' AND (revoked=0 OR table_ended_at IS NOT NULL);
-    END;
-    -- Leave and Close table of a rematch or lobby table: no phone of that player comes to it any more. Cameras of other
-    -- tables are not touched (\`remote_phone_seat_left\` already revokes the ones bound to the left table).
-    CREATE TRIGGER IF NOT EXISTS remote_phone_follow_left AFTER DELETE ON remote_seats BEGIN
-    UPDATE remote_phone_pairs SET table_ended_at=NULL WHERE user_id=OLD.user_id AND table_ended_at IS NOT NULL AND EXISTS(
-      SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id JOIN remote_tables n ON n.slug=r.new_slug
-      WHERE o.slug=remote_phone_pairs.slug AND n.id=OLD.table_id);
-    END;
-    CREATE TRIGGER IF NOT EXISTS remote_phone_follow_closed AFTER UPDATE OF status ON remote_tables
-    WHEN NEW.status='ended' AND NEW.end_reason='creator-left' BEGIN
-    UPDATE remote_phone_pairs SET table_ended_at=NULL WHERE user_id=NEW.created_by AND table_ended_at IS NOT NULL AND EXISTS(
-      SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=NEW.slug);
-    END;`);
+  replaceTriggers(db);
   // "Remember this PC": a revocable credential of one user, for the Remote camera companion only (no session, no other API).
   db.exec(`CREATE TABLE IF NOT EXISTS remote_camera_devices (
     id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, guild_id TEXT NOT NULL, secret_hash TEXT NOT NULL, label TEXT NOT NULL,
@@ -111,23 +121,40 @@ export async function cleanupPhones(slug:string) {
     db.prepare("UPDATE remote_phone_pairs SET cleanup_pending=0 WHERE id=?").run(p.id);
   }));
 }
-/** Revoke, a camera choice and a new camera link end the follows of this user. */
-const endFollows = (db: ReturnType<typeof database>, userId: number) => db.prepare(`${END_FOLLOWS} user_id=?`).run(userId);
-/** The owner rule at every use of a phone pair. A user who lost it loses every phone pair, for good. */
+/** The tables of one rematch chain around `slug`, as far as this user's pairs touch it. Other tables are not in it. */
+function chainSlugs(db: ReturnType<typeof database>, userId: number, slug: string) {
+  const pairs = db.prepare(`SELECT p.id,p.slug,p.follow_of AS followOf,r.new_slug AS next FROM remote_phone_pairs p
+    LEFT JOIN remote_tables t ON t.slug=p.slug LEFT JOIN remote_rematches r ON r.table_id=t.id WHERE p.user_id=?`)
+    .all(userId) as { id: string; slug: string; followOf: string | null; next: string | null }[];
+  const slugOf = new Map(pairs.map(pair => [pair.id, pair.slug]));
+  const links = pairs.flatMap(pair => [[pair.slug, pair.next], [pair.slug, pair.followOf ? slugOf.get(pair.followOf) : undefined]])
+    .filter((link): link is [string, string] => !!link[1]);
+  const chain = new Set([slug]);
+  for (let size = 0; size !== chain.size;) { size = chain.size; for (const [a, b] of links) if (chain.has(a) || chain.has(b)) chain.add(a).add(b); }
+  return [...chain];
+}
+/** Revoke, a camera choice and a new camera link end the follows of this table's chain. */
+function endFollows(db: ReturnType<typeof database>, userId: number, slug: string) {
+  const chain = chainSlugs(db, userId, slug);
+  db.prepare(`${END_FOLLOWS} user_id=? AND slug IN (${chain.map(() => "?").join(",")})`).run(userId, ...chain);
+}
+/** Off the owner list: every phone pair and the phone choice of that user go, so a remembered webcam can take over. */
+function dropPhones(db: ReturnType<typeof database>, userId: number) {
+  db.prepare(`UPDATE remote_phone_pairs SET table_ended_at=NULL,cleanup_pending=CASE WHEN revoked=0 AND used_at IS NOT NULL THEN 1 ELSE cleanup_pending END,
+    revoked=1 WHERE user_id=? AND kind='phone'`).run(userId);
+  db.prepare("DELETE FROM remote_phone_modes WHERE user_id=? AND mode='phone'").run(userId);
+}
+/** The owner rule at every use of a phone pair. A user who lost it loses the phone for good. */
 function phoneRefused(db: ReturnType<typeof database>, p: Pair) {
   if (p.kind !== "phone" || phoneCameraAllowed(p.user_id)) return false;
-  db.prepare(`UPDATE remote_phone_pairs SET table_ended_at=NULL,cleanup_pending=CASE WHEN revoked=0 AND used_at IS NOT NULL THEN 1 ELSE cleanup_pending END,
-    revoked=1 WHERE user_id=? AND kind='phone'`).run(p.user_id);
+  dropPhones(db, p.user_id);
   return true;
 }
-/**
- * An explicit request of the player's own session (ask or accept Rematch, Return to lobby, Join lobby): their waiting phone
- * may move now. `slug` is the ended table or the next one.
- */
-export function markPhoneReturn(slug: string, userId: number) {
-  database().prepare(`UPDATE remote_phone_pairs SET returned_at=? WHERE user_id=? AND table_ended_at IS NOT NULL AND (slug=? OR EXISTS(
-    SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=?))`)
-    .run(Date.now(), userId, slug, slug);
+/** The player's own Return to lobby or Join lobby, bound to that one next table: their waiting phone may move there. */
+export function markPhoneReturn(next: string, userId: number) {
+  database().prepare(`UPDATE remote_phone_pairs SET returned_to=? WHERE user_id=? AND table_ended_at IS NOT NULL AND EXISTS(
+    SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=?)`)
+    .run(next, userId, next);
 }
 /** A revoked follow camera can be on another table than the one of the request: all of this user's go at once. */
 async function cleanupUserPhones(userId: number) {
@@ -137,10 +164,17 @@ async function cleanupUserPhones(userId: number) {
 export async function removePhones(slug:string,userId:number) {
   const db = database();
   db.transaction(() => {
-    endFollows(db, userId);
+    endFollows(db, userId, slug);
     db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(slug,userId);
   }).immediate();
   await cleanupUserPhones(userId);
+}
+/** After a `player.leave`: a real Quit match revokes the pair now. A leave that only conceded a game keeps it. */
+export async function removeQuitPhones(slug: string, userId: number) {
+  const db = database();
+  const row = db.prepare("SELECT t.state_json AS state,s.seat AS seat FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id WHERE t.slug=? AND s.user_id=?")
+    .get(slug, userId) as { state: string; seat: number } | undefined;
+  if (row && remoteSeatQuit(db, row.state, row.seat)) await removePhones(slug, userId);
 }
 /** A DuelCam (voice-channel) table. A solo test table or a website table joined by code has no Discord instance. */
 const isDiscordTable = (slug: string) => !!database().prepare("SELECT 1 FROM remote_tables WHERE slug=? AND discord_instance_id IS NOT NULL").get(slug);
@@ -169,9 +203,9 @@ function insertPair(room: RemoteRoom, userId: number, options: IssueOptions) {
     code_hash: hash(follow ? randomBytes(32).toString("hex") : code),
     expires_at: follow ? Math.min(now + REMOTE_PHONE_PAIR_TTL_MS, follow.until) : now + (kind === "desktop" ? DESKTOP_PAIR_TTL_MS : REMOTE_PHONE_PAIR_TTL_MS),
     used_at: null, revoked: 0, device_expires_at: follow?.deviceExpiresAt ?? now + 12 * 60 * 60_000, mode: "video", cleanup_pending:0, kind, device_id: options.deviceId ?? null,
-    table_ended_at: null, follow_of: follow?.of ?? null, returned_at: null };
+    table_ended_at: null, follow_of: follow?.of ?? null, returned_to: null };
   db.transaction(()=>{
-  if (!follow) endFollows(db, userId);
+  if (!follow) endFollows(db, userId, room.slug);
   db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(room.slug,userId);
   db.prepare("DELETE FROM remote_phone_modes WHERE slug=? AND user_id=?").run(room.slug,userId);
   // The phone choice outlives an expired or unpaired QR, so a remembered webcam PC never takes the seat back by itself.
@@ -201,18 +235,19 @@ const seatMode = (db: ReturnType<typeof database>, slug: string, userId: number)
  */
 function followTarget(db: ReturnType<typeof database>, old: Pair, now: number): { slug: string; until: number } | null {
   if (old.kind !== "phone" || !old.used_at || old.device_expires_at <= now) return invalid();
-  const table = db.prepare("SELECT id,status,ended_at FROM remote_tables WHERE slug=? AND guild_id=?").get(old.slug, old.guild_id) as { id: number; status: string; ended_at: number | null } | undefined;
+  const table = db.prepare("SELECT id,status,ended_at,state_json FROM remote_tables WHERE slug=? AND guild_id=?").get(old.slug, old.guild_id) as { id: number; status: string; ended_at: number | null; state_json: string } | undefined;
   const mode = seatMode(db, old.slug, old.user_id);
   if (!table || (mode !== undefined && mode !== "phone")) return invalid();
-  // Quit match (`player.leave`) is final. A conceded game is not: the player can still take the rematch.
-  if (db.prepare("SELECT 1 FROM remote_events WHERE table_id=? AND user_id=? AND json_extract(action_json,'$.type')='player.leave'").get(table.id, old.user_id)) return invalid();
+  // Quit match is final. A conceded game is not: the player can still take the rematch.
+  if (remoteSeatQuit(db, table.state_json, old.seat)) return invalid();
   // Still running, or opened again by an Undo: wait. A pair that was removed during the match stays dead.
   if (table.status !== "ended") { if (old.revoked && old.table_ended_at === null) invalid(); return null; }
   if (!old.revoked || table.ended_at === null || old.table_ended_at !== table.ended_at || now - table.ended_at >= PHONE_FOLLOW_WINDOW_MS) return invalid();
-  const next = db.prepare("SELECT n.slug FROM remote_rematches r JOIN remote_tables n ON n.slug=r.new_slug WHERE r.table_id=? AND n.guild_id=? AND n.status<>'ended'")
-    .get(table.id, old.guild_id) as { slug: string } | undefined;
-  // The server seats everybody at the next table, so a seat proves nothing: only the player's own request does (`markPhoneReturn`).
-  if (!next || old.returned_at === null || old.returned_at < table.ended_at) return null;
+  const next = db.prepare("SELECT n.slug,r.lobby,r.accepted_json FROM remote_rematches r JOIN remote_tables n ON n.slug=r.new_slug WHERE r.table_id=? AND n.guild_id=? AND n.status<>'ended'")
+    .get(table.id, old.guild_id) as { slug: string; lobby: number; accepted_json: string } | undefined;
+  // The server seats everybody at the next table, so a seat proves nothing. The player's consent names this table: they are
+  // in the accepted Rematch vote that made it, or they asked for it (`markPhoneReturn`). A declined vote grants nothing.
+  if (!next || !((!next.lobby && (JSON.parse(next.accepted_json) as number[]).includes(old.seat)) || old.returned_to === next.slug)) return null;
   return { slug: next.slug, until: table.ended_at + PHONE_FOLLOW_WINDOW_MS };
 }
 /** A follow link is checked again at every use: the older pair must still be allowed to come to this table. */
@@ -284,7 +319,7 @@ export function phoneWaitingAt(slug: string, userId: number, now = Date.now()): 
 }
 export function phoneRoster(room: RemoteRoom) {
   const rows = database().prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND revoked=0 AND device_expires_at>?").all(room.slug,Date.now()) as Pair[];
-  return rows.filter(p => (p.kind !== "phone" || phoneCameraAllowed(p.user_id)) && room.seats.some(s => s.seat === p.seat && s.userId === p.user_id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at, kind:p.kind ?? "phone", ...(p.follow_of ? { follow:true } : {}) }));
+  return rows.filter(p => room.seats.some(s => s.seat === p.seat && s.userId === p.user_id) && phonePairMayPublish(database(), p.id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at, kind:p.kind ?? "phone", ...(p.follow_of ? { follow:true } : {}) }));
 }
 export function limitPhoneAttempts(request: Request, slug: string) {
   const db = database(); const now = Date.now();
@@ -303,6 +338,7 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     p = db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND used_at IS NOT NULL AND revoked=0 AND device_expires_at>?").get(device.id,now) as Pair | undefined;
     if (!p || p.slug !== slug || JSON.stringify(claimsFor(p,p.device_expires_at)) !== JSON.stringify(device)) return invalid();
     if (!isRemoteDuelAccount(db, p.user_id) || phoneRefused(db, p)) return null;
+    if (!phonePairMayPublish(db, p.id, now)) return invalid();
   } else {
     const link = typeof body.pair === "string" ? linkClaims(body.pair) : null;
     // The checks and the redemption are one write transaction: a Revoke or a camera choice comes before or after, never between.
@@ -312,7 +348,7 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
       else if (typeof body.code === "string" && /^[A-Z2-9]{8}$/.test(body.code)) p = db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND code_hash=? AND revoked=0 AND used_at IS NULL AND expires_at>?").get(slug,hash(body.code),now) as Pair | undefined;
       if (!p || p.revoked || p.used_at || p.expires_at <= now || (link && (!!p.follow_of !== link.follow || JSON.stringify(claimsFor(p,p.expires_at)) !== JSON.stringify(link.claims)))) return invalid();
       if (!isRemoteDuelAccount(db, p.user_id) || phoneRefused(db, p)) return null;
-      member(p);
+      if (!phonePairMayPublish(db, p.id, now)) return invalid();
       assertFollowPair(db, p, now);
       const result = db.prepare("UPDATE remote_phone_pairs SET used_at=? WHERE id=? AND used_at IS NULL AND revoked=0 AND expires_at>?").run(now,p.id,now);
       if (result.changes !== 1) return invalid();
@@ -326,7 +362,6 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     if (!redeemed) return null;
     p = redeemed;
   }
-  member(p);
   const c = phoneConfig();
   await makeRoomForPlayer(slug, phoneIdentity(p.id));
   const token = new AccessToken(c.key,c.secret,{ identity:phoneIdentity(p.id), name:p.kind === "desktop" ? "Desktop camera" : "Phone camera", ttl:30,
@@ -334,8 +369,8 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
   token.addGrant({roomJoin:true,room:`remote-${slug}`,canPublish:true,canSubscribe:false,canPublishData:true,
     canPublishSources:[TrackSource.CAMERA],canUpdateOwnMetadata:false});
   const jwt = await token.toJwt();
-  // No `await` after this read: a Revoke, Leave or lost owner rule that came in while this request waited wins.
-  if (!isPhonePairActive(db, claimsFor(p, p.device_expires_at))) {
+  // No `await` after this read: a Revoke, Leave, Quit, camera choice, idle close or lost owner rule that came in wins.
+  if (!phonePairMayPublish(db, p.id)) {
     db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=?").run(p.id);
     await cleanupPhones(slug).catch(() => undefined); // Pending rows are retried by the cleanup loop.
     return invalid();
@@ -356,7 +391,7 @@ export function companionSeat(slug: string, token: unknown) {
   const p = claims?.slug === slug ? db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND slug=? AND revoked=0").get(claims.id, slug) as Pair | undefined : undefined;
   const expires = p && (device ? p.device_expires_at : p.expires_at);
   if (!p || !expires || expires <= now || !!p.used_at !== !!device || JSON.stringify(claimsFor(p, expires)) !== JSON.stringify(claims)
-    || (link && !!p.follow_of !== link.follow) || !isRemoteDuelAccount(db, p.user_id) || phoneRefused(db, p)) { invalid(); throw new Error("unreachable"); }
+    || (link && !!p.follow_of !== link.follow) || !isRemoteDuelAccount(db, p.user_id) || phoneRefused(db, p) || !phonePairMayPublish(db, p.id, now)) { invalid(); throw new Error("unreachable"); }
   if (!device) assertFollowPair(db, p, now);
   return { userId: p.user_id, seat: p.seat, guildId: p.guild_id, pairId: p.id };
 }
@@ -369,8 +404,16 @@ export async function setCameraMode(room:RemoteRoom,userId:number,mode:unknown) 
   // "off": the player stopped the webcam companion; a remembered PC waits until they choose the webcam again.
   remoteAssert(mode === "manual" || mode === "webcam" || (mode === "off" && cameraDevicesEnabled()), "Invalid camera mode");
   if(mode === "manual" || mode === "off") await removePhones(room.slug,userId);
-  else { endFollows(database(), userId); await cleanupUserPhones(userId); }
-  database().prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,?) ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode=excluded.mode").run(room.slug,userId,room.mySeat,mode);
+  const db = database();
+  db.transaction(() => {
+    // Webcam closes an open QR code and any phone of this seat, and ends the follows of this table's chain.
+    if (mode === "webcam") {
+      endFollows(db, userId, room.slug);
+      db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND kind='phone' AND revoked=0").run(room.slug,userId);
+    }
+    db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,?) ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode=excluded.mode").run(room.slug,userId,room.mySeat,mode);
+  }).immediate();
+  await cleanupUserPhones(userId);
 }
 
 /** One unref'd maintenance loop per web process, including idle closures made by the WS process. */
@@ -390,7 +433,8 @@ export function startPhoneCleanup() {
           WHERE t.slug=remote_phone_pairs.slug AND t.status!='ended' AND (t.last_event_at>? OR ${REMOTE_NO_IDLE_LIMIT_SQL})
           AND s.user_id=remote_phone_pairs.user_id AND s.seat=remote_phone_pairs.seat))`).run(now,now,now-10*60_000);
       // A user taken off the owner list loses the phone even when it asks for nothing.
-      for(const p of db.prepare("SELECT * FROM remote_phone_pairs WHERE revoked=0 AND kind='phone'").all() as Pair[])phoneRefused(db,p);
+      for(const {user_id} of db.prepare("SELECT user_id FROM remote_phone_pairs WHERE revoked=0 AND kind='phone' UNION SELECT user_id FROM remote_phone_modes WHERE mode='phone'").all() as {user_id:number}[])
+        if(!phoneCameraAllowed(user_id))dropPhones(db,user_id);
       // OSS 1.13 does not enforce revokeTokenTs. Rejoined revoked identities remain untrusted
       // to subscribers and are removed again here, including server-refreshed JWTs.
       const revoked=db.prepare("SELECT * FROM remote_phone_pairs WHERE revoked=1 AND used_at IS NOT NULL").all() as Pair[];
@@ -481,12 +525,13 @@ function activitySeat(db: ReturnType<typeof database>, userId: number, guildId: 
 /** A phone of this user can still follow into this table. */
 const phoneFollows = (db: ReturnType<typeof database>, slug: string, userId: number) => !!db.prepare(`SELECT 1 FROM remote_rematches r
   JOIN remote_tables o ON o.id=r.table_id JOIN remote_phone_pairs p ON p.slug=o.slug
-  WHERE r.new_slug=? AND p.user_id=? AND p.used_at IS NOT NULL AND p.table_ended_at>?
-  AND NOT EXISTS(SELECT 1 FROM remote_events e WHERE e.table_id=o.id AND e.user_id=p.user_id AND json_extract(e.action_json,'$.type')='player.leave')`).get(slug, userId, Date.now() - PHONE_FOLLOW_WINDOW_MS);
+  WHERE r.new_slug=? AND p.user_id=? AND p.used_at IS NOT NULL AND p.table_ended_at>?`).get(slug, userId, Date.now() - PHONE_FOLLOW_WINDOW_MS);
 /** Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera, a stopped camera or a phone on its way. */
 const wantsWebcam = (db: ReturnType<typeof database>, slug: string, userId: number) => {
   const mode = seatMode(db, slug, userId);
-  return mode === undefined ? !phoneFollows(db, slug, userId) : mode === "webcam";
+  // A phone choice of a user who may not use a phone does not count.
+  if (mode === "phone" && !phoneCameraAllowed(userId)) return true;
+  return mode === undefined ? !(phoneCameraAllowed(userId) && phoneFollows(db, slug, userId)) : mode === "webcam";
 };
 async function participantPresent(slug: string, identity: string) {
   try { return (await service().listParticipants(`remote-${slug}`)).some(p => p.identity === identity); }
@@ -608,7 +653,7 @@ export function previewPair(slug: string, token: unknown, credential?: unknown) 
   const db = database();
   const p = claims?.slug === slug ? db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND slug=?").get(claims.id, slug) as Pair | undefined : undefined;
   if (!p || p.revoked || p.used_at || p.expires_at <= Date.now() || JSON.stringify(claimsFor(p, p.expires_at)) !== JSON.stringify(claims)
-    || !!p.follow_of !== link!.follow || phoneRefused(db, p)) return invalid();
+    || !!p.follow_of !== link!.follow || phoneRefused(db, p) || !phonePairMayPublish(db, p.id)) return invalid();
   const room = member(p); if (!room) throw new Error("unreachable");
   assertFollowPair(db, p);
   let trusted = false;

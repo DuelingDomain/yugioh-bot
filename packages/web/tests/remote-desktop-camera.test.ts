@@ -240,10 +240,8 @@ it("a live camera follows its player between a voice table and a solo table with
   await setCameraMode(room(), 101, "webcam");
   const phone = await link(solo, "phone");
   expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
-  // A phone pair stays even when the seat's mode says webcam.
-  await setCameraMode(room(), 101, "webcam");
-  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
   const phoneDevice = (await redeem(solo, phone)).device;
+  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
   // A phone camera cannot follow.
   expect((await follow(phoneDevice)).status).toBe(401);
   await link(solo);

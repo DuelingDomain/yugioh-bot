@@ -1,7 +1,6 @@
 import { RoomServiceClient } from "livekit-server-sdk";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
-import { phoneCameraAllowed } from "@yugidraft/shared/access/owner-access";
-import { createRemoteDuelService, REMOTE_SPECTATOR_CAP } from "@yugidraft/shared/services";
+import { createRemoteDuelService, phonePairMayPublish, REMOTE_SPECTATOR_CAP } from "@yugidraft/shared/services";
 import { remoteAssert } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 
@@ -42,10 +41,8 @@ async function reconcile(sdk: RoomServiceClient, slug: string) {
   // Deleted accounts lose their pairing rows. Discover orphaned SFU identities here so
   // deleting credentials also disconnects old phones, including refreshed-token rejoins.
   const pairsExist = db.prepare("select 1 from sqlite_master where type='table' and name='remote_phone_pairs'").get();
-  const phones = new Set(pairsExist ? (db.prepare(`select p.id,p.kind,p.user_id from remote_phone_pairs p
-    join remote_tables t on t.slug=p.slug join remote_seats s on s.table_id=t.id and s.user_id=p.user_id and s.seat=p.seat
-    where p.slug=? and p.revoked=0 and p.used_at is not null and p.device_expires_at>?`).all(slug,Date.now()) as {id:string;kind:string;user_id:number}[])
-    .filter(p=>p.kind!=="phone" || phoneCameraAllowed(p.user_id)).map(p=>`remote-phone-${p.id}`) : []);
+  const phones = new Set((pairsExist ? db.prepare("select id from remote_phone_pairs where slug=? and revoked=0 and used_at is not null").all(slug) as {id:string}[] : [])
+    .filter(p=>phonePairMayPublish(db,p.id)).map(p=>`remote-phone-${p.id}`));
   const stale = inRoom.filter(identity => { const user = userOf(identity, SPECTATOR); return (user !== null && !slots.has(user)) || noSeat(identity) || (identity.startsWith("remote-phone-") && !phones.has(identity)); });
   await Promise.all([...stale.map(identity => drop(sdk, room, identity)), ...inVoice.filter(noSeat).map(identity => drop(sdk, voice, identity))]);
   return inRoom.filter(identity => !stale.includes(identity));
