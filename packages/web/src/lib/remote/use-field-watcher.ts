@@ -198,14 +198,14 @@ export function useFieldWatcher(options:UseFieldWatcherOptions) {
     setOn(on);
     saveTableTapChoice(on?'keep':'switch',options.playerId,reason,options.detectionDefault,options.duelKey);
   },[options.playerId,options.detectionDefault,options.duelKey]);
-  // `placed` is true from the calibration dialog; a side flip keeps it, and a grid moved off the first guess counts too.
+  // Only the standalone lab saves by corners alone. Direction and mirror edits preserve the table’s confirmation state.
   const setCalibration=useCallback((grid?:FieldCalibration,markPlaced?:boolean)=>{
-    const next=!!grid&&(markPlaced??(!aspectChanged&&(placedRef.current||isPlacedCalibration(grid))));
+    const next=!!grid&&(markPlaced??(!aspectChanged&&(placedRef.current||lab&&isPlacedCalibration(grid))));
     if(markPlaced===true)setAspectChanged(false);
     gridRef.current=grid;setGrid(grid);setPlaced(next);placedRef.current=next;watcher.current?.setCalibration(grid);clipCalibration(grid);save(grid,next,markPlaced===true);
     // Zones confirmed at the table finish the setup, as in the lobby.
     if(markPlaced===true&&latest.current.owner)markDuelcamSetupCompleted(latest.current.playerId);
-  },[save,aspectChanged]);
+  },[save,aspectChanged,lab]);
   useEffect(()=>{
     setSnapshot(initial);
     if(!tracking&&!calibrationNeeded)return;
