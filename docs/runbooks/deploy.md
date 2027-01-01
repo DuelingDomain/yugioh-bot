@@ -13,7 +13,7 @@ Builds ARM64 images in Actions, pushes them to GHCR, then updates the production
 | Automatic | After a green **Test** push run on `main`. Waits up to 3600 s for idle duels. Skips a run if a newer one is queued |
 | Manual | Inputs `ref` (required), `force` (deploy during live games), `rollback` (older SHA) |
 
-Group `deploy-production`, queue max. [GHCR cleanup](ghcr-cleanup.md) uses the same group.
+Main push Test runs queue without cancelling running or pending gates. Deploy uses group `deploy-production`, queue max. [GHCR cleanup](ghcr-cleanup.md) uses the same group.
 
 ## What it changes
 
@@ -48,7 +48,9 @@ gh run list -R DuelingDomain/yugioh-bot --workflow deploy.yml --limit 5
 curl -s -o /dev/null -w '%{http_code}\n' https://app.duelingdomain.com/sign-in   # expect 200
 ```
 
-The run log prints `Production deployed SHA`. On the VM: `docker compose -f docker-compose.yml ps`.
+The run log prints `Production deployed SHA`. When Deploy completes, **Full Suite** checks the target of that attempt if `Deploy over SSH` succeeded. This includes manual releases, rollbacks and releases where retention or Sentry later failed. A skipped Deploy or a retry of reporting alone starts no tests. See [Test and nightly](test-and-nightly.md#schedule--triggers).
+
+On the VM: `docker compose -f docker-compose.yml ps`.
 
 ## When it fails
 

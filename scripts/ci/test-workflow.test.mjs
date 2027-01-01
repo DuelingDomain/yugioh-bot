@@ -509,12 +509,48 @@ test('identical tree proofs still cover trusted non-engine pushes and require pr
   assert.equal(gate(results, 'push'), 0);
 });
 
-test('Full Suite uses the same tests on every main push and has no production publish or Deploy trigger', () => {
+test('main Test keeps pending pushes across older reruns and only ordinary PRs cancel', () => {
+  const concurrency = testWorkflow.concurrency;
+  assert.match(concurrency.group, /github.event_name == 'push' && 'main-release'/);
+  assert.match(concurrency.queue, /github.event_name == 'push' && 'max'/);
+  assert.match(concurrency['cancel-in-progress'], /github.event_name == 'pull_request'/);
+  assert.doesNotMatch(concurrency['cancel-in-progress'], /push/);
+  assert.match(concurrency.group, /inputs.full_suite && format\('call-\{0\}', github.run_id\)/);
+  assert.equal(workflow('deploy').concurrency.queue, 'max');
+});
+
+test('card merges serialize across branches and wait without exposing the merge token', () => {
+  const card = workflow('card-data-automerge');
+  const job = card.jobs.merge;
+  assert.equal(card.permissions.actions, 'read');
+  assert.deepEqual(job.concurrency, { group: 'card-data-automerge', 'cancel-in-progress': false, queue: 'max' });
+  assert.match(job.steps.at(-2).run, /release-idle.mjs wait/);
+  assert.equal(job.steps.at(-2).env.GH_TOKEN, '${{ github.token }}');
+  assert.equal(job.steps.at(-1).env.GH_TOKEN, '${{ secrets.ENGINE_DATA_PR_TOKEN }}');
+});
+
+test('Full Suite checks out only the confirmed Deploy attempt target and cannot publish or trigger Deploy', () => {
   const full = workflow("full-suite");
-  assert.deepEqual(full.on, { push: { branches: ['main'] } });
-  assert.equal(full.concurrency['cancel-in-progress'], true);
-  assert.notEqual(full.concurrency.group, testWorkflow.concurrency.group);
-  assert.match(testWorkflow.concurrency.group, /github\.event_name/);
+  assert.deepEqual(full.on, { workflow_run: { workflows: ['Deploy'], types: ['completed'], branches: ['main'] } });
+  assert.equal(full.concurrency, undefined);
+  assert.equal(workflow('deploy').jobs.deploy.steps[0].name, 'Validate prepare commit output ${{ needs.prepare.outputs.commit }}');
+  const release = full.jobs.release;
+  assert.doesNotMatch(JSON.stringify(release), /conclusion == 'success'|head_sha/);
+  assert.match(release.steps.find(step => step.id === 'target').run, /release-idle.mjs target/);
+  assert.equal(release.steps.at(-1)['continue-on-error'], true);
+  assert.equal(full.jobs.suites.with.ref, '${{ needs.release.outputs.commit }}');
+  assert.match(full.jobs.suites.if, /commit != ''/);
+  assert.equal(testWorkflow.on.workflow_call.inputs.ref.type, 'string');
+  const ref = '${{ inputs.ref || github.sha }}';
+  for (const [name, job] of Object.entries(jobs)) {
+    if (['production-bundle', 'nduel-nightly'].includes(name)) continue;
+    for (const checkout of job.steps?.filter(step => step.name === 'Checkout') ?? []) {
+      assert.equal(checkout.with.ref, '${{ inputs.ref }}', name);
+    }
+  }
+  assert.equal(jobs['production-voice-assets'].with.ref, ref);
+  assert.equal(jobs['production-dry-run'].env.DEPLOY_COMMIT, ref);
+  assert.match(testWorkflow.env.CI_FULL_SUITE, /inputs.full_suite/);
   assert.deepEqual(testWorkflow.on.schedule, [{ cron: '17 3 * * *' }]);
   assert.equal(full.jobs.suites.uses, './.github/workflows/test.yml');
   assert.equal(full.jobs.suites.with.full_suite, true);
@@ -533,22 +569,24 @@ test('Full Suite uses the same tests on every main push and has no production pu
   assert.equal(gate(results, 'full_suite'), 0);
 });
 
-test('Full Suite creates one labeled red issue, updates it, and closes it after a current main pass', async () => {
+test('Full Suite creates one labeled red issue, updates it, and closes it only for the current deployment', async () => {
   const report = workflow("full-suite").jobs.report;
   assert.equal(report.permissions.issues, 'write');
   assert.match(report.if, /!cancelled\(\)/);
-  const { script } = report.steps[0].with;
+  assert.equal(report.concurrency.queue, 'max');
+  assert.match(report.steps.at(-2).run, /release-idle.mjs current/);
+  assert.equal(report.steps.at(-1).env.TESTED_SHA, '${{ needs.release.outputs.commit }}');
+  const { script } = report.steps.at(-1).with;
   const execute = new (Object.getPrototypeOf(async function () {}).constructor)('github', 'context', 'process', script);
   const sha = 'a'.repeat(40);
   const label = 'ci-full-suite-red';
   const runUrl = 'https://github.com/owner/repo/actions/runs/123';
-  const context = { sha, runId: 123, serverUrl: 'https://github.com', repo: { owner: 'owner', repo: 'repo' } };
-  const run = async (result, open = [], main = sha) => {
+  const context = { sha: 'c'.repeat(40), runId: 123, serverUrl: 'https://github.com', repo: { owner: 'owner', repo: 'repo' } };
+  const run = async (result, open = [], production = sha) => {
     const changes = [];
     const github = {
       paginate: (method, options) => method(options),
       rest: {
-        repos: { getBranch: async () => ({ data: { commit: { sha: main } } }) },
         actions: { listJobsForWorkflowRun: async ({ run_id }) => {
           assert.equal(run_id, context.runId);
           return [{ name: 'Engine tests (1/8)', conclusion: 'failure', html_url: `${runUrl}/job/5` },
@@ -567,7 +605,7 @@ test('Full Suite creates one labeled red issue, updates it, and closes it after 
         },
       },
     };
-    await execute(github, context, { env: { FULL_SUITE_RESULT: result } });
+    await execute(github, context, { env: { FULL_SUITE_RESULT: result, TESTED_SHA: sha, PRODUCTION_SHA: production } });
     return changes;
   };
   const created = await run('failure', [{ pull_request: {} }]);
