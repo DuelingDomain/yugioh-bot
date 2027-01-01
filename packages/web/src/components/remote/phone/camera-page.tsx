@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PhoneCamera, forgetPhonePass, initialPhoneState } from "@/lib/remote/phone-capture";
+import { PhoneCameraSession, forgetPhonePass, initialSessionState } from "@/lib/remote/phone-camera-session";
 import { PHONE_ZONES, type PhoneZone } from "@/lib/remote/phone-protocol";
 import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
 import { previewLink, type LinkPreview } from "@/lib/remote/camera-device-client";
@@ -43,13 +43,13 @@ function Notice({ recorded }: { recorded?: boolean }) {
 }
 
 export function PhoneCameraPage({ slug }: { slug: string }) {
-  const [camera, setCamera] = useState<PhoneCamera | null>(null);
+  const [camera, setCamera] = useState<PhoneCameraSession | null>(null);
   const [code, setCode] = useState("");
   const [zone, setZone] = useState<PhoneZone>("M1");
   const [torch, setTorch] = useState(false);
   const [locked, setLocked] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
-  const state = useSyncExternalStore(camera?.subscribe ?? (() => () => undefined), camera?.getSnapshot ?? (() => initialPhoneState), () => initialPhoneState);
+  const state = useSyncExternalStore(camera?.subscribe ?? (() => () => undefined), camera?.getSnapshot ?? (() => initialSessionState), () => initialSessionState);
   // "link": the page opened with a camera link and connects by itself; the code form shows only when that fails.
   // "confirm": a camera link waits for one Start click that names the seat owner and the table, so nobody streams to a stranger's seat by accident.
   // "linkerror": the link could not be read (network, server); Try again reads it again.
@@ -78,7 +78,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   useEffect(() => {
     setHandheld(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
     const token = pairFromUrl(); linkToken.current = token;
-    const cam = new PhoneCamera(slug); setCamera(cam);
+    const cam = new PhoneCameraSession(slug); setCamera(cam);
     // Connect by itself only on a page the person sees: a prerendered or background page would use up the one-time link.
     // A phone link always waits for the Start click, also in a browser that remembers this player.
     const start = () => { if (token) readLink(token); else if (sessionStorage.getItem(`remote-phone:${slug}`)) void cam.connect(); };

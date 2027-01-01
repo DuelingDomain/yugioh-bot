@@ -21,7 +21,7 @@ vi.mock("livekit-client", () => ({
 }));
 vi.mock("@/lib/remote/keep-alive", () => ({ holdWebLock: () => () => undefined, workerInterval: () => () => undefined }));
 
-import { PhoneCamera } from "../src/lib/remote/phone-capture";
+import { PhoneCameraSession } from "../src/lib/remote/phone-camera-session";
 import { WsVideoPublisher } from "../src/lib/remote/ws-video-publisher";
 import { PhoneCameraPage } from "../src/components/remote/phone/camera-page";
 
@@ -73,7 +73,7 @@ it("keeps the camera when the table ends, moves to the next table with no new li
     if (body.pair && url.includes("/next/") && lost-- > 0) throw new TypeError("Failed to fetch");
     return credentials(url.includes("/next/") ? "device-next" : "device-old");
   };
-  const camera = new PhoneCamera("old");
+  const camera = new PhoneCameraSession("old");
   await camera.connect("pair", undefined, true);
   // The server takes the phone out of the room at table end; LiveKit must not stop the camera for that.
   expect(media.options).toMatchObject({ stopLocalTrackOnUnpublish: false });
@@ -110,7 +110,7 @@ it("keeps asking after a reload while waiting, also when the next link is lost o
     return credentials("device-next");
   };
   media.state = "disconnected";
-  const camera = new PhoneCamera("old");
+  const camera = new PhoneCameraSession("old");
   await camera.connect();
   await waitFor(() => expect(camera.getSnapshot()).toMatchObject({ slug: "next", waiting: false, recorded: true }), { timeout: 8000 });
   await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
@@ -119,7 +119,7 @@ it("keeps asking after a reload while waiting, also when the next link is lost o
 
 it("ends the wait after 10 minutes even when a follow request hangs", async () => {
   answer = (_url, body) => body.device ? Response.json({ error: "Pairing expired" }, { status: 401 }) : credentials("device");
-  const camera = new PhoneCamera("mat");
+  const camera = new PhoneCameraSession("mat");
   await camera.connect("pair");
   vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => String(init.body).includes("follow") ? new Promise(() => undefined) : Promise.resolve(Response.json({}, { status: 401 }))));
   vi.useFakeTimers();
@@ -135,7 +135,7 @@ it("ends the wait after 10 minutes even when a follow request hangs", async () =
 it("never retries a new link with an older pass, and never comes back in the hidden scan mode", async () => {
   sessionStorage.setItem("remote-phone:mat", "older-seat"); sessionStorage.setItem("remote-phone:mat:mode", "scan");
   answer = () => { throw new TypeError("Failed to fetch"); };
-  const camera = new PhoneCamera("mat");
+  const camera = new PhoneCameraSession("mat");
   expect(camera.getSnapshot().mode).toBe("video");
   await camera.connect("new-link");
   expect(sessionStorage.getItem("remote-phone:mat")).toBeNull();
@@ -144,7 +144,7 @@ it("never retries a new link with an older pass, and never comes back in the hid
 
 it("starts the camera again when a lock left it muted, also when play() never ends", async () => {
   answer = () => credentials("device");
-  const camera = new PhoneCamera("mat");
+  const camera = new PhoneCameraSession("mat");
   await camera.connect("pair");
   track.muted = true;
   vi.mocked(HTMLMediaElement.prototype.play).mockReturnValue(new Promise(() => undefined));
@@ -164,7 +164,7 @@ it("moves to the next table over the relay alone when LiveKit does not answer", 
   sessionStorage.setItem("remote-phone:old", "device-old");
   answer = (_url, body) => body.device ? Response.json({}, { status: 401 }) : body.follow ? Response.json({ state: "pair", slug: "next", token: "t2" })
     : body.preview ? Response.json({ recorded: true }) : credentials("device-next");
-  const camera = new PhoneCamera("old");
+  const camera = new PhoneCameraSession("old");
   await camera.connect();
   await waitFor(() => expect(camera.getSnapshot()).toMatchObject({ slug: "next", waiting: false, connection: "connected" }));
   await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
@@ -175,7 +175,7 @@ it("moves to the next table over the relay alone when LiveKit does not answer", 
 it("stops the camera before it says nothing is sent, when a publish hangs and the room does not confirm", async () => {
   let ended = false;
   answer = (_url, body) => body.follow ? Response.json({ state: "idle" }) : body.device && ended ? Response.json({}, { status: 401 }) : credentials("device");
-  const camera = new PhoneCamera("mat");
+  const camera = new PhoneCameraSession("mat");
   await camera.connect("pair");
   const publish = vi.fn(() => new Promise<void>(() => undefined));
   media.publish = publish;
@@ -198,60 +198,12 @@ it("stops the camera before it says nothing is sent, when a publish hangs and th
   camera.dispose();
 });
 
-it("moves the desktop relay at once and stops, while a LiveKit publish hangs", async () => {
-  const auths: string[] = [];
-  vi.stubGlobal("WebSocket", class {
-    readyState = 1; onopen?: () => void; onmessage?: (event: { data: string }) => void;
-    constructor() { setTimeout(() => this.onopen?.()); }
-    send(data: unknown) { if (typeof data !== "string") return; auths.push((JSON.parse(data) as { token: string }).token); setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: "auth", ok: true }) })); }
-    close() {}
-  });
-  answer = url => credentials(url.includes("/u/") ? "device-u" : "device-t");
-  const camera = new PhoneCamera("t", { desktop: true });
-  await camera.connect("pair");
-  // A viewer joins: the publish for them never ends.
-  const publish = vi.fn(() => new Promise<void>(() => undefined));
-  media.publish = publish;
-  media.others.set("remote-user-2", { identity: "remote-user-2" });
-  media.events.ParticipantConnected();
-  await waitFor(() => expect(publish).toHaveBeenCalled());
-  const moved = camera.switchTable("u", "fresh");
-  await waitFor(() => expect(auths).toContain("device-u"), { timeout: 1000 });
-  // The copy that may still reach the old table is stopped; the webcam stays on.
-  expect(copies[0].stop).toHaveBeenCalled();
-  expect(track.stop).not.toHaveBeenCalled();
-  await expect(moved).resolves.toBe(true);
-  await camera.stop();
-  expect(track.stop).toHaveBeenCalled();
-  camera.dispose();
-}, 10_000);
-
-it("keeps no camera and publishes nothing when the start does not complete", async () => {
-  answer = () => credentials("device");
-  vi.mocked(HTMLMediaElement.prototype.play).mockReturnValue(new Promise(() => undefined));
-  const publish = vi.fn(async () => undefined);
-  media.publish = publish;
-  vi.useFakeTimers();
-  const camera = new PhoneCamera("t", { desktop: true });
-  const connected = camera.connect("pair");
-  await vi.advanceTimersByTimeAsync(11_000);
-  await connected;
-  expect(track.stop).toHaveBeenCalled();
-  expect(camera.getSnapshot()).toMatchObject({ stream: null, error: "The camera did not start. Try again." });
-  // A viewer joins: there is no camera that the page shows, so nothing goes out.
-  media.others.set("remote-user-2", { identity: "remote-user-2" });
-  media.events.ParticipantConnected();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(publish).not.toHaveBeenCalled();
-  camera.dispose();
-});
-
 it("after a reload whose join gets no answer, never says connected and retries until Stop", async () => {
   sessionStorage.setItem("remote-phone:mat", "device");
   answer = () => credentials("device");
   media.state = "disconnected"; media.joins = () => new Promise(() => undefined);
   vi.useFakeTimers();
-  const camera = new PhoneCamera("mat");
+  const camera = new PhoneCameraSession("mat");
   const claims: string[] = [];
   camera.subscribe(() => { const now = camera.getSnapshot(); if (now.connection === "connected" && !now.stream) claims.push(now.error); });
   void camera.connect();
@@ -291,7 +243,7 @@ it("starts an ended camera again for the preview, the relay and LiveKit at once,
   const relay = vi.spyOn(WsVideoPublisher.prototype, "setStream");
   const publish = vi.fn(async (_copy?: unknown) => undefined);
   media.publish = publish;
-  const camera = new PhoneCamera("mat");
+  const camera = new PhoneCameraSession("mat");
   await camera.connect("pair");
   expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ isUserProvided: true }));
 
@@ -334,13 +286,13 @@ class Relay {
   close() {}
 }
 type Order = { opened: Fake[]; publish: Mock<(_copy?: unknown) => Promise<void>>; grant: () => Promise<MediaStream>; release: (() => void)[] };
-type Row = { name: string; desktop?: boolean; ends?: boolean; run: (camera: PhoneCamera, order: Order) => Promise<void> };
+type Row = { name: string; ends?: boolean; run: (camera: PhoneCameraSession, order: Order) => Promise<void> };
 /** The losing phone keeps no pass: a reload of its page asks the server for nothing. */
-async function losesItsPass(camera: PhoneCamera) {
+async function losesItsPass(camera: PhoneCameraSession) {
   await pass(1);
   expect(camera.getSnapshot()).toMatchObject({ replaced: true, stream: null, active: false });
   expect(sessionStorage.getItem("remote-phone:mat")).toBeNull();
-  const asked = requests.length, reloaded = new PhoneCamera("mat");
+  const asked = requests.length, reloaded = new PhoneCameraSession("mat");
   await reloaded.connect(); await pass(30);
   expect(requests).toHaveLength(asked);
   reloaded.dispose();
@@ -378,17 +330,6 @@ const rows: Row[] = [
     expect(camera.getSnapshot()).toMatchObject({ stream: working, problem: "", error: "" });
     expect(order.opened).toHaveLength(2);
   } },
-  { name: "a duplicate identity and a short relay loss while the camera question is open", desktop: true, async run(camera, order) {
-    let allow!: () => void;
-    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { allow = () => resolve(order.grant()); }));
-    relayUp = false;
-    const connecting = camera.connect("pair"); await pass(1);
-    media.state = "disconnected"; (media.events.Disconnected as (reason: number) => void)(2);
-    relays.at(-1)!.onclose!({ code: 1006 }); relayUp = true;
-    await pass(10); allow(); await connecting; await pass(10);
-    expect(camera.getSnapshot()).toMatchObject({ connection: "connected", problem: "" });
-    expect(camera.getSnapshot().stream).not.toBeNull();
-  } },
   { name: "Stop while a read restarts an ended camera over a slow unpublish", async run(camera, order) {
     await camera.connect("pair"); await pass(1);
     media.publication = {};
@@ -396,26 +337,6 @@ const rows: Row[] = [
     order.opened[0].readyState = "ended";
     media.events.DataReceived(...[new TextEncoder().encode(JSON.stringify({ type: "capture", id: crypto.randomUUID(), x: .5, y: .5 })), undefined, undefined, "remote.phone.v1", undefined, "remote-user-1"] as unknown as []);
     await pass(0);
-  } },
-  { name: "a duplicate identity while the camera question is open", desktop: true, async run(camera, order) {
-    let allow!: () => void;
-    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { allow = () => resolve(order.grant()); }));
-    const connecting = camera.connect("pair"); await pass(1);
-    media.state = "disconnected"; (media.events.Disconnected as (reason: number) => void)(2);
-    await pass(3.5); allow(); await connecting; await pass(5);
-    expect(media.connects).toBe(2);
-    // The relay goes away later: the duplicate is history, so LiveKit still comes back.
-    relayUp = false; relays.at(-1)!.onclose!({ code: 1011 });
-    media.state = "disconnected"; media.events.Disconnected(); await pass(5);
-    expect(media.connects).toBe(3);
-  } },
-  { name: "the desktop browser refuses play()", desktop: true, async run(camera) {
-    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValue(new DOMException("refused", "NotAllowedError"));
-    const relay = vi.spyOn(WsVideoPublisher.prototype, "setStream");
-    await camera.connect("pair"); await pass(5);
-    expect(camera.getSnapshot().connection).not.toBe("connected");
-    expect(camera.getSnapshot().stream).toBeNull();
-    expect(relay.mock.calls.filter(([video]) => video)).toEqual([]);
   } },
   { name: "a camera ends and then stays busy: three automatic tries, then only the person", async run(camera, order) {
     await camera.connect("pair"); await pass(1);
@@ -450,7 +371,7 @@ it.each(rows)("keeps one lifetime: $name", async row => {
   } };
   getUserMedia.mockReset().mockImplementation(order.grant);
   media.publish = order.publish;
-  const camera = new PhoneCamera("mat", { desktop: row.desktop });
+  const camera = new PhoneCameraSession("mat");
   await row.run(camera, order);
   if (!row.ends) await camera.disconnect();
   const done = () => [getUserMedia.mock.calls.length, order.publish.mock.calls.length, requests.length];

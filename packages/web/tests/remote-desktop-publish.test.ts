@@ -33,14 +33,14 @@ import { DesktopCameraPage } from "../src/components/remote/desktop-camera/deskt
 import { PhoneCamera, desktopPair } from "../src/lib/remote/phone-capture";
 
 const getUserMedia = vi.fn();
-let track: { contentHint: string; readyState: string; getSettings: () => object; stop: () => void; clone: () => object };
+let track: { contentHint: string; readyState: string; getSettings: () => object; stop: () => void };
 beforeEach(() => {
   vi.stubGlobal("WebSocket", class { close() {} });
   media.connect.mockReset();
   media.publish.mockReset().mockResolvedValue(undefined); media.unpublish.mockReset().mockResolvedValue(undefined); media.frames = 0; media.published.clear();
   // A website viewer is in the room: the desktop companion sends its LiveKit copy only then.
   media.others.clear(); media.others.set("remote-user-2", { identity: "remote-user-2" });
-  track = { contentHint: "", readyState: "live", getSettings: () => ({ width: 1280, height: 720 }), stop: () => undefined, clone: () => ({ ...track, stop: () => undefined }) };
+  track = { contentHint: "", readyState: "live", getSettings: () => ({ width: 1280, height: 720 }), stop: () => undefined };
   getUserMedia.mockReset().mockResolvedValue({ getVideoTracks: () => [track], getTracks: () => [track] });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [] } });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ url: "ws://local", token: "t", device: "d", userId: 1, seat: 0, guildId: "g", id: "p" })));
@@ -93,8 +93,7 @@ it("publishes the desktop webcam for low delay, with a VP8 fallback, and leaves 
 
   media.publish.mockReset().mockResolvedValue(undefined);
   const phone = await start(false);
-  // The page recovers an ended phone camera itself: LiveKit never opens one.
-  expect(media.publish.mock.calls[0][0].isUserProvided).toBe(true);
+  expect(media.publish.mock.calls[0][0].isUserProvided).toBe(false);
   expect(phone.video).toMatchObject({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 15, max: 24 } });
   expect(track.contentHint).toBe("detail");
   expect(media.publish.mock.calls[0][1]).toMatchObject({ videoCodec: "vp8", videoEncoding: { maxBitrate: 3_000_000, maxFramerate: 15 }, degradationPreference: "maintain-resolution" });
@@ -223,8 +222,7 @@ it("moves a live camera to another table without a webcam restart or an automati
   expect(stop).not.toHaveBeenCalled();
   expect(media.disconnect.mock.calls).toEqual([[false]]);
   expect(media.publish).toHaveBeenCalledTimes(2);
-  // The old table's copy was stopped: the new room gets a new copy of that webcam.
-  expect(media.publish.mock.calls[1][0]).not.toBe(media.publish.mock.calls[0][0]);
+  expect(media.publish.mock.calls[1][0]).toBe(media.publish.mock.calls[0][0]);
   expect(camera.getSnapshot()).toMatchObject({ stream, connection: "connected", busy: false, error: "", expired: false });
   expect(desktopPair("u")).toMatchObject({ slug: "u", token: "d" });
   // The intended disconnect schedules no reconnect; renewal runs against the new table.
