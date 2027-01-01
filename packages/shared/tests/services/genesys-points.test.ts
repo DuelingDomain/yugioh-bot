@@ -37,7 +37,8 @@ function setup() {
   return { db, catalog, urls, payload: (value: unknown) => { payload = value; }, fail: () => { ok = false; } };
 }
 
-describe("Genesys points snapshots", () => {
+// Each first sync writes 14,615 cards in batches with pauses.
+describe("Genesys points snapshots", { timeout: 60_000 }, () => {
   it("accepts missing points only within a complete misc response and hashes list contents consistently", () => {
     const payload = completeSnapshot();
     const first = parseGenesysPointsSnapshot(payload);
@@ -141,7 +142,7 @@ describe("Genesys points snapshots", () => {
     const changed = completeSnapshot();
     changed.data.pop();
     const snapshot = parseGenesysPointsSnapshot(changed, { expectedRevision: first.revision });
-    expect(() => publishGenesysPointsSnapshot(db, snapshot, { cacheCards: () => {}, canonicalId: code => code }))
+    expect(() => publishGenesysPointsSnapshot(db, snapshot, { canonicalId: code => code }))
       .toThrow(/incomplete card list/);
     expect(createGenesysPointsReader(db).list()).toEqual(first);
   });
@@ -249,6 +250,284 @@ describe("Genesys points snapshots", () => {
     const reader = createGenesysPointsReader(db);
     expect(reader.list()).toEqual(list);
     expect(reader.points([1])).toEqual(new Map([[1, 5]]));
+  });
+
+  const withText = (payload: ReturnType<typeof completeSnapshot>, desc: string) => {
+    const next = structuredClone(payload);
+    for (const card of next.data) Object.assign(card, { desc });
+    return next;
+  };
+  const state = (db: Database.Database) => db.prepare(`select (select revision from card_catalog_revision) as catalog,
+    (select revision || synced_at from genesys_points_meta) as list, (select generation from genesys_sync_state) as generation`).get();
+  /** A service whose response arrives when `release()` runs, like a second worker or a slow request. */
+  const delayed = (db: Database.Database, payload: unknown, identityCatalog = new Map<number, { name: string; type: number; alias?: number }>()) => {
+    // The request can start after release() is called, so the gate exists before it.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const catalog = createCardCatalogService(db, { identityCatalog, fetch: async () => {
+      await gate;
+      return { ok: true, status: 200, json: async () => payload };
+    } });
+    return { catalog, release };
+  };
+  const until = async (done: () => boolean) => { while (!done()) await new Promise(resolve => setTimeout(resolve, 1)); };
+
+  it("publishes a list at once, writes card data in batches, and completes an interrupted or overtaken sync", async () => {
+    const { db, catalog, payload } = setup();
+    await catalog.syncGenesysPoints();
+    const changed = completeSnapshot();
+    changed.data[0].misc_info = [{ genesys_points: 7 }];
+    const approval = { effectiveDate: "2027-01-01", expectedRevision: parseGenesysPointsResponse(changed).revision };
+    const text = (id: number) => catalog.findByIds([id])[0].effectText;
+    const reader = createGenesysPointsReader(db);
+    const stopAtLastCard = () => db.exec(`create trigger stop_sync before update on card_catalog
+      when new.ygoprodeck_id = 14615 and new.effect_text is not old.effect_text begin select raise(abort, 'stopped'); end`);
+
+    // Earlier batches stay committed (one transaction for all cards would undo them); the list is complete.
+    payload(withText(changed, "New text"));
+    stopAtLastCard();
+    await expect(catalog.syncGenesysPoints(approval)).rejects.toThrow("stopped");
+    expect([text(1), text(14_615)]).toEqual(["New text", ""]);
+    expect(reader.list()).toMatchObject({ revision: approval.expectedRevision });
+    expect([reader.points([1]).get(1), reader.cardCount()]).toEqual([7, 14_615]);
+    // The next start completes the card data of the same list.
+    db.exec("drop trigger stop_sync");
+    await catalog.syncGenesysPoints({ onlyIfChanged: true });
+    expect(text(14_615)).toBe("New text");
+    const unchanged = state(db) as { catalog: number };
+    await catalog.syncGenesysPoints();
+    expect(state(db)).toMatchObject({ catalog: unchanged.catalog });
+
+    // A new card that joins a pointed card's family with other points: nothing of the list is written.
+    const conflict = withText(changed, "Rejected text");
+    const extra = sourceCard(20_010);
+    extra.card_images.push(changed.data[0].card_images[0]);
+    conflict.data.push(extra);
+    payload(conflict);
+    const beforeRejected = state(db);
+    await expect(catalog.syncGenesysPoints()).rejects.toThrow(/conflicting artwork points/);
+    expect(state(db)).toEqual(beforeRejected);
+    expect(reader.points([1]).get(1)).toBe(7);
+
+    // An older response does not publish after another sync did.
+    const slow = delayed(db, withText(changed, "Stale text"));
+    const late = expect(slow.catalog.syncGenesysPoints()).rejects.toThrow(/replaced this one/);
+    payload(withText(changed, "Fourth text"));
+    await catalog.syncGenesysPoints();
+    const beforeLate = state(db);
+    slow.release();
+    await late;
+    expect(state(db)).toEqual(beforeLate);
+
+    // An overtaken sync stops at a batch boundary, long before its last card.
+    payload(withText(changed, "Overtaken text"));
+    db.exec(`create trigger stale_write before update on card_catalog
+      when new.ygoprodeck_id = 14615 and new.effect_text = 'Overtaken text'
+      begin select raise(abort, 'stale write'); end`);
+    const overtaken = expect(catalog.syncGenesysPoints()).rejects.toThrow(/replaced this one/);
+    await until(() => text(1) === "Overtaken text");
+    payload(withText(changed, "Final text"));
+    await catalog.syncGenesysPoints();
+    await overtaken;
+    expect([text(1), text(14_615)]).toEqual(["Final text", "Final text"]);
+  });
+
+  it("keeps points right, and can retry, when ordinary lookups give a listed artwork to a pointed card during a sync", async () => {
+    const { db } = setup();
+    // Card 751 has no points; card 1 has points. The engine says 20_020 and 20_021 are artworks of card 751.
+    const pointed = completeSnapshot().data[0].name;
+    const identity = new Map([[1, { name: pointed, type: 33 }], [751, { name: "Card 751", type: 33 }],
+      [20_020, { name: "Card 751", type: 33, alias: 751 }], [20_021, { name: "Card 751", type: 33, alias: 751 }]]);
+    const serve = (payload: () => unknown) => createCardCatalogService(db, { identityCatalog: identity,
+      fetch: async () => ({ ok: true, status: 200, json: async () => payload() }) });
+    const list = completeSnapshot();
+    let response: unknown = list;
+    const catalog = serve(() => response);
+    await catalog.syncGenesysPoints();
+    const response1 = (artwork: number) => () => ({ data: [{ ...list.data[0],
+      card_images: [list.data[0].card_images[0], { ...list.data[0].card_images[0], id: artwork }] }] });
+    const ordinary = (artwork: number) => serve(response1(artwork)).syncByArchetype("Test");
+    // A lookup with engine data from before the new artworks: it cannot know that they are not card 1.
+    const outdated = (artwork: number) => createCardCatalogService(db, { identityCatalog: new Map([...identity].slice(0, 2)),
+      fetch: async () => ({ ok: true, status: 200, json: async () => response1(artwork)() }) }).syncByArchetype("Test");
+    const withArtworks = (ids: number[], desc: string) => {
+      const next = withText(list, desc);
+      next.data[750].card_images.push(...ids.map(id => ({ ...next.data[750].card_images[0], id })));
+      return next;
+    };
+    const own = createGenesysPointsReader(db).points([1]).get(1)!;
+    const check = (artworks: number[]) => {
+      const codes = [1, 751, ...artworks];
+      const expected = new Map([[1, own], [751, 0], ...artworks.map(id => [id, 0] as const)]);
+      const reader = createGenesysPointsReader(db);
+      expect(reader.points(codes, identity)).toEqual(expected);
+      const attached = reader.attach(identity);
+      for (const id of codes) expect(attached.get(id)?.genesysPoints).toBe(expected.get(id));
+    };
+
+    // Between the request and the publication. The first publication stops while it moves the artwork.
+    const waiting = delayed(db, withArtworks([20_020], "Second text"), identity);
+    const interrupted = expect(waiting.catalog.syncGenesysPoints()).rejects.toThrow("stopped");
+    await outdated(20_020);
+    db.exec("create trigger stop_move before update on card_artworks when old.artwork_id = 20020 begin select raise(abort, 'stopped'); end");
+    const before = state(db);
+    waiting.release();
+    await interrupted;
+    expect(state(db)).toEqual(before);
+    db.exec("drop trigger stop_move");
+    response = withArtworks([20_020], "Second text");
+    await catalog.syncGenesysPoints();
+    check([20_020]);
+
+    // Between batches: the publication gave the new artwork to card 751, so the lookup leaves it there.
+    response = withArtworks([20_020, 20_021], "Third text");
+    const running = catalog.syncGenesysPoints();
+    await until(() => catalog.findByIds([2])[0].effectText === "Third text");
+    await ordinary(20_021);
+    check([20_020, 20_021]);
+    await running;
+    check([20_020, 20_021]);
+    await catalog.syncGenesysPoints();
+    check([20_020, 20_021]);
+
+    // Between the family plan and the publication, another process links an unchanged artwork to card 1.
+    const transaction = db.transaction.bind(db);
+    let pending = true;
+    db.transaction = ((run: (...args: unknown[]) => unknown) => {
+      const made = transaction(run);
+      return Object.assign((...args: unknown[]) => made(...args), { immediate: (...args: unknown[]) => {
+        if (pending) db.prepare("update card_artworks set card_id = 1, is_main = 0 where artwork_id = 20020").run();
+        pending = false;
+        return made.immediate(...args);
+      } });
+    }) as typeof db.transaction;
+    await catalog.syncGenesysPoints();
+    db.transaction = transaction as typeof db.transaction;
+    expect(pending).toBe(false);
+    check([20_020, 20_021]);
+  });
+
+  it("guards points by card family, not by the codes that a response or a stored link uses", async () => {
+    const { db } = setup();
+    const list = completeSnapshot();
+    const [pointed, unpointed] = [list.data[0], list.data[750]];
+    const own = pointed.misc_info[0].genesys_points!;
+    const art = (id: number) => ({ ...pointed.card_images[0], id });
+    // Cards that the engine does not know at the publication. The API main of Barrel Dragon is an alternate art.
+    const barrel = { ...JSON.parse(readFileSync(new URL("../fixtures/card-artworks.json", import.meta.url), "utf8"))[0], misc_info: [{}] };
+    const provisional = { ...sourceCard(101_303_084), name: "A card with a provisional passcode" };
+    // White Dragon has points. The engine only treats it as Fallen of Albaz by name: they are two cards.
+    const dragon = list.data.find((card) => card.name === "Fallen of the White Dragon")!;
+    Object.assign(dragon, { id: 73_819_701, card_images: [art(73_819_701)] });
+    const albaz = { ...sourceCard(68_468_459), name: "Fallen of Albaz" };
+    list.data.push(barrel, provisional, albaz);
+    // The API names the pointed card by an alternate passcode. One more card has a passcode without an image.
+    list.data[0] = { ...pointed, id: 20_001, card_images: [art(20_001)] };
+    list.data.push({ ...sourceCard(21_000), card_images: [art(20_000)] });
+    const engine = new Map([[1, { name: pointed.name, type: 33 }], [20_001, { name: pointed.name, type: 33, alias: 1 }],
+      [751, { name: unpointed.name, type: 33 }]]);
+    const serve = (identityCatalog: typeof engine, data: () => unknown[]) => createCardCatalogService(db, { identityCatalog,
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ data: data() }) }) });
+    const lookup = (identityCatalog: typeof engine, card: object) => serve(identityCatalog, () => [card]).syncByArchetype("Test");
+    const points = (codes: number[]) => [...createGenesysPointsReader(db).points(codes).values()];
+
+    await serve(new Map(), () => list.data).syncGenesysPoints();
+    expect(points([20_001, 20_000, 21_000])).toEqual([own, 0, 0]);
+    // A new main of the same card keeps the points, also when the response does not name the listed passcode.
+    await lookup(engine, { ...pointed, card_images: [art(1)] });
+    expect(points([1, 20_001])).toEqual([own, own]);
+
+    // A response that names the pointed card's artwork as the passcode of another card does not move it.
+    await lookup(engine, { ...pointed, card_images: [art(1), art(25_000)] });
+    await lookup(engine, { ...unpointed, id: 25_000, card_images: [art(25_000), art(751)] });
+    expect(points([1, 20_001, 25_000, 751])).toEqual([own, own, own, 0]);
+    expect(serve(engine, () => []).findByIds([1])[0].name).toBe(pointed.name);
+
+    // A wrong link from a lookup with old engine data: the next list moves the artwork, and only the artwork.
+    await lookup(engine, { ...pointed, card_images: [art(1), art(20_002)] });
+    expect(points([20_002])).toEqual([own]);
+    const alias = { name: unpointed.name, type: 33, alias: 751 };
+    const current = new Map([...engine, [20_002, alias], [20_003, alias]]);
+    list.data[750] = { ...unpointed, card_images: [...unpointed.card_images, art(20_002)] };
+    await serve(current, () => list.data).syncGenesysPoints();
+    expect(points([1, 20_001, 20_002, 751])).toEqual([own, own, 0, 0]);
+
+    // The same wrong link, then a lookup that knows better: it moves the artwork, not the family that has it.
+    await lookup(engine, { ...pointed, card_images: [art(1), art(20_003)] });
+    await lookup(current, { ...unpointed, card_images: [art(751), art(20_003)] });
+    expect(points([1, 20_001, 20_003, 751])).toEqual([own, own, 0, 0]);
+    // The moved row takes the points of its new family.
+    expect(db.prepare("select genesys_points as points from card_catalog where ygoprodeck_id = 20003").get()).toEqual({ points: 0 });
+
+    // The engine now knows the cards. The whole family moves to the new main; it stays one card with its points.
+    const later = new Map([...current, [81_480_460, { name: "Barrel Dragon", type: 33 }],
+      [22_984_000, { name: provisional.name, type: 33 }], [68_468_459, { name: albaz.name, type: 33 }],
+      [73_819_701, { name: dragon.name, type: 33, alias: 68_468_459 }]]);
+    const count = () => createGenesysPointsReader(db).cardCount();
+    const cards = count();
+    await lookup(later, barrel);
+    await lookup(later, { ...provisional, id: 22_984_000, card_images: [art(22_984_000), art(101_303_084)] });
+    expect(count()).toBe(cards);
+    expect(points([81_480_460, 81_480_461, 22_984_000, 101_303_084])).toEqual([0, 0, 0, 0]);
+    await serve(later, () => list.data).syncGenesysPoints();
+
+    // A refused response does not hide the stored card.
+    const refused = await lookup(later, { ...unpointed, card_images: [art(1)] });
+    expect(refused.main.map((card) => card.name)).toEqual([unpointed.name]);
+    expect(points([1, 751])).toEqual([own, 0]);
+
+    // A family that is already split in the database does not block the list, which repairs it.
+    db.prepare("update card_artworks set card_id = 81480461, is_main = 1 where artwork_id = 81480461").run();
+    const whole = count();
+    await serve(later, () => list.data).syncGenesysPoints();
+    expect([count(), points([81_480_460, 81_480_461])]).toEqual([whole - 1, [0, 0]]);
+
+    // A broken response that puts Albaz under White Dragon cannot lower the minimum card count.
+    const broken = list.data.filter((card) => card !== albaz).map((card) => card === dragon
+      ? { ...card, card_images: [...card.card_images, art(68_468_459)] } : card);
+    await expect(serve(later, () => broken).syncGenesysPoints()).rejects.toThrow(/incomplete card list/);
+    expect(points([68_468_459, 73_819_701])).toEqual([0, 30]);
+  });
+
+  it("changes no stored card before it accepts the first list", async () => {
+    const { db } = setup();
+    const list = completeSnapshot();
+    const pointed = list.data[0];
+    const engine = new Map([[1, { name: pointed.name, type: 33 }], [20_001, { name: pointed.name, type: 33, alias: 1 }]]);
+    const catalog = createCardCatalogService(db, { identityCatalog: engine,
+      fetch: async () => ({ ok: true, status: 200, json: async () => list }) });
+    list.data = [{ ...pointed, desc: "Stored text" } as typeof pointed];
+    await catalog.syncByArchetype("Test");
+    // The list names the stored card only by an alternate passcode.
+    list.data = completeSnapshot().data;
+    list.data[0] = { ...pointed, id: 20_001, card_images: [{ ...pointed.card_images[0], id: 20_001 }], desc: "Rejected text" } as typeof pointed;
+    db.exec("create trigger reject_list before insert on genesys_points_meta begin select raise(abort, 'rejected'); end");
+    await expect(catalog.syncGenesysPoints()).rejects.toThrow("rejected");
+    expect(catalog.findByIds([1])[0].effectText).toBe("Stored text");
+  });
+
+  it("refuses a second worker that holds the previous response while an approved update writes its card data", async () => {
+    const { db, catalog, payload } = setup();
+    const previous = completeSnapshot();
+    await catalog.syncGenesysPoints();
+    const update = withText(previous, "Approved text");
+    update.data[0].misc_info = [{ genesys_points: 7 }];
+    const approval = { effectiveDate: "2027-01-01", expectedRevision: parseGenesysPointsResponse(update).revision };
+    const text = (id: number) => catalog.findByIds([id])[0].effectText;
+    // One request from before the approved publication, and one that starts while its batches run.
+    const early = delayed(db, withText(previous, "Old text"));
+    const refusedEarly = expect(early.catalog.syncGenesysPoints()).rejects.toThrow(/newer list/);
+    payload(update);
+    const approved = catalog.syncGenesysPoints(approval);
+    await until(() => text(1) === "Approved text");
+    const second = delayed(db, withText(previous, "Old text"));
+    const refusedLater = expect(second.catalog.syncGenesysPoints({ onlyIfChanged: true })).rejects.toThrow(/unverified/);
+    early.release();
+    second.release();
+    await Promise.all([refusedEarly, refusedLater]);
+    expect(await approved).toMatchObject({ revision: approval.expectedRevision });
+    expect([text(1), text(14_615)]).toEqual(["Approved text", "Approved text"]);
+    expect(createGenesysPointsReader(db).points([1]).get(1)).toBe(7);
   });
 
   it("invalidates absent cards and stale revisions without guessing zero, and refreshes long-lived readers", async () => {

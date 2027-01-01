@@ -2,8 +2,8 @@
 
 `createCardCatalogService(db).syncGenesysPoints()` downloads the complete **TCG**
 YGOPRODeck response from `format=genesys&misc=yes`. It validates before writing,
-caches source cards and artworks, and atomically publishes points, their revision,
-and `genesys_points_meta`. Ordinary catalog refreshes preserve points. A missing
+atomically publishes points, their revision, `genesys_points_meta` and new or
+moved artworks, and then caches the other card data. Ordinary catalog refreshes preserve points. A missing
 points property means zero only in an accepted complete response; missing misc
 data, invalid values, pagination, shrinking responses and unverified point changes
 leave the last successful snapshot unchanged. Cards absent from an accepted new
@@ -22,6 +22,57 @@ with its own date and replaces an older list without env overrides. The revision
 `tcg-sha256-<hash>`; adding zero cards or artworks does not change the list revision.
 Every publication rechecks current metadata inside its transaction to prevent a
 late older response from replacing a newer list.
+
+## Write lock
+
+Other processes (sign-in, duels, lobbies) wait at most 5 s for the SQLite write
+lock, so no sync step can hold it for long. A sync has two steps:
+
+1. **Publication**, one short transaction. It adds new cards and artworks, moves
+   artworks to another card family, and writes changed points rows and
+   `genesys_points_meta`. All checks run inside it against the current rows. A
+   rejected list changes no family and no points. The sync finds the family
+   changes before the lock, and finds them again inside it when a card row changed.
+2. **Card data** (names, text, sets, images), in batches of about 50 ms with a
+   pause between batches. This step does not change a family or a point value. It
+   leaves a card alone when its family changed after the publication. Only rows
+   that differ are written; `cached_at` is the time of the last change.
+
+Before the first list (a new database), no points are live. Cards of families that
+the catalog does not have are then added in batches before the publication, and
+stay if that publication is rejected.
+
+`genesys_sync_state` controls two syncs that overlap, also in two processes:
+
+- It counts publications. A sync publishes only if no other sync published since
+  its request, and writes its batches only until another sync publishes. So an
+  older request does not replace newer data. The publication also rejects a list
+  that is older than the active one.
+- The sync cannot tell the age of card data in a response with the active list.
+  A later request that receives old card data from the source writes that data.
+- If a sync stops after its publication, the next start (also for an unchanged
+  list) or weekly run writes the rest of the card data.
+
+### Card families and points
+
+A code can be a passcode, an artwork, an engine main or a stored parent. Each rule
+about points first finds the family of the code: the engine main when the engine
+knows the code, else the engine main of its stored parent.
+
+- An ordinary card lookup (also in short batches) does not join two cards that
+  the list has as two. Only a publication does that.
+- When the engine, or the response, shows that a new main is the same card, the
+  whole family moves to it and keeps its points. A lookup that may write nothing
+  still returns the stored card.
+- In a sync, a stored artwork link does not join two cards of the list. Stored
+  families that the list has as one card join.
+- Each passcode in the list gets points, also one without an image of its own.
+
+The publication rejects a list with fewer cards than the active one. Two stored
+families count as one card only when the engine proves it: it has one original
+card for both (by code, or by the stored name for a code that it does not know).
+How the new list groups them is not proof. So a split family does not block later
+lists, and a wrong response cannot lower the minimum.
 
 ## Scheduling
 

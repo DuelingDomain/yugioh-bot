@@ -33,7 +33,7 @@ export function createGenesysPointsSync(options: {
       if (closed || scheduled) return;
       scheduled = options.schedule(options.expression ?? DEFAULT_GENESYS_SYNC_CRON, () => { void tick(); },
         { timezone: options.timezone ?? "UTC" });
-      // The full write holds the database for minutes on the server, so a restart does it only for a new list.
+      // A restart writes only for a new list or an unfinished sync; the weekly run also refreshes the card data.
       await tick(true);
     },
     async stop() {

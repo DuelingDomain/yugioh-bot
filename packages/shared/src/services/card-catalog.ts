@@ -9,7 +9,7 @@ import { deckEngineDataDirectory, loadArtworkIdentityCatalog, mainArtworkId, typ
 import { CardDataError, CardFetchError, CardFetchLimitError, fetchCardResource, isCardFetchError } from "./card-fetch.js";
 import { createCardLookupBudget, takeCardLookup, type CardLookupBudget } from "./card-lookup-budget.js";
 import { createImportedCardNameMatcher, normalizeImportedCardName, straightenCardQuotes } from "./card-name-match.js";
-import { createGenesysPointsReader, parseGenesysPointsSnapshot, publishGenesysPointsSnapshot, type GenesysSnapshotOptions } from "./genesys-points.js";
+import { assertGenesysSync, completeGenesysSync, createGenesysPointsReader, genesysSyncGeneration, genesysSyncIncomplete, parseGenesysPointsSnapshot, publishGenesysPointsSnapshot, type GenesysSnapshotOptions } from "./genesys-points.js";
 
 type CardSet = {
   set_name: string;
@@ -83,9 +83,54 @@ const YGOPRODECK_API_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php";
 const YGOPRODECK_CARDSETS_URL = "https://db.ygoprodeck.com/api/v7/cardsets.php";
 const YGOPRODECK_ARCHETYPES_URL = "https://db.ygoprodeck.com/api/v7/archetypes.php";
 const warnedArtworkConflicts = new Set<string>();
+/** Longest time one catalog write batch keeps the SQLite write lock before it commits. */
+const CATALOG_BATCH_MS = 50;
+/** Pause between batches. Longer than the 100 ms a waiting SQLite writer sleeps, so it gets a turn in each pause. */
+const CATALOG_PAUSE_MS = 110;
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+/** The stored main of a code. `oneCard`: the codes of a response are surely one card, as in a full list. */
+type ParentOf = ((id: number) => number | undefined) & { oneCard?: boolean };
+
+/** Every code that a response names for one card: its passcode and its artworks. */
+const codesOf = (card: YgoprodeckCard) => [...new Set([card.id, ...card.card_images.map((image) => image.id ?? card.id)])];
+
+const engineFamilies = new WeakMap<CardIdentityCatalog, Map<number, number[]>>();
+/** The other codes that the engine has for the card whose main is `main`. */
+function engineAliases(main: number, identity: CardIdentityCatalog): number[] {
+  let families = engineFamilies.get(identity);
+  if (!families) {
+    families = new Map();
+    for (const id of identity.keys()) {
+      const family = canonicalCardCode(id, identity);
+      if (family === id) continue;
+      const codes = families.get(family);
+      if (codes) codes.push(id); else families.set(family, [id]);
+    }
+    engineFamilies.set(identity, families);
+  }
+  return families.get(main) ?? [];
+}
 
 function normalizeName(name: string) {
   return name.trim().toLowerCase();
+}
+
+const engineNames = new WeakMap<CardIdentityCatalog, Map<string, number | null>>();
+/** The engine's original card with this name, when there is exactly one. */
+function engineOriginal(name: string, identity: CardIdentityCatalog): number | undefined {
+  let originals = engineNames.get(identity);
+  if (!originals) {
+    originals = new Map();
+    for (const [id, card] of identity) {
+      // A card that is only treated as another name is an original of its own name.
+      if (canonicalCardCode(id, identity) !== id) continue;
+      const key = normalizeName(card.name);
+      originals.set(key, originals.has(key) ? null : id);
+    }
+    engineNames.set(identity, originals);
+  }
+  return originals.get(normalizeName(name)) ?? undefined;
 }
 
 function isTransientFetchFailure(error: unknown): error is CardFetchError {
@@ -158,18 +203,18 @@ export function createCardCatalogService(
   let identity = options.identityCatalog;
   const engineIdentity = () => identity ??= loadArtworkIdentityCatalog(deckEngineDataDirectory(db.name));
   const engineCards = () => loadEngineCatalog(deckEngineDataDirectory(db.name));
-  const mainId = (card: YgoprodeckCard): number | undefined => {
+  const mainId = (card: YgoprodeckCard, parentOf: ParentOf): number | undefined => {
     const proven = mainArtworkId(card, engineIdentity());
     if (proven !== undefined) return proven;
     const previous = new Set<number>();
     for (const id of [card.id, ...card.card_images.map((art) => art.id ?? card.id)]) {
-      const art = artworkById.get(id) as ArtworkRow | undefined;
-      if (art) previous.add(art.card_id);
+      const parent = parentOf(id);
+      if (parent !== undefined) previous.add(parent);
     }
     if (previous.size === 1) return [...previous][0];
-    // Only engine evidence may merge already distinct artwork families.
+    // Only engine evidence, or a full list that names each of these mains, may merge distinct artwork families.
     // Preserve ambiguous rows and let the rest of a healthy sync save.
-    if (previous.size > 1) {
+    if (previous.size > 1 && !(parentOf.oneCard && [...previous].every((id) => codesOf(card).includes(id)))) {
       const mains = [...previous].sort((a, b) => a - b).join(", ");
       if (!warnedArtworkConflicts.has(mains)) {
         warnedArtworkConflicts.add(mains);
@@ -304,82 +349,341 @@ export function createCardCatalogService(
   const artworkById = db.prepare("select * from card_artworks where artwork_id = ?");
   const artworksByCard = db.prepare("select * from card_artworks where card_id = ? order by is_main desc, artwork_id");
 
-  const upsertCards = db.transaction((cards: YgoprodeckCard[]) => {
+  /** The main card an API card belongs to, and the families that move to it. */
+  const planFamily = (card: YgoprodeckCard, parentOf: ParentOf) => {
+    if (card.card_images.length === 0) return undefined;
+    const cardId = mainId(card, parentOf);
+    if (cardId === undefined) return undefined;
+    // A narrower response must not remove previously discovered artworks.
+    const previousParents = new Set<number>([cardId]);
+    // A stored family of the same card moves too, also when the response does not name its codes.
+    for (const id of [...codesOf(card), ...engineAliases(cardId, engineIdentity())]) {
+      const parent = parentOf(id);
+      if (parent !== undefined) previousParents.add(parent);
+    }
+    return { cardId, previousParents };
+  };
+
+  /** Stored card families, read from the database or from a copy in memory. */
+  interface Families {
+    parentOf: ParentOf;
+    isMain: (id: number) => boolean;
+    members: (parent: number) => number[];
+    hasRow: (id: number) => boolean;
+  }
+  const storedFamilies: Families = {
+    parentOf: (id) => (artworkById.get(id) as ArtworkRow | undefined)?.card_id,
+    isMain: (id) => (artworkById.get(id) as ArtworkRow | undefined)?.is_main === 1,
+    members: (parent) => (artworksByCard.all(parent) as ArtworkRow[]).map((row) => row.artwork_id),
+    hasRow: (id) => !!catalogRowById.get(id),
+  };
+
+  /** The codes that caching the card would add or give to another card, and undefined when there are none. */
+  const familyChange = (card: YgoprodeckCard, stored: Families, parentOf: ParentOf = stored.parentOf) => {
+    const family = planFamily(card, parentOf);
+    if (!family) return undefined;
+    const { cardId, previousParents } = family;
+    const ids = new Set([cardId, ...codesOf(card), ...[...previousParents].flatMap(stored.members)]);
+    const differs = [...ids].some((id) => !stored.hasRow(id) || stored.parentOf(id) !== cardId || stored.isMain(id) !== (id === cardId));
+    return differs ? { cardId, ids } : undefined;
+  };
+
+  const noParent: ParentOf = () => undefined;
+
+  /**
+   * The family of a code: the engine main when the engine knows the code, else the engine main of its stored parent.
+   * Every rule that asks whether two codes are one card uses this, not the codes themselves.
+   */
+  const familyOf = (id: number, parentOf: ParentOf = storedFamilies.parentOf): number => {
+    const engine = engineIdentity();
+    return canonicalCardCode(engine.has(id) ? id : parentOf(id) ?? id, engine);
+  };
+
+  /**
+   * A full list names every code of each card. A stored mapping must not join two cards that the list has as two,
+   * or one wrong mapping rejects every later list. Stored families that it has as one card join.
+   */
+  const listParents = (card: YgoprodeckCard, listed: ReadonlyMap<number, number>, parentOf: ParentOf): ParentOf => {
+    const own = listed.get(familyOf(card.id, noParent));
+    return Object.assign((id: number) => {
+      const parent = parentOf(id);
+      if (parent === undefined) return undefined;
+      const other = listed.get(familyOf(parent, noParent));
+      return other === undefined || other === own ? parent : undefined;
+    }, { oneCard: true });
+  };
+
+  /**
+   * The engine's card of a stored family: the original of its main code, or, when the engine does not know that
+   * code, the one engine original with the stored name. An alias to a card with another name is not the same card.
+   */
+  const engineCardOf = (main: number, name: string): number => {
+    const engine = engineIdentity();
+    return engine.has(main) ? familyOf(main, noParent) : engineOriginal(name, engine) ?? main;
+  };
+
+  /** A family is listed when the published list gave points to one of its codes. */
+  const listedFamily = db.prepare(`select 1 from card_catalog where genesys_revision = ?
+    and ygoprodeck_id in (select artwork_id from card_artworks where card_id = ? union select ?) limit 1`);
+
+  /**
+   * An ordinary response names only some cards. It must not join two cards that the published list has as two;
+   * only a publication does that. A family moves as a whole to a new main of the same card, with its points.
+   * This returns the part of the response that may be written.
+   */
+  const guardOrdinary = (card: YgoprodeckCard): { card: YgoprodeckCard; parentOf: ParentOf } => {
+    const revision = genesys.list()?.revision;
+    const family = revision ? planFamily(card, storedFamilies.parentOf) : undefined;
+    if (!revision || !family) return { card, parentOf: storedFamilies.parentOf };
+    const target = family.cardId;
+    const engine = engineIdentity();
+    const engineMain = (id: number) => familyOf(id, noParent);
+    const storedMain = (id: number) => storedFamilies.parentOf(id) ?? id;
+    const listed = (main: number) => !!listedFamily.get(revision, main, main);
+    const own = storedMain(target);
+    // The mains of listed families that the response names as parts of this card.
+    const claimed = codesOf(card).filter((code) => storedMain(code) === code && listed(code));
+    const sameCard = (main: number) => {
+      if (engineMain(main) === engineMain(target)) return true;
+      if (engine.has(main) && engine.has(target)) return false;
+      // The engine does not know. The catalog, or the response, says that they are one card.
+      return main === own || (claimed.length === 1 && claimed[0] === main && !listed(own));
+    };
+    const foreign = (id: number) => {
+      if (engine.has(id) && engineMain(id) === engineMain(target)) return false;
+      const main = storedFamilies.parentOf(id) ?? storedMain(engineMain(id));
+      return listed(main) && !sameCard(main);
+    };
+    return {
+      card: { ...card, id: foreign(card.id) ? target : card.id,
+        card_images: card.card_images.map((image) => ({ ...image, id: image.id ?? card.id })).filter((image) => !foreign(image.id)) },
+      parentOf: (id) => {
+        const parent = storedFamilies.parentOf(id);
+        return parent === undefined || foreign(parent) ? undefined : parent;
+      },
+    };
+  };
+
+  /**
+   * Give the rows of a family the published points that it has: those of its main, else of another row. A new main
+   * of the same card, or a row that moved to the family, keeps them.
+   */
+  const sharePoints = db.prepare(`with held as (
+      select c.genesys_points as points, c.genesys_revision as revision from card_artworks a
+      join card_catalog c on c.ygoprodeck_id = a.artwork_id
+      join genesys_points_meta m on m.id = 1 and m.revision = c.genesys_revision
+      where a.card_id = @cardId order by a.is_main desc limit 1)
+    update card_catalog set genesys_points = held.points, genesys_revision = held.revision from held
+    where ygoprodeck_id in (select artwork_id from card_artworks where card_id = @cardId)
+      and (card_catalog.genesys_revision is not held.revision or card_catalog.genesys_points is not held.points)`);
+
+  /** Rises with every card and artwork write, from any process. */
+  const catalogRevision = () =>
+    (db.prepare("select revision from card_catalog_revision where id = 1").get() as { revision: number }).revision;
+
+  /** The cards of a list that add codes or move artworks, in list order. Reads only, and works in memory. */
+  const planFamilies = (cards: YgoprodeckCard[], listed: ReadonlyMap<number, number>) => {
+    const revision = catalogRevision();
+    const mapping = new Map<number, { parent: number; main: boolean }>();
+    const members = new Map<number, Set<number>>();
+    const move = (id: number, parent: number, main: boolean) => {
+      members.get(mapping.get(id)?.parent!)?.delete(id);
+      mapping.set(id, { parent, main });
+      if (!members.has(parent)) members.set(parent, new Set());
+      members.get(parent)!.add(id);
+    };
+    for (const row of db.prepare("select artwork_id, card_id, is_main from card_artworks").all() as
+      Array<{ artwork_id: number; card_id: number; is_main: number }>) move(row.artwork_id, row.card_id, row.is_main === 1);
+    const rows = new Set((db.prepare("select ygoprodeck_id from card_catalog").all() as Array<{ ygoprodeck_id: number }>)
+      .map((row) => row.ygoprodeck_id));
+    const planned: Families = {
+      parentOf: (id) => mapping.get(id)?.parent,
+      isMain: (id) => mapping.get(id)?.main === true,
+      members: (parent) => [...members.get(parent) ?? []],
+      hasRow: (id) => rows.has(id),
+    };
+    const changed: YgoprodeckCard[] = [];
+    for (const card of cards) {
+      const change = familyChange(card, planned, listParents(card, listed, planned.parentOf));
+      if (!change) continue;
+      changed.push(card);
+      for (const id of change.ids) {
+        move(id, change.cardId, id === change.cardId);
+        rows.add(id);
+      }
+    }
+    return { revision, changed };
+  };
+
+  /**
+   * Add new codes and move artworks. Call it inside the publication transaction, so that families and points
+   * change together. The plan is from before the lock; it is made again when a card row changed since.
+   */
+  const applyFamilies = (cards: YgoprodeckCard[], listed: ReadonlyMap<number, number>,
+    plan: ReturnType<typeof planFamilies>) => {
+    const { changed } = plan.revision === catalogRevision() ? plan : planFamilies(cards, listed);
+    const engine = engineCards();
+    for (const card of changed) syncCard(card, engine, true, listParents(card, listed, storedFamilies.parentOf));
+  };
+
+  const clearMain = db.prepare("update card_artworks set is_main = 0 where artwork_id = ?");
+  const moveArtwork = db.prepare("update card_artworks set card_id = ?, is_main = ? where artwork_id = ?");
+  const markEngineArtwork = db.prepare("update card_artworks set source = 'engine' where artwork_id = ?");
+
+  /**
+   * Bring one API card and its artwork family up to date, writing only rows that differ (`cached_at` alone is
+   * not a difference). With `write` false this only reads, and says whether a write is necessary.
+   */
+  const syncCard = (card: YgoprodeckCard, engine: ReturnType<typeof engineCards>, write: boolean,
+    parentOf: ParentOf = storedFamilies.parentOf): { cardId?: number; changed: boolean } => {
+    const family = planFamily(card, parentOf);
+    if (!family) return { changed: false };
+    const { cardId, previousParents } = family;
+    let changed = false;
+    const apply = (run: () => unknown) => { changed = true; if (write) run(); };
+    const images = new Map(card.card_images.map((image) => [image.id ?? card.id, image]));
+    const known = [...previousParents].flatMap((id) => artworksByCard.all(id)) as ArtworkRow[];
+    for (const image of known) {
+      if (image.source === "engine") continue;
+      if (!images.has(image.artwork_id)) images.set(image.artwork_id, { id: image.artwork_id,
+        image_url: image.image_url, image_url_small: image.image_url_small, image_url_cropped: image.image_url_cropped ?? undefined });
+      else if (!images.get(image.artwork_id)?.image_url_cropped && image.image_url_cropped) {
+        images.get(image.artwork_id)!.image_url_cropped = image.image_url_cropped;
+      }
+    }
+    // The passcode joins the family, so that a list gives it points. Without an image of its own it takes a stored
+    // one or the first of the card, and is not offered as artwork.
+    const unlisted = card.id !== cardId && !images.has(card.id);
+    if (unlisted) {
+      const own = known.find((art) => art.artwork_id === card.id);
+      images.set(card.id, own ? { id: card.id, image_url: own.image_url, image_url_small: own.image_url_small,
+        image_url_cropped: own.image_url_cropped ?? undefined } : { ...card.card_images[0], id: card.id });
+    }
+    const synthesizedMain = !images.has(cardId);
+    if (synthesizedMain) images.set(cardId, { id: cardId,
+      image_url: `https://images.ygoprodeck.com/images/cards/${cardId}.jpg`,
+      image_url_small: `https://images.ygoprodeck.com/images/cards_small/${cardId}.jpg`,
+      image_url_cropped: `https://images.ygoprodeck.com/images/cards_cropped/${cardId}.jpg` });
+
+    const rows = new Map([...new Set([...images.keys(), ...known.map((image) => image.artwork_id)])]
+      .map((id) => [id, catalogRowById.get(id) as Record<string, unknown> | undefined] as const));
+    const cardSets = JSON.stringify(mergeCardSets([...images.keys()].flatMap((id) => {
+      const row = rows.get(id);
+      return row ? JSON.parse(row.card_sets_json as string) as CardSet[] : [];
+    }), card.card_sets ?? []));
     const cachedAt = new Date().toISOString();
+
+    for (const [artworkId, image] of images) {
+      const values = {
+        name: card.name,
+        type: card.type,
+        frame_type: card.frameType,
+        effect_text: card.desc ?? "",
+        atk: card.atk ?? null,
+        def: card.def ?? null,
+        attribute: card.attribute ?? null,
+        level: card.level ?? null,
+        image_url: image.image_url,
+        image_url_small: image.image_url_small,
+        card_sets_json: cardSets,
+        cached_at: cachedAt,
+        archetype: card.archetype ?? null,
+        race: card.race ?? null,
+        setcodes_json: engine.get(cardId)?.metadata.setcodes_json ?? "[]",
+        is_extra_deck: Number(isExtraDeckCard(card)),
+        is_prerelease: Number(engine.get(artworkId)?.prerelease ?? false),
+        catalog_source: "api",
+      };
+      const row = rows.get(artworkId);
+      if (!row || Object.entries(values).some(([column, value]) => column !== "cached_at" && row[column] !== value)) {
+        apply(() => upsertCard.run(artworkId, ...Object.values(values)));
+      }
+    }
+
+    // All foreign-key targets exist before artwork mappings are written. A family has one main at a time,
+    // so clear a main that moves before another row takes its place.
+    for (const art of known) {
+      if (art.is_main === 1 && (art.artwork_id !== cardId || art.card_id !== cardId)) apply(() => clearMain.run(art.artwork_id));
+    }
+    // Retained engine-only arts are deliberately absent from API images, but
+    // must follow a reconciled family main without gaining API provenance.
+    for (const art of known) {
+      if (art.source === "engine" && !images.has(art.artwork_id)
+        && (art.card_id !== cardId || art.is_main !== Number(art.artwork_id === cardId))) {
+        apply(() => moveArtwork.run(cardId, Number(art.artwork_id === cardId), art.artwork_id));
+      }
+    }
+    for (const [artworkId, image] of images) {
+      const values = [cardId, artworkId, image.image_url, image.image_url_small, image.image_url_cropped ?? null,
+        Number(artworkId === cardId)] as const;
+      const source = (synthesizedMain && artworkId === cardId) || (unlisted && artworkId === card.id) ? "engine" : "api";
+      const art = artworkById.get(artworkId) as ArtworkRow | undefined;
+      if (art && art.card_id === cardId && art.image_url === values[2] && art.image_url_small === values[3]
+        && art.image_url_cropped === values[4] && art.is_main === values[5] && art.source === source) continue;
+      apply(() => {
+        upsertArtwork.run(...values);
+        if (source === "engine") markEngineArtwork.run(artworkId);
+      });
+    }
+    return { cardId, changed };
+  };
+
+  /**
+   * Cache API cards. The write lock is held for one short batch at a time, with a pause between batches for
+   * other writers, and not at all for cards that are already current. Each card family is written in one
+   * transaction, so an interrupted call leaves whole families and the next call continues.
+   */
+  const upsertCards = async (cards: YgoprodeckCard[], limits: {
+    /** Runs in each write batch, and stops the call when it throws. */
+    assertCurrent?: () => void;
+    /** Leave this card unchanged. Asked again inside the write batch. */
+    skips?: (card: YgoprodeckCard) => boolean;
+    parents?: (card: YgoprodeckCard) => ParentOf;
+  } = {}): Promise<number[]> => {
     const savedIds = new Set<number>();
     const engine = engineCards();
-
-    for (const card of cards) {
-      if (card.card_images.length === 0) continue;
-      const cardId = mainId(card);
-      if (cardId === undefined) continue;
-      const images = new Map(card.card_images.map((image) => [image.id ?? card.id, image]));
-      // A narrower response must not remove previously discovered artworks.
-      const previousParents = new Set<number>([cardId]);
-      for (const id of [card.id, ...images.keys()]) {
-        const existing = artworkById.get(id) as { card_id: number } | undefined;
-        if (existing) previousParents.add(existing.card_id);
-      }
-      const known = [...previousParents].flatMap((id) => artworksByCard.all(id)) as ArtworkRow[];
-      for (const image of known) {
-        if (image.source === "engine") continue;
-        if (!images.has(image.artwork_id)) images.set(image.artwork_id, { id: image.artwork_id,
-          image_url: image.image_url, image_url_small: image.image_url_small, image_url_cropped: image.image_url_cropped ?? undefined });
-        else if (!images.get(image.artwork_id)?.image_url_cropped && image.image_url_cropped) {
-          images.get(image.artwork_id)!.image_url_cropped = image.image_url_cropped;
+    let next = 0;
+    const save = (write: boolean) => {
+      if (limits.skips?.(cards[next])) { next++; return false; }
+      // A list sync gives its own rule in `parents`; every other caller has only part of the cards.
+      const view: ReturnType<typeof guardOrdinary> = limits.parents
+        ? { card: cards[next], parentOf: limits.parents(cards[next]) } : guardOrdinary(cards[next]);
+      const result = syncCard(view.card, engine, write, view.parentOf);
+      // A list sync does not change a family here, so its publication already gave these rows their points.
+      if (write && result.changed && !limits.parents) sharePoints.run({ cardId: result.cardId });
+      if (write || !result.changed) {
+        if (result.cardId !== undefined) savedIds.add(result.cardId);
+        // A refused response must not hide the card that the catalog already has under this name.
+        else if (view.card !== cards[next]) {
+          for (const id of codesOf(cards[next]).map(canonicalId)) {
+            const row = catalogRowById.get(id) as { name: string } | undefined;
+            if (row && normalizeName(row.name) === normalizeName(cards[next].name)) savedIds.add(id);
+          }
         }
+        next++;
       }
-      const synthesizedMain = !images.has(cardId);
-      if (synthesizedMain) images.set(cardId, { id: cardId,
-        image_url: `https://images.ygoprodeck.com/images/cards/${cardId}.jpg`,
-        image_url_small: `https://images.ygoprodeck.com/images/cards_small/${cardId}.jpg`,
-        image_url_cropped: `https://images.ygoprodeck.com/images/cards_cropped/${cardId}.jpg` });
-
-      const oldSets = [...images.keys()].flatMap((id) => {
-        const row = db.prepare("select card_sets_json from card_catalog where ygoprodeck_id = ?").get(id) as { card_sets_json: string } | undefined;
-        return row ? JSON.parse(row.card_sets_json) as CardSet[] : [];
-      });
-      const cardSets = JSON.stringify(mergeCardSets(oldSets, card.card_sets ?? []));
-
-      for (const [artworkId, image] of images) {
-        upsertCard.run(
-          artworkId,
-          card.name,
-          card.type,
-          card.frameType,
-          card.desc ?? "",
-          card.atk ?? null,
-          card.def ?? null,
-          card.attribute ?? null,
-          card.level ?? null,
-          image.image_url,
-          image.image_url_small,
-          cardSets,
-          cachedAt,
-          card.archetype ?? null,
-          card.race ?? null,
-          engine.get(cardId)?.metadata.setcodes_json ?? "[]",
-          Number(isExtraDeckCard(card)),
-          Number(engine.get(artworkId)?.prerelease ?? false),
-          "api",
-        );
+      return result.changed;
+    };
+    const writeBatch = db.transaction(() => {
+      limits.assertCurrent?.();
+      const start = performance.now();
+      do save(true); while (next < cards.length && performance.now() - start < CATALOG_BATCH_MS);
+      return performance.now() - start;
+    });
+    let readingSince = performance.now();
+    while (next < cards.length) {
+      if (save(false)) {
+        const held = writeBatch.immediate();
+        if (next < cards.length) await pause(Math.max(CATALOG_PAUSE_MS, held));
+        readingSince = performance.now();
+      } else if (performance.now() - readingSince >= CATALOG_BATCH_MS) {
+        await pause(0);
+        readingSince = performance.now();
       }
-      // All foreign-key targets exist before artwork mappings are inserted.
-      for (const parent of previousParents) db.prepare("update card_artworks set is_main = 0 where card_id = ?").run(parent);
-      // Retained engine-only arts are deliberately absent from API images, but
-      // must follow a reconciled family main without gaining API provenance.
-      for (const image of known) {
-        if (image.source === "engine") db.prepare("update card_artworks set card_id = ?, is_main = ? where artwork_id = ?")
-          .run(cardId, Number(image.artwork_id === cardId), image.artwork_id);
-      }
-      for (const [artworkId, image] of images) upsertArtwork.run(cardId, artworkId, image.image_url,
-        image.image_url_small, image.image_url_cropped ?? null, Number(artworkId === cardId));
-      if (synthesizedMain) db.prepare("update card_artworks set source = 'engine' where artwork_id = ?").run(cardId);
-      savedIds.add(cardId);
     }
     // A later response can move an earlier fallback family to a proven main.
     return [...new Set([...savedIds].map(canonicalId))];
-  });
+  };
 
   const findByIds = (ids: number[]): CardCatalogCard[] => {
     if (ids.length === 0) {
@@ -509,19 +813,45 @@ export function createCardCatalogService(
   };
 
   return {
-    /** The entire unpaginated TCG points list, published atomically after validation. */
-    async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string; /** Write nothing when the active list is already this one. */ onlyIfChanged?: boolean } = {}) {
-      const validation = { ...options, minimumCards: genesys.cardCount(), previousList: genesys.list() };
+    /**
+     * The entire unpaginated TCG points list. New codes, card families and points are published in one
+     * transaction; the other card data follows in batches, and does not change a family.
+     */
+    async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string; /** Write nothing when the active list is already this one and no sync stopped part way. */ onlyIfChanged?: boolean } = {}) {
+      const seenGeneration = genesysSyncGeneration(db);
+      // The publication compares the size with the active list; it counts a proven split family once.
+      const validation = { ...options, previousList: genesys.list() };
       const cards = await fetchCardsWith({ format: "genesys", misc: "yes" }, undefined, validation);
       const snapshot = parseGenesysPointsSnapshot({ data: cards }, validation);
       const active = genesys.list();
-      if (options.onlyIfChanged && active?.revision === snapshot.revision) return active;
-      return publishGenesysPointsSnapshot(db, snapshot, {
-        cacheCards: () => { upsertCards(cards); }, canonicalId, expectedRevision: options.expectedRevision,
+      if (options.onlyIfChanged && active?.revision === snapshot.revision && !genesysSyncIncomplete(db)) return active;
+      // The list card of each family, as the list itself groups its codes.
+      const listed = new Map(snapshot.cards.flatMap((card) =>
+        [card.id, ...card.artworkIds].map((id) => [familyOf(id, noParent), card.id] as const)));
+      // Before the first list, no points are live: add the families that the catalog does not have, in batches.
+      if (!active) {
+        await upsertCards(cards, { skips: (card) => codesOf(card)
+          .flatMap((code) => [code, familyOf(code)])
+          .some((id) => hasCatalogRow(id) || !!artworkById.get(id)) });
+      }
+      // Find the family changes, and read the engine files, before the publication takes the write lock.
+      engineCards();
+      const plan = planFamilies(cards, listed);
+      const list = publishGenesysPointsSnapshot(db, snapshot, { canonicalId, expectedRevision: options.expectedRevision,
+        seenGeneration, applyFamilies: () => applyFamilies(cards, listed, plan), cardOf: engineCardOf });
+      const generation = seenGeneration + 1;
+      const parents = (card: YgoprodeckCard) => listParents(card, listed, storedFamilies.parentOf);
+      await upsertCards(cards, {
+        assertCurrent: () => assertGenesysSync(db, generation),
+        // A family that changed after the publication waits for the next publication.
+        skips: (card) => !!familyChange(card, storedFamilies, parents(card)),
+        parents,
       });
+      completeGenesysSync(db, generation);
+      return list;
     },
 
-    /** One full API dump, one transaction per existing family; callback runs only after commit. */
+    /** One full API dump, one transaction per changed family; callback runs only after commit. */
     async backfillExistingArtworks(options: { afterId?: number; dryRun?: boolean; onProgress?: (id: number) => void } = {}) {
       const rows = db.prepare("select ygoprodeck_id, name, type from card_catalog").all() as Array<{ ygoprodeck_id: number; name: string; type: string }>;
       const key = (card: { name: string; type: string }) => JSON.stringify([normalizeName(card.name), card.type]);
@@ -531,10 +861,15 @@ export function createCardCatalogService(
       const unmatched = rows.filter(row => !matched.has(key(row))).map(row => row.ygoprodeck_id).sort((a, b) => a - b);
       if (options.dryRun) return { synced: 0, wouldSync: cards.filter(card => card.id > (options.afterId ?? 0)).length, unmatched };
       let synced = 0;
+      let runningSince = performance.now();
       for (const card of cards) {
         if (card.id <= (options.afterId ?? 0)) continue;
-        synced += upsertCards([card]).length;
+        synced += (await upsertCards([card])).length;
         options.onProgress?.(card.id);
+        if (performance.now() - runningSince >= CATALOG_BATCH_MS) {
+          await pause(CATALOG_PAUSE_MS);
+          runningSince = performance.now();
+        }
       }
       return { synced, unmatched };
     },
@@ -596,7 +931,7 @@ export function createCardCatalogService(
         cardsToCache.push(card);
       }
 
-      const savedIds = upsertCards(cardsToCache);
+      const savedIds = await upsertCards(cardsToCache);
       for (const id of distinctCustomIds) { ensureEngineCard(id); ensureEngineArtwork(id); }
       const apiNames = new Set(cardsToCache.map(card => normalizeName(card.name)));
       const engineIncluded = engineMatches(card => card.prerelease && includedNames.has(normalizeName(card.name))
@@ -622,7 +957,7 @@ export function createCardCatalogService(
         && normalizeName(String(card.metadata.archetype ?? "")) === normalizeName(archetype));
       const fetched = await useCache(async () => {
         const cards = await fetchCardsWith(params);
-        return findByIds(upsertCards(cards));
+        return findByIds(await upsertCards(cards));
       }, () => [...cachedCards((card) => normalizeName(card.archetype ?? "") === normalizeName(archetype)), ...local], (cards) => cards.length > 0);
       const fetchedNames = new Set(fetched.map(card => normalizeName(card.name)));
       const cached = [...new Map([...local.filter(card => !fetchedNames.has(normalizeName(card.name))), ...fetched].map(card => [card.ygoprodeckId, card])).values()];
@@ -662,7 +997,7 @@ export function createCardCatalogService(
         return hasCatalogRow(id) ? findByIds([id])[0] : undefined;
       }
       // Keep Extra Deck cards — themes need them for the extra pool.
-      const savedIds = upsertCards([card]);
+      const savedIds = await upsertCards([card]);
       ensureEngineArtwork(id);
       return findByIds([id])[0] ?? findByIds(savedIds)[0];
     },
@@ -685,7 +1020,7 @@ export function createCardCatalogService(
           if (isTransientFetchFailure(error) && !(error instanceof CardDataError)) return;
           continue;
         }
-        if (cards.length > 0) upsertCards(await enrichArtworkFamilies(cards));
+        if (cards.length > 0) await upsertCards(await enrichArtworkFamilies(cards));
       }
     },
 
@@ -752,7 +1087,7 @@ export function createCardCatalogService(
       const matches = names.map(matchName);
       // Finish all requests before warming the catalog. Use the normal artwork-aware cache writer.
       const selected = new Set(matches.map((card) => card && normalizeImportedCardName(card.name)));
-      upsertCards([...fetched].filter(([key]) => selected.has(key)).map(([, card]) => card));
+      await upsertCards([...fetched].filter(([key]) => selected.has(key)).map(([, card]) => card));
       return names.map((name, i) => {
         const match = matches[i];
         if (match) ensureEngineCard(match.id);
@@ -778,7 +1113,7 @@ export function createCardCatalogService(
         return undefined;
       }
 
-      return findByIds(upsertCards([card]))[0];
+      return findByIds(await upsertCards([card]))[0];
     },
 
     /**
@@ -841,7 +1176,7 @@ export function createCardCatalogService(
         return rankCardsByName(usable, text).slice(0, options.limit ?? 24);
       }
       const usable = options.includeExtra ? cards : cards.filter((card) => !isExtraDeckCard(card));
-      const saved = findByIds(upsertCards(usable));
+      const saved = findByIds(await upsertCards(usable));
       const apiNames = new Set(cards.map(card => normalizeName(card.name)));
       const combined = [...new Map([...local.filter(card => !apiNames.has(normalizeName(card.name))), ...saved].map(card => [card.canonicalCardId ?? card.ygoprodeckId, card])).values()];
       const ranked = rankCardsByName(options.includeExtra ? combined : combined.filter(card => !isExtraDeckFrame(card)), text);
@@ -973,7 +1308,7 @@ export function createCardCatalogService(
 
       const nonExtraDeck = fetched.filter((c) => !isExtraDeckCard(c));
       const toCache = nonExtraDeck.length > 0 ? nonExtraDeck : fetched;
-      const sample = findByIds(upsertCards(toCache).slice(0, 6));
+      const sample = findByIds((await upsertCards(toCache)).slice(0, 6));
 
       return {
         name: setName,

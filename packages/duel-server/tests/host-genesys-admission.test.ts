@@ -105,7 +105,7 @@ async function matchRoom(mode: DuelMode, kind: "challenge" | "tournament") {
     cards: t.fixture.cards.filter(card => points !== null || card.id !== 1001).map(card => ({
       id: card.id, name: card.name, points: card.id === 1001 ? points! : 0, artworkIds: [card.id],
     })),
-  }, { cacheCards: () => {}, canonicalId: code => code });
+  }, { canonicalId: code => code });
   return { ...t, series, started, deck, workers, publish };
 }
 
