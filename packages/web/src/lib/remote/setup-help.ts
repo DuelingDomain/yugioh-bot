@@ -5,7 +5,7 @@
  */
 import { LOBBY_STEPS } from "./setup-steps";
 
-export const SETUP_STEPS = ["open", "allow", "picture", "aim", "deck", "ready"] as const;
+export const SETUP_STEPS = ["open", "allow", "picture", "aim", "ready"] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 export const SETUP_PROBLEMS = ["waiting-page", "link-expired", "link-error", "page-open", "page-closed", "permission", "blocked",
   "in-use", "no-camera", "no-connection", "no-picture", "slow", "frozen", "stopped"] as const;
@@ -70,13 +70,12 @@ export type LobbyInput = {
   /** The webcam link of this seat. */ pair: "none" | "waiting" | "expired" | "paired";
   /** The player stopped the webcam. */ stopped: boolean;
   /** The card reader test worked, or the player passed it. */ aimed: boolean;
-  /** A deck is seated, or the player passed it. */ deckDone: boolean;
 };
 
 /** What the lobby itself can tell about this player's step. */
 export function lobbySetup(input: LobbyInput): SetupNow {
-  const after = (): SetupStep => !input.aimed ? "aim" : !input.deckDone ? "deck" : "ready";
-  if (input.manual) return { step: input.deckDone ? "ready" : "deck", problem: null };
+  const after = (): SetupStep => input.aimed ? "ready" : "aim";
+  if (input.manual) return { step: "ready", problem: null };
   // A stopped picture does not move the player back a step: their checklist still shows that step.
   if (input.health === "frozen") return { step: input.live ? after() : "picture", problem: "frozen" };
   if (input.live) return { step: after(), problem: input.health === "slow" ? "slow" : null };
@@ -92,15 +91,15 @@ const HARD: ReadonlySet<SetupProblem> = new Set(["link-expired", "link-error", "
 export const isHardProblem = (problem: SetupProblem | null) => !!problem && HARD.has(problem);
 /** Longer than this on one step and problem is a long wait, and the table shows it. */
 export function longAfterMs({ step }: SetupNow): number {
-  return step === "aim" ? 90_000 : step === "deck" || step === "ready" ? 120_000 : 45_000;
+  return step === "aim" ? 90_000 : step === "ready" ? 120_000 : 45_000;
 }
 /** How much a status stands out: a fault, something to look at, or normal. */
 export function setupTone({ problem, long }: SetupNow & { long?: boolean }): "bad" | "wait" | "ok" {
   return isHardProblem(problem) ? "bad" : long || problem === "permission" || problem === "slow" ? "wait" : "ok";
 }
 
-/** A person reads the steps of `LOBBY_STEPS`. Inside them the lobby also knows where the camera is, and deck before Ready. */
-const PHASE: Record<SetupStep, number> = { open: 0, allow: 0, picture: 0, aim: 1, deck: 2, ready: 2 };
+/** A person reads the steps of `LOBBY_STEPS`. Inside them the lobby also knows where the camera is. `ready`: both steps are done. */
+const PHASE: Record<SetupStep, number> = { open: 0, allow: 0, picture: 0, aim: 1, ready: 1 };
 export const phaseOf = (step: SetupStep) => PHASE[step];
 export const phaseTitle = (step: SetupStep) => LOBBY_STEPS[PHASE[step]]!;
 export const phaseText = (step: SetupStep) => `Step ${PHASE[step] + 1} of ${LOBBY_STEPS.length}`;
@@ -130,7 +129,6 @@ export function statusText({ step, problem }: SetupNow): string {
     case "allow": return "Turning on the camera";
     case "picture": return "Connecting the camera";
     case "aim": return "Camera is on, aiming at the mat";
-    case "deck": return "Camera is on, choosing a deck";
     case "ready": return "Set up, not ready yet";
   }
 }
@@ -157,7 +155,6 @@ export function fixText({ step, problem }: SetupNow): string {
     case "allow": return "They must allow the camera in their browser.";
     case "picture": return "They must keep the camera page open.";
     case "aim": return "They must show a face-up card to the camera.";
-    case "deck": return "They must choose a deck, or press Ready without one.";
     case "ready": return "They must press Ready.";
   }
 }
@@ -195,7 +192,6 @@ export function ownText({ step, problem }: SetupNow, browser: Browser | null, lo
     case "allow": return "Allow the camera in the webcam tab.";
     case "picture": return "The camera is connecting. Keep the webcam tab open.";
     case "aim": return "Point the camera at your mat. Click a face-up card on your picture to test the reader.";
-    case "deck": return "A deck helps the camera read your cards. It is optional.";
     case "ready": return "Your setup is complete. Press Ready.";
   }
 }

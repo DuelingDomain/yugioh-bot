@@ -292,7 +292,7 @@ The no-camera ("manual") choice is hidden: `NO_CAMERA_ENABLED = false` in `hidde
 
 Everybody at a lobby table sees which setup step each seated player is on, and what is wrong. It is automatic: there is no help button and no message between players (they talk in voice or chat). It is display only: in memory of the one web process, never saved, not game state, no game event and no WebSocket message. Code: `web/src/lib/remote/setup-help.ts` (closed lists and rules, client-safe), `setup-help-server.ts` (memory), `components/remote/ui/setup-help/`.
 
-**Steps:** everybody reads the three steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera`, `Camera check`, `Deck and Ready`. The lobby coach (the player's own steps) and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `deck | ready` are step 3.
+**Steps:** everybody reads the two steps of one list (`web/src/lib/remote/setup-steps.ts`): `Camera` and `Camera check`. The lobby coach (the player's own steps) and the status on the seats use it. The wire values are finer: `open | allow | picture` are step 1, `aim` is step 2, `ready` means both are done. A deck is not a step. At `ready` with no problem the coach and the seat status go away.
 
 **What is shared:** a step, a problem, a browser family (`chrome|edge|firefox|safari|other`), a webcam-page state, a long-wait flag and whole minutes on the step. No free text, device name, deck name, error text or IP address. The writer's seat always comes from the session or the camera token, never from the body. All values are checked against the lists in `setup-help.ts`.
 
@@ -555,6 +555,8 @@ Verification: all seven phone integration cases, then the final pointer/DOM timi
 ### Field calibration and player orientation
 
 A calibration stores four image-clockwise mat corners plus `orientation: { playerSide: "top" | "bottom" | "left" | "right", mirrored: boolean }`. Zone coordinates always describe the player's view: Extra / S1–S5 / Deck nearest the player; Field / M1–M5 / GY in front; EMZ beyond M2/M4 when the format permits; Banished next to GY. `fieldMatPoint` and `onMat` are the forward and inverse of the same orientation and homography. Card pose is measured in the rectified mat, including for side cameras.
+
+The zone overlay on a camera (`Zones`, `G`) is **off by default** for players and spectators, in the lobby and in the duel. It is for alignment only: setup, Ready, Start and Tap to identify do not need it. The player's choice is kept on the device (`dd-zone-overlay:v2:…`; older keys are not read). The alignment tools show only while it is on. Auto-detect does not turn it on; its automatic placement still needs saved zones.
 
 Quick calibration uses an upright card in M1 (the Main Monster row, nearer the middle of the table) and an upright card in S5 (the Spell & Trap row, nearest the player). A Check zones preview lights M1 and S5, offers a one-row shift toward or away from the player, and asks "Did you swap the rows?" when the fit is mirrored. The owner taps the monster outline; both rows and the labelled ends determine orientation and reflection without OCR. It assumes equal gaps and provides a preview to adjust. Manual calibration asks for the corners nearest the player's left then right hand. Rotate 180°, Rotate 90° and Mirror update the saved mapping immediately; they do not rotate or mirror the video pixels.
 

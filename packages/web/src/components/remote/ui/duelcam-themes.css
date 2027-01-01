@@ -1,0 +1,96 @@
+/* The five DuelCam colour themes (lib/remote/duelcam-theme.ts). Only the raw values live here, as --dc-*;
+   theme.module.css maps them onto the DuelCam tokens. The default theme has no attribute and no rule here. */
+
+html[data-duelcam-theme="sun"] {
+  --dc-ground: #17090d; --dc-p0: #210d12; --dc-p1: #2c1018; --dc-p2: #3b1920; --dc-p3: #49232b;
+  --dc-ground-rgb: 23 9 13; --dc-p0-rgb: 33 13 18; --dc-p1-rgb: 44 16 24; --dc-p2-rgb: 59 25 32; --dc-p3-rgb: 73 35 43;
+  --dc-ink: #fff1de; --dc-ink2: #eacbb8; --dc-ink3: #dcb6aa; --dc-ink-rgb: 255 241 222;
+  --dc-accent: #ffb358; --dc-accent-hover: #ffc778; --dc-on-accent: #281300; --dc-accent-rgb: 255 179 88;
+  --dc-turn: #8debff; --dc-turn-rgb: 141 235 255; --dc-ok: #87e29d; --dc-ok-rgb: 135 226 157; --dc-warn: #ffe776; --dc-warn-rgb: 255 231 118; --dc-loss: #ff9c9b; --dc-loss-rgb: 255 156 155;
+  --dc-solid-edge: #d38f86; --dc-border-rgb: 211 143 134; --dc-pen-deep: #433247;
+  --dc-shade-rgb: 0 0 0; --dc-corner: 5px; --dc-scheme: dark;
+  --dc-on-loss: #1b0604;
+}
+
+html[data-duelcam-theme="veil"] {
+  --dc-ground: #0e0718; --dc-p0: #170d24; --dc-p1: #231235; --dc-p2: #321846; --dc-p3: #402357;
+  --dc-ground-rgb: 14 7 24; --dc-p0-rgb: 23 13 36; --dc-p1-rgb: 35 18 53; --dc-p2-rgb: 50 24 70; --dc-p3-rgb: 64 35 87;
+  --dc-ink: #f9f0ff; --dc-ink2: #e7cdfb; --dc-ink3: #dac0ed; --dc-ink-rgb: 249 240 255;
+  --dc-accent: #66efd5; --dc-accent-hover: #93ffe6; --dc-on-accent: #072d2b; --dc-accent-rgb: 102 239 213;
+  --dc-turn: #ffd167; --dc-turn-rgb: 255 209 103; --dc-ok: #b7ed72; --dc-ok-rgb: 183 237 114; --dc-warn: #ffac73; --dc-warn-rgb: 255 172 115; --dc-loss: #ff95b2; --dc-loss-rgb: 255 149 178;
+  --dc-solid-edge: #b093cf; --dc-border-rgb: 176 147 207; --dc-pen-deep: #433247;
+  --dc-shade-rgb: 0 0 0; --dc-corner: 14px; --dc-scheme: dark;
+  --dc-on-loss: #1b0604;
+}
+
+html[data-duelcam-theme="reef"] {
+  --dc-ground: #031919; --dc-p0: #042223; --dc-p1: #062b2d; --dc-p2: #0b3537; --dc-p3: #123e40;
+  --dc-ground-rgb: 3 25 25; --dc-p0-rgb: 4 34 35; --dc-p1-rgb: 6 43 45; --dc-p2-rgb: 11 53 55; --dc-p3-rgb: 18 62 64;
+  --dc-ink: #edffff; --dc-ink2: #c8e9e7; --dc-ink3: #a7d7d4; --dc-ink-rgb: 237 255 255;
+  --dc-accent: #ffab83; --dc-accent-hover: #ffc297; --dc-on-accent: #321504; --dc-accent-rgb: 255 171 131;
+  --dc-turn: #ffe471; --dc-turn-rgb: 255 228 113; --dc-ok: #78ecae; --dc-ok-rgb: 120 236 174; --dc-warn: #ffbff5; --dc-warn-rgb: 255 191 245; --dc-loss: #ff96ab; --dc-loss-rgb: 255 150 171;
+  --dc-solid-edge: #79b5b2; --dc-border-rgb: 121 181 178; --dc-pen-deep: #433247;
+  --dc-shade-rgb: 0 0 0; --dc-corner: 7px; --dc-scheme: dark;
+  --dc-on-loss: #1b0604;
+}
+
+html[data-duelcam-theme="print"] {
+  --dc-ground: #e7e1d5; --dc-p0: #f4efe4; --dc-p1: #fffaf0; --dc-p2: #faf3e7; --dc-p3: #ece6dc;
+  --dc-ground-rgb: 231 225 213; --dc-p0-rgb: 244 239 228; --dc-p1-rgb: 255 250 240; --dc-p2-rgb: 250 243 231; --dc-p3-rgb: 236 230 220;
+  --dc-ink: #211f26; --dc-ink2: #403e49; --dc-ink3: #57545c; --dc-ink-rgb: 33 31 38;
+  --dc-accent: #283bb9; --dc-accent-hover: #23319c; --dc-on-accent: #ffffff; --dc-accent-rgb: 40 59 185;
+  --dc-turn: #893675; --dc-turn-rgb: 137 54 117; --dc-ok: #146342; --dc-ok-rgb: 20 99 66; --dc-warn: #865300; --dc-warn-rgb: 134 83 0; --dc-loss: #a52c28; --dc-loss-rgb: 165 44 40;
+  --dc-solid-edge: #716a63; --dc-border-rgb: 113 106 99; --dc-pen-deep: #1d288d;
+  --dc-shade-rgb: 110 92 64; --dc-corner: 3px; --dc-scheme: light;
+  --dc-on-loss: #ffffff;
+}
+
+html[data-duelcam-theme="hours"] {
+  --dc-ground: #101011; --dc-p0: #171719; --dc-p1: #1c1c20; --dc-p2: #26252b; --dc-p3: #302e35;
+  --dc-ground-rgb: 16 16 17; --dc-p0-rgb: 23 23 25; --dc-p1-rgb: 28 28 32; --dc-p2-rgb: 38 37 43; --dc-p3-rgb: 48 46 53;
+  --dc-ink: #ffffff; --dc-ink2: #dddbe2; --dc-ink3: #c4c2cd; --dc-ink-rgb: 255 255 255;
+  --dc-accent: #ff93d0; --dc-accent-hover: #ffb2e0; --dc-on-accent: #300c27; --dc-accent-rgb: 255 147 208;
+  --dc-turn: #d8ff65; --dc-turn-rgb: 216 255 101; --dc-ok: #66e6c1; --dc-ok-rgb: 102 230 193; --dc-warn: #ffca76; --dc-warn-rgb: 255 202 118; --dc-loss: #ff9388; --dc-loss-rgb: 255 147 136;
+  --dc-solid-edge: #a19eac; --dc-border-rgb: 161 158 172; --dc-pen-deep: #433247;
+  --dc-shade-rgb: 0 0 0; --dc-corner: 20px; --dc-scheme: dark;
+  --dc-on-loss: #1b0604;
+}
+
+
+/* Parts outside the DuelCam token roots: the page itself and the Tailwind colours of the Activity's own pages and
+   the floating buttons. The attribute is on <html> only while a DuelCam screen is open. */
+html[data-duelcam-theme] {
+  --color-bg-deep: var(--dc-ground); --color-bg-surface: var(--dc-p1); --color-bg-elevated: var(--dc-p2);
+  --color-text-primary: var(--dc-ink); --color-text-secondary: var(--dc-ink2);
+  --color-accent-primary: var(--dc-accent); --color-accent-secondary: var(--dc-accent);
+  --color-accent-gold: var(--dc-turn); --color-accent-success: var(--dc-ok); --color-accent-cta: var(--dc-loss);
+  --color-border: var(--dc-solid-edge);
+  color-scheme: var(--dc-scheme);
+}
+html[data-duelcam-theme], html[data-duelcam-theme] body { background: var(--dc-ground); }
+
+/* The Match Sheet chrome (the floating Updates and Report bug chips and their panels). */
+html[data-duelcam-theme] .ms {
+  --ground: var(--dc-ground); --panel: var(--dc-p0); --panel-2: var(--dc-p1); --panel-3: var(--dc-p2);
+  --ink: var(--dc-ink); --ink-2: var(--dc-ink2); --ink-3: var(--dc-ink3); --ink-4: var(--dc-ink3);
+  --pen: var(--dc-accent); --pen-ink: var(--dc-accent); --pen-fill: var(--dc-accent); --pen-soft: rgb(var(--dc-accent-rgb) / .13);
+  --rule-rgb: var(--dc-border-rgb); --rule-a: .5; --gold-ink: var(--dc-turn); --loss: var(--dc-loss); --loss-ink: var(--dc-loss);
+  --ok: var(--dc-ok); --warn: var(--dc-warn); --warn-ink: var(--dc-warn); --focus: var(--dc-accent); --floor: var(--dc-ground);
+}
+
+/* Every bordered control gets the theme's solid edge (3:1 on each surface); panel dividers stay soft. */
+html[data-duelcam-theme] :is(button, input, select, textarea, [role="switch"], summary) {
+  --line: var(--dc-solid-edge); --line2: var(--dc-solid-edge); --duel-rule: var(--dc-solid-edge); --duel-rule-lo: var(--dc-solid-edge); --rule-lo: var(--dc-solid-edge); --ts-rule: var(--dc-solid-edge); --ts-rule-lo: var(--dc-solid-edge); --cd-border: var(--dc-solid-edge); --cd-border-strong: var(--dc-solid-edge);
+}
+html[data-duelcam-theme] .ms button[data-unseen="true"] { border-color: var(--dc-solid-edge); }
+/* Native lists and fields follow the theme, also where a panel asks for dark ones. */
+html[data-duelcam-theme] body * { color-scheme: var(--dc-scheme); }
+
+/* The design's box style of each theme. The panels carry data-dc: "box" (lobby panels), "hud" (the floating bars
+   of the duel) and "card" (seats, camera tiles and the small camera window: corner only). */
+html[data-duelcam-theme] [data-dc] { border-radius: var(--dc-corner); }
+html[data-duelcam-theme="sun"] [data-dc="box"] { border-top: 3px double var(--dc-accent); }
+html[data-duelcam-theme="veil"] [data-dc="box"] { background: linear-gradient(120deg, rgb(var(--dc-accent-rgb) / .06), transparent), var(--dc-p1); }
+html[data-duelcam-theme="reef"] [data-dc="box"] { border-left: 3px solid var(--dc-accent); }
+html[data-duelcam-theme="print"] :is([data-dc="box"], [data-dc="hud"]) { box-shadow: 3px 3px var(--dc-solid-edge); }
+html[data-duelcam-theme="hours"] [data-dc="box"] { border-bottom: 3px solid var(--dc-accent); }

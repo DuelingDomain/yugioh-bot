@@ -15,28 +15,18 @@
 .slider:focus-visible { outline: 2px solid var(--pen-ink); outline-offset: 3px; border-radius: 4px; }
 
 
-.skins { display: grid; gap: 6px; }
-.skin { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 10px 6px 6px; border-radius: 8px; border: 1px solid rgb(var(--border-rgb)/.22); background: var(--p2); color: var(--ink); font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
+/* Ten styles: equal tiles, as many columns as fit. The same grid in the lobby, Settings, website and Activity. */
+.skins { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.skin { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; padding: 8px 4px 6px; border-radius: 8px; border: 1px solid rgb(var(--border-rgb)/.22); background: var(--p2); color: var(--ink); font: inherit; font-size: 11px; line-height: 13px; text-align: center; cursor: pointer; transition: border-color .15s ease, background .15s ease; }
 .skin:hover:not(:disabled) { border-color: rgb(var(--accent-rgb)/.6); }
-.skin[aria-pressed="true"] { border-color: var(--accent-hi); background: rgb(var(--accent-rgb)/.14); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb)/.35); }
+.skin[aria-pressed="true"] { border-color: var(--accent-hi); background: rgb(var(--accent-rgb)/.18); box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb)/.35); }
 .skin:focus-visible { outline: 2px solid var(--pen-ink); outline-offset: 2px; }
 .skin:disabled { cursor: not-allowed; color: var(--ink3); background: rgb(var(--p2-rgb)/.6); }
-.skin:disabled .swatch { opacity: .5; filter: grayscale(.4); }
-.skinName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.root[data-compact] .skin { min-height: 34px; padding: 4px 8px 4px 4px; gap: 8px; font-size: 12px; grid-template-columns: 24px minmax(0, 1fr) auto; }
-.root[data-compact] .swatch { width: 24px; height: 24px; }
-.swatch { width: 28px; height: 28px; display: block; }
+.skin:disabled .swatch { opacity: .55; filter: grayscale(.4); }
+.skinName { display: block; width: 100%; min-height: 26px; overflow-wrap: anywhere; }
+.swatch { display: block; flex: none; width: 40px; height: 40px; border-radius: 6px; overflow: hidden; }
+.swatch path { stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .swatchBg { fill: var(--p0); stroke: rgb(var(--border-rgb)/.25); stroke-width: 1; }
-.activeTag { padding: 2px 7px; border-radius: 99px; background: rgb(var(--accent-rgb)/.25); color: var(--pen-ink); font-size: 11px; font-weight: 500; }
-.lockTag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 99px; border: 1px solid rgb(var(--border-rgb)/.3); color: var(--ink2); font-size: 11px; white-space: nowrap; }
+.lockTag { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgb(var(--border-rgb)/.35); background: var(--p0); color: var(--ink2); }
+.soon { display: flex; align-items: center; gap: 5px; margin: 2px 0 0; color: var(--ink3); font-size: 11px; }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-/* DuelCam Settings card (chips): the styles in one wrapping row of small pills. Violet when active, a lock on a locked one. */
-.root[data-chips] .skins { display: flex; flex-wrap: wrap; gap: 6px; }
-.root[data-chips] .skin { width: auto; grid-template-columns: 18px auto auto; gap: 6px; min-height: 30px; padding: 3px 10px 3px 5px; border-radius: 999px; border-color: var(--solid-edge); background: var(--p2); font-size: 12px; }
-.root[data-chips] .skin[aria-pressed="true"] { border-color: var(--accent-hi); background: rgb(var(--accent-rgb)/.22); box-shadow: none; }
-.root[data-chips] .swatch { width: 18px; height: 18px; }
-.root[data-chips] .lockTag { padding: 0; border: 0; }
-.root[data-chips] .slider::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--accent-hi) var(--fill), rgb(var(--border-rgb)/.28) var(--fill)); }
-.root[data-chips] .slider::-moz-range-progress { background: var(--accent-hi); }
-.root[data-chips] .slider::-webkit-slider-thumb { border-color: var(--accent-hi); }

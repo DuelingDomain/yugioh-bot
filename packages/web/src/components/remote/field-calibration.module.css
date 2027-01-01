@@ -9,7 +9,7 @@
 .stage{min-width:0;position:sticky;top:0}
 
 /* Steps */
-.step{display:flex;flex-direction:column;gap:8px;padding:12px 14px 14px;border:1px solid var(--line);border-radius:10px;background:rgb(255 255 255/.025)}
+.step{display:flex;flex-direction:column;gap:8px;padding:12px 14px 14px;border:1px solid var(--line);border-radius:10px;background:rgb(var(--tint-rgb,255 255 255)/.025)}
 .stepHead{display:flex;align-items:center;gap:9px}
 .stepHead h3{margin:0;font-size:1.06em;font-weight:700;color:var(--ink)}
 .num{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;border:1px solid var(--accent-hi);color:var(--pen-ink);font:700 12px/1 var(--font-duel-display),var(--font-duel-ui),system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -43,7 +43,7 @@
 .check{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid rgb(var(--accent-rgb)/.6);border-radius:10px;background:rgb(var(--accent-rgb)/.07)}
 .check strong{color:var(--pen-ink);font-size:1.06em}
 .check p{margin:0;color:var(--ink2)}
-.swap{display:flex;flex-direction:column;gap:8px;padding:9px 12px;border-radius:8px;background:rgb(0 0 0/.22)}
+.swap{display:flex;flex-direction:column;gap:8px;padding:9px 12px;border-radius:8px;background:rgb(var(--shade-rgb,0 0 0)/.22)}
 .actions{display:flex;flex-wrap:wrap;gap:8px}
 .actions button{white-space:normal;height:auto;min-height:32px;padding-top:5px;padding-bottom:5px;text-align:center}
 
@@ -66,7 +66,7 @@
 .cardChoice:hover{background:var(--p3)}
 
 /* Footer: the note on the left, Cancel and the main Save together on the right. Save comes first in the document so Cancel stays last in the tab order. */
-.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 22px;border-top:1px solid var(--line);background:rgb(0 0 0/.18)}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 22px;border-top:1px solid var(--line);background:rgb(var(--shade-rgb,0 0 0)/.18)}
 .footNote{color:var(--ink3);font-size:.92em}
 .footActions{display:flex;flex-direction:row-reverse;gap:8px}
 
@@ -96,14 +96,14 @@
 .head{display:grid;gap:3px;padding:16px 22px 12px;border-bottom:1px solid var(--line)}
 .head .title{padding:0;border:0;font-size:1.35em;font-weight:500;letter-spacing:0}
 .subtitle{margin:0;color:var(--ink3);font-size:.92em}
-.card{display:flex;flex-direction:column;gap:10px;padding:12px 14px 14px;border:1px solid var(--line);border-radius:10px;background:rgb(255 255 255/.022)}
+.card{display:flex;flex-direction:column;gap:10px;padding:12px 14px 14px;border:1px solid var(--line);border-radius:10px;background:rgb(var(--tint-rgb,255 255 255)/.022)}
 .cardTitle{margin:0;color:var(--ink);font-size:.8em;font-weight:650;letter-spacing:.06em;text-transform:uppercase}
 .panel .cardNote{color:var(--ink3);font-size:.9em;line-height:1.4}
 .reset{align-self:flex-start}
 .card [data-testid=fit-to-mat]{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .card [data-testid=fit-to-mat]>p{flex:1 0 100%;font-size:.92em;color:var(--ink3)}
 .card [data-testid=fit-to-mat]>p:empty{display:none}
-.twoCard{border:1px solid var(--line);border-radius:10px;background:rgb(255 255 255/.012)}
+.twoCard{border:1px solid var(--line);border-radius:10px;background:rgb(var(--tint-rgb,255 255 255)/.012)}
 .twoCard>summary{display:flex;align-items:center;gap:8px;min-height:40px;padding:6px 14px;list-style:none;cursor:pointer;color:var(--ink2);font-size:.95em;user-select:none;border-radius:10px}
 .twoCard>summary::-webkit-details-marker{display:none}
 .twoCard>summary::before{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .15s}
@@ -119,7 +119,7 @@
 @media(min-width:901px){[data-activity] .body{grid-template-columns:clamp(260px,27vw,340px) minmax(0,1fr);gap:16px;padding:14px 18px}}
 /* The skinned overlay sits under the move surface; the Banished handle stays on top (z-index 4). */
 [data-activity] .grid[data-pharaoh]{z-index:1;filter:none}
-[data-activity] .primary.primary{background:var(--accent-hi);border-color:transparent;color:#fff;filter:none}
+[data-activity] .primary.primary{background:var(--accent-hi);border-color:transparent;color:var(--on-accent,#fff);filter:none}
 [data-activity] .primary.primary:hover:not(:disabled){background:var(--accent-hi);border-color:transparent}
 [data-activity] .primary.primary:disabled{background:rgb(var(--accent-rgb)/.28);border-color:transparent;color:rgb(255 255 255/.55)}
 [data-activity] .primary.primary:focus-visible{outline:2px solid var(--pen-ink);outline-offset:2px}

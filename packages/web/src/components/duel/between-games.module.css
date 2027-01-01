@@ -217,3 +217,9 @@ button.tile[data-tag="in"] {
   button.tile { transition: none; }
   button.tile:hover { transform: none; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .screen { --b-rule: rgb(var(--dc-border-rgb) / .32); --b-rule-hi: rgb(var(--dc-border-rgb) / .58); background: linear-gradient(180deg, var(--dc-p0), var(--dc-ground) 55%); }
+:global(html[data-duelcam-theme]) .starting { background: linear-gradient(180deg, var(--dc-p0), var(--dc-ground) 55%); }
+:global(html[data-duelcam-theme]) .section, :global(html[data-duelcam-theme]) .panel { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .tag, :global(html[data-duelcam-theme]) .exTag { background: var(--dc-p1); }

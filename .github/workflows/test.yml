@@ -18,6 +18,9 @@ on:
     - cron: "17 3 * * *"
   workflow_call:
     inputs:
+      ref:
+        type: string
+        required: true
       full_suite:
         type: boolean
         required: true
@@ -39,16 +42,24 @@ on:
         default: "100"
 
 concurrency:
-  # Superseded main tests cancel to free runner slots; production Deploy stays serialized.
-  # Bot PR/dispatch runs for one head share a serial group so an older PASS cannot
-  # overwrite a newer FAIL. Different heads and ordinary nightly/main runs stay independent.
-  group: test-${{ github.workflow }}-${{ inputs.full_suite && format('call-{0}', github.run_id) || ((github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'chore/engine-data-update' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.new_card_smoke && github.ref == 'refs/heads/chore/engine-data-update')) && format('card-data-{0}', github.event.pull_request.head.sha || github.sha) || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' && (github.event.pull_request.head.ref != 'chore/engine-data-update' || github.event.pull_request.head.repo.full_name != github.repository) }}
+  # Finish the running main gate; only the newest pending push waits, since it holds the older ones.
+  # A rerun has its own group, so an old SHA never replaces a newer pending push.
+  # Bot PR and dispatch runs for one head still share a serial group.
+  group: >-
+    test-${{ github.workflow }}-${{
+      inputs.full_suite && format('call-{0}', github.run_id) ||
+      github.event_name == 'push' && (github.run_attempt == '1' && 'main-release' || format('main-rerun-{0}', github.run_id)) ||
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'chore/engine-data-update' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name == 'workflow_dispatch' && inputs.new_card_smoke && github.ref == 'refs/heads/chore/engine-data-update')) &&
+      format('card-data-{0}', github.event.pull_request.head.sha || github.sha) ||
+      format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.ref != 'chore/engine-data-update' || github.event.pull_request.head.repo.full_name != github.repository) }}
 
 permissions:
   contents: read
 
 env:
+  CI_FULL_SUITE: ${{ inputs.full_suite && 'true' || 'false' }}
   # onnxruntime-node's install script downloads a CUDA package from nuget.org; CI uses the CPU
   # binaries bundled in the package; that download timed out in 6 runs in 3 days.
   ONNXRUNTIME_NODE_INSTALL: skip
@@ -119,12 +130,23 @@ jobs:
       tree: ${{ steps.proof.outputs.tree }}
       parent: ${{ steps.proof.outputs.parent }}
       diff_hash: ${{ steps.diff.outputs.diff_hash }}
+      suite_timings: ${{ steps.timings.outputs.enabled }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           # Type-only classification compares the synthetic merge with its first parent.
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
+
+      # Rollbacks predating workflow_run only write timings on push.
+      - name: Check timing support in the deployed revision
+        id: timings
+        if: inputs.full_suite
+        run: |
+          if grep -q CI_FULL_SUITE scripts/ci/test-shards.mjs; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Resolve deployed main baseline
         id: baseline
@@ -141,7 +163,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EVENT: ${{ inputs.full_suite && 'full_suite' || github.event_name }}
           BASE: ${{ steps.baseline.outputs.base || github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
         run: node scripts/ci/changed-layers.mjs
 
       - name: Check admin spectate service configuration
@@ -255,6 +277,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -299,6 +323,8 @@ jobs:
           esac
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore engine bundle
         if: needs.changes.outputs.core_hit == 'true'
         uses: actions/cache/restore@v4
@@ -344,7 +370,7 @@ jobs:
           cp "$dist/ocgcore.multi-domain.sync.wasm" "$BUNDLE_DIR/ocgcore.multi-domain.wasm"
           for stem in ocgcore.multi ocgcore.multi-domain; do
             printf 'tag=ci-%s\nsource=%s\nsha256=%s\ncapabilities=ffa3-facing-extra-zones,ffa4-facing-extra-zones,tag-facing-extra-zones\ninstalled=%s\nnote=built by .github/workflows/test.yml\n' \
-              "${GITHUB_SHA::12}" "$dist/$stem.sync.wasm" \
+              "$(git rev-parse --short=12 HEAD)" "$dist/$stem.sync.wasm" \
               "$(sha256sum "$dist/$stem.sync.wasm" | cut -d' ' -f1)" \
               "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$BUNDLE_DIR/$stem.SOURCE"
           done
@@ -574,6 +600,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore Node dependencies and Turbo cache
         uses: ./.github/actions/setup-ci-node
       - name: Build shared
@@ -604,6 +632,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore Node dependencies and Turbo cache
         uses: ./.github/actions/setup-ci-node
       - name: Build shared
@@ -615,7 +645,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: packages/web/tsconfig.tsbuildinfo
-          key: web-tsbuildinfo-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/web/tsconfig.json') }}-${{ github.sha }}
+          key: web-tsbuildinfo-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/web/tsconfig.json') }}-${{ inputs.ref || github.sha }}
           restore-keys: web-tsbuildinfo-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'packages/web/tsconfig.json') }}-
       - name: Typecheck web
         run: npm run typecheck --workspace=packages/web
@@ -630,7 +660,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: packages/web/.next/cache
-          key: next-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          key: next-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ inputs.ref || github.sha }}
           restore-keys: next-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-
       - name: Build web with a dummy Clerk public key
         env:
@@ -658,6 +688,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore Node dependencies and Turbo cache
         uses: ./.github/actions/setup-ci-node
       - name: Build shared
@@ -689,6 +721,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore Node dependencies and Turbo cache
         uses: ./.github/actions/setup-ci-node
       - name: Run all selected checks
@@ -723,6 +757,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore Node dependencies and Turbo cache
         uses: ./.github/actions/setup-ci-node
       - name: Build shared
@@ -753,6 +789,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore Node dependencies and Turbo cache
         uses: ./.github/actions/setup-ci-node
       - name: Build shared
@@ -764,7 +802,7 @@ jobs:
         run: node scripts/ci/run-web-tests.mjs ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Upload web file timings
-        if: inputs.full_suite
+        if: inputs.full_suite && needs.changes.outputs.suite_timings == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: test-timings-web-${{ strategy.job-total }}-shards-${{ matrix.shard }}
@@ -782,6 +820,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -827,7 +867,8 @@ jobs:
             sleep $((attempt * 5))
           done
           tar -xzf "$RUNNER_TEMP/actionlint_1.7.12_linux_amd64.tar.gz" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/test.yml .github/workflows/full-suite.yml
+          # actionlint 1.7.12 does not know the concurrency key "queue" yet.
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= -ignore 'unexpected key "queue" for "concurrency" section' .github/workflows/test.yml .github/workflows/full-suite.yml
 
   engine-smoke:
     name: Trusted engine smoke
@@ -844,6 +885,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Restore engine bundle and test dependencies
         uses: ./.github/actions/restore-engine-bundle
         with:
@@ -876,6 +919,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Restore engine bundle and test dependencies
         uses: ./.github/actions/restore-engine-bundle
@@ -928,7 +973,7 @@ jobs:
         run: prlimit --core=1:1 -- npm run test:smoke --workspace=packages/duel-server
 
       - name: Upload engine file timings
-        if: inputs.full_suite
+        if: inputs.full_suite && needs.changes.outputs.suite_timings == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: test-timings-engine-${{ matrix.suite }}-${{ matrix.shard }}
@@ -962,6 +1007,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Restore engine bundle and test dependencies
         uses: ./.github/actions/restore-engine-bundle
@@ -974,7 +1021,7 @@ jobs:
         run: prlimit --core=1:1 -- node scripts/ci/run-engine-tests.mjs legacy ${{ matrix.shard }}/1
 
       - name: Upload legacy file timings
-        if: inputs.full_suite
+        if: inputs.full_suite && needs.changes.outputs.suite_timings == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: test-timings-engine-legacy-${{ matrix.shard }}
@@ -1002,6 +1049,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Restore engine bundle and test dependencies
         uses: ./.github/actions/restore-engine-bundle
@@ -1022,6 +1071,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       # The native tools read cards.cdb and the card scripts from data/duel-engine-next.
       - name: Restore engine bundle
@@ -1172,7 +1223,7 @@ jobs:
       needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tests_only != 'true' && needs.changes.outputs.checks_only != 'true')
     uses: ./.github/workflows/prepare-voice-assets.yml
     with:
-      ref: ${{ github.sha }}
+      ref: ${{ inputs.ref || github.sha }}
       save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full_suite }}
 
   production-images:
@@ -1575,12 +1626,14 @@ jobs:
     permissions:
       contents: read
     env:
-      DEPLOY_COMMIT: ${{ github.sha }}
+      DEPLOY_COMMIT: ${{ inputs.ref || github.sha }}
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
       IMAGE: ghcr.io/duelingdomain/yugioh-bot-bot
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
       - name: Prepare production engine bundle without publishing
         uses: ./.github/actions/prepare-production-bundle
         with:

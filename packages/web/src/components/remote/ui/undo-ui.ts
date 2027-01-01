@@ -1,5 +1,5 @@
 import { remoteUndoLabel, type RemoteAction, type RemoteState, type RemoteSystemAction, type RemoteUndoEntry } from "@yugidraft/shared/remote";
-import { PHASE_LONG } from "./model";
+import { PHASE_LONG, cellKeyOf, zoneLabel } from "./model";
 
 type AnyAction = RemoteAction | RemoteSystemAction;
 
@@ -39,7 +39,7 @@ export function actionCardRefs(action: AnyAction): string[] {
  * The short label of an undo entry (the history list and the "Undid" note). Returns null when the action has no short form,
  * so the caller falls back to the longer log line.
  */
-export function shortUndoLabel(event: { action: unknown }, cardName: (seat: number, ref: string) => string | undefined, name: (seat: number) => string): string | null {
+export function shortUndoLabel(event: { action: unknown }, cardName: (seat: number, ref: string) => string | undefined, name: (seat: number) => string, state?: RemoteState): string | null {
   const a = event.action as AnyAction;
   switch (a.type) {
     case "time.set": case "time.off": return remoteUndoLabel(a);
@@ -51,6 +51,13 @@ export function shortUndoLabel(event: { action: unknown }, cardName: (seat: numb
       // The timer put an activated hand card in its pile: name what happened, as the toast does.
       if (a.fromActivation) return `${a.card.name ?? cardName(a.seat, a.card.ref) ?? "Card"} activated from hand → ${zoneShort(a.zone, a.card.slot)}`;
       return `${a.card.name ?? cardName(a.seat, a.card.ref) ?? "Card"} placed → ${zoneShort(a.zone, a.card.slot)}`;
+    case "twin.counters": {
+      const field = state?.seats[a.seat]?.twin;
+      const card = field?.find(c => c.ref === a.cardRef);
+      const key = card && cellKeyOf(card, field);
+      const zone = key === "e1" || key === "e2" ? `EMZ${key[1]}` : key ? zoneLabel(key) : "off field";
+      return `${name(a.seat)} ${zone} · ${remoteUndoLabel(a, state)}`;
+    }
     case "twin.flip": return `${cardName(a.seat, a.cardRef) ?? "Card"} flipped ${a.faceUp ? "up" : "down"}`;
     case "twin.remove": return `${cardName(a.seat, a.cardRef) ?? "Card"} removed`;
     case "monsters.tribute": return `Tribute (${a.targets.length})`;

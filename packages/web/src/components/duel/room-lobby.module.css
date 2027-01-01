@@ -96,3 +96,10 @@
   .panel { padding: 16px; }
   .footer > button:first-child { flex: 1 1 100%; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .panel { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .seat { background: var(--dc-p0); }
+:global(html[data-duelcam-theme]) .seat[data-ready="true"], :global(html[data-duelcam-theme]) .statusReady { border-color: rgb(var(--dc-ok-rgb) / .6); }
+:global(html[data-duelcam-theme]) .seat[data-mine="true"], :global(html[data-duelcam-theme]) .seat[data-mine="true"] .avatar { border-color: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .seat[data-removed="true"] { border-color: rgb(var(--dc-loss-rgb) / .5); }

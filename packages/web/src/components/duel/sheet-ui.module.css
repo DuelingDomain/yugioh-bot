@@ -262,3 +262,18 @@
   .btn, .input, .seg *, .selectWrap > svg { transition: none; }
   .spin { animation: none; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .root { --duel-ground: var(--dc-ground); --duel-panel: var(--dc-p0); --duel-panel-2: var(--dc-p1); --duel-panel-3: var(--dc-p2); --duel-ink: var(--dc-ink); --duel-ink-2: var(--dc-ink2); --duel-ink-3: var(--dc-ink3); --duel-ink-4: var(--dc-ink3); --duel-rule-rgb: var(--dc-border-rgb); --duel-rule: rgb(var(--dc-border-rgb) / .58); --duel-rule-hi: var(--dc-solid-edge); --duel-rule-lo: rgb(var(--dc-border-rgb) / .32); --duel-pen: var(--dc-accent); --duel-pen-ink: var(--dc-accent); --duel-pen-fill: var(--dc-accent); --duel-pen-soft: rgb(var(--dc-accent-rgb) / .12); --duel-chain: var(--dc-turn); --duel-chain-ink: var(--dc-turn); --duel-chain-soft: rgb(var(--dc-turn-rgb) / .11); --duel-loss: var(--dc-loss); --duel-loss-ink: var(--dc-loss); --duel-loss-soft: rgb(var(--dc-loss-rgb) / .1); --duel-ok: var(--dc-ok); --duel-ok-soft: rgb(var(--dc-ok-rgb) / .09); color-scheme: var(--dc-scheme); }
+:global(html[data-duelcam-theme]) .page { background: radial-gradient(70% 60% at 52% 30%, rgb(var(--dc-accent-rgb) / .12), transparent 72%), linear-gradient(180deg, var(--dc-p0), var(--dc-ground) 55%); }
+:global(html[data-duelcam-theme]) .select option { background: var(--dc-p1); color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .seg { background: var(--dc-p0); }
+:global(html[data-duelcam-theme]) .segOption:hover > span, :global(html[data-duelcam-theme]) .btnSecondary:hover:not(:disabled), :global(html[data-duelcam-theme]) .btnQuiet:hover:not(:disabled), :global(html[data-duelcam-theme]) .banner { background: rgb(var(--dc-ink-rgb) / .05); }
+:global(html[data-duelcam-theme]) .segOption > input:checked + span { box-shadow: inset 0 0 0 1px var(--dc-accent); }
+:global(html[data-duelcam-theme]) .segOption > input:checked:disabled + span { background: rgb(var(--dc-ink-rgb) / .06); box-shadow: inset 0 0 0 1px var(--duel-rule); }
+:global(html[data-duelcam-theme]) .input:focus-visible { box-shadow: 0 0 0 3px rgb(var(--dc-accent-rgb) / .22); }
+:global(html[data-duelcam-theme]) .btnPrimary { border-color: var(--dc-accent); color: var(--dc-on-accent); }
+:global(html[data-duelcam-theme]) .btnPrimary:hover:not(:disabled) { background: var(--dc-accent-hover); border-color: var(--dc-accent-hover); }
+:global(html[data-duelcam-theme]) .btnDanger, :global(html[data-duelcam-theme]) .bannerBad { border-color: rgb(var(--dc-loss-rgb) / .7); }
+:global(html[data-duelcam-theme]) .chipAccent { border-color: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .bannerOk { border-color: rgb(var(--dc-ok-rgb) / .6); }

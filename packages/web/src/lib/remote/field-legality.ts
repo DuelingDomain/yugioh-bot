@@ -10,8 +10,7 @@ export type FieldZoneFacts = { id?:number; type:string; frameType?:string; race?
 type FieldTwin = { ref:string; zone:string; slot?:number; trapZone?:number; token?:unknown; ownerSeat?:number };
 /** `check`: the card stays where the camera saw it, but the zone is unusual for it ("Check zone?"). */
 /** `moved`: the camera row was not legal for this card; it went to the nearest legal zone ("Trap → S3"). */
-/** `shiftTo`: a plain monster stands in a Spell & Trap Zone. It stays there; this is the Monster Zone it would belong in (the caller asks Move / Keep and counts it toward the grid check). */
-type Projection = { zone?:FieldZone; label:string; reason?:string; check?:string; moved?:string; shiftTo?:FieldZone };
+type Projection = { zone?:FieldZone; label:string; reason?:string; check?:string; moved?:string };
 /** Context that can make a soft placement plausible: an Equip effect on the same field, or the card is linked as equipped (`equippedTo`). */
 export type ZoneContext = { faceDown?:boolean; equipSource?:boolean; equipped?:boolean };
 const piles = new Set(['GY','BANISHED','DECK','EXTRA','graveyard','banished','deck','extra','hand','hand-reveal']);
@@ -20,7 +19,7 @@ const unknownType = 'Card type is unknown. Choose a zone manually.';
 /** Trap Monster text, cross-checked with EDOPro cards.cdb (Traps with a Level). */
 const TRAP_MONSTER = /Special Summon (?:this card|it)\b[^.]*?\bas an? (?:Normal |Effect )?Monster|\bTrap Monster\b/i;
 /** A monster that its own text puts in the Spell & Trap Zone (Artifact, Crystal Beast, Continuous-like monsters). Checked against cards.cdb. */
-const SPELL_TRAP_TEXT = /\b(?:Set|place|put|treat)\s+(?:this card|it)\b[^.]*?\b(?:Spell (?:&|and) Trap Zone|Spell\/Trap Zone)|\bas an? (?:Continuous|Equip|Field) (?:Spell|Trap)\b/i;
+const SPELL_TRAP_TEXT = /\bthis card is (?:also )?treated as an? (?:Continuous |Equip )?(?:Spell|Trap)\b|\b(?:Set|place|put|treat)\s+(?:this card|it)\b[^.]*?\b(?:Spell (?:&|and) Trap Zone|Spell\/Trap Zone)|\bas an? (?:Continuous|Equip|Field) (?:Spell|Trap)\b/i;
 /** A monster that equips itself (not one that only searches an Equip Spell). Union monsters come from the type. */
 const EQUIP_TEXT = /\bequip this card\b|\bthis card (?:is|was) equipped\b|\bequipped (?:to a monster )?by this card's effect\b/i;
 /** A card whose effect equips a monster as an Equip Card ("equip that target to this card"). */
@@ -81,8 +80,7 @@ type Verdict = { legal:'ok'|'unusual'|'illegal'; reason?:string; shift?:true };
  * (Field Spell → FIELD), Monster → M (Extra Deck / Pendulum also EMZ). Only cards whose facts allow the
  * other row are exceptions: Trap Monsters in M, monsters that are Set as Spells or equip (Artifact,
  * Union, "equip this card", an equip effect on the field), Pendulum scales in S1/S5. An exception card in
- * an odd spot is "unusual" (kept, "Check zone?"); a face-up monster in S/T is also "unusual" (equipped monsters look like
- * this, so the camera's zone wins). Any other wrong row is "illegal" (moved).
+ * an odd spot is unusual. A plain face-up monster uses its own column in the Monster row.
  */
 function zoneVerdict(facts:FieldZoneFacts|undefined,zone:string,slot:number|undefined,context:ZoneContext):Verdict {
   const {zone:destination,slot:targetSlot}=twinLocation(zone,slot);
@@ -99,14 +97,7 @@ function zoneVerdict(facts:FieldZoneFacts|undefined,zone:string,slot:number|unde
   if(kind.spellTrapText)return {legal:'ok'};
   if(kind.equip||context.equipSource||context.equipped)return context.faceDown?{legal:'unusual',reason:'A face-down monster in a Spell/Trap Zone needs a Set effect.'}:{legal:'ok'};
   if(kind.pendulum)return targetSlot===1||targetSlot===5?{legal:'ok'}:{legal:'unusual',reason:'Pendulum Monsters use Spell/Trap Zones 1 or 5 as scales.'};
-  // Card logic found no reason for this monster to stand in a Spell & Trap Zone (no Equip, Union, Set or Continuous effect, no Equip source on the field, not linked as equipped). It may be equipped or placed by another card, or the zone grid may be one row off: the card stays and the player is asked.
-  return {legal:'unusual',shift:true,reason:'A monster with no Equip, Set or Continuous effect is in a Spell/Trap Zone. Is it equipped or placed by a card?'};
-}
-
-/** The Main Monster Zone nearest the column of `zone` that is free right now (the card `ref` itself does not count). Read it at click time: the board can change while a prompt is open. */
-export function nearestFreeMonsterZone(twins:readonly FieldTwin[],zone:FieldZone,ref?:string):FieldZone|undefined {
-  const col=columnOf(zone);
-  return [1,2,3,4,5].sort((a,b)=>Math.abs(a-col)-Math.abs(b-col)||a-b).map(slot=>`M${slot}` as FieldZone).find(target=>!zoneTaken(twins,target,ref,false));
+  return {legal:'unusual',shift:true,reason:'A Monster in a Spell/Trap Zone needs an Equip or placement effect.'};
 }
 
 /** "Check zone?": only for an exception card in an unusual zone. Never a reason to move the card. */
@@ -125,8 +116,8 @@ export function zoneMoveLabel(facts:FieldZoneFacts|undefined,target:FieldZone):s
  * instead of silently shunting into an adjacent slot in the same row. Face-down cards keep their observed
  * Main Monster or Spell/Trap slot (abstaining when occupied) and align EMZ observations to the Main Monster row.
  */
-export function projectFieldZone({zone,facts,twins,ref,faceDown=false,format='normal',equipSource=false,equipped=false}:{
-  zone:FieldZone; facts?:FieldZoneFacts; twins:readonly FieldTwin[]; ref?:string; faceDown?:boolean; format?:FieldFormat; equipSource?:boolean; equipped?:boolean;
+export function projectFieldZone({zone,facts,twins,ref,faceDown=false,format='normal',equipSource=false,equipped=false,adjacent}:{
+  zone:FieldZone; facts?:FieldZoneFacts; twins:readonly FieldTwin[]; ref?:string; faceDown?:boolean; format?:FieldFormat; equipSource?:boolean; equipped?:boolean; adjacent?:FieldZone;
 }):Projection {
   const accept=(target:FieldZone,check?:string,moved?:string):Projection=>({zone:target,label:fieldZoneLabel(target),...(check?{check}:{}),...(moved?{moved}:{})});
   const abstain=(reason:string):Projection=>({label:fieldZoneLabel(zone),reason});
@@ -151,10 +142,16 @@ export function projectFieldZone({zone,facts,twins,ref,faceDown=false,format='no
   if(zone.startsWith('EMZ')&&!hasExtraMonsterZones(format))return row(kind.monster?'M':'S',check,moved);
   const verdict=zoneVerdict(facts,zone,undefined,{equipSource,equipped});
   if(verdict.legal==='illegal')return row(kind.monster||kind.trapMonster&&zone.startsWith('EMZ')?'M':'S',check,moved);
-  // A plain monster in Spell & Trap stays where the camera saw it. `shiftTo` is where it would belong.
-  const shiftTo=verdict.shift?row('M').zone:undefined,stay=(p:Projection):Projection=>shiftTo&&p.zone?{...p,shiftTo}:p;
-  if(!occupied(zone))return stay(accept(zone,verdict.legal==='unusual'?verdict.reason:undefined));
-  if(zone.startsWith('EMZ'))return stay(row('M',check));
+  if(verdict.shift){
+    const target=`M${columnOf(zone)}` as FieldZone;
+    if(!occupied(target))return accept(target,undefined,moved(target));
+    return abstain(`${fieldZoneLabel(target)} is occupied. Choose a Monster Zone manually.`);
+  }
+  if(!occupied(zone))return accept(zone,verdict.legal==='unusual'?verdict.reason:undefined);
+  // The centre cell wins unless the outline also covers a free, fitting neighbour.
+  if(adjacent&&/^[MS][1-5]$/.test(adjacent)&&!occupied(adjacent)&&zoneVerdict(facts,adjacent,undefined,{equipSource,equipped}).legal==='ok')
+    return accept(adjacent,undefined,moved(adjacent));
+  if(zone.startsWith('EMZ'))return row('M',check);
   return abstain(`${fieldZoneLabel(zone)} is occupied. Choose a zone manually.`);
 }
 
@@ -189,11 +186,12 @@ export function tokenInCell<T extends FieldTwin>(twins:readonly T[],zone:FieldZo
 }
 
 /** A rule target that differs from the card's zone: a card in a row its type does not allow (Trap in M, Field Spell in S/T). */
-export function hardFieldZone(facts:FieldZoneFacts|undefined,zone:FieldZone,twins:readonly FieldTwin[],ref:string,format:FieldFormat='normal',equipSource=false):FieldZone|undefined {
+export function hardFieldZone(facts:FieldZoneFacts|undefined,zone:FieldZone,twins:readonly FieldTwin[],ref:string,format:FieldFormat='normal',equipSource=false,equipped=false):FieldZone|undefined {
   const kind=cardKind(facts);
   if(!kind.known||piles.has(zone))return;
-  if(!(kind.field&&zone!=='FIELD')&&zoneVerdict(facts,zone,undefined,{equipSource}).legal!=='illegal'&&!(zone.startsWith('EMZ')&&!hasExtraMonsterZones(format)))return;
-  const target=projectFieldZone({zone,facts,twins,ref,format,equipSource}).zone;
+  const verdict=zoneVerdict(facts,zone,undefined,{equipSource,equipped});
+  if(!verdict.shift&&!(kind.field&&zone!=='FIELD')&&verdict.legal!=='illegal'&&!(zone.startsWith('EMZ')&&!hasExtraMonsterZones(format)))return;
+  const target=projectFieldZone({zone,facts,twins,ref,format,equipSource,equipped}).zone;
   return target&&target!==zone?target:undefined;
 }
 

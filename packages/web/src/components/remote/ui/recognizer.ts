@@ -91,7 +91,7 @@ let warming: Promise<void> | null = null;
 let recognizerEpoch=0;
 let hybridCatalogFailed=false;
 let activeReaderPolicy: "current" | "hybrid" | undefined;
-const HYBRID_CATALOG_NOTE='Hybrid reader could not load. Using the current reader. Switch readers to retry.';
+const HYBRID_CATALOG_NOTE='Hybrid reader could not load. Using the current reader. Reload the page to try again.';
 /** Start on table open, without needing a local camera or waiting for a phone read. */
 export function prewarmRecognizer(): Promise<void> {
   const epoch=recognizerEpoch;

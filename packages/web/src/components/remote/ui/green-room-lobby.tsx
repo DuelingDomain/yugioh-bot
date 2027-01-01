@@ -74,7 +74,7 @@ function SeatCard({ room, seat, mine, host, editable, decks, busy, cameraOff, op
   const cards = seat.deck ? seat.deck.deck.main.length + seat.deck.deck.extra.length : 0;
   const format = room.format?.id ?? "normal";
   const isHost = room.createdBy != null && seat.userId === room.createdBy;
-  return <li className={g.seat} data-testid={`lobby-seat-${seat.seat}`} data-ready={seat.ready ? "true" : "false"} data-mine={mine ? "true" : undefined}>
+  return <li className={g.seat} data-dc="card" data-testid={`lobby-seat-${seat.seat}`} data-ready={seat.ready ? "true" : "false"} data-mine={mine ? "true" : undefined}>
     <div className={g.seatRow}>
       <span className={cx(room_.avatar, g.avatar)} aria-hidden>{seat.bot ? <Bot size={16} strokeWidth={1.5} /> : (seat.displayName.trim()[0] ?? "?").toUpperCase()}</span>
       <span className={g.seatText}>
@@ -201,12 +201,12 @@ export function GreenRoomLobby({ ctl, room, activity, website, tournament, voice
         <CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={onSetup} />
       </section>
 
-      <aside className={g.panel} aria-label="Match">
+      <aside className={g.panel} data-dc="box" aria-label="Match">
         <div className={g.panelBody}>
           {voice && activity ? <VoiceSeatSwitch activity={activity} room={room} host={host} busy={busy} /> : null}
           <ul className={g.seats} aria-label="Players">{Array.from({ length: room.seatCount }, (_, index) => {
             const seat = room.seats.find(item => item.seat === index);
-            if (!seat) return <li key={index} className={cx(g.seat, g.seatOpen)} data-testid={`lobby-open-seat-${index}`}>
+            if (!seat) return <li key={index} className={cx(g.seat, g.seatOpen)} data-dc="card" data-testid={`lobby-open-seat-${index}`}>
               <div className={g.seatRow}>
                 <span className={cx(room_.avatar, g.avatar)} aria-hidden><UserPlus size={16} strokeWidth={1.5} /></span>
                 <span className={g.seatText}><span className={g.seatName}>Open seat</span><span className={g.seatMeta}>{SEAT_NAMES[index]}</span></span>

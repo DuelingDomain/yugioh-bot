@@ -7,6 +7,7 @@ import { installActivityBearer, setActivityBearer, setActivityReauth } from "@/l
 import { setActivityRuntime } from "@/lib/activity/runtime";
 import { ACTIVITY_DISCLAIMER, PRIVACY_URL, TERMS_URL } from "@/components/auth/legal-links";
 import { SheetButton, sheetRoot } from "@/components/duel/sheet-ui";
+import { DuelcamThemeScope } from "@/components/remote/ui/duelcam-theme";
 import { ActivityPipMode } from "./pip-mode";
 import { ActivityPresence } from "./presence";
 
@@ -174,7 +175,7 @@ export function ActivityShell({ clientId, livekitHost, publicOrigin, children }:
     {problem ? <SheetButton kind="secondary" size="sm" onClick={() => void start()} data-testid="activity-retry">Try again</SheetButton> : null}
   </main>;
   // The presence heartbeat runs on every Activity page (see presence.ts). The PiP switch follows Discord's layout mode.
-  return <ActivityContext.Provider value={session}><ActivityPresence />{sdkReady ? <ActivityPipMode sdk={sdkReady} /> : null}{children}</ActivityContext.Provider>;
+  return <ActivityContext.Provider value={session}><ActivityPresence />{sdkReady ? <ActivityPipMode sdk={sdkReady} /> : null}<DuelcamThemeScope userId={session.user.id}>{children}</DuelcamThemeScope></ActivityContext.Provider>;
 }
 
 /** The disclaimer line for the Activity's own pages (launch pad and list), with the Privacy and Terms links (the shell's

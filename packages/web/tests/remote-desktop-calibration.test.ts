@@ -20,6 +20,23 @@ beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 describe("desktop companion calibration", () => {
+  it("starts zone tracking only for the owner with a confirmed overlay, and stops on hide", async () => {
+    saveFieldCalibration(home, grid(.2), DESKTOP, { placed: true });
+    const create = vi.fn(async () => null);
+    const hook = renderHook(({ overlay, owner }) => useFieldWatcher({
+      overlay, owner, active: true, seatKey: home, playerId: 42, deviceKey: DESKTOP, create, onEvent: vi.fn(),
+    }), { initialProps: { overlay: false, owner: true } });
+    expect(hook.result.current.enabled).toBe(true);
+    expect(hook.result.current.tracking).toBe(false);
+    hook.rerender({ overlay: true, owner: false });
+    expect(create).not.toHaveBeenCalled();
+    await act(async () => hook.rerender({ overlay: true, owner: true }));
+    expect(create).toHaveBeenCalledOnce();
+    hook.rerender({ overlay: false, owner: true });
+    expect(hook.result.current.tracking).toBe(false);
+    expect(hook.result.current.placed).toBe(true);
+  });
+
   it("loads the same corners, side and Banished zone on another seat and another guild", () => {
     saveFieldCalibration(home, grid(0.2), DESKTOP, { placed: true });
     const saved = loadFieldCalibrationRecord(home, DESKTOP);

@@ -158,7 +158,7 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); window.removeEventListener("storage", storage); };
 }
 export const subscribeDuelcamSetup = subscribe;
-const EMPTY: DuelcamSetup = { camera: null, cameras: {}, autoDetect: false, playsWithoutZones: false, duelcamSetupCompleted: false };
+const EMPTY: DuelcamSetup = { camera: null, cameras: {}, autoDetect: true, playsWithoutZones: false, duelcamSetupCompleted: false };
 
 /** The saved setup of this player, live, with its actions. */
 export function useDuelcamSetup(user: SetupUser) {

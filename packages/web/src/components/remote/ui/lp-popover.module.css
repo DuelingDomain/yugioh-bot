@@ -6,7 +6,7 @@
 .head h3{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 16px/1.25 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif}
 .head b{flex:none;font:700 20px/1.25 var(--font-duel-display),Oxanium,sans-serif;font-variant-numeric:tabular-nums}
 /* 16 px: a smaller text makes a phone zoom in on the box. */
-.pop .field{box-sizing:border-box;width:100%;height:40px;padding:0 12px;border:1px solid var(--line2,var(--solid-edge));border-radius:8px;background:rgb(0 0 0/.3);color:inherit;font:600 16px/1 var(--font-duel-display),Oxanium,sans-serif}
+.pop .field{box-sizing:border-box;width:100%;height:40px;padding:0 12px;border:1px solid var(--line2,var(--solid-edge));border-radius:8px;background:rgb(var(--shade-rgb,0 0 0)/.3);color:inherit;font:600 16px/1 var(--font-duel-display),Oxanium,sans-serif}
 .field::placeholder{color:var(--ink3,var(--ink2));opacity:1}
 .field[aria-invalid="true"]{border-color:var(--loss)}
 /* The line keeps its height, so the buttons do not move while you type. */
@@ -20,4 +20,4 @@
 .pop .undo{font-family:var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;font-weight:700}
 @media (pointer:coarse){.pop .step,.pop .field{height:44px}}
 
-.entry{display:flex;gap:6px;min-width:0}.entry .field{min-width:0;flex:1}.pop .apply{border:1px solid var(--accent-hi);border-radius:8px;background:var(--accent-hi);color:white;padding:0 12px;font-size:13px}.pop .apply:disabled{opacity:.45}
+.entry{display:flex;gap:6px;min-width:0}.entry .field{min-width:0;flex:1}.pop .apply{border:1px solid var(--accent-hi);border-radius:8px;background:var(--accent-hi);color:var(--on-accent,#fff);padding:0 12px;font-size:13px}.pop .apply:disabled{opacity:.45}

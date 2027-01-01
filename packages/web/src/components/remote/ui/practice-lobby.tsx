@@ -77,7 +77,7 @@ export function PracticeLobby({ ctl, room, voiceRecognition = false }: { ctl: Ro
       {alert}
       <div className={green ? g.grid : p.grid}>
         <section className={green ? g.room : p.camera} aria-label="Field camera"><CameraStep room={room} voiceRecognition={voiceRecognition} onSetup={setCamera} /></section>
-        <aside className={green ? g.panel : p.panel} aria-label="Start practice">
+        <aside className={green ? g.panel : p.panel} data-dc="box" aria-label="Start practice">
           <div className={p.body}>
             <p className={ui.hint}>Set up your camera once. Practice starts when the camera and your play mat zones are ready. Next time you go straight to the table.</p>
             <PracticeDeck room={room} ctl={ctl} />

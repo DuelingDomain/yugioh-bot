@@ -3,6 +3,7 @@ import { canEncodeH264, discard, watchEncoder } from "./video-profile";
 import { PHONE_TOPIC, MAX_JPEG_CHARS, CHUNK_CHARS, phoneMessageSchema, type PhoneMessage, type PhoneZone, type PhoneCrop } from "./phone-protocol";
 import { WsVideoPublisher, type WsVideoPublisherState } from "./ws-video-publisher";
 import { followNextTable, previewLink } from "./camera-device-client";
+import { applyCameraTheme } from "./duelcam-theme";
 
 /** LiveKit (website viewers) or the `/remote-video` WebSocket relay (Discord Activities, which have no WebRTC). */
 type Transport="livekit"|"ws";
@@ -276,13 +277,14 @@ export class PhoneCamera {
       if(status===401 && device && !this.options.desktop){this.waitForNext(device);throw aborted();}
       // Final: nothing asks again. 404 on the stored pass: this camera is not allowed any more.
       if(status===401 || (status===404 && device)){
-        forgetPhonePass(this.slug);await this.stop();
+        applyCameraTheme(false);forgetPhonePass(this.slug);await this.stop();
         this.patch({error:status===401?message:"This camera was disconnected.",expired:true,...(status===404 && !this.options.desktop?{ended:"removed" as const}:{})});
       }
       throw new Error(message);
     }
     const c=value as unknown as Credentials;
     this.credentials=c;sessionStorage.setItem(this.storageKey,c.device);
+    applyCameraTheme((value as {duelcamThemes?:unknown}).duelcamThemes);
     // A renewed device token is used for the relay's next reconnect; a live relay socket stays open.
     this.wsPublisher?.updateAuth(c.device,this.state.mode);
     return c;
