@@ -49,7 +49,6 @@ function History({ choose, undo, cards = false }: { choose: () => void; undo: ()
     {!open && <NoticePrompt summary={summary} onOpen={() => show(true)} />}
     <div hidden={!open} ref={summary.setSlot} />
     {summary.slot && <FieldWatcherUI host={document.body} dock={summary.slot} enabled pending={false} statusLabel="Watching field"
-      calibrated={false} calibrationDisabled={false} onCalibrate={vi.fn()} onEnabledChange={vi.fn()}
       notice={<button onClick={undo}>Undo</button>} keepUnresolved onDismiss={vi.fn()} onChoose={choose}
       prompts={cards ? ["M1", "S2"].map(zone => ({ id: zone, zone, candidates: [{ id: zone, label: "Pick " + zone }] })) : []} />}
   </>;

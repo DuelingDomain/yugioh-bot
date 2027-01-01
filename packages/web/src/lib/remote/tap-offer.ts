@@ -1,7 +1,7 @@
 
 import type { RemoteDetectionDefault } from '@yugidraft/shared/remote';
 
-/** A player can opt into Auto-detect from any table. No saved choice means Tap. */
+/** Auto-detect is the default. "switch" is a saved switch to Tap. */
 export type TapChoice='switch'|'keep';
 export type TapReason='slow'|'player';
 const key=(name: 'offer'|'reason', player?:number)=>`dd-remote-tap-${name}:v1:${player??'local'}`;
@@ -31,11 +31,12 @@ export function autoDetectOptedIn(player?:number) {
       if(!unsaved.has(playerKey))write(legacyKey,null);
     }
   }
-  return choice==='keep';
+  // The old slow-device offer also saved 'switch' for an explicit opt-out.
+  return choice!=='switch';
 }
 export function saveTapChoice(choice:TapChoice,player?:number,reason:TapReason='player') {
   write(key('offer',player),choice);
-  write(key('reason',player),choice==='switch'?reason:null);
+  write(key('reason',player),choice==='switch'?(reason==='slow'?'slow-v2':reason):null);
 }
 const tableKey=(duelKey:string,player?:number)=>`dd-remote-table-detection:v1:${duelKey}:${player??'local'}`;
 const fixedMode=(start?:RemoteDetectionDefault)=>start==='auto'||start==='tap';
@@ -56,16 +57,12 @@ export function saveTableTapChoice(choice:TapChoice,player?:number,reason?:TapRe
     try {sessionStorage.setItem(tableKey(duelKey,player),choice);}catch{/* The in-memory switch still works. */}
   }
 }
+export const slowFallbackActive=(player?:number)=>read(key('reason',player))==='slow-v2';
 export function readTapReason(player?:number):TapReason|null {
   if(read(key('offer',player))!=='switch')return null;
   const reason=read(key('reason',player));
-  return reason==='slow'||reason==='player'?reason:null;
+  return reason==='slow-v2'||reason==='slow'?'slow':reason==='player'?reason:null;
 }
-/** The offer shows once per page. With no answer it can show again on a later visit. */
-let offered=false;
-export const tapOfferShown=()=>offered;
-export const markTapOfferShown=()=>{offered=true;};
-export const TAP_OFFER_MS=20_000;
 /** The same rule as the field pacer's weak device. */
 export const isWeakDevice=(device:{cores:number;memoryGb?:number})=>device.cores<=2||(device.memoryGb!==undefined&&device.memoryGb<4);
 
