@@ -457,6 +457,16 @@ it("confirms earlier pairs of the moving companion only, including moves before 
   const recheck = fetch;
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => url === "/api/remote/camera-device"
     ? POST(new Request("http://localhost" + url, init)) : recheck(url, init));
+  // The answer of a move is lost: the next poll replaces the used link, and the camera stays live at its first table.
+  const before = activityTable("lost-first"), after = activityTable("lost-second");
+  const live = (await open(before))!;
+  const lost = await move(after, live.device);
+  state.db!.prepare("update remote_phone_pairs set used_at=used_at-600000 where slug=?").run(after);
+  const again = await move(after, live.device);
+  await expect(server.connectPhone(after, { device: lost.device })).rejects.toMatchObject({ status: 401 });
+  await expect(server.connectPhone(before, { device: live.device })).resolves.toMatchObject({ id: live.id });
+  await server.stopCameraPair(again.device);
+  await expect(server.connectPhone(before, { device: live.device })).rejects.toMatchObject({ status: 401 });
   for (const action of ["stop", "revoke", "manual", "forget", "local-forget", "ended"]) {
     const first = activityTable(action + "-first"), second = activityTable(action + "-second");
     const original = (await open(first))!;

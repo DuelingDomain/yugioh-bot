@@ -253,8 +253,9 @@ const withEarlierPairs = (seed: string) => `WITH RECURSIVE camera(id) AS (
     UNION SELECT p.desktop_from FROM camera c JOIN remote_phone_pairs p ON p.id=c.id
       WHERE p.used_at IS NOT NULL AND p.desktop_from IS NOT NULL)
   SELECT id FROM camera`;
-const revokePairs = (seed: string) => `UPDATE remote_phone_pairs SET revoked=1,unconfirmed=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END
-  WHERE revoked=0 AND id IN (${withEarlierPairs(seed)})`;
+const revokeOnly = (ids: string) => `UPDATE remote_phone_pairs SET revoked=1,unconfirmed=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END
+  WHERE revoked=0 AND id IN (${ids})`;
+const revokePairs = (seed: string) => revokeOnly(withEarlierPairs(seed));
 const pendingPairs = (seed: string) => `SELECT * FROM remote_phone_pairs WHERE cleanup_pending=1 AND id IN (${withEarlierPairs(seed)})`;
 /** Phone follows include both directions. Desktop moves include only the earlier pairs of this companion. */
 const seatPairs = (userId: number, slug: string) => database().prepare(pendingPairs(`
@@ -353,7 +354,10 @@ function insertPair(room: RemoteRoom, userId: number, options: IssueOptions) {
     table_ended_at: null, follow_of: follow?.of ?? null, returned_to: null, consent_slug: follow ? room.slug : null, unconfirmed: null };
   db.transaction(()=>{
   if (!follow) endFollows(db, userId, room.slug);
-  db.prepare(revokePairs("SELECT id FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0")).run(room.slug,userId);
+  const replaced = "SELECT id FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0";
+  // A companion that moves here is still live at its earlier table until this link is used: revoke only the pair at this table.
+  if (options.desktopFrom) db.prepare(revokeOnly(replaced)).run(room.slug,userId);
+  else db.prepare(revokePairs(replaced)).run(room.slug,userId);
   db.prepare("DELETE FROM remote_phone_modes WHERE slug=? AND user_id=?").run(room.slug,userId);
   // The phone choice outlives an expired or unpaired QR, so a remembered webcam PC never takes the seat back by itself.
   if (kind === "phone") db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,'phone')").run(room.slug,userId,room.mySeat);

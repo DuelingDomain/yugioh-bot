@@ -437,5 +437,9 @@ it("ignores player and spectator credentials that arrive after pagehide", async 
     release();
     await connecting;
     expect(joins.map(join => join.mock.calls.length)).toEqual([0, 0]);
+    // Back restores the page: the interrupted join is over, and the hub's retry connects.
+    expect(player.getSnapshot().connection).toBe("disconnected");
+    await player.connect("", false);
+    expect(player.getSnapshot().connection).toBe("connected");
   } finally { player.dispose(); spectator.dispose(); }
 });
