@@ -61,7 +61,13 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
     setOpened("confirm"); setLinkInfo(null);
     reading.current?.abort();
     const abort = reading.current = new AbortController(), limit = setTimeout(() => abort.abort(), 8000);
-    void previewLink(slug, token, abort.signal).then(info => { if (reading.current === abort) setLinkInfo(info); }, error => {
+    void previewLink(slug, token, abort.signal).then(info => {
+      if (reading.current !== abort) return;
+      if (info.kind !== "desktop") { setLinkInfo(info); return; }
+      // A computer's webcam link opened without `mode=desktop`: the computer page redeems it, never this one.
+      history.replaceState(null, "", `${location.pathname}#${new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(location.hash.slice(1))), pair: token, mode: "desktop" })}`);
+      location.reload();
+    }, error => {
       if (reading.current !== abort) return;
       if ((error as { status?: number }).status !== 401) { setOpened("linkerror"); return; }
       // The new QR code is dead: an older pass on this phone must not stream to its older seat instead.

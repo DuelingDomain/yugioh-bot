@@ -409,3 +409,13 @@ it("shows Stop while a busy camera is tried again, and Stop ends the tries", asy
   expect(screen.queryByTestId("phone-stop")).toBeNull();
   expect(screen.queryByTestId("phone-problem")).toBeNull();
 });
+
+it("sends a computer webcam link to the computer page and never redeems it here", async () => {
+  history.replaceState(null, "", "/duels/remote/mat/cam#pair=abc");
+  answer = () => Response.json({ table: "mat", seat: 0, name: "Yugi", kind: "desktop", trusted: false, recorded: true });
+  render(<PhoneCameraPage slug="mat" />);
+  await waitFor(() => expect(location.hash).toBe("#pair=abc&mode=desktop"));
+  expect(screen.getByTestId("phone-link-start")).toBeDisabled();
+  expect(requests.map(r => r.body)).toEqual([{ preview: "abc" }]);
+  expect(getUserMedia).not.toHaveBeenCalled();
+});
