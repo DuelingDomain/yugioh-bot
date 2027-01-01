@@ -37,26 +37,34 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const [heldSeat, setHeldSeat] = useState(false);
   // Only a read made by this mount identifies the viewer. Its board can already be behind a socket update.
   const [access, setAccess] = useState<{ slug: string; viewer?: Pick<RemoteRoom, "devClip" | "isDeveloper" | "skinOwner" | "mySeat"> }>();
-  const readNumber = useRef(0);
+  // Order access by the newest conclusive answer. A pending read or outage cannot supersede a refusal.
+  const readNumber = useRef(0), answered = useRef(0);
   const checked = useCallback(async (read: () => Promise<RemoteRoom>) => {
     const request = ++readNumber.current;
     try {
       const view = await read();
       const { devClip, isDeveloper, skinOwner, mySeat } = view;
-      if (request === readNumber.current && view.slug === slug) setAccess({ slug, viewer: { devClip, isDeveloper, skinOwner, mySeat } });
+      if (request > answered.current && view.slug === slug) {
+        answered.current = request;
+        setAccess({ slug, viewer: { devClip, isDeveloper, skinOwner, mySeat } });
+      }
       return view;
     } catch (error) {
-      if (request === readNumber.current && !isTransientError(error)) setAccess({ slug });
+      const status = (error as { status?: number })?.status;
+      if (request > answered.current && (status === 401 || status === 403 || status === 404)) {
+        answered.current = request;
+        setAccess({ slug });
+      }
       throw error;
     }
   }, [slug]);
-  const load = useCallback(() => checked(async () => {
+  const load = useCallback(async () => {
     // The Watch button of the admin list asks for the admin view; the server grants it to the owner list only, and a private table stays closed to everyone else.
-    const watch = async () => { const view = await spectate(slug, watchAsAdmin); spectating.current = !!view.spectator; setWatching(spectating.current); return view; };
+    const watch = async () => { const view = await checked(() => spectate(slug, watchAsAdmin)); spectating.current = !!view.spectator; setWatching(spectating.current); return newest(view); };
     if (spectating.current || watchAsAdmin) return watch();
-    try { return await remoteApi<RemoteRoom>(`/${slug}`); }
+    try { return newest(await checked(() => remoteApi<RemoteRoom>(`/${slug}`))); }
     catch (e) { const { status, code } = e as { status?: number; code?: string }; if (status === 404 || code === "SPECTATOR_READ_ONLY") return watch(); throw e; }
-  }).then(newest), [slug, newest, watchAsAdmin, checked]);
+  }, [slug, newest, watchAsAdmin, checked]);
   const { data: room, error: loadError, mutate } = useSWR(`remote:${slug}`, load, { dedupingInterval: 0, refreshInterval: latest => /* A finished match has no socket; a rematch answer arrives by this poll. */ latest && latest.status === "ended" && (latest.endReason === "game" || latest.endReason === "forfeit") && !latest.solo && !latest.tournamentMatchId ? (latest.mySeat >= 0 ? 2000 : 4000) : realtime === "Connected" ? 30_000 : 5000, /* A hidden tab still receives video, so it must keep its slot. A seat in a lobby keeps reading too: the read says the player is
     still here (a DuelCam voice-channel lobby frees a seat whose player stopped checking in, see seenFromWebsite). */ refreshWhenHidden: watching || heldSeat });
   const [busy, setBusy] = useState(false);
@@ -68,7 +76,7 @@ export function useRemoteRoom(slug: string, options: { watchAsAdmin?: boolean } 
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; endOutage(); }; }, []);
   const lastSeq = useRef(0),tableKey=useRef(slug),socketSeq=useRef(0);
-  if(tableKey.current!==slug){readNumber.current++;setAccess(undefined);tableKey.current=slug;lastSeq.current=0;socketSeq.current=0;roomRef.current=room?.slug===slug?room:undefined;}
+  if(tableKey.current!==slug){answered.current=++readNumber.current;setAccess(undefined);tableKey.current=slug;lastSeq.current=0;socketSeq.current=0;roomRef.current=room?.slug===slug?room:undefined;}
   const status = room?.status; const mySeat = room?.mySeat;
   const preparingDeckKey = room && room.mySeat >= 0 && (status === "lobby" || room.state.match.phase === "siding")
     ? deckIdsOf(room, room.mySeat).join(",") : "";

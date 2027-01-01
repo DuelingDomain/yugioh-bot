@@ -32,6 +32,7 @@ import { useLayers } from '../src/components/remote/ui/use-layers';
 import { createChangedZones } from '../src/lib/remote/changed-zones';
 import type { FieldTrack } from '@yugidraft/vision';
 import { tapRoom, applyTap } from './tap-room-fixture';
+import { setCommandDeckUiPref } from '../src/lib/remote/command-deck-mode';
 import { autoDetectOptedIn, readTapReason, saveTableTapChoice, saveTapChoice, slowFallbackActive, tableAutoDetect } from '../src/lib/remote/tap-offer';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }));
@@ -67,14 +68,19 @@ it('keeps detection changes at a tournament table out of the personal preference
   expect(autoDetectOptedIn(player)).toBe(true);
 });
 
-it('restores click-only Tap after a slow tournament fallback for that table alone', () => {
+it('keeps slow-device protection at a fresh tournament without changing personal detection choices', () => {
+  saveTapChoice('switch', 4107, 'slow');
+  expect(slowFallbackActive(4107, 'tap', 'fresh')).toBe(true);
+  saveTapChoice('keep', 4107);
   saveTableTapChoice('switch', 4107, 'slow', 'auto', 'slow-table');
   expect(tableAutoDetect('auto', 4107, 'slow-table')).toBe(false);
   expect(slowFallbackActive(4107, 'auto', 'slow-table')).toBe(true);
-  expect(slowFallbackActive(4107, 'auto', 'other')).toBe(false);
-  expect(slowFallbackActive(4107)).toBe(false);
-  saveTableTapChoice('switch', 4107, 'player', 'auto', 'slow-table');
+  expect(slowFallbackActive(4107, 'tap', 'other')).toBe(true);
+  expect(tableAutoDetect('auto', 4107, 'other')).toBe(false);
+  expect(autoDetectOptedIn(4107)).toBe(true);
+  saveTableTapChoice('keep', 4107, 'player', 'auto', 'slow-table');
   expect(slowFallbackActive(4107, 'auto', 'slow-table')).toBe(false);
+  saveTapChoice('keep', 4107);
 });
 
 it.each([null, 'switch'] as const)('migrates the global detection choice once with a saved choice of %s', saved => {
@@ -673,11 +679,12 @@ describe('remote table Tap reads', () => {
   const publishMat = () => publishZoneGrid({ ownSeat: 0, format: "normal", tracks: [], placed: true,
     calibration: createFieldCalibration([{x:0,y:0},{x:1,y:1}], {playerSide:"bottom",mirrored:false}) });
 
-  async function setup(tap: boolean, { weak = false, detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, twins, fieldSwap = false, unsurePreread = false, viewer = false, watcherProps, phones } :
-    { weak?: boolean; detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; twins?: TwinCard[]; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean; watcherProps?: { suppressTapDepartures: boolean }; phones?: ReturnType<typeof videoHub.useVideoHub>['phones'] } = {}) {
+  async function setup(tap: boolean, { tournament = false, weak = false, detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, twins, fieldSwap = false, unsurePreread = false, viewer = false, watcherProps, phones } :
+    { tournament?: boolean; weak?: boolean; detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; twins?: TwinCard[]; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean; watcherProps?: { suppressTapDepartures: boolean }; phones?: ReturnType<typeof videoHub.useVideoHub>['phones'] } = {}) {
     vi.restoreAllMocks();
     if (weak) vi.spyOn(navigator, "hardwareConcurrency", "get").mockReturnValue(2);
     let room = tapRoom();
+    if (tournament) room = { ...room, tournamentMatchId: 1, detectionDefault: "auto" };
     if (departures && tap) {
       saveTapChoice("switch", 1);
       writeGridPref(true, true, 1);
@@ -1067,6 +1074,14 @@ describe('remote table Tap reads', () => {
     expect(post.mock.calls.filter(([action]) => action.type !== "detection.mode")).toEqual([]);
     act(() => { expect(tapPreread.rescanTapField(0)).toBe(true); });
     await act(() => vi.advanceTimersByTimeAsync(4000));
+  });
+
+  it("shows the tournament's CPU fallback in both Tap explanations despite a personal opt-out", async () => {
+    setCommandDeckUiPref("classic");
+    saveTapChoice("switch", 1);
+    await setup(false, { tournament: true, departures: true, weak: true });
+    expect(await screen.findByTestId("tap-off-reason")).toHaveTextContent("this computer looked slow");
+    expect(screen.getByTestId("field-watcher-details")).toHaveTextContent("this computer looked slow");
   });
 
   it("silently switches a weak camera owner to Tap without running a background scan", async () => {

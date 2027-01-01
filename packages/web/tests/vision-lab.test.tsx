@@ -1092,7 +1092,8 @@ it.each(['Still here','Hand'])('keeps Undo with its placement and asks the next 
   state.fieldWatch.dock=dock;fixture.refresh();
   Object.assign(fixture.track,{firstSeen:now,lastSeen:now,restSince:now});
   await read(fixture.track);
-  await read(fixture.addTrack({id:'other',zone:'BANISHED',cardId:cards[3].cardId}));
+  const other=fixture.addTrack({id:'other',zone:'BANISHED',cardId:cards[3].cardId});
+  await read(other);
   await act(async()=>{now+=1100;await vi.advanceTimersByTimeAsync(1100);});
   const first=screen.getByTestId('field-departure-toast');
   expect(first).toHaveTextContent(cards[2].name);
@@ -1106,9 +1107,13 @@ it.each(['Still here','Hand'])('keeps Undo with its placement and asks the next 
   expect(first).toHaveTextContent(cards[2].name);
   if(answer==='Hand')await act(async()=>{now+=11000;await vi.advanceTimersByTimeAsync(11000);});
   const unread=answer==='Hand'?fixture.addTrack({id:'unread',zone:'M4',cardId:undefined,state:'candidate',lastSeen:now}):undefined;
+  if(unread)other.visible=false;
   await act(async()=>{fireEvent.click(within(first).getByRole('button',{name:answer}));});
   if(unread){
    unread.visible=false;
+   await act(async()=>{now+=300;await vi.advanceTimersByTimeAsync(300);});
+   expect(screen.queryByText(new RegExp(cards[4].name+' left the'))).toBeNull();
+   other.visible=true;
    await act(async()=>{now+=300;await vi.advanceTimersByTimeAsync(300);});
   }
   const second=screen.getByTestId('field-departure-toast');
@@ -1137,6 +1142,26 @@ it('asks for every missing card top first, pauses destinations offline and clear
   await act(()=>vi.advanceTimersByTimeAsync(1500));
   expect(screen.queryByTestId('field-departure-toast')).toBeNull();
  }finally{fixture.dispose();vi.useRealTimers();}
+});
+
+it('drops the previous card’s destinations when an automatic reorder replaces its notice',async()=>{
+ const members=cards.slice(1).map((card,i)=>({ref:`pile-${i}`,zone:i<2?'graveyard':'banished',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
+ const fixture=await typedWatcherFixture(cards[1],'GY',members);
+ const dock=document.createElement('div');document.body.append(dock);
+ vi.useFakeTimers();
+ try{
+  state.fieldWatch.dock=dock;fixture.refresh();
+  Object.assign(fixture.track,{firstSeen:0,lastSeen:0,restSince:0});
+  await fixture.emit({result:{...result,tier:'sure',candidates:[{cardId:cards[1].cardId,score:.99}]}});
+  await act(()=>vi.advanceTimersByTimeAsync(1100));
+  await act(async()=>{fireEvent.click(within(screen.getByTestId('field-departure-toast')).getByRole('button',{name:'Hand'}));});
+  const lower=fixture.addTrack({id:'returned',zone:'BANISHED',cardId:cards[3].cardId,pileReturn:true,restSince:0});
+  await fixture.emit({track:{...lower},result:{...result,tier:'sure',candidates:[{cardId:cards[3].cardId,score:.99}]}});
+  fixture.refresh();
+  expect(dock).toHaveTextContent(`${cards[3].name} on top of the banished pile`);
+  expect(within(dock).queryByRole('button',{name:'Deck'})).toBeNull();
+  expect(screen.queryByTestId('field-departure-toast')).toBeNull();
+ }finally{dock.remove();fixture.dispose();vi.useRealTimers();}
 });
 
 it('keeps separate placement and pile reorder notices with their own Undo targets',async()=>{

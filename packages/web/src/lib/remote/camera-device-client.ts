@@ -19,9 +19,10 @@ export const clearDevice = () => store(null);
 export const readCameraId = () => { try { return localStorage.getItem(CAMERA_KEY) ?? ""; } catch { return ""; } };
 export const saveCameraId = (id: string) => { try { if (id) localStorage.setItem(CAMERA_KEY, id); } catch { /* not remembered */ } };
 
-async function call(body: Record<string, unknown>) {
-  const response = await fetch("/api/remote/camera-device", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
+async function call(body: Record<string, unknown>, signal?: AbortSignal) {
+  const response = await fetch("/api/remote/camera-device", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal });
   const value = await response.json().catch(() => ({})) as Record<string, unknown>;
+  signal?.throwIfAborted();
   if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Request failed"), { status: response.status });
   return value;
 }
@@ -38,12 +39,12 @@ export async function rememberDevice(deviceToken: string) {
   const stored = { credential: value.credential, id: value.id, label: value.label }; store(stored); return stored;
 }
 /** `live`: the device token of the camera shown now (see claimCameraDevice). */
-export async function claimDevice(device: StoredDevice, live?: string): Promise<Claim> {
-  try { return await call({ action: "claim", credential: device.credential, ...(live ? { live } : {}) }) as Claim; }
+export async function claimDevice(device: StoredDevice, live?: string, signal?: AbortSignal): Promise<Claim> {
+  try { return await call({ action: "claim", credential: device.credential, ...(live ? { live } : {}) }, signal) as Claim; }
   catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
 }
 /** The live camera asks for the table its player is on now, without "Remember this PC" (see followCameraPair). Stores nothing. */
-export async function followPair(liveToken: string): Promise<Claim> { return await call({ action: "follow", live: liveToken }) as Claim; }
+export async function followPair(liveToken: string, signal?: AbortSignal): Promise<Claim> { return await call({ action: "follow", live: liveToken }, signal) as Claim; }
 export async function forgetDevice(device: StoredDevice) {
   store(null);
   await call({ action: "forget", credential: device.credential }).catch(() => undefined);
@@ -51,17 +52,18 @@ export async function forgetDevice(device: StoredDevice) {
 /** Stop camera from the companion: the server drops the pair and stores "off" for the seat (survives a reload). */
 export async function stopPair(deviceToken: string) { await call({ action: "stop", device: deviceToken }); }
 /** Start camera on a remembered PC after a Stop. */
-export async function startDevice(device: StoredDevice): Promise<Claim> {
-  try { return await call({ action: "start", credential: device.credential }) as Claim; }
+export async function startDevice(device: StoredDevice, signal?: AbortSignal): Promise<Claim> {
+  try { return await call({ action: "start", credential: device.credential }, signal) as Claim; }
   catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
 }
 export type LinkPreview = { table: string; seat: number; name: string; kind: "phone" | "desktop"; trusted: boolean; duelcamThemes?: boolean };
 /** Whose seat a camera link is for, before it is used. `trusted`: this browser remembers the same player. Throws with `status`. */
-export async function previewLink(slug: string, token: string): Promise<LinkPreview> {
+export async function previewLink(slug: string, token: string, signal?: AbortSignal): Promise<LinkPreview> {
   const device = readDevice();
-  const response = await fetch(`/api/remote/${encodeURIComponent(slug)}/phone/connect`, { method: "POST", headers: { "content-type": "application/json" }, cache: "no-store",
+  const response = await fetch(`/api/remote/${encodeURIComponent(slug)}/phone/connect`, { method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", signal,
     body: JSON.stringify(device ? { preview: token, credential: device.credential } : { preview: token }) });
   const value = await response.json().catch(() => ({})) as Record<string, unknown>;
+  signal?.throwIfAborted();
   if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Could not read the camera link"), { status: response.status });
   return value as LinkPreview;
 }

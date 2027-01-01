@@ -33,6 +33,24 @@ it("keeps the owner extras off after a refused read, also after a socket snapsho
   expect(result.current.viewer?.isDeveloper).toBe(false);
 });
 
+it("honors a refusal while a newer read is pending and stays locked through a server error", async () => {
+  server.read.mockResolvedValue(table);
+  const { result } = renderHook(() => useRemoteRoom("t1"), { wrapper: ({ children }) =>
+    <SWRConfig value={{ provider: () => new Map(), shouldRetryOnError: false }}>{children}</SWRConfig> });
+  await waitFor(() => expect(result.current.viewer?.isDeveloper).toBe(true));
+  let refuse!: (error: Error) => void, fail!: (error: Error) => void;
+  server.read.mockReturnValueOnce(new Promise((_, reject) => { refuse = reject; }))
+    .mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  const first = result.current.mutate(), second = result.current.mutate();
+  await act(async () => { refuse(Object.assign(new Error("Sign in"), { status: 401 })); await first; });
+  expect(result.current.refused).toBe(true);
+  await act(async () => { fail(Object.assign(new Error("Unavailable"), { status: 503 })); await second; });
+  expect(result.current.viewer).toBeUndefined();
+  expect(result.current.refused).toBe(true);
+  await act(async () => { await result.current.mutate(); });
+  expect(result.current.viewer?.isDeveloper).toBe(true);
+});
+
 it("waits for a fresh answer on remount after a refusal despite a cached owner board", async () => {
   const cache = new Map();
   const mount = () => renderHook(() => useRemoteRoom("t1"), { wrapper: ({ children }) =>

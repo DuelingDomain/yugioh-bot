@@ -315,7 +315,7 @@ export class PhoneCamera {
     // A remembered camera can be unplugged: then the default camera. A blocked or busy camera still fails.
     this.patch({asking:true});
     const stream=await navigator.mediaDevices.getUserMedia({video:{...(deviceId?{deviceId:{exact:deviceId}}:any),...size},audio:false}).catch(e=>{
-      if(!deviceId||!["NotFoundError","OverconstrainedError"].includes((e as Error).name))throw e;
+      if(this.closed||gen!==this.generation||!deviceId||!["NotFoundError","OverconstrainedError"].includes((e as Error).name))throw e;
       return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});}).finally(()=>this.patch({asking:false}));
     if(this.closed || !this.credentials || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
     const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";this.camera=new LocalVideoTrack(track,undefined,false);
@@ -325,10 +325,12 @@ export class PhoneCamera {
     Object.assign(this.video.style,{position:"fixed",left:"-9999px",top:"0",width:"1px",height:"1px",opacity:"0.001",pointerEvents:"none"});
     document.body?.appendChild(this.video);
     this.video.srcObject=stream;await this.video.play();
-    if(this.closed || gen!==this.generation){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;stream.getTracks().forEach(t=>t.stop());return;}
+    if(this.closed || gen!==this.generation)return; // stopCamera already detached this stream.
     this.feedWs();
     const settings=track.getSettings();const caps=track.getCapabilities?.()??{};
-    this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??this.video.videoWidth} × ${settings.height??this.video.videoHeight}`,devices:(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput")});
+    const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
+    if(this.closed || gen!==this.generation)return;
+    this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??this.video.videoWidth} × ${settings.height??this.video.videoHeight}`,devices});
     if(this.ringTimer)clearInterval(this.ringTimer);
     // The desktop copies no frames in the background (each copy stalls the main thread): `capture` takes one when a read asks.
     if(!this.options.desktop){
@@ -397,7 +399,11 @@ export class PhoneCamera {
     // First: the relay reads a clone of the track, and a live clone keeps the webcam on.
     this.wsPublisher?.setStream(null,this.state.mode);
     const camera=this.camera;this.camera=undefined;
-    if(camera){if(this.room.localParticipant.getTrackPublication(Track.Source.Camera))await this.room.localParticipant.unpublishTrack(camera).catch(()=>undefined);camera.stop();}
+    if(camera){
+      const unpublish=this.room.localParticipant.getTrackPublication(Track.Source.Camera) && this.room.localParticipant.unpublishTrack(camera).catch(()=>undefined);
+      camera.stop();
+      if(unpublish)await unpublish;
+    }
     if(this.video){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;}
     this.patch({stream:null});
   }
