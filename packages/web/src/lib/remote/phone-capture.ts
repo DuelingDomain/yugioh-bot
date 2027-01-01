@@ -162,7 +162,7 @@ export class PhoneCamera {
     try{
       const response=await fetch(`/api/remote/${encodeURIComponent(this.slug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:abort.signal});
       const value=await response.json();this.valid(gen);
-      if(!response.ok){if(response.status===401){sessionStorage.removeItem(this.storageKey);await this.stop();this.patch({error:value.error??"Pairing expired. Get a new code.",expired:true});}throw new Error(value.error??"Pairing failed");}
+      if(!response.ok){if(response.status===401){applyCameraTheme(false);sessionStorage.removeItem(this.storageKey);await this.stop();this.patch({error:value.error??"Pairing expired. Get a new code.",expired:true});}throw new Error(value.error??"Pairing failed");}
       this.credentials=value;sessionStorage.setItem(this.storageKey,value.device);
       applyCameraTheme(value.duelcamThemes);
       // A renewed device token is used for the relay's next reconnect; a live relay socket stays open.

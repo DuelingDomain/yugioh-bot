@@ -118,3 +118,6 @@
 :global([data-activity]) .tip{display:none}
 @media(pointer:coarse){:global([data-activity]) .tool{width:40px;height:40px}}
 @media(max-width:900px){:global([data-activity]) .head{padding-right:84px}}
+/* DuelCam colour themes: --pen-deep is a deep fill, so its text and icons are white; the hover fill is the accent. */
+:global(html[data-duelcam-theme]) .primary, :global(html[data-duelcam-theme]) .primary svg, :global(html[data-duelcam-theme]) .primary .kbd { color: #fff; }
+:global(html[data-duelcam-theme]) .primary:hover:not(:disabled), :global(html[data-duelcam-theme]) .primary:hover:not(:disabled) svg, :global(html[data-duelcam-theme]) .primary:hover:not(:disabled) .kbd { color: var(--dc-on-accent); }

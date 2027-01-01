@@ -204,7 +204,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   // The locked playmat overlays are the owner's too, also while watching. A refused read ends it, though the old room stays on screen.
   const skinOwner = matOverlayOwnerOf(room, !!ctl.loadError && !isTransientError(ctl.loadError));
   useLayoutEffect(() => { setMatOverlayOwner(skinOwner); return () => setMatOverlayOwner(false); }, [skinOwner]);
-  useDuelcamThemeAccess(room);
+  useDuelcamThemeAccess(skinOwner);
   // Only when the server's answer is about my own seat: a spectator's answer says nothing about who this is.
   const notOwner = !!room && room.mySeat >= 0 && !readerOwner;
   useEffect(() => { if (notOwner) forgetSavedCurrentReader(); }, [notOwner]);
