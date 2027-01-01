@@ -1,31 +1,31 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { chooseDuelcamTheme, duelcamOwnerAnswer, readDuelcamTheme, reportDuelcamOwner, shownDuelcamTheme } from "@/lib/remote/duelcam-theme";
+import { chooseDuelcamTheme, duelcamThemeKey, duelcamThemeOwner, readDuelcamTheme, setDuelcamThemeOwner, shownDuelcamTheme } from "@/lib/remote/duelcam-theme";
 
-const shown = (userId: number) => shownDuelcamTheme(readDuelcamTheme(userId));
+const shown = (userId: number) => shownDuelcamTheme(readDuelcamTheme(userId), duelcamThemeOwner());
 
 describe("DuelCam colour theme lock", () => {
   beforeEach(() => localStorage.clear());
 
-  it("opens the themes for the owner only, per player, and locks them again when the server says no", () => {
-    // A normal player cannot choose a locked theme.
-    reportDuelcamOwner(2, duelcamOwnerAnswer({ mySeat: 1 }));
-    chooseDuelcamTheme(2, "sun");
+  it("lets only the server's current owner answer choose and show a theme; storage gives no permission", () => {
+    // A forged "unlocked" value or a saved theme id does nothing without the server's answer.
+    localStorage.setItem(duelcamThemeKey(2), JSON.stringify({ theme: "sun", unlocked: true }));
     expect(shown(2)).toBe("default");
-
-    // The server's owner flag (devClip or isDeveloper) unlocks them for this player, not for another one in the same browser.
-    reportDuelcamOwner(1, duelcamOwnerAnswer({ mySeat: 0, devClip: true }));
-    chooseDuelcamTheme(1, "sun");
-    expect(shown(1)).toBe("sun");
+    localStorage.setItem(duelcamThemeKey(2), "sun");
     expect(shown(2)).toBe("default");
+    chooseDuelcamTheme(2, "veil");
+    expect(localStorage.getItem(duelcamThemeKey(2))).toBe("sun");
 
-    // A spectator answer carries no owner flag, so it changes nothing.
-    reportDuelcamOwner(1, duelcamOwnerAnswer({ mySeat: -1, spectator: true, isDeveloper: false }));
-    expect(shown(1)).toBe("sun");
+    // The owner answer opens them and the choice is saved as the id alone, per player.
+    setDuelcamThemeOwner(true);
+    chooseDuelcamTheme(1, "reef");
+    expect(shown(1)).toBe("reef");
+    expect(localStorage.getItem(duelcamThemeKey(1))).toBe("reef");
 
-    // A seated answer without the flag: the flag is gone, back to the default theme.
-    reportDuelcamOwner(1, duelcamOwnerAnswer({ mySeat: 0, isDeveloper: false }));
+    // A refused read or a missing flag ends it at once.
+    setDuelcamThemeOwner(false);
     expect(shown(1)).toBe("default");
-    expect(duelcamOwnerAnswer({ mySeat: -1, isDeveloper: true })).toBe(true);
+    chooseDuelcamTheme(1, "print");
+    expect(readDuelcamTheme(1)).toBe("reef");
   });
 });

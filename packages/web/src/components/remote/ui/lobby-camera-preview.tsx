@@ -47,6 +47,8 @@ import { useSetupHelp } from "./setup-help/setup-help";
 import { stageText, type LocalCamera } from "@/lib/remote/setup-help";
 import g from "./activity-greenroom.module.css";
 import { deckSheetRoot } from "./deck-sheet";
+import { useShownDuelcamTheme } from "./duelcam-theme";
+import { duelcamThemeLinkPart } from "@/lib/remote/duelcam-theme";
 
 export type CameraMode = "webcam" | "phone" | "manual";
 type Point = { x: number; y: number };
@@ -616,7 +618,8 @@ function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, o
   const [now, setNow] = useState(() => Date.now());
   // Read by screen readers only when a code is made or runs out. The visible countdown is silent.
   const [codeNote, setCodeNote] = useState("");
-  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
+  const theme = useShownDuelcamTheme();
+  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}${duelcamThemeLinkPart(theme)}` : "";
   const { qr, failed } = useQr(url);
   useEffect(() => { if (!pair) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [pair]);
   // A code is done once its phone pairs. A code made while a phone is paired (to replace it) stays until it is used or dropped.

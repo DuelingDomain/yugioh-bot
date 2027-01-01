@@ -16,7 +16,7 @@ afterEach(() => { cleanup(); act(clearZoneGrid); });
 const box = { left: 0, top: 0, width: 640, height: 360 };
 
 it("keeps my zone grid off when it is turned off, also while the zones need calibration", () => {
-  publishZoneGrid({ ownSeat: 0, format: "normal", calibrationNeeded: true, tracks: [] });
+  publishZoneGrid({ ownSeat: 0, format: "normal", tracks: [] });
   const view = render(<ZoneGridOverlay seat={0} box={box} visible={false} />);
   expect(screen.queryByTestId("zone-grid")).toBeNull();
   view.rerender(<ZoneGridOverlay seat={0} box={box} />);

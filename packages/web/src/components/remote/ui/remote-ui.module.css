@@ -2010,7 +2010,7 @@
 .cardPop .btext{flex:none;overflow:visible;overscroll-behavior:contain;font-size:calc(13.5*var(--u));line-height:1.5;padding:8px 6px 4px 0}
 @media(min-width:901px) and (max-height:860px){.pop.big.show.cardPop{gap:12px;padding:16px}.cardPop .bname{font-size:calc(20*var(--u))}}
 @media(pointer:coarse),(max-width:720px){.cardPop .cb button{min-height:32px}}
-@media(max-width:900px){.pop.big.show.cardPop{left:8px!important;right:8px;top:auto!important;bottom:max(8px,env(safe-area-inset-bottom));width:auto;max-height:90dvh;gap:12px;padding:16px 12px 12px;border-radius:16px 16px 12px 12px}.cardPop .bname{font-size:calc(20*var(--u))}.cardPop .btext{font-size:calc(13*var(--u))}}
+@media(max-width:900px){.pop.big.show.cardPop{left:8px!important;right:8px;top:auto!important;bottom:max(8px,env(safe-area-inset-bottom));width:auto;--card-room:calc(100dvh - var(--notice-height,0px) - 8px - max(8px,env(safe-area-inset-bottom)));max-height:min(90dvh,var(--card-room),var(--popmax,100dvh));gap:12px;padding:16px 12px 12px;border-radius:16px 16px 12px 12px}.cardPop .bname{font-size:calc(20*var(--u))}.cardPop .btext{font-size:calc(13*var(--u))}}
 
 /* One control scale (desktop). Top bar buttons are 36 px, bottom bar buttons are 36 px (Pass turn 40), phase boxes 32, LP buttons 72 x 32, hand -/+ 28 (44 on touch).
    Controls have 8 px corners and panels 12 px. Type is 12 / 14 / 16, never under 11. */
@@ -2313,7 +2313,7 @@
 .app[data-activity] .cardPop .bcombat{font-size:calc(14.5*var(--u))}
 .app[data-activity] .cardPop .btext,.app[data-activity] .cardPop .btext[data-long]{font-size:calc(12.5*var(--u));line-height:1.45;padding:4px 6px 2px 0;max-height:min(132px,20dvh);overflow-y:auto}
 @media(max-width:900px){
-  .app[data-activity] .pop.big.show.cardPop{max-height:min(72dvh,560px);gap:10px;padding:12px 12px 10px}
+  .app[data-activity] .pop.big.show.cardPop{max-height:min(72dvh,560px,var(--card-room),var(--popmax,100dvh));gap:10px;padding:12px 12px 10px}
   .app[data-activity] .cardPop .bname{font-size:calc(17*var(--u))}
 }
 
@@ -2530,6 +2530,7 @@
 /* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
 :global(html[data-duelcam-theme]) .btn.go:hover, :global(html[data-duelcam-theme]) :is(.bbar,.srow) .btn.go:hover{color:var(--on-accent)}
 :global(html[data-duelcam-theme]) .kLp{color:var(--warn)!important;border-color:rgb(var(--warn-rgb)/.6)!important}
+:global(html[data-duelcam-theme]) .spill[aria-pressed=true]:hover{color:var(--on-accent)}
 :global(html[data-duelcam-theme]) .consentCard{border-color:var(--line2)}
 :global(html[data-duelcam-theme="print"]) .zc .pl{text-shadow:none}
 :global(html[data-duelcam-theme="print"]) .field[data-rows] .zc[data-z=ban]{border-color:rgb(151 38 95/.75)}

@@ -31,7 +31,7 @@ export default async function RootLayout({
   const activity = isDiscordActivityEnabled() && (await headers()).get(ACTIVITY_SHELL_HEADER) === "1";
   // data-activity: the Activity-only styles (frame fill, layouts sized for Discord's Activity frame) key on it.
   if (activity) return (
-    <html lang="en" suppressHydrationWarning className={`${russoOne.variable} ${chakraPetch.variable} dark`} data-activity="">
+    <html lang="en" className={`${russoOne.variable} ${chakraPetch.variable} dark`} data-activity="">
       <body className="min-h-dvh bg-bg-deep text-text-primary antialiased">
         {/* No Clerk session here: the token context answers null, like offline E2E. */}
         <SessionTokenProvider e2e e2eUserId={null}><DuelNavigationGuard />{children}</SessionTokenProvider>
@@ -40,7 +40,7 @@ export default async function RootLayout({
   );
   const content = <SessionTokenProvider e2e={e2e} e2eUserId={e2eUserId === null ? null : String(e2eUserId)}><PageViews /><DuelNavigationGuard />{children}</SessionTokenProvider>;
   return (
-    <html lang="en" suppressHydrationWarning className={`${russoOne.variable} ${chakraPetch.variable} dark`}>
+    <html lang="en" className={`${russoOne.variable} ${chakraPetch.variable} dark`}>
       <body className="min-h-screen bg-bg-deep text-text-primary antialiased">
         {isE2EAuthEnabled() ? content : <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" waitlistUrl={waitlistHref(marketingUrlFromEnv())} appearance={{ variables: { colorPrimary: "#9b7cff", colorBackground: "#16151c", colorForeground: "#f2f0f6", borderRadius: "0.75rem" } }}><MarketingSessionHint />{content}</ClerkProvider>}
       </body>

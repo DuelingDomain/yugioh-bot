@@ -34,7 +34,7 @@ export function SeatTile({ index, seat, host, mine = false, live, cameraOff = fa
   const reportable = !mine && !!seat && !seat.bot && seat.userId != null;
   const name = seat?.displayName ?? "Open seat";
   const ReadyIcon = seat?.ready ? CheckCircle2 : CircleDashed;
-  return <div className={cx(v.tile, !seat && v.empty)} data-testid={testId} data-live={live ? "true" : undefined} data-mine={mine ? "true" : undefined}
+  return <div className={cx(v.tile, !seat && v.empty)} data-dc="card" data-testid={testId} data-live={live ? "true" : undefined} data-mine={mine ? "true" : undefined}
     {...(reportable ? { [SAFETY_SEAT_ATTR]: index } : {})}>
     <div className={cx(v.stage, stageClassName)}>{children}</div>
     <div className={v.bar}>

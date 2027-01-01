@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { FieldWatcherUI } from "../field-watcher-ui";
-import { NoticePrompt, useNoticeHistory } from "./notify-dock";
-import { useZoneNotices } from "./use-zone-notices";
+import { FieldWatcherUI } from "@/components/remote/field-watcher-ui";
+import { NoticePrompt, useNoticeHistory } from "@/components/remote/ui/notify-dock";
+import { useZoneNotices } from "@/components/remote/ui/use-zone-notices";
 
 it("ignores both shift signals without saved zones or with the overlay off, and drops pending warnings", () => {
   const { result, rerender } = renderHook(({ on, saved, suspect }) => useZoneNotices("table", on, saved, suspect),
@@ -49,7 +49,6 @@ function History({ choose, undo, cards = false }: { choose: () => void; undo: ()
     {!open && <NoticePrompt summary={summary} onOpen={() => show(true)} />}
     <div hidden={!open} ref={summary.setSlot} />
     {summary.slot && <FieldWatcherUI host={document.body} dock={summary.slot} enabled pending={false} statusLabel="Watching field"
-      calibrated={false} calibrationDisabled={false} onCalibrate={vi.fn()} onEnabledChange={vi.fn()}
       notice={<button onClick={undo}>Undo</button>} keepUnresolved onDismiss={vi.fn()} onChoose={choose}
       prompts={cards ? ["M1", "S2"].map(zone => ({ id: zone, zone, candidates: [{ id: zone, label: "Pick " + zone }] })) : []} />}
   </>;

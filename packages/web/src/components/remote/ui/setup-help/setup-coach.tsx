@@ -29,7 +29,7 @@ export function SetupCoach() {
   const next = now.step === "aim" ? <SheetButton kind="primary" onClick={() => help.skip("aim")} data-testid="setup-next">Looks good <Key>N</Key></SheetButton> : null;
   const others = help.room.seats.some(seat => seat.seat !== help.room.mySeat && !seat.bot);
 
-  return <section className={c.coach} aria-label="Camera setup" data-testid="setup-coach" data-step={now.step} data-problem={now.problem ?? undefined}
+  return <section className={c.coach} data-dc="box" aria-label="Camera setup" data-testid="setup-coach" data-step={now.step} data-problem={now.problem ?? undefined}
     data-tone={isHardProblem(now.problem) ? "bad" : undefined}>
     <div className={c.main}>
       <div className={c.text} role="status">
