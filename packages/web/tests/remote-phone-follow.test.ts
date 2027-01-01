@@ -75,7 +75,11 @@ it("the owner's phone follows its player to the next table after a match, until 
   const link = await (await issue(first)).json();
   expect((await post(first, { preview: link.token })).body).toMatchObject({ kind: "phone", recorded: true });
   state.db!.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) select id,101,? from remote_tables where slug=?").run(Date.now(), first);
+  expect((await post(first, { preview: link.token })).body.recorded).toBe(true); // a Discord check-in proves nothing
+  vi.stubEnv("REMOTE_RECORD_ALL", "");
   expect((await post(first, { preview: link.token })).body.recorded).toBe(false);
+  vi.stubEnv("REMOTE_RECORD_USERS", "999"); // a listed player could still join
+  expect((await post(first, { preview: link.token })).body.recorded).toBe(true);
   expect((await post(first, { report: link.token, cam: "permission", browser: "safari", tab: 1 })).status).toBe(200);
   expect((await (await phone.GET(json(`/api/remote/${first}/phone`, "GET"), ctx(first))).json()).help).toMatchObject([{ seat: 0, cam: "permission" }]);
   const device = (await post(first, { pair: link.token })).body.device as string;
@@ -111,7 +115,7 @@ it("the owner's phone follows its player to the next table after a match, until 
   end(webcam.slug);
   const webcamNext = nextTable(webcam.slug);
   expect((await phone.PATCH(json(`/api/remote/${webcamNext}/phone`, "PATCH", { mode: "webcam" }), ctx(webcamNext))).status).toBe(200);
-  expect((await post(webcam.slug, { follow: webcam.device })).body).toEqual({ state: "idle" });
+  expect((await post(webcam.slug, { follow: webcam.device })).status).toBe(401);
 
   // Leave the new table: the phone does not follow.
   const leaver = table();
@@ -130,6 +134,48 @@ it("the owner's phone follows its player to the next table after a match, until 
   const idle = await paired();
   end(idle.slug, "idle");
   expect((await post(idle.slug, { follow: idle.device })).status).toBe(401);
+
+  // Not back yet: the opponent pressed Return to lobby. The phone waits until its player presses it too, or acts there.
+  const away = await paired();
+  end(away.slug);
+  remote.returnToLobby(away.slug, GUILD, 202);
+  expect((await post(away.slug, { follow: away.device })).body).toEqual({ state: "idle" });
+  const awayNext = remote.get(away.slug, GUILD, 101).rematch!.slug!;
+  const { POST: toLobby } = await import("../app/api/remote/[slug]/lobby/route");
+  expect((await toLobby(json(`/api/remote/${away.slug}/lobby`, "POST", {}), ctx(away.slug))).status).toBe(200);
+  expect((await post(away.slug, { follow: away.device })).body).toMatchObject({ state: "pair", slug: awayNext });
+
+  // Quit match: never, also when the quitter comes back to the lobby.
+  const quit = await paired();
+  state.db!.prepare(`insert into remote_events(table_id,seq,idempotency_key,actor_seat,user_id,action_json,created_at)
+    select id,last_seq+1,'quit',0,101,'{"type":"player.leave"}',? from remote_tables where slug=?`).run(Date.now(), quit.slug);
+  end(quit.slug, "forfeit");
+  nextTable(quit.slug);
+  expect((await post(quit.slug, { follow: quit.device })).status).toBe(401);
+
+  // A follow link is its own kind. A webcam choice after the offer stops it; Revoke on the first table stops the camera that moved.
+  const { verifyRemotePhoneToken } = await import("@yugidraft/shared/ws");
+  const { isPhonePairActive } = await import("@yugidraft/shared/services");
+  const chosen = await paired();
+  end(chosen.slug);
+  const chosenNext = nextTable(chosen.slug);
+  const offered = (await post(chosen.slug, { follow: chosen.device })).body;
+  expect(verifyRemotePhoneToken("pair", offered.token, "phone-follow-secret")).toBeNull();
+  expect(verifyRemotePhoneToken("follow", offered.token, "phone-follow-secret")).not.toBeNull();
+  await phone.PATCH(json(`/api/remote/${chosenNext}/phone`, "PATCH", { mode: "webcam" }), ctx(chosenNext));
+  expect((await post(chosenNext, { pair: offered.token })).status).toBe(401);
+  const root = await paired();
+  end(root.slug);
+  const rootNext = nextTable(root.slug);
+  const taken = (await post(rootNext, { pair: (await post(root.slug, { follow: root.device })).body.token })).body;
+  const claims = verifyRemotePhoneToken("device", taken.device, "phone-follow-secret")!;
+  expect(isPhonePairActive(state.db!, claims)).toBe(true);
+  vi.stubEnv("OWNER_USER_IDS", ""); // the relay asks the owner rule too
+  expect(isPhonePairActive(state.db!, claims)).toBe(false);
+  vi.stubEnv("OWNER_USER_IDS", "101");
+  await phone.DELETE(json(`/api/remote/${root.slug}/phone`, "DELETE"), ctx(root.slug));
+  expect(isPhonePairActive(state.db!, claims)).toBe(false);
+  expect((await post(rootNext, { device: taken.device })).status).toBe(401);
 
   // The owner list is checked again at every use.
   const removed = await paired();

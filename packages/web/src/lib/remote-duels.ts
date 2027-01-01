@@ -136,7 +136,11 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
       case "rematch":
         remoteAssert(body.answer === "request" || body.answer === "accept" || body.answer === "decline", "Invalid rematch answer");
         result = actor.remote.rematch(slug, actor.guildId, actor.userId, body.answer); break;
-      case "lobby": result = actor.remote.returnToLobby(slug, actor.guildId, actor.userId); break;
+      case "lobby": {
+        result = actor.remote.returnToLobby(slug, actor.guildId, actor.userId);
+        const { markPhoneReturn } = await import("./remote/phone-server");
+        markPhoneReturn(slug, actor.userId); break;
+      }
       // `watch` (Spectate): the seat and the spectator slot change together, or neither does.
       case "leave": {
         const handover = actor.source === "discord_activity";

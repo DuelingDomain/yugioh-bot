@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import type { RemoteConnectionTokenClaims, RemoteVideoPublishClaims } from "../ws/remote-token.js";
 import type { RemotePhoneClaims } from "../ws/remote-phone-token.js";
 import { isRemoteDuelAccount } from "../access/remote-duel-users.js";
-import { isOwnerUser } from "../access/owner-access.js";
+import { isOwnerUser, phoneCameraAllowed } from "../access/owner-access.js";
 import { createRemoteDuelService, REMOTE_SPECTATOR_SLOT_MS } from "./remote-duels.js";
 import { resolveDraftDatabasePath } from "./draft-access.js";
 
@@ -26,6 +26,19 @@ export function canPublishRemote(db: Database.Database, claims: RemoteVideoPubli
       .get(claims.slug, claims.guildId, claims.userId, claims.seat);
   } catch { return false; }
 }
+/** The phone/webcam device token still matches a used, unrevoked pair whose owner holds the same seat at a live table. A phone also needs the owner rule. */
+export function isPhonePairActive(db: Database.Database, claims: RemotePhoneClaims, now = Date.now()): boolean {
+  try {
+    if (!isRemoteDuelAccount(db, claims.userId)) return false;
+    const pair = db.prepare(`select p.kind as kind from remote_phone_pairs p
+      join remote_tables t on t.slug=p.slug and t.guild_id=p.guild_id
+      join remote_seats s on s.table_id=t.id and s.user_id=p.user_id and s.seat=p.seat
+      where p.id=? and p.slug=? and p.guild_id=? and p.user_id=? and p.seat=? and p.used_at is not null and p.revoked=0
+      and p.device_expires_at=? and p.device_expires_at>? and t.status<>'ended'`)
+      .get(claims.id, claims.slug, claims.guildId, claims.userId, claims.seat, claims.expiresAt, now) as { kind: string } | undefined;
+    return !!pair && (pair.kind !== "phone" || phoneCameraAllowed(claims.userId));
+  } catch { return false; } // The web app creates the pair table on first use; until then no pair is active.
+}
 /** Lazy connection: ws never creates or migrates the DB. The timer sweeps need write access. */
 export function createRemoteAccessReader(databasePath = process.env.DATABASE_PATH ?? "./data/bot.sqlite") {
   let db: Database.Database | undefined;
@@ -37,18 +50,7 @@ export function createRemoteAccessReader(databasePath = process.env.DATABASE_PAT
   return {
     canRead: (claims: RemoteConnectionTokenClaims) => { try { return canReadRemote(connection(), claims); } catch { return false; } },
     canPublish: (claims: RemoteVideoPublishClaims) => { try { return canPublishRemote(connection(), claims); } catch { return false; } },
-    /** The phone/webcam device token still matches a used, unrevoked pair whose owner holds the same seat at a live table. */
-    phonePairActive: (claims: RemotePhoneClaims, now = Date.now()) => {
-      try {
-        const db = connection();
-        return isRemoteDuelAccount(db, claims.userId) && !!db.prepare(`select 1 from remote_phone_pairs p
-          join remote_tables t on t.slug=p.slug and t.guild_id=p.guild_id
-          join remote_seats s on s.table_id=t.id and s.user_id=p.user_id and s.seat=p.seat
-          where p.id=? and p.slug=? and p.guild_id=? and p.user_id=? and p.seat=? and p.used_at is not null and p.revoked=0
-          and p.device_expires_at=? and p.device_expires_at>? and t.status<>'ended'`)
-          .get(claims.id, claims.slug, claims.guildId, claims.userId, claims.seat, claims.expiresAt, now);
-      } catch { return false; } // The web app creates the pair table on first use; until then no pair is active.
-    },
+    phonePairActive: (claims: RemotePhoneClaims, now = Date.now()) => { try { return isPhonePairActive(connection(), claims, now); } catch { return false; } },
     snapshot: (slug: string, guildId: string, userId?: number) => createRemoteDuelService(connection()).snapshot(slug, guildId, userId),
     views: (slug: string, guildId: string, want: { userIds: readonly number[]; spectator: boolean; publicView: boolean }) => createRemoteDuelService(connection()).views(slug, guildId, want),
     spectatorSnapshot: (slug: string, guildId: string) => createRemoteDuelService(connection()).spectatorSnapshot(slug, guildId),
