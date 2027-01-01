@@ -34,6 +34,7 @@ export function useCompanionCamera(room: RemoteRoom) {
       const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "desktop" }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
+      hub.warnEarlierCamera?.(room.slug, data);
       openOutside(`${publicOrigin()}/duels/remote/${room.slug}/cam#pair=${encodeURIComponent(data.token)}&mode=desktop${duelcamThemeLinkPart(theme)}`);
       setOpened({ expiresAt: data.expiresAt }); await hub.refreshPhones();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open the camera page"); }

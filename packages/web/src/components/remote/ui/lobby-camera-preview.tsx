@@ -649,6 +649,7 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
       const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
+      hub.warnEarlierCamera?.(room.slug, data);
       const next: PhoneCode = { code: data.code, token: data.token, expiresAt: Date.now() + PHONE_CODE_MS };
       setPair(next); onPairChange?.(next); setNow(Date.now()); setCodeNote("New code ready."); await hub.refreshPhones();
     })();
@@ -852,6 +853,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
           hub.phonePicked?.();
           const response = await fetch(`/api/remote/${slug}/phone`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
           const data = await response.json(); if (!response.ok) throw new Error(data.error ?? "Could not make a phone code");
+          hub.warnEarlierCamera?.(slug, data);
           setIssued({ code: data.code, token: data.token, expiresAt: Date.now() + PHONE_CODE_MS });
         }
       }

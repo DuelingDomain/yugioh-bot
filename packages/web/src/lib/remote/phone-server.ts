@@ -134,19 +134,25 @@ export const phoneIdentity = (id: string) => `remote-phone-${id}`;
 function claimsFor(p: Pair, expiresAt: number): RemotePhoneClaims {
   return { id: p.id, slug: p.slug, guildId: p.guild_id, userId: p.user_id, seat: p.seat, expiresAt };
 }
+let olderRelayLogged = false;
 /**
  * The ws relay closes its cameras that may not publish any more, and drops their pictures. Its heartbeat is the fallback.
  * True when the relay answered, or when there is none to ask.
  */
-async function notifyVideoRevoked(slug: string, guildId: string): Promise<boolean> {
+async function notifyVideoRevoked(slug: string, guildId: string, kind: PairKind): Promise<boolean> {
   const url = process.env.WS_INTERNAL_URL, key = process.env.WS_INTERNAL_SECRET;
   if (!url || !key) return true;
   const result = await signedTransport({ url, secret: key, purpose: "ws-broadcast", timeoutMs: RELAY_TIMEOUT_MS })
     .post("/internal/remote/video-revoked", JSON.stringify({ slug, guildId }));
+  // 404: a ws server from before this endpoint (web deployed first, or ws rolled back). For a normal webcam that is as
+  // before: its heartbeat closes a revoked camera. A phone camera stays unconfirmed, with its warning and retries.
+  if (result.status === 404) {
+    if (!olderRelayLogged) log("warn", "Remote video relay has no recheck endpoint", { status: 404 });
+    olderRelayLogged = true;
+    return kind === "desktop";
+  }
   if (!result.ok) log("warn", "Remote video relay recheck unavailable", { status: result.status });
-  // 404: a ws server from before this endpoint (web deployed first, or ws rolled back). As there, its heartbeat closes
-  // a revoked camera, so this is not an unconfirmed removal.
-  return result.ok || result.status === 404;
+  return result.ok;
 }
 /** Steps in progress per pair, shared by every module instance of this web process (routes and the cleanup loop). */
 const running: Map<string, Promise<unknown>> = ((globalThis as { [runningKey]?: Map<string, Promise<unknown>> })[runningKey] ??= new Map());
@@ -158,7 +164,7 @@ function joined<T>(step: string, work: () => Promise<T>): Promise<T> {
   running.set(step, next);
   return next;
 }
-const relayRecheck = (p: Pair) => joined(`relay:${p.id}`, () => notifyVideoRevoked(p.slug, p.guild_id));
+const relayRecheck = (p: Pair) => joined(`relay:${p.id}`, () => notifyVideoRevoked(p.slug, p.guild_id, p.kind));
 const videoRemoval = (p: Pair) => joined(`video:${p.id}`, async () => {
   const sdk=service();const room=`remote-${p.slug}`;const identity=phoneIdentity(p.id);
   const ignoreMissing=(e:unknown)=>{if((e as {status?:number}).status!==404 && (e as {code?:string}).code!=="not_found")throw e;};
@@ -647,7 +653,10 @@ export async function rememberCameraDevice(deviceToken: unknown, label: unknown)
   dropped.forEach(startCleanup); // The new credential reaches its PC also when the video server is down.
   return { credential: `${CAMERA_DEVICE_PREFIX}${id}.${key}`, id, label: name, expiresAt: now + CAMERA_DEVICE_TTL_MS };
 }
-export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number; earlierCamera?: "unconfirmed" };
+export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string; earlierCamera?: "unconfirmed" } | { state: "pair"; slug: string; token: string; expiresAt: number; earlierCamera?: "unconfirmed" };
+/** The companion has no roster: each camera answer for a table says whether an earlier camera there is still not confirmed off. */
+const warnClaim = (userId: number, claim: CameraClaim): CameraClaim => (claim.state === "connected" || claim.state === "pair")
+  && unconfirmedPairs(userId, claim.slug).length ? { ...claim, earlierCamera: "unconfirmed" } : claim;
 /** A remembered PC counts as open while it asks; it asks every 1.5 to 3 s and writes at most every 10 s. Server time only. */
 const DEVICE_OPEN_MS = 20_000;
 const hasTable = (db: ReturnType<typeof database>, name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
@@ -689,6 +698,10 @@ async function participantPresent(slug: string, identity: string) {
  * and never gets a new link for the table it already shows.
  */
 export async function claimCameraDevice(credential: unknown, liveToken?: unknown): Promise<CameraClaim> {
+  const { user_id } = deviceFor(credential);
+  return warnClaim(user_id, await claimSeatCamera(credential, liveToken));
+}
+async function claimSeatCamera(credential: unknown, liveToken?: unknown): Promise<CameraClaim> {
   const device = deviceFor(credential); const db = database(); const now = Date.now();
   if (now - device.last_seen_at > 10_000) db.prepare("UPDATE remote_camera_devices SET last_seen_at=?,expires_at=? WHERE id=?").run(now, now + CAMERA_DEVICE_TTL_MS, device.id);
   const live = typeof liveToken === "string" ? verifyRemotePhoneToken("device", liveToken, secret()) : null;
@@ -753,6 +766,10 @@ async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: 
  * phone or another remembered PC, and never overrides phone, No camera or a stopped camera.
  */
 export async function followCameraPair(liveToken: unknown): Promise<CameraClaim> {
+  const { user_id } = livePair(liveToken);
+  return warnClaim(user_id, await followSeatCamera(liveToken));
+}
+async function followSeatCamera(liveToken: unknown): Promise<CameraClaim> {
   const p = livePair(liveToken); const db = database(); const now = Date.now();
   if (p.kind !== "desktop" || !isRemoteDuelAccount(db, p.user_id, "discord_activity")) { invalid(); throw new Error("unreachable"); }
   const seat = activitySeat(db, p.user_id, p.guild_id, now);

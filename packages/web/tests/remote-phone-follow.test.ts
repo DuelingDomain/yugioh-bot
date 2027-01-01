@@ -319,6 +319,12 @@ it("a video server failure at one table holds back no relay call for another", a
   state.failRoom = "";
   expect((await noCamera(next)).status).toBe(200);
   expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=?").pluck().all(old.slug)).toEqual([0]);
+
+  // A ws server without the recheck answers 404: a phone camera is then not confirmed off.
+  const third = await paired();
+  vi.stubGlobal("fetch", async () => new Response("Not found", { status: 404 }));
+  expect((await noCamera(third.slug)).status).toBe(503);
+  expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=?").pluck().all(third.slug)).toEqual([1]);
 }, 30_000);
 
 it("a followed camera without a recorded consent, as another process could grant it, gets no video", async () => {

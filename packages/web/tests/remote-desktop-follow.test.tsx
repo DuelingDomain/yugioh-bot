@@ -44,6 +44,11 @@ it("moves a live camera to the next table without Remember this PC, and keeps th
   expect(camera.made).toBe(1);
   expect(camera.dispose).not.toHaveBeenCalled();
   expect(api.claimDevice).not.toHaveBeenCalled();
+  // An earlier camera that is not confirmed off shows until a later answer for this table no longer says so.
+  api.followPair.mockResolvedValue({ state: "connected", slug: "solo", earlierCamera: "unconfirmed" });
+  expect(await screen.findByTestId("earlier-camera-unconfirmed")).toHaveTextContent("The camera is not confirmed off yet.");
+  api.followPair.mockResolvedValue({ state: "connected", slug: "solo" });
+  await waitFor(() => expect(screen.queryByTestId("earlier-camera-unconfirmed")).toBeNull());
   // A refused follow is not a forgotten PC: the camera page stays as it is.
   api.followPair.mockRejectedValue(Object.assign(new Error("expired"), { status: 401 }));
   const calls = api.followPair.mock.calls.length;

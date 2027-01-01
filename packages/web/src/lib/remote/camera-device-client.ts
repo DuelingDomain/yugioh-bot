@@ -5,7 +5,7 @@
 const KEY = "dd-camera-device";
 const CAMERA_KEY = "dd-desktop-camera-id";
 export type StoredDevice = { credential: string; id: string; label: string };
-export type Claim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
+export type Claim = { state: "idle" } | { state: "connected" | "busy"; slug: string; earlierCamera?: "unconfirmed" } | { state: "pair"; slug: string; token: string; expiresAt: number; earlierCamera?: "unconfirmed" };
 
 export function readDevice(): StoredDevice | null {
   try { const value = JSON.parse(localStorage.getItem(KEY) ?? "null") as StoredDevice | null; return value && typeof value.credential === "string" ? value : null; }

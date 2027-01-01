@@ -219,13 +219,20 @@ it("Revoke answers success only after the relay confirmed it, also when an earli
   const roster = async () => (await phone.GET(json(`/api/remote/${pc.slug}/phone`, "GET"), ctx(pc.slug))).json();
   await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
   ws.down = 99;
-  expect(await (await pc.replace()).json()).toMatchObject({ token: expect.any(String), earlierCamera: "unconfirmed" });
+  const link = await (await pc.replace()).json();
+  expect(link).toMatchObject({ token: expect.any(String), earlierCamera: "unconfirmed" });
   expect((await roster()).unremoved).toMatchObject([{ slug: pc.slug }]);
+  // The companion has no roster: its camera answers carry the same warning, and drop it after the confirmation.
+  const { POST: companion } = await import("../app/api/remote/camera-device/route");
+  const live = (await pc.redeem(pc.slug, link.token)).device;
+  const follow = async () => (await companion(json("/api/remote/camera-device", "POST", { action: "follow", live }))).json();
+  expect(await follow()).toEqual({ state: "connected", slug: pc.slug, earlierCamera: "unconfirmed" });
   expect((await again()).status).toBe(503);
   ws.down = 0;
   expect((await again()).status).toBe(200);
-  expect(await roster()).toMatchObject({ phones: [{ paired: false }] });
+  expect(await roster()).toMatchObject({ phones: [{ paired: true }] });
   expect((await roster()).unremoved).toBeUndefined();
+  expect(await follow()).toEqual({ state: "connected", slug: pc.slug });
 
   // An older ws server has no recheck: the same answer as before that endpoint.
   await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);

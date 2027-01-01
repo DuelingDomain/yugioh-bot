@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { PhoneCamera, initialPhoneState, desktopPair, clearDesktopPair } from "@/lib/remote/phone-capture";
 import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
-import { claimDevice, followPair, forgetDevice, previewLink, readCameraId, readDevice, rememberDevice, saveCameraId, startDevice, stopPair, type LinkPreview, type StoredDevice } from "@/lib/remote/camera-device-client";
+import { claimDevice, followPair, forgetDevice, previewLink, readCameraId, readDevice, rememberDevice, saveCameraId, startDevice, stopPair, type Claim, type LinkPreview, type StoredDevice } from "@/lib/remote/camera-device-client";
 import { holdWebLock, workerInterval } from "@/lib/remote/keep-alive";
 import { ThemedSelect } from "@/components/ui/themed-select";
 import { duelFontClasses } from "@/components/duel/fonts";
@@ -74,6 +74,12 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
   const [wantRemember, setWantRemember] = useState(false);
   const rememberAfter = useRef(false);
   const stopping = useRef(false);
+  // The table whose earlier camera is not confirmed off. A later answer for that table without the mark clears it.
+  const [earlier, setEarlier] = useState("");
+  const noteEarlier = useCallback((claim: Claim) => {
+    if (claim.state !== "connected" && claim.state !== "pair") return;
+    setEarlier(old => claim.earlierCamera ? claim.slug : old === claim.slug ? "" : old);
+  }, []);
   const state = useSyncExternalStore(camera?.subscribe ?? noop, camera?.getSnapshot ?? (() => initialPhoneState), () => initialPhoneState);
   const paired = state.connection === "connected" || state.connection === "reconnecting" || state.connection === "Reconnecting…";
 
@@ -197,6 +203,7 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
         if (over || signal.aborted || locks?.held?.some(lock => lock.name === CAMERA_LOCK)) return;
         const claim = await claimDevice(device, undefined, signal);
         if (over || signal.aborted || modeRef.current !== mode) return;
+        noteEarlier(claim);
         if (claim.state === "pair") open(claim.slug, claim.token);
         else if (claim.state === "busy") setNote("Your seat uses no webcam now (phone, No camera, or the camera was stopped in DuelCam).");
         else if (claim.state === "connected") setNote("Your camera runs in another window.");
@@ -208,7 +215,7 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
     ask();
     const stop = workerInterval(ask, 3000);
     return () => { over = true; stop(); };
-  }, [mode, device, open]);
+  }, [mode, device, open, noteEarlier]);
 
   // Keep-alive while the camera is live: a Web Lock stops tab freezing; a worker tick restarts a camera that stopped.
   useEffect(() => camera ? holdWebLock(CAMERA_LOCK) : undefined, [camera]);
@@ -237,7 +244,9 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
       asking.current = true;
       // `asking` holds until the move ends: a poll with the old token during a move would replace the new link.
       void (device ? claimDevice(device, token, signal) : followPair(token, signal)).then(claim => {
-        if (over || signal.aborted || stopping.current || claim.state !== "pair" || claim.slug === slug) return;
+        if (over || signal.aborted || stopping.current) return;
+        noteEarlier(claim);
+        if (claim.state !== "pair" || claim.slug === slug) return;
         return hop(claim.slug, claim.token);
       }).catch(error => {
         if (over || signal.aborted) return;
@@ -246,7 +255,7 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
     };
     const stop = workerInterval(ask, 1500);
     return () => { over = true; stop(); };
-  }, [live, device, slug, hop]);
+  }, [live, device, slug, hop, noteEarlier]);
 
   const problem = mode === "camera" && (state.problem === "busy" || state.problem === "denied" || state.problem === "none") ? state.problem : null;
   // An error that is neither a camera problem nor a refused link: show it with Try again.
@@ -304,11 +313,12 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
       const claim = await startDevice(device, signal);
       if (signal.aborted) return;
       try { sessionStorage.removeItem(`dd-cam-stopped:${slug}`); } catch { /* none */ }
+      noteEarlier(claim);
       if (claim.state === "pair") open(claim.slug, claim.token);
       else { setMode("waiting"); if (claim.state === "idle") setNote("Take a seat in DuelCam: the camera starts here by itself."); }
     } catch (error) { if (!signal.aborted) setNote(error instanceof Error ? error.message : "Could not start the camera"); }
     finally { setWorking(false); }
-  }, [device, slug, open, working]);
+  }, [device, slug, open, working, noteEarlier]);
   const confirmStart = useCallback(() => { if (!confirm) return; const token = confirm.token; rememberAfter.current = wantRemember; setConfirm(null); open(slug, token); }, [confirm, open, slug, wantRemember]);
   async function toggleRemember(on: boolean) {
     const current = cameraRef.current;
@@ -396,6 +406,7 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
           onChange={event => { if (stage === "confirm") setWantRemember(event.target.checked); else void toggleRemember(event.target.checked); }} data-testid="desktop-camera-remember" />
         <span><b>Remember this PC</b><small>Next time, keep this window open: your camera starts by itself when you sit at a DuelCam table. You can forget this PC here or in DuelCam.</small></span>
       </label> : null}
+      {earlier === slug ? <p className={s.note} role="alert" data-testid="earlier-camera-unconfirmed">The camera is not confirmed off yet.</p> : null}
       {failed ? <p className={s.note} role="alert">{state.error}</p> : null}
       {note ? <p className={s.note} role="status" data-testid="desktop-camera-note">{note}</p> : null}
       {state.wake && stage === "connected" ? <p className={s.fine}>{state.wake}</p> : null}
