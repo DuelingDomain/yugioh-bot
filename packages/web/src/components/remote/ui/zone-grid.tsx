@@ -13,7 +13,7 @@ import { useRecognitionBackend } from "./recognition-backend";
 import { useSendHealth } from "@/lib/remote/send-health-store";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity } from "@/lib/activity/runtime";
-import { useMatOverlayChosen, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
+import { useMatOverlayOwner, useMatOverlayChosen, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
 import { PharaohOverlaySvg } from "./pharaoh-overlay";
 import { fieldZoneLocation, type FieldCalibration, type FieldFormat, type FieldTrack } from "@yugidraft/vision";
 import type { TwinCard } from "@yugidraft/shared/remote";
@@ -72,7 +72,8 @@ export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, ro
   // The skinned playmat overlay: always in the DuelCam Activity. The website and spectators keep the plain grid
   // unless the viewer chose another style (only the owner can).
   const chosen = useMatOverlayChosen(), skinned = activity || chosen;
-  const occupied = useMemo(() => new Set<string>([...tracks.map(track => track.zone), ...(twin ? boardZones(cells, twin) : [])]), [tracks, twin, cells]);
+  const owner = useMatOverlayOwner();
+  const occupied = useMemo(() => new Set<string>([...tracks.map(track => track.zone), ...(twin && (own || owner) ? boardZones(cells, twin) : [])]), [tracks, twin, cells, own, owner]);
   const hintSlot = useContext(StageHintSlot);
   // The zone where a card was just detected glows for a moment.
   const seen = useRef(new Map<string, string>()); const [glow, setGlow] = useState<Record<string, number>>({});

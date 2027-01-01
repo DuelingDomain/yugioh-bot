@@ -89,12 +89,11 @@ export function rememberCameraTheme() {
   } catch { /* no storage: the default theme */ }
 }
 
-/** Applies the link's theme on the camera page. `entitled` is the server's answer for the seat's player. */
+/** Hold the authorized link theme for the lifetime of this preview or camera session. */
 export function applyCameraTheme(entitled: unknown) {
   try {
     const theme = sessionStorage.getItem(CAMERA_KEY);
     if (!isThemeId(theme) || theme === "default") return;
-    if (entitled === true) document.documentElement.setAttribute(DUELCAM_THEME_ATTR, theme);
-    else document.documentElement.removeAttribute(DUELCAM_THEME_ATTR);
+    if (entitled === true) return holdDuelcamThemeAttribute(theme);
   } catch { /* no page or no storage: nothing to colour */ }
 }

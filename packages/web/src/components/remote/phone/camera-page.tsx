@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PhoneCamera, forgetPhonePass, initialPhoneState } from "@/lib/remote/phone-capture";
 import { PHONE_ZONES, type PhoneZone } from "@/lib/remote/phone-protocol";
+import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
 import { previewLink, type LinkPreview } from "@/lib/remote/camera-device-client";
 import type { CamState } from "@/lib/remote/setup-help";
 import { workerInterval } from "@/lib/remote/keep-alive";
@@ -55,6 +56,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   const [opened, setOpened] = useState<"code" | "confirm" | "linkerror" | "link" | "expired">("code");
   const [linkInfo, setLinkInfo] = useState<LinkPreview | null>(null);
   const reading = useRef<AbortController | undefined>(undefined);
+  useEffect(() => opened === "confirm" ? applyCameraTheme(linkInfo?.duelcamThemes) : undefined, [opened, linkInfo]);
   const readLink = useCallback((token: string) => {
     setOpened("confirm"); setLinkInfo(null);
     reading.current?.abort();

@@ -1,5 +1,6 @@
 "use client";
 
+import type { TapReason } from "./tap-offer";
 import { useSyncExternalStore } from "react";
 import { normalizeZoneSpacing, fieldZoneCells, createFieldCalibration, fieldMatPoint, FIELD_ROW, onMat, zoneCellAt, type FieldCalibration, type FieldDebug, type FieldFormat, type FieldOrientation, type FieldTrack, type PlayerSide, type ZoneOverrides, type ZoneRect } from "@yugidraft/vision";
 
@@ -105,6 +106,8 @@ export interface ZoneGridState {
   localRead?: { onSlow(): void };
   /** Skip background work on weak devices or after a slow-reader fallback. */
   clickOnly?: boolean;
+  tapReason?: TapReason | null;
+  onSlowTap?: () => void;
   /** Side to guess for the own feed until the player confirms one. */
   defaultSide?: PlayerSide;
   tracks: readonly { id: string; zone: string; quad: readonly Point[] }[];

@@ -142,7 +142,7 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   const opponentAuto = useOpponentAuto(room);
   const canZones = grid.ownSeat !== null && hasCamera && !!grid.calibrate;
   const calibrate = () => { grid.calibrate?.(); closeOnPhone(onClose); };
-  const detectionRow = detection && detection.seat === room.mySeat && !room.spectator && !hub.manual(room.mySeat) && hub.health(room.mySeat).label !== "Scan mode" ?
+  const detectionRow = detection && detection.seat === room.mySeat && !room.spectator && !room.state.seats[room.mySeat]?.eliminated && !hub.manual(room.mySeat) && hub.health(room.mySeat).label !== "Scan mode" ?
     <Row label="Auto-detect" note={auto ? "Reads face-up cards on your camera." : "Click a card to read it."}>
       <Switch on={auto} onChange={detection.set} label="Auto-detect" testId="card-detection" />
     </Row> : null;

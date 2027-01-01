@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const media = vi.hoisted(() => ({ options: undefined as unknown, state: "connected", events: {} as Record<string, () => void>, sending: () => undefined as void,
-  joins: undefined as undefined | (() => Promise<void>), leaves: undefined as undefined | (() => Promise<void>), publish: async () => undefined as void, others: new Map<string, { identity: string }>() }));
+  joins: undefined as undefined | (() => Promise<void>), leaves: undefined as undefined | (() => Promise<void>), publish: async (_copy?: unknown) => undefined as void, others: new Map<string, { identity: string }>() }));
 vi.mock("livekit-client", () => ({
   Room: class {
     remoteParticipants = media.others;
@@ -13,15 +13,16 @@ vi.mock("livekit-client", () => ({
     on(event: string, handler: () => void) { media.events[event] = handler; return this; }
     async connect() { media.sending(); await media.joins?.(); media.state = "connected"; }
     async disconnect() { await media.leaves?.(); media.state = "disconnected"; }
-    localParticipant = { publishTrack: () => media.publish(), unpublishTrack: async () => undefined, getTrackPublication: () => undefined, publishData: async () => undefined };
+    localParticipant = { publishTrack: (copy: unknown) => media.publish(copy), unpublishTrack: async () => undefined, getTrackPublication: () => undefined, publishData: async () => undefined };
   },
-  LocalVideoTrack: class { constructor(public mediaStreamTrack: MediaStreamTrack) {} stop() { this.mediaStreamTrack.stop(); } },
+  LocalVideoTrack: class { constructor(public mediaStreamTrack: MediaStreamTrack, _constraints?: unknown, public isUserProvided?: boolean) {} stop() { this.mediaStreamTrack.stop(); } },
   RoomEvent: new Proxy({}, { get: (_, key) => String(key) }), ConnectionState: { Connected: "connected", Disconnected: "disconnected" }, Track: { Source: { Camera: "camera" } },
   VideoPreset: class {}, VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
 }));
 vi.mock("@/lib/remote/keep-alive", () => ({ holdWebLock: () => () => undefined, workerInterval: () => () => undefined }));
 
 import { PhoneCamera } from "../src/lib/remote/phone-capture";
+import { WsVideoPublisher } from "../src/lib/remote/ws-video-publisher";
 import { PhoneCameraPage } from "../src/components/remote/phone/camera-page";
 
 let track: { contentHint: string; readyState: string; muted: boolean; getSettings: () => object; stop: ReturnType<typeof vi.fn>; clone: () => object };
@@ -272,5 +273,40 @@ it("after a reload whose join gets no answer, never says connected and retries u
   const asked = requests.length;
   await vi.advanceTimersByTimeAsync(120_000);
   expect(requests.length).toBe(asked);
+  camera.dispose();
+});
+
+it("starts an ended camera again for the preview, the relay and LiveKit at once, and nothing after Stop", async () => {
+  answer = () => credentials("device");
+  /** A camera that the system can take, with its own copies. */
+  const device = () => {
+    const ends: (() => void)[] = [];
+    const camera = { contentHint: "", readyState: "live", muted: false, getSettings: () => ({}), stop: vi.fn(), clone: () => ({ ...camera, of: camera, stop: vi.fn() }),
+      addEventListener: (_: string, listener: () => void) => { ends.push(listener); }, end: () => { camera.readyState = "ended"; ends.forEach(listener => listener()); } };
+    return camera;
+  };
+  const first = device(), second = device();
+  const stream = (camera: object) => ({ getVideoTracks: () => [camera], getTracks: () => [camera] });
+  getUserMedia.mockReset().mockResolvedValueOnce(stream(first)).mockResolvedValueOnce(stream(second));
+  const relay = vi.spyOn(WsVideoPublisher.prototype, "setStream");
+  const publish = vi.fn(async (_copy?: unknown) => undefined);
+  media.publish = publish;
+  const camera = new PhoneCamera("mat");
+  await camera.connect("pair");
+  expect(publish).toHaveBeenLastCalledWith(expect.objectContaining({ isUserProvided: true }));
+
+  first.end();
+  await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+  const preview = camera.getSnapshot().stream!;
+  expect(preview.getVideoTracks()[0]).toBe(second);
+  expect((relay.mock.calls.at(-1)![0] as HTMLVideoElement).srcObject).toBe(preview);
+  expect(publish.mock.calls[1][0]).toMatchObject({ mediaStreamTrack: { of: second, readyState: "live" } });
+
+  await camera.disconnect();
+  second.end();
+  document.dispatchEvent(new Event("visibilitychange"));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+  expect(camera.getSnapshot().stream).toBeNull();
   camera.dispose();
 });
