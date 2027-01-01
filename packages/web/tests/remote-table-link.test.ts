@@ -34,6 +34,15 @@ it("sends the camera-on announcement again when the first send failed", async ()
   link.setCamera(track);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(sent).toHaveLength(1);
+  // Every try of "off" fails. The camera comes back, so that announcement is not needed, and the next one has a full budget.
+  failures = 4;
+  link.setCamera(undefined);
+  await vi.advanceTimersByTimeAsync(60_000);
+  link.setCamera(track);
+  failures = 1;
+  link.setCamera(undefined);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(sent).toEqual([{ type: "camera", on: true }, { type: "camera", on: false }]);
   link.dispose();
   vi.useRealTimers();
 });

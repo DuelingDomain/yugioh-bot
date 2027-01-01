@@ -225,8 +225,7 @@ export class SpectatorVideo {
       const seat = this.seatOf(participant), phone = participant.identity.startsWith("remote-phone-");
       for (const publication of participant.trackPublications.values() as Iterable<RemoteTrackPublication>) {
         const wanted = this.mayWatch(participant, publication);
-        // A retry holds a publication off for a moment: do not ask for it before that ends.
-        if (publication.isDesired !== wanted && !(wanted && this.resubscribe.holds(publication))) publication.setSubscribed(wanted);
+        if (this.resubscribe.allows(publication, wanted) && publication.isDesired !== wanted) publication.setSubscribed(wanted);
         if (!wanted) continue;
         publication.setVideoQuality(this.layer);
         const video = publication.videoTrack as RemoteVideoTrack | undefined;
@@ -337,6 +336,7 @@ export class SpectatorVideo {
       const credentials = await response.json();
       if (!response.ok) throw new Error(credentials.error ?? "Video is unavailable");
       if (this.closed) return;
+      this.resubscribe.resume();
       await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false });
       this.lanes.room.attempts = 0; this.lanes.room.error = ""; this.needsClick = false; this.sync();
     } catch (error) {
@@ -380,7 +380,7 @@ export class SpectatorVideo {
   /** A page that comes back recovers what is down at once, without the wait of a backoff. */
   private shown = () => {
     if (document.visibilityState !== "visible") return;
-    this.away = false; this.visibleSince = Date.now();
+    this.away = false; this.visibleSince = Date.now(); this.resubscribe.resume();
     if (this.closed || this.needsClick) return;
     this.sync(); // A track that a hidden tab took on trust must now show a decoded frame, or the relay covers its seat.
     if (!this.wsMode && this.room.state !== ConnectionState.Connected) { this.reset("room"); void this.recover("room"); }

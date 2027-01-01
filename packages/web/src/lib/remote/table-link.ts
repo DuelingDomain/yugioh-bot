@@ -107,17 +107,23 @@ export class TableLink {
     if (this.disposed) return;
     const track = this.track?.readyState === "live" ? this.track : undefined;
     if (this.live && this.sentOn !== !!track) this.announce(!!track);
+    // Nothing left to announce (for example the camera is off again): the next announcement starts with a full budget.
+    else this.settleAnnounce();
     this.feed(this.live && this.needed ? track : undefined);
   }
 
   /** Tells the relay that the webcam is on or off. Marked as sent only when it was sent; a failed send is tried a few times. */
   private announce(on: boolean) {
     if (this.publisher.sendData(REMOTE_VIDEO_CONTROL_TOPIC, { type: "camera", on })) {
-      this.sentOn = on; this.announceTries = 0;
-      clearTimeout(this.announceTimer); this.announceTimer = undefined;
+      this.sentOn = on;
+      this.settleAnnounce();
     } else if (!this.announceTimer && this.announceTries < ANNOUNCE_RETRY_MS.length) {
       this.announceTimer = setTimeout(() => { this.announceTimer = undefined; this.apply(); }, ANNOUNCE_RETRY_MS[this.announceTries++]);
     }
+  }
+
+  private settleAnnounce() {
+    clearTimeout(this.announceTimer); this.announceTimer = undefined; this.announceTries = 0;
   }
 
   /** The encoder reads the track through an element of its own (it takes a clone where the browser can). */

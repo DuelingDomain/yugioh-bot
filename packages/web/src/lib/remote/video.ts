@@ -109,6 +109,8 @@ export class RemoteVideo {
   /** The website's way to the players and spectators without WebRTC, open while the LiveKit room is. */
   private link?: TableLink;
   private resubscribe: SubscriptionRetry;
+  /** A page that comes back asks again for a camera that a retry left off while the page was hidden. */
+  private shown = () => { if (document.visibilityState === 'visible') this.sync(); };
   private wsPhoneRoom?: WsPhoneRoom;
   /** Seats with a relay camera, and the phone identity each was announced with to the phone link. */
   private wsSeats = new Map<number, string | undefined>();
@@ -132,6 +134,7 @@ export class RemoteVideo {
     };
     // beforeunload can be cancelled. Leave only when pagehide confirms the departure.
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.pagehide);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.shown);
     if (this.wsMode) this.wsPhoneRoom = new WsPhoneRoom(() => this.wsViewer);
     this.phone = new DesktopPhoneLink(this.wsPhoneRoom ? this.wsPhoneRoom as unknown as Room : this.room, { ...options, read: options.readPhone, onScan: options.onPhoneScan, changed: () => { if (this.phone.busy) this.abortSpectatorRead(); this.sync(); } });
     this.room.on(RoomEvent.ParticipantConnected, () => { this.options.onPhonePresence?.(); this.visionSent = undefined; });
@@ -271,8 +274,7 @@ export class RemoteVideo {
       // Never subscribe to a revoked device, unknown identity, extra camera or unsupported source.
       for (const publication of participant.trackPublications.values()) {
         const allowed = this.mayWatch(participant, publication as RemoteTrackPublication);
-        // A retry holds a publication off for a moment: do not ask for it before that ends.
-        if (publication.isDesired !== allowed && !(allowed && this.resubscribe.holds(publication as RemoteTrackPublication))) publication.setSubscribed(allowed);
+        if (this.resubscribe.allows(publication as RemoteTrackPublication, allowed) && publication.isDesired !== allowed) publication.setSubscribed(allowed);
         // Every player asks for the top layer, as a spectator does: freeze, peek and Read all need the full frame. Adaptive stream is off, so a small tile never picks a lower one.
         if (allowed && !this.pinned.has(publication)) { publication.setVideoQuality(this.lobby ? CAMERA_PUBLISH.lobby.receiverLayer : CAMERA_PUBLISH.receiverLayer); if (publication.isSubscribed) this.pinned.add(publication); }
       }
@@ -446,6 +448,7 @@ export class RemoteVideo {
       if (credentials.seat !== this.options.seat || credentials.room !== `remote-${this.options.slug}`) throw new Error("Video membership changed; reload the table");
       if (this.closed || epoch !== this.epoch) return;
       this.patch({ connection: ConnectionState.Connecting });
+      this.resubscribe.resume();
       await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false }).catch(error => { throw new Error(TABLE_VIDEO_DOWN_MESSAGE, { cause: error }); });
       if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
       if (capture && !await this.startCapture(deviceId, epoch)) { await this.room.disconnect(); return; }
@@ -917,5 +920,5 @@ export class RemoteVideo {
     await this.stopCamera(this.camera); this.camera = undefined; this.readyTrack = undefined; await this.voice.stop(); await this.room.disconnect();
     this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false, result: undefined, captureLost: false });
   }
-  dispose() { releasePeerPreviewTransport(this.sendPreview); this.rescan.close(); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.pagehide); this.stopVisionTimer(); this.vision.clear(); this.phone.dispose(); this.closed = true; this.listeners.clear(); void this.stop(); }
+  dispose() { this.resubscribe.stop(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.shown); releasePeerPreviewTransport(this.sendPreview); this.rescan.close(); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.pagehide); this.stopVisionTimer(); this.vision.clear(); this.phone.dispose(); this.closed = true; this.listeners.clear(); void this.stop(); }
 }
