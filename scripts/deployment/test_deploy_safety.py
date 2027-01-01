@@ -452,9 +452,11 @@ esac
                 self.assertTrue(copies[1].exists())
                 continue
             checks = manifests.read_text().splitlines()
-            self.assertTrue(checks[0].endswith(f"@sha256:{n-1:064x}"))
+            # The running release first, then its predecessor.
+            self.assertCountEqual(checks[:4], [runtime.REGISTRY + s + f"@sha256:{n:064x}" for s in runtime.REQUIRED])
+            self.assertTrue(checks[4].endswith(f"@sha256:{n-1:064x}"))
             if n > 2:
-                self.assertCountEqual(checks[:4], [runtime.REGISTRY + s + f"@sha256:{n-1:064x}" for s in runtime.REQUIRED])
+                self.assertCountEqual(checks[4:8], [runtime.REGISTRY + s + f"@sha256:{n-1:064x}" for s in runtime.REQUIRED])
             if n <= 10:
                 self.assertIn(repo + "@", result.stderr)
                 self.assertEqual(checks.count(f"{repo}@sha256:{1:064x}"), 3)
@@ -470,7 +472,7 @@ esac
         runtime = self.runtime()
         refs = {"worker": "sha256:" + "1"*64}
         prior = {"digests": refs}
-        with patch.object(runtime, "prunable_history", return_value=[{}, prior, prior]), patch("time.sleep"):
+        with patch.object(runtime, "prunable_history", return_value=[prior, prior, prior]), patch("time.sleep"):
             timeout = subprocess.TimeoutExpired("docker", 10)
             for failure in (timeout, FileNotFoundError(), b"", b"{}"):
                 with self.subTest(failure=failure), patch.object(subprocess, "check_output",
@@ -605,6 +607,10 @@ esac
                 return '{"schemaVersion":2}'
             with patch("time.sleep"), patch.object(subprocess, "check_output", side_effect=registry):
                 with self.assertRaisesRegex(SystemExit, "worker@"):
+                    runtime.can_prune()
+                # After a rollback the missing release runs and the complete one is its predecessor.
+                with patch.object(runtime, "prunable_history", return_value=runtime.history()[1::-1]), \
+                        self.assertRaisesRegex(SystemExit, "worker@"):
                     runtime.can_prune()
             with patch.dict(os.environ, DEPLOY_ROLLBACK="true", DEPLOY_COMMIT=commit), \
                     redirect_stdout(io.StringIO()) as out:

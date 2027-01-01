@@ -235,15 +235,17 @@ def can_prune(keep_path=None):
     deadline = time.monotonic() + 90
     checked = {}
     unverified = []
-    previous_error = None
-    for index, release in enumerate(releases[1:], 1):
+    # Registry tags need both the running release and its predecessor. A rollback can
+    # serve a release that exists only locally. Local cleanup does not depend on them.
+    registry_error = None
+    for index, release in enumerate(releases):
         for service, digest in release["digests"].items():
             ref = REGISTRY + service + "@" + digest
             if ref not in checked:
                 checked[ref] = manifest_error(ref, deadline)
             if checked[ref]:
-                if index == 1:
-                    previous_error = checked[ref]
+                if index <= 1:
+                    registry_error = registry_error or checked[ref]
                 else:
                     print("WARNING: " + checked[ref], file=sys.stderr)
                     unverified.append(release)
@@ -255,8 +257,8 @@ def can_prune(keep_path=None):
         temp = keep_path.with_suffix(".tmp")
         temp.write_text(" ".join(sorted(recovery_set(protected))))
         temp.replace(keep_path)
-    if previous_error:
-        sys.exit("Keeping manual recovery: " + previous_error)
+    if registry_error:
+        sys.exit("Keeping manual recovery: " + registry_error)
 
 
 def cleanup_snapshot():
