@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PhoneCamera, initialPhoneState } from "@/lib/remote/phone-capture";
+import { PhoneCamera, forgetPhonePass, initialPhoneState } from "@/lib/remote/phone-capture";
 import { PHONE_ZONES, type PhoneZone } from "@/lib/remote/phone-protocol";
 import { previewLink, type LinkPreview } from "@/lib/remote/camera-device-client";
 import type { CamState } from "@/lib/remote/setup-help";
@@ -54,9 +54,17 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   // "linkerror": the link could not be read (network, server); Try again reads it again.
   const [opened, setOpened] = useState<"code" | "confirm" | "linkerror" | "link" | "expired">("code");
   const [linkInfo, setLinkInfo] = useState<LinkPreview | null>(null);
+  const reading = useRef<AbortController | undefined>(undefined);
   const readLink = useCallback((token: string) => {
     setOpened("confirm"); setLinkInfo(null);
-    void previewLink(slug, token).then(setLinkInfo, error => setOpened((error as { status?: number }).status === 401 ? "expired" : "linkerror"));
+    reading.current?.abort();
+    const abort = reading.current = new AbortController(), limit = setTimeout(() => abort.abort(), 8000);
+    void previewLink(slug, token, abort.signal).then(info => { if (reading.current === abort) setLinkInfo(info); }, error => {
+      if (reading.current !== abort) return;
+      if ((error as { status?: number }).status !== 401) { setOpened("linkerror"); return; }
+      // The new QR code is dead: an older pass on this phone must not stream to its older seat instead.
+      forgetPhonePass(slug); setOpened("expired");
+    }).finally(() => clearTimeout(limit));
   }, [slug]);
   // A phone or tablet has a rear camera; a desktop browser has one camera, so the words say "camera".
   const [handheld, setHandheld] = useState(true);
@@ -79,7 +87,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
     // A new QR code scanned into this same tab changes only the fragment: load the page again for it.
     const onHash = () => { if (new URLSearchParams(location.hash.slice(1)).has("pair")) location.reload(); };
     window.addEventListener("hashchange", onHash);
-    return () => { window.removeEventListener("hashchange", onHash); document.removeEventListener("visibilitychange", onShow); document.removeEventListener("prerenderingchange", onShow); cam.dispose(); };
+    return () => { const open = reading.current; reading.current = undefined; open?.abort(); window.removeEventListener("hashchange", onHash); document.removeEventListener("visibilitychange", onShow); document.removeEventListener("prerenderingchange", onShow); cam.dispose(); };
   }, [slug, readLink]);
 
   useEffect(() => {
