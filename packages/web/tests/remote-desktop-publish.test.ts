@@ -13,7 +13,8 @@ vi.mock("livekit-client", () => ({
   },
   LocalVideoTrack: class {
     isMuted = false; simulcastCodecs = new Map(); sender = { getStats: async () => new Map([["out", { type: "outbound-rtp", kind: "video", framesEncoded: media.frames }]]) };
-    constructor(public mediaStreamTrack: MediaStreamTrack) {} stop() {}
+    constructor(public mediaStreamTrack: MediaStreamTrack, _constraints: unknown, public isUserProvided: boolean) {}
+    stop() { this.mediaStreamTrack.stop(); }
   },
   RoomEvent: new Proxy({}, { get: (_, key) => String(key) }), ConnectionState: { Connected: "connected" }, Track: { Source: { Camera: "camera" } },
   VideoPreset: class {}, VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
@@ -24,6 +25,7 @@ import { PhoneCamera } from "../src/lib/remote/phone-capture";
 const getUserMedia = vi.fn();
 let track: { contentHint: string; readyState: string; getSettings: () => object; stop: () => void };
 beforeEach(() => {
+  vi.stubGlobal("WebSocket", class { close() {} });
   media.publish.mockReset().mockResolvedValue(undefined); media.unpublish.mockReset().mockResolvedValue(undefined); media.frames = 0; media.published.clear();
   // A website viewer is in the room: the desktop companion sends its LiveKit copy only then.
   media.others.clear(); media.others.set("remote-user-2", { identity: "remote-user-2" });
@@ -45,6 +47,24 @@ async function start(desktop: boolean) {
   camera.dispose();
   return { periods, video: getUserMedia.mock.calls.at(-1)![0].video };
 }
+
+it("keeps ended-track recovery out of LiveKit and stops a late browser grant after disposal", async () => {
+  const camera = new PhoneCamera("t", { desktop: true });
+  await camera.connect("pair");
+  expect(media.publish.mock.calls[0][0].isUserProvided).toBe(true);
+  track.readyState = "ended";
+  let grant!: (stream: object) => void;
+  getUserMedia.mockReturnValueOnce(new Promise(resolve => { grant = resolve; }));
+  const restarting = camera.setCamera("");
+  await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+  camera.dispose();
+  const late = { stop: vi.fn() };
+  grant({ getTracks: () => [late] });
+  await restarting;
+  expect(late.stop).toHaveBeenCalledOnce();
+  expect(media.publish).toHaveBeenCalledOnce();
+  expect(getUserMedia).toHaveBeenCalledTimes(2);
+});
 
 it("publishes the desktop webcam for low delay, with a VP8 fallback, and leaves the phone camera as it was", async () => {
   const desktop = await start(true);

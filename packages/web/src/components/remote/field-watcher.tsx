@@ -122,7 +122,7 @@ const UNCHECKED_FAILURE_MS=60_000;
 const proposalRefs=(proposal:RemoteActionProposal)=>[(proposal as {cardRef?:string}).cardRef,(proposal as {card?:{ref?:string}}).card?.ref].filter((ref):ref is string=>typeof ref==='string');
 const knownDepartureName =(card:TwinCard) => !!(cardCode(card)||card.name);
 type PileArrival={id:string;zone:PublicPile;faceDown:boolean;cardId?:string};
-type Departure={ref:string;name:string;zone:string;pile?:PublicPile;/** Face-down: only a banished card (Banish face-down). */down?:boolean};
+type Departure={ref:string;name:string;zone:string;pile?:PublicPile;lower?:string;/** Face-down: only a banished card (Banish face-down). */down?:boolean};
 const destinations=FIELD_LEAVE_DESTINATIONS;
 const handFirst=[...destinations.filter(d=>d.zone==='hand'),...destinations.filter(d=>d.zone!=='hand')];
 const LATE_PILE_MS=REMOTE_UNREAD_PILE_MS;
@@ -774,8 +774,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[failedUpdates]);
   /** A button the player pressed: its writes carry `by:'player'` and the control's name (evidence only). The stamp is made once per write, before the retries. */
-  function queueHuman(ui:string,work:(act:RoomMutation)=>Promise<void>,event?:FieldEvent) {
-    return queue(act=>work((proposal,key)=>act(proposal.cam?proposal:{...proposal,cam:playerStamp(ui)},key)),event);
+  function queueHuman(ui:string,work:(act:RoomMutation)=>Promise<void>,event?:FieldEvent,verify?:()=>boolean) {
+    return queue(act=>work((proposal,key)=>act(proposal.cam?proposal:{...proposal,cam:playerStamp(ui)},key,undefined,undefined,verify)),event);
   }
   const differentKnownSet=(card:TwinCard,identity:{cardId?:number;name?:string})=>
     !card.faceUp&&!card.token&&card.ownerSeat===undefined&&(publicField(card.zone)||card.departedFrom?.auto)&&
@@ -890,7 +890,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const presentInFan=(card:TwinCard,track:FieldTrack)=>watch.getTracks().some(other=>
     other.id!==track.id&&other.zone===track.zone&&other.visible&&!other.removed&&Math.abs(track.lastSeen-other.lastSeen)<=500&&
     (bindings.current.get(other.id)??other.id)===card.ref);
-  const pileDepartureStillMissing=(value:Departure,card:TwinCard)=>card.zone===value.pile&&
+  function aboveReveal(members:readonly TwinCard[],lower:string|undefined) {
+    const index=members.findIndex(c=>c.ref===lower);
+    return index<0?[]:members.slice(index+1).reverse();
+  }
+  const pileDepartureStillMissing=(value:Departure)=>
+    aboveReveal(current.current.room.state.seats[seat].twin.filter(c=>c.zone===value.pile),value.lower).some(c=>c.ref===value.ref)&&
     !watch.getTracks().some(t=>observedPile(t.zone)===value.pile&&t.visible&&!t.removed&&(bindings.current.get(t.id)??t.id)===value.ref);
   function offerPileDeparture(track:FieldTrack,lower:TwinCard,upper:readonly TwinCard[],zone:PileCell) {
     if(!autoPilesEnabled())return;
@@ -916,8 +921,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     const refOf=(t:FieldTrack)=>bindings.current.get(t.id)??t.id;
     const twins=current.current.room.state.seats[seat].twin;
     const members=twins.filter(c=>c.zone===pile);
-    // A missing read is not a return. Drop only resolved cards or ones seen back in this pile.
-    queue.remaining=queue.remaining.filter(c=>members.some(t=>t.ref===c.ref)&&!visible.some(t=>t.zone===zone&&refOf(t)===c.ref));
+    // Reapply the current pile order, even during a brief gap in the camera read.
+    const queued=new Set(queue.remaining.map(c=>c.ref));
+    queue.remaining=aboveReveal(members,queue.lower).filter(c=>queued.has(c.ref)&&!visible.some(t=>t.zone===zone&&refOf(t)===c.ref));
     if(!queue.remaining.length){waitingReveals.current.delete(zone);return;}
     const outside=visible.filter(t=>t.zone!==zone&&t.lastSeen>=queue.since);
     const next=queue.remaining[0];
@@ -936,7 +942,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     const asked=previous?.top===top?previous.asked:new Set<string>();
     asked.add(next.ref);
     promptedPileTops.current.set(zone,{top,asked});
-    setDeparture({ref:next.ref,name:next.name??cardInfo(cardCode(next))?.name??'Card',zone:'pending',pile});
+    setDeparture({ref:next.ref,name:next.name??cardInfo(cardCode(next))?.name??'Card',zone:'pending',pile,lower:queue.lower});
   }
   /** True when a token holds the cell: ask the player (one click to remove it, e.g. after a Tribute Summon) and place nothing. */
   function tokenClash(event:FieldEvent,zone:FieldZone,twins:readonly TwinCard[],name:string|undefined,facts?:ReturnType<typeof cardInfo>) {
@@ -1155,7 +1161,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
             if(!updated)return;
             setNotice(`${entry.name} on top of the ${pile==='graveyard'?'Graveyard':'banished pile'} · auto`,updated.state.undo?.actionId);
           }else if(!track.pileReturn&&sureTop&&snap&&pileVisible(snap,zone,track.firstSeen)&&(!manualOrder||track.firstSeen>watcherTime(lastOrder.at))){
-            offerPileDeparture(track,matching,members.slice(members.indexOf(matching)+1).reverse(),zone);
+            offerPileDeparture(track,matching,aboveReveal(members,matching.ref),zone);
           }
         }
         bindings.current.set(event.track.id,matching.ref);watch.confirm(event.track.id,track.cardId,matching.ref,humanChoice);
@@ -2241,7 +2247,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     }
     const value=departureRef.current;if(!value)return;
     const card=room.state.seats[seat].twin.find(c=>c.ref===value.ref);
-    if(!card||(value.zone==='pending'&&(value.pile?!pileDepartureStillMissing(value,card):!fieldDepartureMissing(value)))||(!destinations.some(d=>d.zone===card.zone)&&value.zone!=='pending')){setDeparture(null);if(value.zone!=='pending')setNotice('');}
+    if(!card||(value.zone==='pending'&&(value.pile?!pileDepartureStillMissing(value):!fieldDepartureMissing(value)))||(!destinations.some(d=>d.zone===card.zone)&&value.zone!=='pending')){setDeparture(null);if(value.zone!=='pending')setNotice('');}
     else if(!(value.zone==='pending'&&value.pile)&&destinations.some(d=>d.zone===card.zone)&&(card.zone!==value.zone||card.zone==='banished'&&(card.faceUp===false)!==!!value.down))setDeparture({...value,zone:card.zone,down:card.zone==='banished'&&card.faceUp===false});
   },[room.state,room.events,room.lastSeq,seat,watch.snapshot]);
   // Stack visibility only affects the Deck/Extra display. The public pile lists
@@ -2458,12 +2464,13 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   },[room.state,seat,watch.snapshot]);
   function redirect(zone:string,down=false) {
     const value=departure;if(!value)return;
+    const pileChoice=value.zone==='pending'&&value.pile;
     void queueHuman('redirect',async act=>{
       if(departureRef.current!==value||!live()||value.pile&&!autoPilesEnabled())return;
       const card=current.current.room.state.seats[seat].twin.find(c=>c.ref===value.ref);
-      const pileChoice=value.zone==='pending'&&value.pile;
       if(pileChoice===zone)return;
-      if(!card||(pileChoice?!pileDepartureStillMissing(value,card):!destinations.some(d=>d.zone===card.zone)&&!(value.zone==='pending'&&fieldDepartureMissing(value))))return;
+      if(pileChoice&&!pileDepartureStillMissing(value)){setDeparture(null);return;}
+      if(!card||!pileChoice&&!destinations.some(d=>d.zone===card.zone)&&!(value.zone==='pending'&&fieldDepartureMissing(value)))return;
       setPending(true);
       try{
         const faceUpExtra=zone==='extra'&&card.faceUp&&/\bpendulum\b/i.test(cardInfo(cardCode(card))?.type??'');
@@ -2476,7 +2483,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         setNotice(`${value.name} → ${fieldLeaveLabel(zone,!down)}`,updated.state.undo?.actionId,{...value,zone,down:zone==='banished'&&down});
 
       }finally{setPending(false);}
-    });
+    },undefined,pileChoice?()=>departureRef.current===value&&pileDepartureStillMissing(value):undefined);
   }
   /** The tag's "Attach to": the card that left the field goes under an Xyz Monster (either side's), keeping its owner. */
   function attachTo(target:{seat:number;ref:string;name:string}) {

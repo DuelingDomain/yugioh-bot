@@ -50,7 +50,7 @@ export async function forgetDevice(device: StoredDevice) {
   await call({ action: "forget", credential: device.credential }).catch(() => undefined);
 }
 /** Stop camera from the companion: the server drops the pair and stores "off" for the seat (survives a reload). */
-export async function stopPair(deviceToken: string) { await call({ action: "stop", device: deviceToken }); }
+export async function stopPair(deviceToken: string) { await call({ action: "stop", device: deviceToken }, AbortSignal.timeout(5000)); }
 /** Start camera on a remembered PC after a Stop. */
 export async function startDevice(device: StoredDevice, signal?: AbortSignal): Promise<Claim> {
   try { return await call({ action: "start", credential: device.credential }, signal) as Claim; }

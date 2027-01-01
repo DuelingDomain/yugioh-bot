@@ -1,4 +1,4 @@
-import { LocalVideoTrack, Room, RoomEvent, Track, ConnectionState } from "livekit-client";
+import { LocalVideoTrack, Room, RoomEvent, Track, ConnectionState, DisconnectReason } from "livekit-client";
 import { canEncodeH264, discard, watchEncoder } from "./video-profile";
 import { PHONE_TOPIC, MAX_JPEG_CHARS, CHUNK_CHARS, phoneMessageSchema, type PhoneMessage, type PhoneZone, type PhoneCrop } from "./phone-protocol";
 import { WsVideoPublisher, type WsVideoPublisherState } from "./ws-video-publisher";
@@ -13,7 +13,7 @@ export type CameraCapabilities=MediaTrackCapabilities & {torch?:boolean;focusMod
 /** Why the camera did not start: `busy` = another app holds it (Windows lets one app use a webcam), `denied` = blocked, `none` = no camera. */
 export type CameraProblem=""|"busy"|"denied"|"none";
 export function cameraProblemOf(error:unknown):CameraProblem{const name=error instanceof Error?error.name:"";return name==="NotReadableError"||name==="TrackStartError"?"busy":name==="NotAllowedError"||name==="SecurityError"?"denied":name==="NotFoundError"||name==="DevicesNotFoundError"?"none":"";}
-export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string;/** The browser has the camera request open (it may be showing its permission question). */ asking?:boolean};
+export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;replaced?:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string;/** The browser has the camera request open (it may be showing its permission question). */ asking?:boolean};
 export const initialPhoneState:PhoneCameraState={connection:"Not paired",error:"",problem:"",expired:false,ownerReady:false,mode:"video",stream:null,devices:[],deviceId:"",caps:{},note:"",busy:false,sharpness:0,light:0,resolution:"",wake:"",battery:"Keep the phone cool. Scan mode uses less battery."};
 /** Small sampled center-crop meter; a framing hint, never a claim that a card was detected. */
 export function frameQuality(source:CanvasImageSource,width:number,height:number,point?:{x:number;y:number}) {
@@ -98,8 +98,12 @@ export class PhoneCamera {
         if(this.state.mode==="video" && this.camera)void this.publish().catch(()=>undefined);
       }
     });
-    this.room.on(RoomEvent.Disconnected,()=>{
+    this.room.on(RoomEvent.Disconnected,reason=>{
       if(this.switching || this.closed || !this.credentials)return;
+      if(this.options.desktop && reason!==undefined && (reason===DisconnectReason.DUPLICATE_IDENTITY ||
+        reason===DisconnectReason.PARTICIPANT_REMOVED || reason===DisconnectReason.ROOM_DELETED || reason===DisconnectReason.ROOM_CLOSED)){
+        void this.expire(reason===DisconnectReason.DUPLICATE_IDENTITY);return;
+      }
       this.lkOwnerReady=false;if(this.ownerVia==="livekit")this.ownerVia=undefined;
       this.patch({connection:this.wsPublisher?.connected?ConnectionState.Connected:"Reconnecting…",ownerReady:this.wsOwnerReady});
       if(this.retry)clearTimeout(this.retry);this.retry=setTimeout(()=>void this.reconnect(),2000);
@@ -108,6 +112,8 @@ export class PhoneCamera {
   }
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
   getSnapshot=()=>this.state;
+  // The relay can already be on the next table while switchTable is still joining LiveKit.
+  get activePair(){return this.credentials && {slug:this.slug,token:this.credentials.device};}
   /** The link to the table is weak: it reconnects, or the relay video is at its lowest quality step. */
   get slow(){return /reconnect/i.test(this.state.connection)||!!this.wsPublisher?.strained;}
   private patch(value:Partial<PhoneCameraState>){if(this.closed)return;this.state={...this.state,...value};for(const fn of this.listeners)fn();}
@@ -134,6 +140,8 @@ export class PhoneCamera {
   private feedWs(){this.wsPublisher?.setStream(this.video??null,this.state.mode);}
   private onWsState(state:WsVideoPublisherState,code?:number){
     if(state!=="live"){this.wsOwnerReady=false;if(this.ownerVia==="ws")this.ownerVia=undefined;}
+    // A revoked or replaced desktop publisher must also end its LiveKit copy.
+    if(this.options.desktop && this.credentials && (code===4403 || code===4409)){void this.expire(code===4409);return;}
     if(this.closed || !this.credentials || this.switching)return;
     // connect/switchTable set their own label when they finish.
     const label=this.working && !this.reconnecting?{}:{connection:this.connectionLabel()};
@@ -158,12 +166,18 @@ export class PhoneCamera {
     return ready("livekit")?"livekit":ready("ws")?"ws":undefined;
   }
   private valid(gen:number){if(this.closed||gen!==this.sessionGeneration)throw new DOMException("Camera session stopped","AbortError");}
+  private async expire(replaced=false){
+    try{sessionStorage.removeItem(this.storageKey);}catch{/* Still release the camera. */}
+    await this.stop();
+    this.patch({error:"Pairing expired. Get a new code.",expired:true,replaced});
+  }
   private async exchange(body:object,gen=this.sessionGeneration){
     const abort=new AbortController();this.exchanges.add(abort);
     try{
       const response=await fetch(`/api/remote/${encodeURIComponent(this.slug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:abort.signal});
+      if(response.status===401||response.status===404){this.valid(gen);await this.expire();throw new Error("Pairing expired. Get a new code.");}
       const value=response.ok?await response.json():await response.json().catch(()=>({}));this.valid(gen);
-      if(!response.ok){if(response.status===401||response.status===404){sessionStorage.removeItem(this.storageKey);await this.stop();this.patch({error:value.error??"Pairing expired. Get a new code.",expired:true});}throw new Error(value.error??"Pairing failed");}
+      if(!response.ok)throw new Error(value.error??"Pairing failed");
       this.credentials=value;sessionStorage.setItem(this.storageKey,value.device);
       this.releaseTheme?.();this.releaseTheme=applyCameraTheme(value.duelcamThemes);
       // A renewed device token is used for the relay's next reconnect; a live relay socket stays open.
@@ -172,7 +186,7 @@ export class PhoneCamera {
     }finally{this.exchanges.delete(abort);}
   }
   async connect(pair?:string,code?:string){
-    if(this.working || this.capturing || this.closed)return;const gen=++this.sessionGeneration;this.working=true;this.patch({busy:true,error:"",problem:"",expired:false,connection:"Pairing…"});
+    if(this.working || this.capturing || this.closed)return;const gen=++this.sessionGeneration;this.working=true;this.patch({busy:true,error:"",problem:"",expired:false,replaced:false,connection:"Pairing…"});
     try{
       // A fresh QR replaces a previous device capability; reloads resume with the stored scoped capability.
       const device=sessionStorage.getItem(this.storageKey);
@@ -318,7 +332,8 @@ export class PhoneCamera {
       if(this.closed||gen!==this.generation||!deviceId||!["NotFoundError","OverconstrainedError"].includes((e as Error).name))throw e;
       return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});}).finally(()=>this.patch({asking:false}));
     if(this.closed || !this.credentials || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
-    const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";this.camera=new LocalVideoTrack(track,undefined,false);
+    // Only our generation-checked capture may reacquire an ended track, never LiveKit after a late permission answer.
+    const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";this.camera=new LocalVideoTrack(track,undefined,true);
     this.video=document.createElement("video");this.video.muted=true;this.video.playsInline=true;this.video.setAttribute("aria-hidden","true");
     // Attach visually off-screen so Firefox (which has no MediaStreamTrackProcessor and reads from this <video>)
     // never pauses decoding or drops frames on a detached element when the tab is behind Discord.
@@ -399,13 +414,10 @@ export class PhoneCamera {
     // First: the relay reads a clone of the track, and a live clone keeps the webcam on.
     this.wsPublisher?.setStream(null,this.state.mode);
     const camera=this.camera;this.camera=undefined;
-    if(camera){
-      const unpublish=this.room.localParticipant.getTrackPublication(Track.Source.Camera) && this.room.localParticipant.unpublishTrack(camera).catch(()=>undefined);
-      camera.stop();
-      if(unpublish)await unpublish;
-    }
+    camera?.stop();
     if(this.video){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;}
     this.patch({stream:null});
+    if(camera && this.room.localParticipant.getTrackPublication(Track.Source.Camera))await this.room.localParticipant.unpublishTrack(camera).catch(()=>undefined);
   }
   // LiveKit publishes only while joined (and, on the desktop, watched); a later join publishes the camera (ConnectionStateChanged,
   // ParticipantConnected). The relay gets it from startCamera.

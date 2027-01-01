@@ -1144,6 +1144,25 @@ it('asks for every missing card top first, pauses destinations offline and clear
  }finally{fixture.dispose();vi.useRealTimers();}
 });
 
+it('rechecks the order above a reveal before asking and again when Hand runs',async()=>{
+ const members=cards.slice(1,4).map((card,i)=>({ref:`pile-${i}`,zone:'graveyard',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
+ const fixture=await typedWatcherFixture(cards[1],'GY',members);
+ vi.useFakeTimers();
+ try{
+  fixture.track.restSince=0;
+  await fixture.emit({result:{...result,tier:'sure',candidates:[{cardId:cards[1].cardId,score:.99}]}});
+  fixture.setTwins([members[2],members[0],members[1]]);
+  await act(()=>vi.advanceTimersByTimeAsync(1100));
+  const question=screen.getByTestId('field-departure-toast');
+  expect(question).toHaveTextContent(cards[2].name);
+  // The transaction sees the new order before the view refreshes.
+  await fixture.action({type:'pile.order',actorSeat:0,seat:0,zone:'graveyard',cardRefs:['pile-2','pile-1','pile-0']});
+  await act(async()=>{fireEvent.click(within(question).getByRole('button',{name:'Hand'}));});
+  expect(fixture.post).toHaveBeenCalledOnce();
+  expect(screen.queryByTestId('field-departure-toast')).toBeNull();
+ }finally{fixture.dispose();vi.useRealTimers();}
+});
+
 it('drops the previous card’s destinations when an automatic reorder replaces its notice',async()=>{
  const members=cards.slice(1).map((card,i)=>({ref:`pile-${i}`,zone:i<2?'graveyard':'banished',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
  const fixture=await typedWatcherFixture(cards[1],'GY',members);
