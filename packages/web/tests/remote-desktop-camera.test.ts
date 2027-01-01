@@ -4,7 +4,7 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], source: "clerk" as "clerk" | "discord_activity" }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], failRoom: "", duringList: null as null | (() => void), source: "clerk" as "clerk" | "discord_activity" }));
 vi.mock("@/lib/session-identity", async () => {
   const { sessionFixture } = await import("./fixtures/session"); const base = sessionFixture(state.auth);
   return { resolveSessionIdentity: async () => {
@@ -16,18 +16,23 @@ vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unus
 // No SFU here: room making and participant removal are no-ops.
 vi.mock("@/lib/remote/spectator-server", () => ({ makeRoomForPlayer: async () => undefined }));
 vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof import("livekit-server-sdk")>(),
-  RoomServiceClient: class { async updateParticipant() {} async removeParticipant() {} async listParticipants() { return state.participants.map(identity => ({ identity })); } } }));
+  RoomServiceClient: class {
+    // "*first": the room that asks first is the one whose video server calls fail.
+    async updateParticipant(room: string) { if (state.failRoom === "*first") state.failRoom = room; if (room === state.failRoom) throw new Error("video server down"); }
+    async removeParticipant() {}
+    async listParticipants() { state.duringList?.(); return state.participants.map(identity => ({ identity })); }
+  } }));
 
 const GUILD = "cam-guild";
 beforeEach(() => {
-  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.source = "clerk";
+  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.failRoom = ""; state.duringList = null; state.source = "clerk";
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
   for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, OWNER_USER_IDS: "101", REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
     WS_INTERNAL_SECRET: "desktop-camera-secret", LIVEKIT_URL: "ws://127.0.0.1:7880", LIVEKIT_API_KEY: "devkey", LIVEKIT_API_SECRET: "secret" })) vi.stubEnv(key, value);
   state.auth.mockResolvedValue({ user: { id: "101", name: "Yugi" } });
 });
-afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); });
+afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 /** A DuelCam (voice-channel) table where user 101 sits and just checked in from the Activity. */
 function activityTable(instance: string) {
@@ -111,6 +116,43 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "0");
   expect((await device(json("/api/remote/camera-device", "POST", { action: "claim", credential }))).status).toBe(404);
   expect((await issue(json(`/api/remote/${next}/phone`, "POST", { kind: "desktop" }), ctx(next))).status).toBe(400);
+}, 20_000);
+
+/** A remembered PC whose camera runs at a DuelCam table. */
+async function rememberedPc() {
+  const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const post = async (body: Record<string, unknown>) => (await device(json("/api/remote/camera-device", "POST", body))).json();
+  const redeem = async (slug: string, token: string) => (await connect(json(`/api/remote/${slug}/phone/connect`, "POST", { pair: token }), ctx(slug))).json();
+  const slug = activityTable("instance-1");
+  const link = await (await issue(json(`/api/remote/${slug}/phone`, "POST", { kind: "desktop" }), ctx(slug))).json();
+  const { credential } = await post({ action: "remember", device: (await redeem(slug, link.token)).device });
+  return { slug, claim: () => post({ action: "claim", credential }), redeem };
+}
+
+it("forgetting a PC reaches the ws relay for every table, also when the video server fails for one", async () => {
+  const { DELETE: forgetPcs } = await import("../app/api/remote/camera-devices/route");
+  const pc = await rememberedPc();
+  const second = activityTable("instance-2");
+  await pc.redeem(second, (await pc.claim()).token);
+  const rechecked: string[] = [];
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (new URL(url).pathname === "/internal/remote/video-revoked") rechecked.push(JSON.parse(init.body).slug);
+    return new Response(null, { status: 204 });
+  });
+  state.failRoom = "*first";
+  await forgetPcs(json("/api/remote/camera-devices", "DELETE"));
+  expect(rechecked.sort()).toEqual([pc.slug, second].sort());
+}, 20_000);
+
+it("a PC that is forgotten while its claim runs gets no link", async () => {
+  const pc = await rememberedPc();
+  state.db!.prepare("update remote_phone_pairs set used_at=used_at-60000").run(); // Past the join grace: the room is asked.
+  state.duringList = () => { state.db!.prepare("update remote_camera_devices set revoked_at=?").run(Date.now()); }; // Another process.
+  expect(await pc.claim()).toEqual({ state: "idle" });
+  expect(state.db!.prepare("select count(*) from remote_phone_pairs where used_at is null").pluck().get()).toBe(0);
 }, 20_000);
 
 it("a solo table gets a desktop link only for a Discord Activity request, and no remembered PC claims it without an Activity check-in", async () => {

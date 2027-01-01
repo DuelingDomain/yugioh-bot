@@ -1,5 +1,4 @@
 import type { createRemoteDuelService } from "@yugidraft/shared/services";
-import { log } from "@yugidraft/shared/observability";
 import { forgetCamera } from "./camera-gate";
 
 /**
@@ -10,8 +9,8 @@ export async function lobbyPolled(remote: ReturnType<typeof createRemoteDuelServ
   const freed = remote.lobbyPolled(slug, guildId, userId, now);
   if (!freed.length) return;
   for (const id of freed) forgetCamera(slug, id);
-  const { cleanupPhones } = await import("./phone-server");
-  await cleanupPhones(slug).catch(() => log("warn", "Phone participant cleanup pending", { slug }));
+  const { startCleanup } = await import("./phone-server");
+  startCleanup(slug); // A lobby poll never waits for the video server.
   // Loaded here: remote-duels imports modules that import this one.
   const { notifyRemoteChange } = await import("@/lib/remote-duels");
   await notifyRemoteChange(slug, guildId);

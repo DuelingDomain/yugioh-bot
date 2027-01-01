@@ -3,13 +3,13 @@ import { remoteAssert } from "@yugidraft/shared/remote";
 import { phoneCameraAllowed } from "@yugidraft/shared/access/owner-access";
 import { cameraSeats, cameraStates } from "@/lib/remote/camera-gate";
 import { setupViews } from "@/lib/remote/setup-help-server";
-import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, cleanupPhones, cameraDevicesEnabled, type PairKind } from "@/lib/remote/phone-server";
+import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, startCleanup, cameraDevicesEnabled, type PairKind } from "@/lib/remote/phone-server";
 export const runtime = "nodejs";
 async function handle(method:string, context:RemoteRouteContext, kind:PairKind = "phone") {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
   try {
     const { slug } = await context.params; const room = actor.remote.get(slug,actor.guildId,actor.userId);
-    await cleanupPhones(slug);
+    startCleanup(slug);
     // Revoke works after the match too: it stops the phone from following to the next table.
     remoteAssert(method === "DELETE" || room.status !== "ended", "Table has ended",409);
     if(method === "POST") return remoteJson(await issuePhone(room,actor.userId,{kind,allowDesktop:actor.source === "discord_activity"}),201);
