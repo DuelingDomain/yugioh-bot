@@ -571,7 +571,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   }, [state.seats, live, solo, mySeat, control]);
   const setPhase = (phase: string) => { if (live && myTurn && phase !== state.phase) void act({ type: "phase.set", actorSeat: turnActor, phase }); };
   const phaseBack = (phase: string) => { if (live && myTurn) void act(phaseBackAction(turnActor, phase)); };
-  const passTurn = () => { if (live && myTurn) void act({ type: "turn.end", actorSeat: turnActor }); };
+  const canPass = live && turnShown >= 0 && !state.attack && (myTurn || !!state.seats[turnShown]?.eliminated);
+  const passTurn = () => { if (canPass) void act({ type: "turn.end", actorSeat: turnActor }); };
   // Going back to an earlier phase asks first. One question serves every phase box and the Back button.
   const phaseAsk = usePhaseAsk(state.phase, state.turn, turnShown, setPhase);
   // ---- match: result, declare, side decking ----
@@ -700,8 +701,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const cardLabel = (seat: number, ref: string) => { const card = state.seats[seat]?.twin.find(item => item.ref === ref); return card ? cardName(card, info(cardCode(card))) : undefined; };
   const entryText = (entry: RemoteUndoEntry) => { const event = room.events.find(item => item.id === entry.actionId); return undoLabel(describeEvent(event ?? { id: entry.actionId, seq: 0, actorSeat: entry.actorSeat, action: entry.action, messages: [] } as unknown as RemoteEvent, name, nameOfCard, refNameOf)?.text ?? "last action"); };
   // Short label for the history list ("Dark Magician → M3"). The tooltip of the Undo buttons has the longer log line.
-  const entryShort = (entry: RemoteUndoEntry) => undoLabel(shortUndoLabel(entry, cardLabel, name) ?? entryText(entry));
-  const undoText = newestUndo ? entryText(newestUndo) : "last action";
+  const entryShort = (entry: RemoteUndoEntry) => undoLabel(shortUndoLabel(entry, cardLabel, name, state) ?? entryText(entry));
+  const undoText = !newestUndo ? "last action" : newestUndo.action.type === "twin.counters" ? entryShort(newestUndo) : entryText(newestUndo);
   const history = ownUndo.slice(0, 20).map(entry => ({ id: entry.actionId, label: entryShort(entry), reason: entry.reason }));
   /** Undos on their way to the server: a second press must not send the same one again. */
   const undoing = useRef(new Set<string>());
@@ -719,7 +720,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     finally { undoing.current.delete(target.actionId); }
     // The room controller already showed the server's refusal as a toast. A lost connection leaves no refusal text.
     if (!done) { const refusal = remoteActionError(); return { ok: false, reason: refusal && refusal !== refusalBefore ? refusal.message : "The undo was not sent. Try again." }; }
-    setFlash(n => n + 1); toast(<>Undid <b>{shortUndoLabel(target, (seat, ref) => { const card = current.seats[seat]?.twin.find(item => item.ref === ref); return card ? cardName(card, info(cardCode(card))) : undefined; }, name) ?? "last action"}</b></>);
+    setFlash(n => n + 1); toast(<>Undid <b>{shortUndoLabel(target, (seat, ref) => { const card = current.seats[seat]?.twin.find(item => item.ref === ref); return card ? cardName(card, info(cardCode(card))) : undefined; }, name, current) ?? "last action"}</b></>);
     return { ok: true };
   }, [act, toast, fail, name, info]);
   const undoById = async (id: string): Promise<UndoResult> => {
@@ -739,7 +740,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const [popAt, setPopAt] = useState<PopAt>({ anchor: null, feed: null }); const beginId = useRef(0); const [adding, setAdding] = useState(false); const [fresh, setFresh] = useState<string | undefined>();
   const [rv, setRv] = useState<Record<number, ZoneKey>>({}); const [selected, setSelected] = useState<{ seat: number; ref: string } | null>(null);
   const [effectOrigin,setEffectOrigin]=useState<string|null>(null);
-  const [picking, setPicking] = useState<{ seat: number; ref: string } | null>(null);
+  const [picking, setPicking] = useState<{ seat: number; ref?: string } | null>(null);
   useEffect(() => {
     if (live) return;
     setPicking(null);
@@ -1515,11 +1516,14 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const directAtk = attackerCard && (attackerCard.zone === "monster" || attackerCard.zone === "extra-monster") ? info(cardCode(attackerCard))?.atk ?? undefined : undefined;
   const battle = useMemo(() => {
     if (!attack) return null;
-    const a = findCard(attack.attackerSeat, attack.attackerCardRef); const t = findCard(attack.targetSeat, attack.targetCardRef);
+    const a = findCard(attack.attackerSeat, attack.attackerCardRef);
+    const t = attack.direct ? undefined : findCard(attack.targetSeat, attack.targetCardRef);
+    // Only an explicitly direct declaration may use direct damage.
+    if (!attack.direct && t?.zone !== "monster" && t?.zone !== "extra-monster") return null;
     const ai = a ? info(cardCode(a)) : undefined; const ti = t ? info(cardCode(t)) : undefined;
     return battleMath({
       attacker: { name: a ? cardName(a, ai) : `${name(attack.attackerSeat)}'s monster`, atk: ai?.atk ?? null, seat: attack.attackerSeat },
-      target: attack.direct || !t ? null : { name: cardName(t, ti), atk: ti?.atk ?? null, def: ti?.def ?? null, defense: t.position === "defense", seat: attack.targetSeat },
+      target: t ? { name: cardName(t, ti), atk: ti?.atk ?? null, def: ti?.def ?? null, defense: t.position === "defense", seat: attack.targetSeat } : null,
       targetSeat: attack.targetSeat, lp: lpOf, seatName: name,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1543,7 +1547,16 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       if (hurt) toast("Undo restores the LP. Fix a card with the controls in its card view.", 4200);
     }
   };
-  const cancelAttack = () => { if (attack && mayResolve) void act({ type: "attack.resolve", actorSeat: resolveActor, attackId: attack.id, outcome: "cancelled" }); };
+  const cancelAttack = async () => {
+    if (!attack || !mayResolve) return;
+    return act({ type: "attack.resolve", actorSeat: resolveActor, attackId: attack.id, outcome: "cancelled" });
+  };
+  const retarget = async () => {
+    if (!attack || resolveActor !== attack.attackerSeat || !(await cancelAttack())) return;
+    layers.close();
+    setPicking({ seat: attack.attackerSeat, ref: attack.attackerCardRef });
+    toast(pickHint(attack.attackerSeat), 4200);
+  };
 
   // ---- arrow ----
   // On a phone the voice dock is fixed, and the phase rail sticks right above it: the rail reads the dock's real height.
@@ -1556,7 +1569,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   }, []);
   const stage = useRef<HTMLElement>(null); const [arrow, setArrow] = useState<{ d: string; mx: number; my: number } | null>(null);
   useLayoutEffect(() => {
-    const root = stage.current; if (!attack || !root) { setArrow(null); return; }
+    const root = stage.current; if (!attack || !battle || !root) { setArrow(null); return; }
     const draw = () => {
       const place = (seat: number, ref?: string) => {
         const card = findCard(seat, ref); const key = card ? cellKeyOf(card, state.seats[seat]?.twin) : null;
@@ -1574,7 +1587,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     };
     draw(); window.addEventListener("resize", draw); return () => window.removeEventListener("resize", draw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attack, state.seats, tapSeats, webcamOnly]);
+  }, [attack, battle, state.seats, tapSeats, webcamOnly]);
 
   // ---- moving cards by hand: drag, keyboard, voice ----
   /** One twin.move, one Undo. The auto-detect watcher is told first so the camera keeps the new place. */
@@ -1903,9 +1916,12 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   }, [proposal, muted, live, voiceRecognition]);
 
   // ---- attack proposal (shared) and the voice proposal share the dock chip ----
-  const attackChip: Pending | null = attack && battle && mayResolve ? { id: -1, title: battle.title, sub: battle.sub, confirmLabel: battle.result === "Resolve by hand" ? "Mark resolved" : `Confirm · ${battle.result}`, run: () => void confirmAttack() } : null;
+  const attackChip: Pending | null = !attack || !mayResolve ? null : battle
+    ? { id: -1, title: battle.title, sub: battle.sub, confirmLabel: battle.result === "Resolve by hand" ? "Mark resolved" : `Confirm · ${battle.result}`, run: () => void confirmAttack() }
+    : { id: -1, title: "Attack target is gone", sub: `${name(attack.attackerSeat)} can choose a new target.`,
+        confirmLabel: resolveActor === attack.attackerSeat ? "Retarget" : null, run: () => void retarget() };
   const chip = attackChip ?? (live ? proposal : null);
-  const cancelChip = () => { if (attackChip) cancelAttack(); setProposal(null); };
+  const cancelChip = () => { if (attackChip) void cancelAttack(); setProposal(null); };
 
   // ---- keyboard ----
   const toggleView = commandDeckMode
@@ -1918,7 +1934,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   // Thinking, OK and E need a live duel; E also works before a card is placed.
   const think = signalShown ? thinkNow : null; const ok = signalShown ? okNow : null;
   const activate = live && (solo || mySeat >= 0) && !room.spectator ? activateNow : null;
-  const latest = useRef({ chip, cancelChip, doUndo, picking, ptt, toggleView, toggleOverlay, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }); latest.current = { chip, cancelChip, doUndo, picking, ptt, toggleView, toggleOverlay, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }; escapeBusy.current = !!(chip || picking || activateRow);
+  const latest = useRef({ chip, cancelChip, doUndo, picking, passTurn, ptt, toggleView, toggleOverlay, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }); latest.current = { chip, cancelChip, doUndo, picking, passTurn, ptt, toggleView, toggleOverlay, think, ok, activate, activateRow, pickFromRow, toggleDrawerTab }; escapeBusy.current = !!(chip || picking || activateRow);
   useEffect(() => {
     function down(event: KeyboardEvent) {
       const L = latest.current;
@@ -1943,6 +1959,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         if ((event.key === "t" || event.key === "T") && L.think) { event.preventDefault(); L.think(); return; }
         if ((event.key === "e" || event.key === "E") && L.activate) { event.preventDefault(); L.activate(); return; }
         const control = (event.target as HTMLElement | null)?.closest?.('button,a,input,textarea,select,summary,[role="button"],[role="tab"],[contenteditable="true"]');
+        if ((event.key === "p" || event.key === "P") && !control && !L.chip && !L.picking && !L.activateRow) { L.passTurn(); return; }
         if (event.key === " " && L.ok && !control) { event.preventDefault(); L.ok(); return; }
       }
       // Shift+R is the Rescan button's second key (S stays). It never reaches the plain R (Read board) and it is not a browser reload key.
@@ -1955,8 +1972,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       if ((event.key === "w" || event.key === "W") && L.toggleView && !event.repeat) { event.preventDefault(); L.toggleView(); return; }
       // Enter confirms the chip only when nothing else took the key: a focused field cell, feed or button handles Enter itself.
       const plain = event.target === document.body || (event.target as HTMLElement | null)?.id === "stage";
-      if (event.key === "Enter" && L.chip && !event.defaultPrevented && plain) { event.preventDefault(); L.chip.run(); setProposal(null); }
-      else if (event.key === "Escape") { if (L.chip) { event.preventDefault(); L.cancelChip(); } else if (L.picking) { event.preventDefault(); setPicking(null); } }
+      if (event.key === "Enter" && L.chip?.confirmLabel && !event.defaultPrevented && plain) { event.preventDefault(); L.chip.run(); setProposal(null); }
+      else if (event.key === "Escape" && !event.repeat && !event.defaultPrevented) { if (L.chip) { event.preventDefault(); L.cancelChip(); } else if (L.picking) { event.preventDefault(); setPicking(null); } }
     }
     function up(event: KeyboardEvent) { if (event.key === "v" || event.key === "V") setHeld(false); }
     document.addEventListener("keydown", down); document.addEventListener("keyup", up);
@@ -2715,8 +2732,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
         : !hub.cameraOn && !hub.starting ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} onClick={event => { event.stopPropagation(); void (hub.manual(seat) ? hub.useWebcam() : hub.enableCamera()); }} data-testid="camera-on-feed">Turn camera on</button> : undefined}
       emptyFeedText={hub.manual(seat) ? `No camera (manual). Use ${voiceRecognition ? "voice, " : ""}typing and ${showVirtualBoard ? "your board twin" : "the pile buttons"}.` : hub.health(seat).label === "Scan mode" ? `Scan mode · follow the ${showVirtualBoard ? "board twin and " : ""}log.` : bot ? "Test opponent. No camera." : seat === mySeat ? (hub.starting ? "Starting your camera…" : "Your camera is off.") : `Waiting for ${name(seat)}'s camera.`} />;
   };
-  const bottomBarNode = !resultShown && (room.status === "ended" || (state.ended && !state.match)) ? null : <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={live && myTurn && !state.attack && !ownFirstPending} nextSeat={nextSeat} passHot={state.phase === "end"} practice={practice} mine={(!solo || practice) && mySeat === turnShown} turnIn={turnIn}
-    activity={classicActivityUi || commandDeckUi ? { canPhase: live && myTurn && !state.attack && turnShown >= 0, onPhase: phaseAsk.pick } : undefined}
+  const bottomBarNode = !resultShown && (room.status === "ended" || (state.ended && !state.match)) ? null : <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={canPass && myTurn} canPass={canPass} nextSeat={nextSeat} passHot={state.phase === "end"} practice={practice} mine={(!solo || practice) && mySeat === turnShown} turnIn={turnIn}
+    activity={classicActivityUi || commandDeckUi ? { canPhase: canPass && myTurn, onPhase: phaseAsk.pick } : undefined}
     backTo={previousYgoPhase(state)} ask={live ? phaseAsk.ask : null} onAsk={phaseAsk.setAsk} onAskYes={id => { phaseAsk.setAsk(null); phaseBack(id); }} onAskNo={() => phaseAsk.setAsk(null)} onPass={passTurn} dockRef={dockRef}
     undo={{ label: undoText, enabled: canUndo, reason: newestUndo?.reason, flash, histOpen: layers.layer === "hist", onUndo: () => void doUndo(), onHist: el => layers.toggle("hist", el) }}
     center={<>
@@ -2913,8 +2930,10 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
           })();
         } : undefined} />;
     })() : null}
-    {live ? <DeclarePending match={match} mySeat={mySeat} seats={seatIds} name={name} /> : null}
-    <DeclareConfirm match={match} mySeat={mySeat} name={name} busy={matchBusy} onAnswer={(declarationId, accept) => matchStep({ type: "match.confirm", actorSeat: mySeat, declarationId, accept })} />
+    {live && playing ? <>
+      <DeclarePending match={match} mySeat={mySeat} seats={aliveSeats(state)} name={name} />
+      <DeclareConfirm match={match} mySeat={mySeat} name={name} busy={matchBusy} onAnswer={(declarationId, accept) => matchStep({ type: "match.confirm", actorSeat: mySeat, declarationId, accept })} />
+    </> : null}
     {match.phase === "done" && boardView && !practice ? <button type="button" className={matchStyles.reopen} onClick={() => setBoardView(false)} data-testid="match-show-result">Show result</button> : null}
     {resultShown
       ? <MatchResultScreen room={room} match={match} mySeat={leftMatch && match.phase !== "done" ? -1 : mySeat} name={name} onQuit={canQuit ? el => openLeave("match", el) : undefined} final={match.phase === "done"} busy={matchBusy} error={overlayError} matchTimeControl={matchTimeControl}
