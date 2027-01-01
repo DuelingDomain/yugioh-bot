@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } 
 import { createPortal } from "react-dom";
 import { turnCalibration, turnPoint } from "@/lib/remote/feed-rotation";
 import { useFieldProfile, percentile, PROFILE_SEGMENTS } from "@/lib/remote/field-profile";
-import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, straddledZones, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
+import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, straddledZones, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper, matCornersOf } from "@/lib/remote/zone-grid";
 import { cameraRates, trafficLine, type CameraRate, type CameraTraffic } from "@/lib/remote/video-stats";
 import { FieldOrientationSelect } from "../field-orientation";
 import { StageHintSlot } from "./command-deck/stage-hint-slot";
@@ -54,6 +54,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
   const shown = displayCalibration(calibration, defaultSide);
   const viewShown = useMemo(() => rotated ? turnCalibration(shown) : shown, [shown, rotated]);
   const projected = useMemo(() => byAreaDesc(cells).map(cell => ({ cell, ...projectCell(cell, viewShown) })), [cells, viewShown]);
+  const matCorners = useMemo(() => matCornersOf(viewShown), [viewShown]);
   const tracks = own ? grid.tracks : [];
   // DuelCam Activity: the skinned playmat overlay. The website keeps its plain grid.
   const activity = (!!useActivityTableSlot() || inActivity()) && !spectator;
@@ -94,7 +95,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
   if (!drawn) return <>{stagePrompt}{hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}</>;
   if (activity) return <>
     {stagePrompt}
-    <PharaohOverlaySvg projected={projected} matCorners={viewShown.corners} skin={skin} opacity={overlayOpacity}
+    <PharaohOverlaySvg projected={projected} matCorners={matCorners} skin={skin} opacity={overlayOpacity}
       glow={glow} occupied={occupied} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
       svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
     {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}

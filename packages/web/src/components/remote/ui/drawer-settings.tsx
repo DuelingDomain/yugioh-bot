@@ -454,7 +454,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
       {grouped ? <div className={d.bentoGrid} data-testid="settings-cards">
         <CameraSourceCard room={room} />
         <PlaymatCard playerId={userId} onClose={onClose} onRunGuidedSetup={userId !== undefined ? () => void runGuidedSetup() : undefined} guidedBusy={guidedBusy} />
-        {overlayShown ? <Bento id="overlay" title="Overlay HUD"><MatOverlayControls chips /></Bento> : null}
+        {overlayShown ? <Bento id="overlay" title="Overlay HUD"><MatOverlayControls /></Bento> : null}
       </div> : <>
       <Group id="camera" title="Camera">
         {playing ? <CameraRows room={room} setup={setup} /> : null}

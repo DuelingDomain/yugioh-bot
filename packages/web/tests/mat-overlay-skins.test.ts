@@ -15,6 +15,7 @@ import {
   normalizeMatOverlaySkin,
   resetMatOverlayPrefsForTest,
   setMatOverlayOpacity,
+  setMatOverlayOwner,
   setMatOverlaySkin,
   useMatOverlayOpacity,
   useMatOverlaySkin,
@@ -78,6 +79,24 @@ describe("mat overlay skins", () => {
       expect(hook.result.current).toBe("solid-vision");
       expect(window.localStorage.getItem(MAT_OVERLAY_SKIN_KEY)).toBe(JSON.stringify("solid-vision"));
     }
+  });
+
+  it("lets only the owner choose a locked skin, and drops to the default when the owner flag goes", () => {
+    const hook = renderHook(useMatOverlaySkin);
+    act(() => setMatOverlayOwner(true));
+    for (const { id } of MAT_OVERLAY_SKINS) {
+      act(() => setMatOverlaySkin(id));
+      expect(hook.result.current).toBe(id);
+    }
+    // Signed out, or another user of this browser: the saved locked skin does not draw.
+    act(() => setMatOverlayOwner(false));
+    expect(hook.result.current).toBe("solid-vision");
+    // The flag can arrive after the first read: the owner's saved choice comes back.
+    resetMatOverlayPrefsForTest();
+    const later = renderHook(useMatOverlaySkin);
+    expect(later.result.current).toBe("solid-vision");
+    act(() => setMatOverlayOwner(true));
+    expect(later.result.current).toBe("frost-paws");
   });
 
   it.each([JSON.stringify("shadow-tablet"), JSON.stringify("millennium-filigree"), JSON.stringify("neon"), "{not json", "42"])(

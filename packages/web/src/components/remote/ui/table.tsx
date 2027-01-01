@@ -82,6 +82,7 @@ import { utteranceRecord, voiceCommands, type VoiceContext, type VoiceDecision, 
 import { faceDownInFrame, tapMemoryFor, type TapSpot } from '@/lib/remote/tap-memory';
 import { VideoHubProvider, useVideoHub } from "./video-hub";
 import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, setReaderSwitchAllowed, forgetSavedCurrentReader, useRecognitionBackend } from "./recognition-backend";
+import { setMatOverlayOwner } from "@/lib/remote/mat-overlay-skins";
 import { cameraPermissionGranted, cameraWanted, rememberCameraWanted, takeCameraReady } from "./camera-choice";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
 import { RemoteLobbyRoom } from "./lobby";
@@ -198,6 +199,8 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   // A layout effect: it runs before the camera's effects, so the reader does not start and then restart.
   const readerOwner = devClip || isDeveloper;
   useLayoutEffect(() => { setReaderSwitchAllowed(readerOwner); return () => setReaderSwitchAllowed(false); }, [readerOwner]);
+  // The locked playmat overlays are the owner's too.
+  useLayoutEffect(() => { setMatOverlayOwner(readerOwner); return () => setMatOverlayOwner(false); }, [readerOwner]);
   // Only when the server's answer is about my own seat: a spectator's answer says nothing about who this is.
   const notOwner = !!room && room.mySeat >= 0 && !readerOwner;
   useEffect(() => { if (notOwner) forgetSavedCurrentReader(); }, [notOwner]);

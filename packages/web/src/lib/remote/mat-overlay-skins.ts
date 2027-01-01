@@ -2,9 +2,11 @@ import { useSyncExternalStore } from "react";
 
 /**
  * Browser-local presentation preferences for the playmat overlay: skin and opacity.
- * Never sent to a server. A skin with `state: "locked"` is listed but cannot be selected.
+ * Never sent to a server. A skin with `state: "locked"` is listed but only the site owner can select it: the
+ * room answer says who that is (`setMatOverlayOwner`). For everybody else a saved locked skin shows the default.
  */
-export type MatOverlaySkinId = "solid-vision" | "shadow-tablet" | "millennium-filigree";
+export type MatOverlaySkinId = "solid-vision" | "shadow-tablet" | "millennium-filigree"
+  | "ion-drift" | "orbital-tide" | "razor-wing" | "river-crown" | "thorn-eclipse" | "sprout-trail" | "frost-paws";
 
 export interface MatOverlaySkin {
   id: MatOverlaySkinId;
@@ -17,6 +19,13 @@ export const MAT_OVERLAY_SKINS: readonly MatOverlaySkin[] = [
   { id: "solid-vision", label: "Solid Vision HUD", note: "Holographic corner reticles and EMZ chevrons", state: "available" },
   { id: "shadow-tablet", label: "Shadow Tablet", note: "Obsidian-amethyst frames with antique gold ticks · future reward", state: "locked" },
   { id: "millennium-filigree", label: "Millennium Filigree", note: "Brushed gold hairlines and lapis EMZ geometry · future reward", state: "locked" },
+  { id: "ion-drift", label: "Ion Drift", note: "Offset lanes and clipped speed marks · future reward", state: "locked" },
+  { id: "orbital-tide", label: "Orbital Tide", note: "Broken orbital arcs with small satellites · future reward", state: "locked" },
+  { id: "razor-wing", label: "Razor Wing", note: "Hinged steel trays and a hot orange blade · future reward", state: "locked" },
+  { id: "river-crown", label: "River Crown", note: "Turquoise lotus fans and sun disks · future reward", state: "locked" },
+  { id: "thorn-eclipse", label: "Thorn Eclipse", note: "Crescent seals and curling crimson thorns · future reward", state: "locked" },
+  { id: "sprout-trail", label: "Sprout Trail", note: "Element badges, tall grass and stitched borders · future reward", state: "locked" },
+  { id: "frost-paws", label: "Frost Paws", note: "Snow-cat ears, whiskers and paw prints · future reward", state: "locked" },
 ];
 
 export const DEFAULT_MAT_OVERLAY_SKIN: MatOverlaySkinId = "solid-vision";
@@ -32,13 +41,13 @@ export function isMatOverlaySkin(value: unknown): value is MatOverlaySkinId {
   return typeof value === "string" && MAT_OVERLAY_SKINS.some((skin) => skin.id === value);
 }
 
-export function isMatOverlaySkinAvailable(id: MatOverlaySkinId): boolean {
-  return MAT_OVERLAY_SKINS.find((skin) => skin.id === id)?.state === "available";
+export function isMatOverlaySkinAvailable(id: MatOverlaySkinId, owner = false): boolean {
+  return owner || MAT_OVERLAY_SKINS.find((skin) => skin.id === id)?.state === "available";
 }
 
-/** A value that is unknown or locked falls back to the default. */
-export function normalizeMatOverlaySkin(value: unknown): MatOverlaySkinId {
-  return isMatOverlaySkin(value) && isMatOverlaySkinAvailable(value) ? value : DEFAULT_MAT_OVERLAY_SKIN;
+/** A value that is unknown, or locked for this viewer, falls back to the default. */
+export function normalizeMatOverlaySkin(value: unknown, owner = false): MatOverlaySkinId {
+  return isMatOverlaySkin(value) && isMatOverlaySkinAvailable(value, owner) ? value : DEFAULT_MAT_OVERLAY_SKIN;
 }
 
 export function clampMatOverlayOpacity(value: unknown): number {
@@ -125,15 +134,33 @@ function createPref<T>(key: string, fallback: T, normalize: (value: unknown) => 
   return { set, reset, usePref };
 }
 
-const skinPref = createPref<MatOverlaySkinId>(MAT_OVERLAY_SKIN_KEY, DEFAULT_MAT_OVERLAY_SKIN, normalizeMatOverlaySkin);
+// The cache keeps any known skin: the owner flag arrives after the first read, so the lock applies where the skin is used.
+const skinPref = createPref<MatOverlaySkinId>(MAT_OVERLAY_SKIN_KEY, DEFAULT_MAT_OVERLAY_SKIN, value => normalizeMatOverlaySkin(value, true));
 const opacityPref = createPref<number>(MAT_OVERLAY_OPACITY_KEY, DEFAULT_MAT_OVERLAY_OPACITY, clampMatOverlayOpacity);
 
+let owner = false;
+const ownerListeners = new Set<() => void>();
+const subscribeOwner = (listener: () => void) => { ownerListeners.add(listener); return () => { ownerListeners.delete(listener); }; };
+
+/** Set when the server says the viewer is the site owner (the same answer that shows the card reader choice). Never saved. */
+export function setMatOverlayOwner(allowed: boolean): void {
+  if (owner === allowed) return;
+  owner = allowed;
+  for (const listener of ownerListeners) listener();
+}
+
+export function useMatOverlayOwner(): boolean {
+  return useSyncExternalStore(subscribeOwner, () => owner, () => false);
+}
+
+/** The skin to draw: the saved one, or the default while it is locked for this viewer. */
 export function useMatOverlaySkin(): MatOverlaySkinId {
-  return skinPref.usePref();
+  const saved = skinPref.usePref(), unlocked = useMatOverlayOwner();
+  return isMatOverlaySkinAvailable(saved, unlocked) ? saved : DEFAULT_MAT_OVERLAY_SKIN;
 }
 
 export function setMatOverlaySkin(value: MatOverlaySkinId): void {
-  skinPref.set(value);
+  skinPref.set(normalizeMatOverlaySkin(value, owner));
 }
 
 export function useMatOverlayOpacity(): number {
@@ -147,5 +174,6 @@ export function setMatOverlayOpacity(value: number): void {
 /** Drops the cached values so the next read comes from storage. Storage itself is not changed. */
 export function resetMatOverlayPrefsForTest(): void {
   skinPref.reset();
+  setMatOverlayOwner(false);
   opacityPref.reset();
 }

@@ -14,6 +14,8 @@ import css from "./pharaoh-overlay.module.css";
 export type Pt = { x: number; y: number };
 export interface PharaohCell { cell: { zone: string; label: string; w: number; h: number }; corners: readonly Pt[]; center: Pt }
 
+type RewardSkinId = Exclude<MatOverlaySkinId, "solid-vision" | "shadow-tablet" | "millennium-filigree">;
+
 /** A quad (top-left, top-right, bottom-right, bottom-left in its own frame) and its size in design units. */
 interface Frame { q: readonly Pt[]; w: number; h: number }
 type Map2 = (x: number, y: number) => Pt;
@@ -166,20 +168,256 @@ function filigreeMat(f: Frame, units: number): ReactNode {
     <P key={i} d="M0,48V14H7V7H14V0H48" map={local(f, x, y, sx, sy)} units={units} stroke={MF.gold} strokeWidth={1.2} fill="none" />)}</g>;
 }
 
-const SKINS: Record<MatOverlaySkinId, { zone: (art: ZoneArt) => ReactNode; mat: typeof solidMat }> = {
+/* ---------- The seven reward skins: Ion Drift, Orbital Tide, Razor Wing, River Crown, Thorn Eclipse, Sprout Trail, Frost Paws ----------
+ * Ported from the approved design. Their art expects the design's spaced zones, so each zone frame is set in from its
+ * cell (`spaced`), and the mat frame reaches past the zone rows so the top and bottom ornaments clear the zones. */
+const DARK = "#101621";
+type Draw = (d: string, stroke: string, width?: number, fill?: string, opacity?: number, dash?: string) => void;
+interface RewardPen {
+  f: Frame; a: string; b: string;
+  /** Draws in the frame of `map`. */
+  at: (map: Map2) => Draw;
+}
+interface RewardSpec {
+  a: string; b: string;
+  /** The line along the zone edges. */
+  edge: (line: Draw, w: number, h: number, pen: RewardPen) => void;
+  /** One corner: `i` runs clockwise from top left, `sy` is -1 on the two bottom corners. Drawn pointing inwards. */
+  corner: (d: Draw, i: number, sy: number, pen: RewardPen) => void;
+  /** The one larger emblem, in the free area left of the two Extra Monster Zones. */
+  emblem: (ink: (d: string, stroke?: string, width?: number, fill?: string, opacity?: number) => void, pen: RewardPen) => void;
+  /** Top and bottom mat ornament, its fill and dash, and the gem in its middle. */
+  ornament: string; ornamentFill?: string; ornamentDash?: string; gem?: string;
+}
+
+const REWARDS: Record<RewardSkinId, RewardSpec> = {
+  "ion-drift": {
+    a: "#acff38", b: "#edffbd",
+    edge: (line, w, h, { a }) => line(`M26 4H${w - 11}L${w - 4} 11V${h - 26}L${w - 26} ${h - 4}H11L4 ${h - 11}V26Z`, a, 1, "none", 0.58),
+    corner: (d, i, _sy, { a, b }) => {
+      if (i % 2 === 0) {
+        d("M0 71V24L24 0H68L58 9H28L9 28V58Z", a, 1, a);
+        d("M15 52V29L31 14H47", b, 1.4);
+        d("M1 16L16 1H1Z", b, 1, b);
+      } else {
+        d("M3 55V3H47M10 17V10H30", a, 2);
+        d("M12 29L20 21M12 39L20 31M12 49L20 41", b, 2.6);
+      }
+    },
+    emblem: (ink, { f, a, b, at }) => {
+      for (let k = 0; k < 3; k++) at(local(f, 84 + k * 54, 133))("M0 55L49 0H93L44 55Z", a, 1, k === 2 ? a : "none", 1 - k * 0.13);
+      ink("M-123 42H8L20 30H100L122 8M-54 -40H93", b, 1.6);
+    },
+    ornament: "M-365 0H-100L-78 13H-28L-14 0H14L28 13H78L100 0H365M-60 5H60",
+  },
+  "orbital-tide": {
+    a: "#7eeeff", b: "#cba3ff",
+    edge: (line, w, h, { b }) => line(`M44 6H${w - 44}M44 ${h - 6}H${w - 44}M6 44V${h - 44}M${w - 6} 44V${h - 44}`, b, 1.2, "none", 0.72, "2 5"),
+    corner: (d, i, _sy, { a, b }) => {
+      d("M2 49Q2 2 49 2", a, 2.2);
+      d("M1 30Q14 8 56 12M11 45Q8 17 31 2", b, 1.25);
+      d(ring(6, 20, 14, 14), DARK, 1, i % 2 ? a : b);
+      d(ring(2.8, 16, 42, 3), a, 1, a);
+      d("M4 62Q-6 10 26 3", a, 0.9, "none", 0.8);
+    },
+    emblem: (ink, { a, b }) => {
+      ink(ring(54, 80), b, 1.4);
+      ink(ring(75, 80), b, 1, "none", 0.4);
+      ink("M-108 46Q-141 18 0 -20Q136 -54 108 -23Q78 14 -62 47Q-92 53 -108 46Z", a, 3);
+      ink("M-60 -56Q-85 -16 24 54Q90 96 50 28", b, 2);
+      ink(ring(16), a, 2, "#1d4e64");
+      ink(ring(7, 20, 68, -34) + ring(4, 20, -56, 4), b, 1, b);
+    },
+    ornament: "M-250 1Q-120 24 0 4Q120 -14 250 1M-200 0Q0 34 200 0",
+    gem: ring(10, 24, 0, 10),
+  },
+  "razor-wing": {
+    a: "#ff6936", b: "#f4e7d9",
+    edge: (_line, w, h, { f, a, b, at }) => {
+      for (const s of [1, -1]) {
+        const d = at(local(f, s === 1 ? 0 : w, 0, s, 1));
+        d(`M5 28V${h - 28}`, b, 1.6);
+        d(`M11 53V${h - 53}`, a, 2);
+      }
+    },
+    corner: (d, _i, _sy, { a, b }) => {
+      d("M1 52V14L14 1H74L58 12H29L13 28V40Z", "#ccd8e4", 1.2, "#43546a");
+      d("M13 4H65L53 8H26L5 30V17Z", b, 1, b);
+      d("M15 46L15 28L29 15H63L46 20H32Z", a, 1, a);
+      d(ring(8, 8, 13, 13), DARK, 1.6, "#738495");
+      d(ring(3.3, 8, 13, 13), a, 1, DARK);
+    },
+    emblem: (ink, { a, b }) => {
+      ink("M-137 28L-73 -18L-10 -17L14 -37H93L69 -18H152L78 25H-65Z", b, 2, "#364352");
+      ink("M-133 27H66L130 -7L76 30H-133Z", a, 2, a);
+      ink("M-114 17L-71 -13H-11L-48 13ZM4 -6L24 -29H70L42 -6Z", b, 1, b);
+      ink(ring(29, 12), b, 3, DARK);
+      ink(ring(18, 12), a, 4);
+      ink(ring(6, 6), b, 2, b);
+    },
+    ornament: "M-350 0H-83L-66 16H-25L0 32L25 16H66L83 0H350L70 8L53 25H-53L-70 8Z",
+    ornamentFill: DARK,
+  },
+  "river-crown": {
+    a: "#52e3ce", b: "#ffc96e",
+    edge: (line, w, h, { b }) => line(`M6 6H${w - 6}V${h - 6}H6Z M11 11H${w - 11}V${h - 11}H11Z`, b, 1, "none", 0.85),
+    corner: (d, _i, _sy, { a, b }) => {
+      d("M2 42V2H42Q12 12 2 42Z", b, 1, "#553823");
+      d("M9 9Q26 8 39 3Q30 19 9 9M9 9Q8 26 3 39Q19 30 9 9M9 9Q27 12 30 30Q12 27 9 9Z", b, 1, a);
+      d(ring(5, 18, 8, 8), b, 1, b);
+      d("M4 44H11V50H4ZM44 4V11H50V4Z", a, 1, a);
+    },
+    emblem: (ink, { f, a, b, at }) => {
+      ink(ring(37, 54, 0, -23), b, 2, b);
+      for (const s of [-1, 1]) for (let n = 0; n < 4; n++) {
+        const x = 126 - 27 * n, y = 3 - 17 * n;
+        at(local(f, 198, 199, s, 1))(`M0 6Q52 ${y - 15} ${x} ${y}Q${x * 0.7} 33 0 6Z`, b, 2, n % 2 ? "#247871" : a);
+      }
+      ink("M0 51Q-32 13 0 -27Q32 13 0 51Z", b, 2, "#104940");
+      ink("M-71 62H71M-41 70H41", b, 2);
+    },
+    ornament: "M-280 0H-100L-66 13H-30Q0 48 30 13H66L100 0H280M-80 3H80",
+  },
+  "thorn-eclipse": {
+    a: "#ff6397", b: "#efacff",
+    edge: (line, w, h, { a }) => line(`M4 54Q19 ${h / 2} 4 ${h - 54} M${w - 4} 54Q${w - 19} ${h / 2} ${w - 4} ${h - 54}`, a, 1.6),
+    corner: (d, _i, _sy, { a, b }) => {
+      d("M3 67Q22 42 6 24Q-6 -6 24 6Q42 22 67 3M10 34Q35 32 32 10", a, 1.6);
+      d("M9 5Q10 22 27 24Q5 31 4 13Z", b, 1, b);
+      d("M30 8L49 2L40 12ZM8 30L2 49L12 40ZM24 24L37 37L33 26Z", a, 1, a);
+      d(DIAMOND(4), b, 1, b, 0.95);
+    },
+    emblem: (ink, { f, a, b, at }) => {
+      ink(ring(63, 70), a, 1);
+      ink(ring(71, 70), b, 1);
+      ink("M-22 -53Q-64 37 47 24Q4 90 -44 32Q-78 -12 -22 -53Z", a, 2, a);
+      ink("M-122 0L-73 -6L-48 0L-73 6ZM122 0L73 -6L48 0L73 6ZM18 -52L25 -22L45 -14L25 -8L18 16L12 -9L-6 -14L12 -21Z", b, 1, b);
+      for (let n = 0; n < 12; n++) at(local(f, 198 + 71 * Math.cos(n * 0.524), 160 + 71 * Math.sin(n * 0.524)))(DIAMOND(4), b, 1, b);
+    },
+    ornament: "M-250 0Q-100 0 -65 24Q-38 33 0 0Q38 33 65 24Q100 0 250 0M-44 0L0 34L44 0",
+  },
+  "sprout-trail": {
+    a: "#87ef86", b: "#ffe082",
+    edge: (line, w, h, { a }) => line(roundedFrame(w, h), a, 2, "none", 0.88, "6 6"),
+    corner: (d, i, sy, { a, b }) => {
+      if (sy === -1) {
+        d("M5 6L3 38L14 15L20 31L24 14L39 26L32 10L54 13L42 4Z", DARK, 1.2, a);
+        d("M12 6L8 22M21 7L21 17M28 6L34 14", "#246046", 1.4);
+        d("M34 6Q38 23 54 21Q48 6 34 6", b, 1, b);
+      } else {
+        d("M4 5L17 1L30 9L29 23L16 31L3 22Z", b, 1.5, "#214843");
+        d(i === 0 ? "M10 21Q6 9 23 8Q25 25 10 21M10 21L17 15" : "M17 7L10 17H16L14 25L24 13H18Z", i === 0 ? a : b, 1.6, i === 0 ? "none" : b);
+      }
+    },
+    emblem: (ink, { a, b }) => {
+      ink("M-110 23Q-100 -39 -23 -25Q-44 32 -110 23ZM110 23Q100 -39 23 -25Q44 32 110 23Z", a, 2, "#246046");
+      ink("M-128 39L-47 -9M128 39L47 -9", a, 2);
+      ink("M0 -60L52 -30V27L0 61L-52 27V-30Z", b, 4, "#143d32");
+      ink("M0 28V-4Q-29 -2 -32 -28Q-4 -30 0 -9Q7 -35 33 -34Q31 -6 5 -4V28Z", a, 2, a);
+      ink("M-34 21Q0 1 34 21L0 40Z", b, 1, b);
+    },
+    ornament: "M-300 0H-60Q0 34 60 0H300",
+    ornamentDash: "5 7",
+  },
+  "frost-paws": {
+    a: "#ffc5dc", b: "#95deff",
+    edge: (line, w, h, { b }) => line(roundedFrame(w, h), b, 2, "none", 0.88),
+    corner: (d, i, sy, { a, b }) => {
+      if (sy === 1) {
+        d("M3 28Q1 9 5 1L21 9Q29 4 37 7L50 1L49 23Q47 36 26 36Q9 36 3 28Z", DARK, 1.6, i === 0 ? a : b);
+        d("M8 7L14 11L8 14ZM45 7L39 11L45 14Z", "#d27297", 1, "#d27297");
+        d("M17 19V21M35 19V21M22 24Q24 28 26 24Q28 28 30 24", DARK, 2.5);
+        d("M5 21H12M40 21H47", "#fff", 2);
+      } else {
+        d(ring(7, 16, 16, 14) + ring(3.5, 14, 6, 22) + ring(3.5, 14, 15, 26) + ring(3.5, 14, 25, 22), DARK, 1, a);
+        d("M38 3L41 10L48 13L41 16L38 23L35 16L28 13L35 10Z", b, 1, b);
+      }
+    },
+    emblem: (ink, { f, a, b, at }) => {
+      ink("M-53 -28L-61 -66L-23 -45Q0 -52 23 -45L61 -66L53 -28Q87 39 0 48Q-88 41 -53 -28Z", b, 3, "#37384e");
+      ink("M-26 -6V2M26 -6V2M-9 9Q-6 17 0 10Q7 17 10 9M-78 0L-42 7M78 0L42 7M-75 22H-41M75 22H41", a, 5);
+      ink(ring(12, 20, -33, 42) + ring(12, 20, 33, 42), b, 2, a);
+      for (const s of [-1, 1]) at(local(f, 198 + 100 * s, 137))("M0 -22L5 -5L19 0L5 6L0 22L-5 6L-19 0L-5 -5Z", b, 1, b);
+    },
+    ornament: "M-230 0Q-216 20 -202 0Q-188 20 -174 0H-35Q0 34 35 0H174Q188 20 202 0Q216 20 230 0",
+  },
+};
+function roundedFrame(w: number, h: number) { return `M28 7H${w - 28}Q${w - 7} 7 ${w - 7} 28V${h - 28}Q${w - 7} ${h - 7} ${w - 28} ${h - 7}H28Q7 ${h - 7} 7 ${h - 28}V28Q7 7 28 7Z`; }
+
+/** Collects the paths one reward frame draws, in paint order. */
+function sheet(spec: RewardSpec, f: Frame, units: number) {
+  const paths: ReactNode[] = [];
+  const at = (map: Map2): Draw => (d, stroke, width = 1.5, fill = "none", opacity = 1, dash) => {
+    paths.push(<P key={paths.length} d={d} map={map} units={units} stroke={stroke} strokeWidth={width} fill={fill} opacity={opacity} strokeDasharray={dash} />);
+  };
+  return { paths, pen: { f, a: spec.a, b: spec.b, at } satisfies RewardPen };
+}
+function rewardCorners(spec: RewardSpec, pen: RewardPen, inset: number, size: number) {
+  cornersOf(pen.f, inset).forEach(([x, y, sx, sy], i) => spec.corner(pen.at(local(pen.f, x, y, sx, sy, size)), i, sy, pen));
+}
+function rewardZone(spec: RewardSpec, { frame: f, units, kind }: ZoneArt): ReactNode {
+  const { paths, pen } = sheet(spec, f, units);
+  spec.edge(pen.at(local(f, 0, 0)), f.w, f.h, pen);
+  if (kind === "emz") for (const s of [1, -1]) pen.at(local(f, f.w / 2, s === 1 ? 4 : f.h - 4, 1, s))("M-21 0L0 10L21 0L0 4Z", spec.b, 1, spec.b);
+  rewardCorners(spec, pen, -2, 1);
+  return <g className={css.reticle}>{paths}</g>;
+}
+function rewardMat(spec: RewardSpec, f: Frame, units: number): ReactNode {
+  const { paths, pen } = sheet(spec, f, units);
+  pen.at(local(f, 0, 0))("M12 72V12H1460V868H12Z", spec.a, 1, "none", 0.46);
+  const seal = pen.at(local(f, 198, 160));
+  spec.emblem((d, stroke = spec.a, width = 2, fill = "none", opacity = 0.94) => seal(d, stroke, width, fill, opacity), pen);
+  rewardCorners(spec, pen, -12, 1.65);
+  for (const side of [-1, 1]) {
+    const d = pen.at(local(f, f.w / 2, side === 1 ? 19 : f.h - 19, 1, side));
+    d(spec.ornament, spec.a, 2, spec.ornamentFill ?? "none", 0.9, spec.ornamentDash);
+    d(spec.gem ?? "M0 1L12 11L0 21L-12 11Z", spec.b, 1.5, spec.b);
+  }
+  return <g className={css.reticle}>{paths}</g>;
+}
+const rewardArt = (spec: RewardSpec): SkinArt => ({ zone: art => rewardZone(spec, art), mat: (f, units) => rewardMat(spec, f, units), spaced: true });
+
+interface SkinArt { zone: (art: ZoneArt) => ReactNode; mat: (f: Frame, units: number) => ReactNode; spaced?: boolean }
+const SKINS: Record<MatOverlaySkinId, SkinArt> = {
   "solid-vision": { zone: solidZone, mat: solidMat },
   "shadow-tablet": { zone: tabletZone, mat: tabletMat },
   "millennium-filigree": { zone: filigreeZone, mat: filigreeMat },
+  "ion-drift": rewardArt(REWARDS["ion-drift"]),
+  "orbital-tide": rewardArt(REWARDS["orbital-tide"]),
+  "razor-wing": rewardArt(REWARDS["razor-wing"]),
+  "river-crown": rewardArt(REWARDS["river-crown"]),
+  "thorn-eclipse": rewardArt(REWARDS["thorn-eclipse"]),
+  "sprout-trail": rewardArt(REWARDS["sprout-trail"]),
+  "frost-paws": rewardArt(REWARDS["frost-paws"]),
 };
+
+/** Which skins are the reward ones, and the corner of one zone as their picker tile (the design's own thumbnail). */
+export const isRewardSkin = (skin: MatOverlaySkinId): skin is RewardSkinId => skin in REWARDS;
+export function RewardSkinThumb({ skin, className }: { skin: RewardSkinId; className?: string }) {
+  const art = useMemo(() => {
+    const f: Frame = { q: [{ x: 0, y: 0 }, { x: ZONE_W, y: 0 }, { x: ZONE_W, y: ZONE_H }, { x: 0, y: ZONE_H }], w: ZONE_W, h: ZONE_H };
+    return rewardZone(REWARDS[skin], { frame: f, units: 1, kind: "zone", cx: ZONE_W / 2, cy: ZONE_H / 2 });
+  }, [skin]);
+  return <svg className={className} viewBox="-8 -8 83 83" aria-hidden="true" data-skin={skin}>
+    <rect x="-8" y="-8" width="83" height="83" fill="#131821" />
+    {art}
+  </svg>;
+}
+
+/** How far a spaced skin's zone frame sits inside its cell, as a share of a monster cell (the design leaves a gap between zones). */
+const GAP_X = 0.06, GAP_Y = 0.05;
+/** Where the design's 880-high mat starts and ends against the three zone rows. */
+const MAT_TOP = -0.061, MAT_BOTTOM = 1.065;
+const inset = (f: Frame, ix: number, iy: number): Frame => ({ q: [bilinear(f, ix, iy), bilinear(f, f.w - ix, iy), bilinear(f, f.w - ix, f.h - iy), bilinear(f, ix, f.h - iy)], w: f.w - 2 * ix, h: f.h - 2 * iy });
 
 const kindOf = (zone: string): ZoneArt["kind"] => zone.startsWith("EMZ") ? "emz" : zone === "BANISHED" ? "ban" : ["GY", "DECK", "EXTRA"].includes(zone) ? "pile" : "zone";
 /** A quad with four finite points; anything else draws nothing, so no path ever holds NaN. */
 const validQuad = (q: readonly Pt[]) => q.length === 4 && q.every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y));
-/** The label sits just inside the zone edge that is on top in the picture, clear of the card centre. */
-function labelPoint(corners: readonly Pt[]): Pt {
+/** The label sits just inside the zone edge that is on top in the picture, clear of the card centre. `down` is its depth from that edge. */
+function labelPoint(corners: readonly Pt[], down = .12): Pt {
   const f: Frame = { q: corners, w: 1, h: 1 };
   const topEdge = bilinear(f, .5, 0).y <= bilinear(f, .5, 1).y;
-  return bilinear(f, .5, topEdge ? .12 : .88);
+  return bilinear(f, .5, topEdge ? down : 1 - down);
 }
 const inView = (p: Pt) => p.x > .01 && p.x < .99 && p.y > .01 && p.y < .99;
 
@@ -216,23 +454,32 @@ export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, glow, 
     const art = SKINS[skin] ?? SKINS["solid-vision"];
     // One design unit per monster zone width: every cell gets its size from the main monster cell, so the sideways Banished cell keeps its shape.
     const ref = projected.find(p => /^M\d$/.test(p.cell.zone))?.cell ?? projected[0]?.cell;
-    const scaleX = ref?.w ? ZONE_W / ref.w : 1, scaleY = ref?.h ? ZONE_H / ref.h : 1;
-    const mat: Frame | undefined = matCorners?.length === 4 && validQuad(matCorners) ? { q: matCorners, w: MAT_W, h: MAT_H } : undefined;
+    // A spaced skin draws in a frame set in from each cell by the same distance, so the design's gaps show between zones.
+    const gapX = art.spaced && ref ? ref.w * GAP_X : 0, gapY = art.spaced && ref ? ref.h * GAP_Y : 0;
+    const scaleX = ref?.w ? ZONE_W / (ref.w - 2 * gapX) : 1, scaleY = ref?.h ? ZONE_H / (ref.h - 2 * gapY) : 1;
+    let mat: Frame | undefined;
+    if (matCorners?.length === 4 && validQuad(matCorners)) {
+      const plane: Frame = { q: matCorners, w: 1, h: 1 };
+      mat = { q: art.spaced ? [bilinear(plane, 0, MAT_TOP), bilinear(plane, 1, MAT_TOP), bilinear(plane, 1, MAT_BOTTOM), bilinear(plane, 0, MAT_BOTTOM)] : matCorners, w: MAT_W, h: MAT_H };
+    }
     const n = (v: number) => Math.round(v * units * 1e4) / 1e4;
     const zones = projected.map(({ cell, corners }) => {
       if (corners.length !== 4 || !validQuad(corners)) return null;
-      const f: Frame = { q: corners, w: cell.w * scaleX, h: cell.h * scaleY };
+      const inner = art.spaced ? inset({ q: corners, w: cell.w, h: cell.h }, gapX, gapY) : { q: corners, w: cell.w, h: cell.h };
+      const f: Frame = { q: inner.q, w: inner.w * scaleX, h: inner.h * scaleY };
       const kind = kindOf(cell.zone);
       const points = corners.map(p => `${n(p.x)},${n(p.y)}`).join(" ");
       const label = labelPoint(corners);
-      return { zone: cell.zone, label: cell.label, kind, points, labelAt: label, art: f.w > 0 && f.h > 0 ? art.zone({ frame: f, units, kind, cx: f.w / 2, cy: f.h / 2 }) : null };
+      // A spaced skin's corner art is deeper, so an empty zone carries its name further in; a card pushes it back to the edge.
+      const emptyLabel = art.spaced ? labelPoint(inner.q, kind === "ban" ? .32 : .25) : label;
+      return { zone: cell.zone, label: cell.label, kind, points, labelAt: label, emptyLabelAt: emptyLabel, art: f.w > 0 && f.h > 0 ? art.zone({ frame: f, units, kind, cx: f.w / 2, cy: f.h / 2 }) : null };
     }).filter(z => z !== null);
     return { zones, mat: mat ? art.mat(mat, units) : null };
   }, [projected, matCorners, skin, units]);
   const vars = { "--overlay-opacity": String(opacity) } as CSSProperties;
   return <>
     <svg viewBox={`0 0 ${units} ${units}`} preserveAspectRatio="none" aria-hidden="true" className={`${css.svg} ${className ?? ""}`} style={{ ...frame, ...vars }}
-      data-skin={skin} data-guess={guess || undefined} data-pharaoh="" {...svgProps}>
+      data-skin={skin} data-reward={isRewardSkin(skin) || undefined} data-guess={guess || undefined} data-pharaoh="" {...svgProps}>
       {geometry.mat ? <g className={css.mat}>{geometry.mat}</g> : null}
       {geometry.zones.map(({ zone, kind, points, art }) => {
         const lit = !!glow?.[zone], open = openZones?.includes(zone) || undefined;
@@ -242,8 +489,9 @@ export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, glow, 
         </g>;
       })}
     </svg>
-    {labels ? <div className={css.labels} style={{ ...frame, ...vars }} data-skin={skin} data-guess={guess || undefined} aria-hidden="true">
-      {geometry.zones.map(({ zone, label, labelAt: p }) => {
+    {labels ? <div className={css.labels} style={{ ...frame, ...vars }} data-skin={skin} data-reward={isRewardSkin(skin) || undefined} data-guess={guess || undefined} aria-hidden="true">
+      {geometry.zones.map(({ zone, label, labelAt, emptyLabelAt }) => {
+        const p = occupied?.has(zone) ? labelAt : emptyLabelAt;
         if (!inView(p)) return null;
         return <span key={zone} className={css.label} style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }} data-zone-label={zone}
           data-glow={glow?.[zone] ? true : undefined} data-open={openZones?.includes(zone) || undefined} data-occupied={occupied?.has(zone) || undefined}>
