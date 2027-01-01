@@ -17,6 +17,7 @@ Merges the bot-made card-data PRs after their Test run passes. Then the push Tes
 
 The script merges a PR only when all of these are true:
 
+- No main push Test or production Deploy is active and the latest confirmed production SHA matches `main`. The job waits up to 70 minutes before checking the PR and rechecks release state immediately before merging. A failed release, a gap between Test and Deploy or a rollback to an older SHA keeps the PR open.
 - Each Test run for the PR head commit is completed with the conclusion `success`. A failed, cancelled or running Test run stops the merge.
 - The PR is open, not a draft, has base `main` and comes from this repository.
 - The PR head is still the commit that Test checked (`--match-head-commit`).
@@ -35,13 +36,13 @@ A newer staples PR replaces an older one.
 
 ## Schedule & triggers
 
-`workflow_run` after each completed `Test` run (events `pull_request` and `workflow_dispatch`). One run at a time for each branch (job group `card-data-automerge-<branch>`). It uses the `main` copy of the workflow and script. It does not check out PR code.
+`workflow_run` after each completed `Test` run (events `pull_request` and `workflow_dispatch`). Both types of card PR share the `card-data-automerge` queue so each sees the preceding merge. It uses the `main` copy of the workflow and script. It does not check out PR code.
 
 ## Depends on
 
 | Need | Note |
 |---|---|
-| `ENGINE_DATA_PR_TOKEN` | The merge must use this token. A merge with `GITHUB_TOKEN` does not start the push Test, so Deploy does not run. If the secret is missing, the job fails and merges nothing. The token needs Contents and Pull requests write. |
+| `ENGINE_DATA_PR_TOKEN` | The merge must use this token. A merge with `GITHUB_TOKEN` does not start the push Test, so Deploy does not run. If the secret is missing, the job fails and merges nothing. The token needs Contents and Pull requests write and Actions read. |
 | Repository setting `allow_auto_merge` | **Not needed.** The script merges directly after Test passes. `main` has no required checks, so GitHub auto-merge would merge before CI. |
 
 ## Stop it
@@ -76,6 +77,7 @@ The log says `Merged #N`, `Closed #N: superseded by #M` or `Skip #N: <reason>`. 
 
 | Sign | Cause | Action |
 |---|---|---|
+| Release still busy or main is not deployed | Main is waiting, failed or rolled back. | Verify the live SHA and rerun the bot PR’s Test once main is healthy and deployed. |
 | `ENGINE_DATA_PR_TOKEN is missing` | Secret missing or empty | Add the secret. Then re-run the PR's Test. |
 | `Skip #N: commit ... is not from the publish bot` | A person pushed to the branch | Merge by hand after review. |
 | `Skip #N: PR head moved after this Test run` | New commit on the branch | Normal. The next Test run merges it. |

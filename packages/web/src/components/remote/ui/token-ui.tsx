@@ -11,6 +11,7 @@ import { BigArt, PopupFrame } from "./popup";
 import type { Verdict } from "./placement";
 import type { useLayers } from "./use-layers";
 import s from "./remote-ui.module.css";
+import { CountersRow } from "./counters-row";
 import t from "./stats-tokens.module.css";
 import z from "./zone-buttons.module.css";
 import { playerStamp } from "@/lib/remote/field-timing";
@@ -253,7 +254,10 @@ export function useTokens({ act, room, live, extraZones, layers, info, toast, zo
   const open = useCallback((seat: number, card: TwinCard) => { setView({ kind: "card", seat, ref: card.ref }); layers.open("token"); }, [layers]);
   const close = () => { layers.close("token"); setView(null); };
   // The Nibiru confirm is not lost when another popup took the layer: it comes back when that popup is gone.
-  useEffect(() => { if (view?.kind === "nibiru" && !layers.layer) layers.open("token"); }, [view, layers]);
+  useEffect(() => {
+    if (!canPlace && view && view.kind !== "card") { setView(null); layers.close("token"); }
+    else if (view?.kind === "nibiru" && !layers.layer) layers.open("token");
+  }, [canPlace, view, layers]);
 
   const send = async (seat: number, draft: { name: string; atk: number; def: number; artId?: number; position: Position; key: ZoneKey }) => {
     // A generic token with a known name (Sheep Token) gets that token's art, too; with no match it gets the default token card.
@@ -298,6 +302,7 @@ export function useTokens({ act, room, live, extraZones, layers, info, toast, zo
       onCreate={draft => void placePicked(view.seat, view.template, { ...draft, key: view.key })} onClose={close} />
     : view.kind === "template" ? <TokenDialog free={[]} start={null} zoneless initial={view.from} onCreate={draft => { setPlacing({ name: draft.name, atk: draft.atk, def: draft.def, artId: draft.artId ?? view.from?.artId, position: draft.position, left: view.from?.left ?? 1 }); close(); }} onClose={close} />
     : card?.token ? <TokenPopover card={card} editable={owns(view.seat) || (live && isCreator(card))} free={freeKeys(view.seat, MAIN)} art={info(card.token.artId)}
+      onCounter={delta => void act({ type: "twin.counters", actorSeat: actor(view.seat), seat: view.seat, cardRef: card.ref, delta })}
       onTurn={() => turn(view.seat, card)} onStats={(atk, def) => setStats(view.seat, card, atk, def)} onMove={key => moveTo(view.seat, card, key)} onRemove={() => remove(view.seat, card)} onClose={close} /> : null : null;
   const node = <>
     {placing && canPlace ? <TokenBar template={placing} suggestions={suggestions} onPick={pick} onCustom={() => customize()} onCancel={() => setPlacing(null)}
@@ -466,9 +471,9 @@ function TokenDialog({ free, start, zoneless, modal, zone, initial, onCreate, on
   </PopupFrame>;
 }
 
-function TokenPopover({ card, editable, free, art, onTurn, onStats, onMove, onRemove, onClose }: {
+function TokenPopover({ card, editable, free, art, onCounter, onTurn, onStats, onMove, onRemove, onClose }: {
   card: TwinCard; editable: boolean; free: ZoneKey[]; art: CardInfo | undefined;
-  onTurn: () => void; onStats: (atk: number, def: number) => void; onMove: (key: ZoneKey) => void; onRemove: () => void; onClose: () => void;
+  onCounter: (delta: 1 | -1) => void; onTurn: () => void; onStats: (atk: number, def: number) => void; onMove: (key: ZoneKey) => void; onRemove: () => void; onClose: () => void;
 }) {
   const [target, setTarget] = useState<ZoneKey | "">("");
   const token = card.token!; const defense = card.position === "defense";
@@ -481,6 +486,7 @@ function TokenPopover({ card, editable, free, art, onTurn, onStats, onMove, onRe
       <h3 data-testid="token-title">{cardName(card, art)}</h3>
       <p className={t.chosen}>Token · {defense ? "Defense" : "Attack"} position · ATK {token.atk} / DEF {token.def}</p>
       {editable ? <>
+        <CountersRow count={card.counters ?? 0} onChange={onCounter} />
         <div className={t.row}>
           <button type="button" className={`${s.btn} ${s.sm}`} onClick={onTurn} data-testid="token-turn">{defense ? "Switch to Attack" : "Switch to Defense"}</button>
           <button type="button" className={`${s.btn} ${s.sm}`} onClick={() => { onRemove(); }} data-testid="token-remove">Remove token</button>

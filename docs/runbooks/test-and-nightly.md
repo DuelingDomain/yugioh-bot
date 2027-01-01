@@ -14,14 +14,15 @@ At 03:17 UTC the default-branch schedule selects every app, engine, legacy, surr
 
 ## Purpose
 
-**Full Suite** starts at the same time as the gate on each main push and reports regressions outside the gate's selection. A regression from combining closely spaced engine merges can reach production before Full Suite reports, typically within 10–15 minutes of the push. Inspect `ci-full-suite-red` and dispatch **Deploy** with `rollback=true` and the previous healthy SHA if production is affected. See [Deploy](deploy.md) and [image rollback](../deployment/vm-runbook.md#image-rollback).
+**Full Suite** checks the confirmed production SHA after Deploy completes. Regressions outside the gate's selection can reach production before Full Suite reports. The workflow revision and current main tip may differ from the tested SHA. Check the successful `Deploy over SSH` step and the resolved SHA in the same attempt's validation step. Inspect `ci-full-suite-red` and dispatch **Deploy** with `rollback=true` and the previous healthy SHA if production is affected. See [Deploy](deploy.md) and [image rollback](../deployment/vm-runbook.md#image-rollback).
 
 ## Schedule & triggers
 
 | Trigger | What runs |
 |---|---|
 | Pull request | Affected test groups; docs-only skips tests |
-| Push to `main` | **Test** runs affected checks with engine smoke on trusted engine pushes and exact PR proof reuse on eligible non-engine pushes. It prepares the deploy artifacts. **Full Suite** runs every regular test group independently, including pinned, surrender, legacy, differential, native ASan/UBSan and nduel golden hashes, plus the production dry run. |
+| Push to `main` | **Test** runs affected checks with engine smoke on trusted engine pushes and exact PR proof reuse on eligible non-engine pushes. It prepares the deploy artifacts. |
+| Deploy completes on `main` with successful SSH | **Full Suite** runs every regular test group independently, including pinned, surrender, legacy, differential, native ASan/UBSan and nduel golden hashes, plus the production dry run. |
 | Schedule `17 3 * * *` (daily 03:17 UTC) | Every test group, production dry run and `nduel-nightly` |
 | Manual | Inputs `nightly` (default true), `new_card_smoke`, `nduel_seeds` (default 100) |
 
@@ -29,7 +30,7 @@ At 03:17 UTC the default-branch schedule selects every app, engine, legacy, surr
 
 ## What it changes
 
-A failing **Full Suite** opens or updates one issue labeled `ci-full-suite-red`, with the short SHA, failed jobs, run link and manual rollback steps. A later green main run closes it. Rollback requires an operator. Nightly failures open their own deduplicated issue and upload `nduel-status-<leg>`. New-card smoke writes the sticky PR report.
+A failing **Full Suite** opens or updates one issue labeled `ci-full-suite-red`, with the short SHA, failed jobs, run link and manual rollback steps. Only results for the latest confirmed production SHA change the issue. A green result for that SHA closes it, even if main has advanced. Rollback requires an operator. Nightly failures open their own deduplicated issue and upload `nduel-status-<leg>`. New-card smoke writes the sticky PR report.
 
 ## Depends on
 
@@ -52,7 +53,7 @@ Local fuzz: `bash packages/duel-server/scripts/run-nduel.sh` (needs the built co
 ```bash
 gh run list -R DuelingDomain/yugioh-bot --workflow test.yml --event schedule --limit 7
 gh run list -R DuelingDomain/yugioh-bot --workflow test.yml --branch main --event push --limit 5
-gh run list -R DuelingDomain/yugioh-bot --workflow full-suite.yml --branch main --event push --limit 5
+gh run list -R DuelingDomain/yugioh-bot --workflow full-suite.yml --branch main --event workflow_run --limit 5
 ```
 
 ## When it fails
@@ -68,7 +69,7 @@ In the 2026-10-24 audit, nightly had been red since 10-20. Legs `n2` and `n3` in
 
 ## Cost/limits
 
-Public repo runners. Nightly legs have a 240-minute limit. Newer main pushes cancel superseded main Test and Full Suite runs in their own groups. The nightly schedule has separate concurrency.
+Public repo runners. Nightly legs have a 240-minute limit. Main Test finishes the running gate and keeps only the newest pending push, which contains the older ones. Reruns use their own group and cannot replace it. Each confirmed Deploy attempt gets an independent Full Suite, including manual rollbacks and releases with later reporting failures. The suite yields to active releases for up to three one-minute waits, then runs even if releases continue. New pushes and skipped deployments cannot cancel it. Nightly runs independently.
 
 ## New-card smoke
 

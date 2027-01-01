@@ -38,8 +38,9 @@
 .liveBadge { position: absolute; left: 10px; top: 10px; z-index: 3; display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px;
   border: 1px solid var(--duel-rule-lo); border-radius: 999px; background: rgb(var(--p0-rgb)/0.68); color: var(--duel-ink-2); font-size: 12px; letter-spacing: 0.03em; pointer-events: none; }
 .liveBadge i { width: 7px; height: 7px; border-radius: 50%; background: var(--duel-ok); }
-/* A small camera tile: "Live" alone, so the badge does not run into Expand. */
-@container seat (max-width: 220px) { .liveSource { display: none; } }
+/* A small camera tile: "Live" alone, so the badge does not run into the camera buttons. */
+@container seat (max-width: 520px) { .liveSource { display: none; } }
+@container seat (max-width: 215px) { .liveBadge { gap: 0; padding: 0 7px; font-size: 0; } }
 
 /* The centred view on an empty stage. */
 .hero { position: absolute; inset: 0; display: grid; place-items: center; place-content: safe center; overflow: auto; padding: 16px; }
