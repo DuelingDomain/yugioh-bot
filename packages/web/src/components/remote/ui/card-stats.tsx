@@ -17,7 +17,12 @@ const FIELD_ZONES = new Set(["monster", "extra-monster"]);
 export function statsOf(card: TwinCard, info: CardInfo | undefined): CardStats | null {
   if (!card.faceUp || !FIELD_ZONES.has(card.zone)) return null;
   if (card.token) return { atk: show(card.token.atk), def: show(card.token.def) };
-  if (!cardCode(card) || !info || !hasBattleStats(info)) return null;
+  return cardCode(card) ? printedStats(info) : null;
+}
+
+/** Also used for a local camera read, where no board card or zone exists. */
+export function printedStats(info: CardInfo | undefined): CardStats | null {
+  if (!info || !hasBattleStats(info)) return null;
   return isLinkInfo(info) ? { atk: show(info.atk), ...(info.level ? { rating: `L${info.level}` } : {}) } : { atk: show(info.atk), def: show(info.def) };
 }
 

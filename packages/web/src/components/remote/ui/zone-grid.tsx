@@ -54,8 +54,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, ro
     const refresh=()=>{const next=readCalibration?.(seat);setRemoteCalibration(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);};
     refresh();const timer=setInterval(refresh,500);return()=>clearInterval(timer);
   },[own,seat,readCalibration]);
-  // Website Tap mode publishes the mat separately from the Auto-detect controls.
-  const calibration = own ? grid.calibration ?? ownMatOf(seat) : remoteCalibration;
+  const calibration = own ? grid.calibration ?? grid.preview ?? ownMatOf(seat) : remoteCalibration;
   // Own feed: the shared rule (zones placed on the mat). Others: any grid the owner shares.
   const calibrated = own ? !!grid.placed : !!calibration;
   const gridFormat = spectator?.format ?? grid.format;
@@ -107,7 +106,6 @@ export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, ro
   if (skinned) return <>
     <PharaohOverlaySvg projected={projected} matCorners={matCorners} skin={skin} opacity={overlayOpacity}
       glow={glow} occupied={occupied} openZones={openZones}
-      // Website Tap mode publishes the mat without the "placed" mark.
       guess={!calibrated && !(own && grid.placed === undefined && isPlacedCalibration(calibration))} frame={frame} className={s.zgrid}
       svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
     {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}
