@@ -58,7 +58,7 @@ import { VisionFeedbackSetting } from "@/components/settings/vision-feedback-set
 import { markTapStart, type TapTiming } from "./tap-timing";
 import { detectCards, isBestMatch, isClearRead, runUntilAbort, setFeedbackCapture, readerLoading, tapReadLimitMs, tapWasRetried, type FeedbackSource, type Guess, type PeekAnswer } from "./recognizer";
 import { SeatControls } from "./seat-controls";
-import { runMatChange, rememberOverlayBeforeAuto, takeOverlayBeforeAuto, forgetOverlayBeforeAuto } from "./mat-transition";
+import { runMatChange } from "./mat-transition";
 import { SeatPanel } from "./seat-panel";
 import { lpUndoState, type LpFrom } from "./lp-popover";
 import { collectRemoteDiagnostics } from "./remote-diagnostics";
@@ -743,37 +743,21 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const [zonesOn] = useGridPreference(playerId, true);
   // DuelCam 1v1 or solo, my own seat: the mat switches sit in my seat header (SeatControls), not in the top bar. A 3-way or 4-way table keeps Zones in the top bar (my seat can be a small tile).
   const ownControls = activityUi && mySeat >= 0 && !multi;
-  // DuelCam: Auto-detect on (the seat pill, Settings or the lobby) turns my zone overlay on; Auto-detect off puts the overlay back as it was before
-  // Auto-detect (off when not known). The first known value (page load) changes nothing.
-  // A camera or phone change can hide the detection for one render (undefined): that is no change.
-  const autoWas = useRef(autoDetect);
   const reportedAutoDetect = useRef(false);
   useEffect(() => {
     if (autoDetect !== true || reportedAutoDetect.current) return;
     reportedAutoDetect.current = true;
     void fetch("/api/remote/telemetry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feature: "autodetect_on" }) }).catch(() => undefined);
   }, [autoDetect]);
-  useEffect(() => {
-    if (!activityUi || autoDetect === undefined) return;
-    const was = autoWas.current; autoWas.current = autoDetect;
-    if (was === autoDetect) return;
-    // First known value: off means no Auto-detect session is running, so a saved overlay state from an old one is stale.
-    if (was === undefined) { if (!autoDetect) forgetOverlayBeforeAuto(playerId); return; }
-    runMatChange("overlay", () => {
-      if (autoDetect) { rememberOverlayBeforeAuto(readGridPref(true, playerId), playerId); writeGridPref(true, true, playerId); }
-      else writeGridPref(true, takeOverlayBeforeAuto(playerId), playerId);
-    });
-  }, [activityUi, autoDetect, playerId]);
-  /** The Overlay switch (seat header, top bar and G): the zone grid on my camera, with a short fade in DuelCam. A change while Auto-detect is on is what Auto-detect off keeps. */
+  /** The Overlay switch (seat header, top bar and G): the zone grid on my camera, with a short fade in DuelCam. Off until the player turns it on. */
   // The value a running fade will write: two fast toggles flip this value, not the saved one that the fade has not written yet.
   const overlayPending = useRef<boolean | null>(null);
   const toggleOverlay = useCallback(() => {
     const next = !(overlayPending.current ?? readGridPref(true, playerId));
-    if (activityUi && autoDetect) rememberOverlayBeforeAuto(next, playerId, true);
     if (!activityUi) { writeGridPref(true, next, playerId); return; }
     overlayPending.current = next;
     runMatChange("overlay", () => { writeGridPref(true, next, playerId); if (overlayPending.current === next) overlayPending.current = null; });
-  }, [activityUi, autoDetect, playerId]);
+  }, [activityUi, playerId]);
   /** A bot, manual or Scan mode seat has no camera to read: its board twin is the only view of its cards, so it stays on at a 1v1 table. So does every board while a zone click is the next step (token, give control).
    *  With no virtual board (the DuelCam Activity) no seat needs it: a zone is picked on the camera's zone grid or with the zone buttons in the token and give bars.
    *  A 3-way or 4-way table shows no virtual board, except my own seat with no webcam at all (there is nothing else to show) and a token or give target whose zones are not on the camera. A bot there shows the no-camera panel and its list of cards. */

@@ -261,14 +261,14 @@ export function GuidedSetupCoach({
       {step === 2 ? (
         <div className={s.body}>
           <div className={s.headingRow}>
-            <h2 className={s.title}>Align Playmat Zones</h2>
+            <h2 className={s.title}>Playmat Zones (optional)</h2>
           </div>
           <p className={s.copy}>
             Fit the zone grid to your live playmat, or continue in Tap mode if you use a blank mat.
           </p>
           <div className={s.statusRow}>
             <span className={`${s.badge} ${zonesReady ? s.badgeOk : ""}`}>
-              {zonesReady ? "Zones aligned & saved" : withoutZones ? "Tap mode selected (no zones)" : "Zones not aligned yet"}
+              {zonesReady ? "Zones aligned & saved" : withoutZones ? "Tap mode selected (no zones)" : "Optional"}
             </span>
           </div>
           <div className={s.actions}>

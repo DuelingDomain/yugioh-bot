@@ -27,7 +27,6 @@ import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity, remoteNavigate } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
-import { rememberOverlayBeforeAuto } from "./mat-transition";
 import d from "./table-drawer.module.css";
 
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
@@ -140,8 +139,6 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   useEffect(() => { if (auto) setAdvanced(true); }, [auto]);
   const playerId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
   const [zonesOn, setZonesOn] = useGridPreference(playerId, true);
-  // DuelCam: a change while Auto-detect is on is also what Auto-detect off keeps (same as the Overlay switch in my seat header).
-  const setOverlay = (on: boolean) => { if (activity && auto) rememberOverlayBeforeAuto(on, playerId, true); setZonesOn(on); };
   const [opponentsOn, setOpponentsOn] = useGridPreference(playerId, false);
   const hub = useVideoHub();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
@@ -155,9 +152,10 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
   // DuelCam Activity: the zone rows show in Tap mode too, so zones can always be turned on, set up and styled.
   const zoneRows = auto || activity ? <>
     <Row label={activity ? "Overlay" : "Show zone grid"} keys="G" note={zonesOn ? activity ? "The zone grid shows on your camera." : "Shows where your zones are." : "Hidden on my webcam."} testId="zone-grid-row">
-      <Switch on={zonesOn} onChange={setOverlay} label={activity ? "Overlay" : "Show zone grid"} testId="zone-grid-toggle" /></Row>
+      <Switch on={zonesOn} onChange={setZonesOn} label={activity ? "Overlay" : "Show zone grid"} testId="zone-grid-toggle" /></Row>
+    {/* The alignment tools take space only while the overlay is on. */}
     {/* DuelCam: Fit and Adjust opened the same screen, so one row opens it. */}
-    {activity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
+    {!zonesOn ? null : activity ? <><Row label="Playmat zones" note={canZones ? "Auto-fit, flip, or drag zones over your mat." : "Needs your camera video."} testId="zone-grid-setup-row">
       <button type="button" className={d.mini} disabled={!canZones} data-testid="zone-grid-adjust" onClick={calibrate}>Set up zones</button></Row>
     {/* Playmat overlay look: opacity and style. Browser-local. */}
     <div className={d.row} data-row="" data-testid="mat-overlay-row"><MatOverlayControls /></div></> : <>
@@ -253,16 +251,17 @@ function CameraSourceCard({ room }: { room: RemoteRoom }) {
 }
 
 /** Playmat Setup card: direction (facing you or overhead), flip, a sideways mat, and Set up zones (the zone studio). */
-function PlaymatCard({ onClose, onRunGuidedSetup, guidedBusy }: { onClose?: () => void; onRunGuidedSetup?: () => void; guidedBusy?: boolean }) {
+function PlaymatCard({ playerId, onClose, onRunGuidedSetup, guidedBusy }: { playerId: number | undefined; onClose?: () => void; onRunGuidedSetup?: () => void; guidedBusy?: boolean }) {
   const hub = useVideoHub(), grid = useZoneGrid();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
   const canZones = hasCamera && !!grid.calibrate;
+  const [zonesOn] = useGridPreference(playerId, true);
   return <Bento id="playmat" title="Playmat Setup">
-    {hasCamera && grid.setCalibration ? <FieldOrientationSettings compact calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} />
+    {!zonesOn ? <p className={d.bentoNote}>Optional. Turn on the zone overlay (G) to line it up with your mat.</p> : hasCamera && grid.setCalibration ? <FieldOrientationSettings compact calibration={grid.calibration} defaultSide={grid.defaultSide} onChange={grid.setCalibration} />
       : <p className={d.bentoNote}>Turn your camera on to set the playmat direction and zones.</p>}
     <div className={d.btns}>
-      <button type="button" className={d.bentoBtn} disabled={!canZones} data-testid="zone-grid-adjust" onClick={() => { grid.calibrate?.(); closeOnPhone(onClose); }}>
-        <Icon name="grid" />Set up zones</button>
+      {zonesOn ? <button type="button" className={d.bentoBtn} disabled={!canZones} data-testid="zone-grid-adjust" onClick={() => { grid.calibrate?.(); closeOnPhone(onClose); }}>
+        <Icon name="grid" />Set up zones</button> : null}
       {onRunGuidedSetup ? <button type="button" className={d.bentoBtn} disabled={guidedBusy} data-testid="run-guided-setup" onClick={onRunGuidedSetup}>
         {guidedBusy ? "Opening…" : "Run Guided Setup again"}</button> : null}
     </div>
@@ -376,6 +375,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
   const [companion] = useState(companionCameraMode);
   const playing = room.mySeat >= 0;
   const userId = room.seats.find(seat => seat.seat === room.mySeat)?.userId ?? undefined;
+  const [overlayShown] = useGridPreference(userId, true);
   const [guidedBusy, setGuidedBusy] = useState(false);
   const [guidedError, setGuidedError] = useState<string | null>(null);
   const runGuidedSetup = useCallback(async () => {
@@ -453,8 +453,8 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
     <div ref={body}>
       {grouped ? <div className={d.bentoGrid} data-testid="settings-cards">
         <CameraSourceCard room={room} />
-        <PlaymatCard onClose={onClose} onRunGuidedSetup={userId !== undefined ? () => void runGuidedSetup() : undefined} guidedBusy={guidedBusy} />
-        <Bento id="overlay" title="Overlay HUD"><MatOverlayControls chips /></Bento>
+        <PlaymatCard playerId={userId} onClose={onClose} onRunGuidedSetup={userId !== undefined ? () => void runGuidedSetup() : undefined} guidedBusy={guidedBusy} />
+        {overlayShown ? <Bento id="overlay" title="Overlay HUD"><MatOverlayControls chips /></Bento> : null}
       </div> : <>
       <Group id="camera" title="Camera">
         {playing ? <CameraRows room={room} setup={setup} /> : null}

@@ -1126,8 +1126,8 @@ test.describe("remote lobby camera step", () => {
       });
       for (const page of [a, b]) await expect(async () => { await page.goto(`/duels/remote/${slug}`); await expect(page.getByTestId("setup-coach")).toBeVisible({ timeout: 15_000 }); }).toPass({ timeout: 90_000 });
       // Bob has not turned his camera on: step 1 is where he is, and the host sees it.
-      await expect(b.getByTestId("setup-coach")).toContainText("Step 1 of 3");
-      await expect(a.getByTestId("setup-status-1")).toContainText("Step 1 of 3: Camera", { timeout: 30_000 });
+      await expect(b.getByTestId("setup-coach")).toContainText("Step 1 of 2");
+      await expect(a.getByTestId("setup-status-1")).toContainText("Step 1 of 2: Camera", { timeout: 30_000 });
       await sizes(b, "lobby-steps-1-camera");
       // Even with browser permission, sharing requires an explicit choice in this room.
       const share = a.getByTestId("lobby-cam-start");
@@ -1138,7 +1138,10 @@ test.describe("remote lobby camera step", () => {
       await share.click();
       // Alice's camera shows video: she is on step 2. Tap mode starts without a zone grid.
       await expect.poll(() => a.getByTestId("lobby-cam-video").evaluate((el: HTMLVideoElement) => el.videoWidth > 0)).toBe(true);
-      await expect(a.getByTestId("setup-coach")).toContainText("Step 2 of 3");
+      await expect(a.getByTestId("setup-coach")).toContainText("Step 2 of 2");
+      // The zone overlay is off until the player turns it on; only then its tools are there.
+      await expect(a.getByTestId("lobby-zones-toggle")).toHaveAttribute("aria-pressed", "false");
+      await a.getByTestId("lobby-zones-toggle").click();
       await lobbySettings(a);
       await expect(a.getByTestId("lobby-cam-advanced")).toHaveCount(0);
       await a.getByRole("checkbox", { name: "Auto-detect cards" }).check();
@@ -1149,14 +1152,13 @@ test.describe("remote lobby camera step", () => {
       await expect(a.getByTestId("lobby-cam-zones")).toContainText("optional", { ignoreCase: true });
       await sizes(a, "lobby-steps-zones-optional");
       await a.keyboard.press("Escape");
-      // Without a card reader the check is skipped, so step 3 is next.
+      // Without a card reader the check is skipped: both steps are done and the setup card goes away.
       await expect.poll(() => held.length).toBeGreaterThan(0);
       release404 = true;
       for (const release of held) release();
-      await expect(a.getByTestId("setup-coach")).toContainText("Step 3 of 3");
-      await sizes(a, "lobby-steps-3-deck-ready");
+      await expect(a.getByTestId("setup-coach")).toHaveCount(0);
       await a.getByTestId("ready").click();
-      await expect(a.getByTestId("setup-coach")).toHaveAttribute("data-step", "done");
+      await expect(a.getByTestId("setup-coach")).toHaveCount(0);
       await expect(b.getByTestId("lobby-seat-0")).toHaveAttribute("data-ready", "true", { timeout: 30_000 });
       await sizes(a, "lobby-steps-done");
     } finally { await alice.close(); await bob.close(); }

@@ -61,7 +61,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
   const occupied = useMemo(() => new Set(tracks.map(track => track.zone)), [tracks]);
   const hintSlot = useContext(StageHintSlot);
   // The setup prompt of this camera moves to the stage until the zones are set, so nothing covers a small picture.
-  const stagePrompt = hintSlot && own && !calibration?.orientation && grid.setCalibration ? createPortal(<div className={s.zgstage} data-testid="stage-zone-prompt">
+  const stagePrompt = hintSlot && own && visible && !calibration?.orientation && grid.setCalibration ? createPortal(<div className={s.zgstage} data-testid="stage-zone-prompt">
     {activity ? null : <FieldOrientationSelect calibration={calibration} defaultSide={defaultSide} onChange={grid.setCalibration} />}
     {grid.calibrate ? <button type="button" className={s.fzbtn} onClick={grid.calibrate}>Set up playmat zones</button> : null}
   </div>, hintSlot) : null;

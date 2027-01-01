@@ -23,7 +23,7 @@ import { loadCards } from '../src/components/remote/ui/catalog';
 import { Feed } from '../src/components/remote/ui/feed';
 import * as videoHub from '../src/components/remote/ui/video-hub';
 import { publishOwnMat, setAutoPiles } from '../src/lib/remote/auto-piles';
-import { clearZoneGrid, currentZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference } from '../src/lib/remote/zone-grid';
+import { clearZoneGrid, currentZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference,writeGridPref } from '../src/lib/remote/zone-grid';
 import { createFieldCalibration, fieldZoneCells } from '@yugidraft/vision';
 import { useTokens } from '../src/components/remote/ui/token-ui';
 import { useLayers } from '../src/components/remote/ui/use-layers';
@@ -75,14 +75,14 @@ it.each([null, 'switch'] as const)('migrates the global detection choice once wi
 it('restores each player’s own and opponent grid choices independently', () => {
   const useGrids = (playerId:number) => [useGridPreference(playerId,true),useGridPreference(playerId,false)] as const;
   const own = renderHook(() => useGrids(4101));
-  expect(own.result.current.map(([on]) => on)).toEqual([true,true]);
-  act(() => own.result.current[0][1](false));
+  expect(own.result.current.map(([on]) => on)).toEqual([false,false]);
+  act(() => own.result.current[0][1](true));
   own.unmount();
   const next = renderHook(({playerId}) => useGrids(playerId),{initialProps:{playerId:4101}});
-  expect(next.result.current.map(([on]) => on)).toEqual([false,true]);
+  expect(next.result.current.map(([on]) => on)).toEqual([true,false]);
   next.rerender({playerId:4102});
-  expect(next.result.current.map(([on]) => on)).toEqual([true,true]);
-  localStorage.removeItem('dd-zone-grid:v1:4101:own');
+  expect(next.result.current.map(([on]) => on)).toEqual([false,false]);
+  localStorage.removeItem('dd-zone-overlay:v2:4101:own');
 });
 
 // Older cases here are about automatic piles; the default (off) has its own cases.
@@ -93,6 +93,7 @@ const placementCard=(ref='paper')=>{const {zone,...card}=monster(ref);return car
 const observed = (overrides: Partial<CorrectionObservation> = {}): CorrectionObservation => ({id:'outline',ref:'paper',zone:'monster',slot:1,faceDown:false,position:'attack',removed:false,resting:true,...overrides});
 
 it('only Auto-detect shows the grid, and both modes open the GY from the camera', async () => {
+  act(() => writeGridPref(true,true));
   vi.stubGlobal('ResizeObserver',class { observe() {} disconnect() {} });
   const noop=()=>{};
   const {result}=renderHookHub();

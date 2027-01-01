@@ -131,7 +131,8 @@ export function setHybridReaderEnabled(enabled: boolean) {
 export function setReaderSwitchAllowed(allowed: boolean) {
   if (load().readerSwitchAllowed === allowed) return;
   update({ readerSwitchAllowed: allowed });
-  if (allowed && load().hybridEnabled) updateReader(preferredReader(), true);
+  // Gone again (the seat or the flag is lost): the owner's Current choice stops at once too.
+  if (load().hybridEnabled) updateReader(preferredReader(), true);
 }
 /** For a seated player who is not the owner: an old "Current" choice goes, so nobody stays on it. */
 export function forgetSavedCurrentReader() {

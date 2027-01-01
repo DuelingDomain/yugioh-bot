@@ -29,6 +29,8 @@ it('defaults to hybrid (a saved current from before is ignored), keeps a later e
   expect(reloaded.cardReader()).toBe('hybrid');
   reloaded.setReaderSwitchAllowed(true);
   expect(reloaded.cardReader()).toBe('current');
+  reloaded.setReaderSwitchAllowed(false);
+  expect(reloaded.cardReader()).toBe('hybrid');
 });
 it.each(['hybrid','current'] as const)('query parameter forces %s independently of the stored choice',async reader=>{
   localStorage.setItem('dd-remote-card-reader',reader==='hybrid'?'current':'hybrid');history.replaceState(null,'',`/duels/remote/test?visionReader=${reader}`);
