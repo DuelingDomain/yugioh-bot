@@ -1,5 +1,6 @@
 "use client";
 
+import { DuelcamThemesButton } from "./duelcam-themes-button";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { REMOTE_FORMATS, normalizeRemoteFormat, previousYgoPhase, remoteOwnFirstPending, type RemoteRoom } from "@yugidraft/shared/remote";
 import { fieldZoneAt, onMat, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
@@ -363,6 +364,7 @@ function SpectatorTable({ room, video }: { room: RemoteRoom; video: SpectatorVid
         {timer}
         <span className={v.watching} data-testid="spectator-count">{room.spectatorCount ?? 0} watching</span>
         <span className={s.sp} />
+        <DuelcamThemesButton className={s.tb} labelClassName={s.lbl} />
         {actions}
         <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={layers.layer === "log"} data-layer-opener data-testid="log-button" onClick={event => layers.toggle("log", event.currentTarget)}><Icon name="log" /><span className={s.lbl}>Log</span></button>
         <a className={`${s.tb} ${v.leave}`} href={remotePath("/duels")} data-testid="spectator-leave" onClick={() => void stopWatching(room.slug)}>Stop watching</a>

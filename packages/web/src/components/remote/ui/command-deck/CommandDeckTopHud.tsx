@@ -1,5 +1,6 @@
 "use client";
 
+import { DuelcamThemesButton } from "../duelcam-themes-button";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useActivityTableSlot, type ActivityLeave } from "@/lib/activity/table-slot";
 import { DuelTimer } from "../chrome";
@@ -245,7 +246,7 @@ export function CommandDeckTopHud({
         ) : null}
       </div>
 
-      {/* Top-Right Glass Cluster: [Focus | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Settings */}
+      {/* Top-Right Glass Cluster: [Focus | Split] (1v1 only) + History + Give Card + Zones + Field? + Activity + Themes + Settings */}
       <div className={cd.hudCluster} data-dc="hud" data-testid="cd-hud-right">
         <details ref={players} className={cd.seatActions}><summary className={cd.hudBtn} aria-label="Player camera, hand and piles" title="Player camera, hand and piles">Players<Icon name="chev" className={cd.chevDown} /></summary><div className={cd.seatActionsPanel} data-dc="card" data-cd-seat-actions="" /></details>
         {layout1v1 ? (
@@ -366,21 +367,24 @@ export function CommandDeckTopHud({
 
         {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} hud={{ row: cd.hudActions, button: cd.hudBtn, label: cd.actionLabel }} /> : null}
 
-        {viewer ? viewer.end : <button
-          type="button"
-          className={cd.hudBtn}
-          aria-haspopup="dialog"
-          aria-expanded={settingsOpen}
-          aria-label="Settings"
-          aria-keyshortcuts=","
-          title="Settings (press ,)"
-          data-layer-opener
-          data-testid="settings-button"
-          onClick={event => onSettings?.(event.currentTarget)}
-        >
-          <Icon name="gear" />
-          <span className={cd.actionLabel}>Settings</span>
-        </button>}
+        <div className={cd.themeActions}>
+          <DuelcamThemesButton className={cd.hudBtn} labelClassName={cd.actionLabel} />
+          {viewer ? viewer.end : <button
+            type="button"
+            className={cd.hudBtn}
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            aria-label="Settings"
+            aria-keyshortcuts=","
+            title="Settings (press ,)"
+            data-layer-opener
+            data-testid="settings-button"
+            onClick={event => onSettings?.(event.currentTarget)}
+          >
+            <Icon name="gear" />
+            <span className={cd.actionLabel}>Settings</span>
+          </button>}
+        </div>
       </div>
     </header>
   );

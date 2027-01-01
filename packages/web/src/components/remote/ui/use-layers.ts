@@ -61,6 +61,8 @@ export function useLayers(keepEscape?: () => boolean, options?: { dismissCardOnF
       target.focus({ preventScroll: true });
     });
     function key(event: KeyboardEvent) {
+      // Native modal dialogs handle Escape and Tab while the drawer behind them is inert.
+      if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
       const root = document.querySelector<HTMLElement>(`[data-layer="${layerRef.current}"]`); if (!root) return;
       // A pushed drawer leaves Escape to a pick or a prompt that is active on the table.
       if (event.key === "Escape" && pushed(root) && keepEscape?.()) return;

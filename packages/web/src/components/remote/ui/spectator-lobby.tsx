@@ -1,5 +1,6 @@
 "use client";
 
+import { DuelcamThemesButton } from "./duelcam-themes-button";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -115,6 +116,7 @@ export function SpectatorLobby({ ctl, room, video }: { ctl: RoomController; room
           </ul>
           <div className={g.headActions}>
             <span className={v.badge} data-testid="spectator-badge">Spectator</span>
+            <DuelcamThemesButton className={g.dockButton} />
             {activity ? <activity.Actions variant="sheet" /> : null}
           </div>
         </header>
