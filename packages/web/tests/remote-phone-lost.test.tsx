@@ -55,8 +55,33 @@ it("offers no new QR without phoneCameraAllowed, and tells the others only whose
   expect(screen.getByTestId("phone-lost-webcam")).toBeTruthy();
   cleanup();
 
+  // A first code that nobody scanned is not a stopped camera.
+  hub.current = video(false, [{ ...phone, id: "new", paired: false }]);
+  render(table(room));
+  act(() => { vi.advanceTimersByTime(20_000); });
+  expect(screen.queryByTestId("phone-lost")).toBeNull();
+  cleanup();
+
+  hub.current = video(false);
   render(table({ ...room, mySeat: 1 }));
   act(() => { vi.advanceTimersByTime(3_100); });
   expect(screen.getByTestId("phone-lost-0").textContent).toBe("Alice's camera stopped");
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+it("does not call the saved camera choice ready while the first roster read fails", async () => {
+  const real = await vi.importActual<typeof import("../src/components/remote/ui/video-hub")>("../src/components/remote/ui/video-hub");
+  const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  let latest!: ReturnType<typeof real.useVideoHub>;
+  function Probe() { latest = real.useVideoHub(); return null; }
+  render(<real.VideoHubProvider room={{ ...room, slug: "no-roster", solo: true }}><Probe /></real.VideoHubProvider>);
+  await act(async () => { await new Promise(done => setTimeout(done, 50)); });
+  expect(fetch).toHaveBeenCalled();
+  expect(latest.rosterReady).toBe(false); // The table and the lobby start no webcam yet.
+
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ phones: [], modes: [{ seat: 0, mode: "phone" }] })));
+  await act(async () => { await latest.refreshPhones(); });
+  expect(latest.rosterReady).toBe(true);
+  expect(latest.phoneMode?.(0)).toBe(true);
 });

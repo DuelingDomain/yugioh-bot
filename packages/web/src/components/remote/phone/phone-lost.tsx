@@ -19,7 +19,8 @@ const FIRST_PICTURE_MS = 15_000;
 /**
  * The camera of this seat is a phone that sends no picture. Once true it stays true until a picture comes back or the
  * seat takes another camera, so a new QR code (which replaces the pair) does not take the card away. A new QR that
- * nobody scans raises it too: the server drops the old phone as soon as the code is made.
+ * nobody scans raises it too, if it replaced a connected phone: the server drops that phone as soon as the code is made.
+ * A first code that nobody has scanned is not a stopped camera.
  */
 function useStoppedPhone(seat: number, active: boolean): { stopped: boolean; pair?: PhoneMember } {
   const hub = useVideoHub();
@@ -39,11 +40,11 @@ function useStoppedPhone(seat: number, active: boolean): { stopped: boolean; pai
     if (!pair.paired) waiting.current.add(pair.id);
     else if (!missing && connected) waiting.current.delete(pair.id);
   }, [phone, pair?.id, pair?.paired, missing, connected]); // eslint-disable-line react-hooks/exhaustive-deps
-  const due = active && connected && !!pair && missing !== null;
+  const due = active && connected && !!pair && (pair.paired || worked.current) && missing !== null;
   useEffect(() => {
     if (!due) return;
-    // A code that replaced a working phone has already stopped its picture; a first code gets time to be scanned.
-    const first = pair!.paired ? waiting.current.has(pair!.id) : !worked.current;
+    // A code that replaced a working phone has already stopped its picture: no extra time for it.
+    const first = pair!.paired && waiting.current.has(pair!.id);
     const delay = first ? FIRST_PICTURE_MS : missing === "frozen" ? 0 : STOPPED_MS;
     const timer = setTimeout(() => setLost(true), delay);
     return () => clearTimeout(timer);
