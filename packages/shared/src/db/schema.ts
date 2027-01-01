@@ -1828,6 +1828,13 @@ function migrateCreatorAccess(db: Database.Database) {
 }
 
 function migrateRemoteDuels(db: Database.Database) {
+  // The ws relay reads these, and it can start before web does. Added here so the deploy's migration brings them first.
+  // Web still makes the table; older code names its columns, so a rollback works with them.
+  if (db.prepare("select 1 from sqlite_master where type='table' and name='remote_phone_pairs'").get()) {
+    addColumnIfMissing(db, "remote_phone_pairs", "follow_of", "text");
+    addColumnIfMissing(db, "remote_phone_pairs", "consent_slug", "text");
+    addColumnIfMissing(db, "remote_phone_pairs", "unconfirmed", "integer");
+  }
   // Pairing tables are web-owned. Associate new buckets with rooms so retention can remove them.
   if (db.prepare("select 1 from sqlite_master where type='table' and name='remote_phone_attempts'").get()) {
     addColumnIfMissing(db, "remote_phone_attempts", "slug", "text");

@@ -4,7 +4,7 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], source: "clerk" as "clerk" | "discord_activity" }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], failRoom: "", duringList: null as null | (() => void), removals: 0, slowRemoval: 0, source: "clerk" as "clerk" | "discord_activity" }));
 vi.mock("@/lib/session-identity", async () => {
   const { sessionFixture } = await import("./fixtures/session"); const base = sessionFixture(state.auth);
   return { resolveSessionIdentity: async () => {
@@ -16,18 +16,23 @@ vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unus
 // No SFU here: room making and participant removal are no-ops.
 vi.mock("@/lib/remote/spectator-server", () => ({ makeRoomForPlayer: async () => undefined }));
 vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof import("livekit-server-sdk")>(),
-  RoomServiceClient: class { async updateParticipant() {} async removeParticipant() {} async listParticipants() { return state.participants.map(identity => ({ identity })); } } }));
+  RoomServiceClient: class {
+    // "*first": the room that asks first is the one whose video server calls fail.
+    async updateParticipant(room: string) { if (state.failRoom === "*first") state.failRoom = room; if (room === state.failRoom) throw new Error("video server down"); }
+    async removeParticipant() { state.removals++; await new Promise(resolve => setTimeout(resolve, state.slowRemoval)); }
+    async listParticipants() { state.duringList?.(); return state.participants.map(identity => ({ identity })); }
+  } }));
 
 const GUILD = "cam-guild";
 beforeEach(() => {
-  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.source = "clerk";
+  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.failRoom = ""; state.duringList = null; state.removals = 0; state.slowRemoval = 0; state.source = "clerk";
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
-  for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
+  for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, OWNER_USER_IDS: "101", REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
     WS_INTERNAL_SECRET: "desktop-camera-secret", LIVEKIT_URL: "ws://127.0.0.1:7880", LIVEKIT_API_KEY: "devkey", LIVEKIT_API_SECRET: "secret" })) vi.stubEnv(key, value);
   state.auth.mockResolvedValue({ user: { id: "101", name: "Yugi" } });
 });
-afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); });
+afterEach(() => { state.db?.close(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 /** A DuelCam (voice-channel) table where user 101 sits and just checked in from the Activity. */
 function activityTable(instance: string) {
@@ -36,7 +41,7 @@ function activityTable(instance: string) {
   state.db!.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) select id,101,? from remote_tables where slug=?").run(Date.now(), slug);
   return slug;
 }
-const json = (path: string, method: string, body?: unknown) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+const json = (path: string, method: string, body?: unknown, headers?: Record<string, string>) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
 const ctx = (slug: string) => ({ params: Promise.resolve({ slug }) });
 
 it("a 2-minute desktop link connects with no code, works once, and a remembered PC joins the next table until it is forgotten", async () => {
@@ -53,7 +58,13 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect(link.expiresAt - before).toBeGreaterThan(110_000); expect(link.expiresAt - before).toBeLessThanOrEqual(120_000 + 1000);
   const redeem = (slug: string, body: Record<string, string>) => connect(json(`/api/remote/${slug}/phone/connect`, "POST", body), ctx(slug));
   // The page first shows whose seat and which table; the preview does not use up the link.
-  expect(await (await redeem(first, { preview: link.token })).json()).toEqual({ table: first, seat: 0, name: "Yugi", kind: "desktop", trusted: false });
+  expect(await (await redeem(first, { preview: link.token })).json()).toEqual({ table: first, seat: 0, name: "Yugi", kind: "desktop", trusted: false, recorded: false, duelcamThemes: true });
+  // The phone page does not take a webcam link; the link stays unused for the webcam page.
+  for (const body of [{ preview: link.token }, { pair: link.token }]) {
+    const refused = await connect(json(`/api/remote/${first}/phone/connect`, "POST", body, { "x-camera-page": "phone" }), ctx(first));
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).code).toBe("CAMERA_LINK_DESKTOP");
+  }
   const joined = await redeem(first, { pair: link.token });
   expect(joined.status).toBe(200);
   const camera = await joined.json();
@@ -111,6 +122,159 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   vi.stubEnv("DISCORD_ACTIVITY_ENABLED", "0");
   expect((await device(json("/api/remote/camera-device", "POST", { action: "claim", credential }))).status).toBe(404);
   expect((await issue(json(`/api/remote/${next}/phone`, "POST", { kind: "desktop" }), ctx(next))).status).toBe(400);
+}, 20_000);
+
+/** A remembered PC whose camera runs at a DuelCam table. */
+async function rememberedPc() {
+  const { POST: issue } = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: connect } = await import("../app/api/remote/[slug]/phone/connect/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const post = async (body: Record<string, unknown>) => (await device(json("/api/remote/camera-device", "POST", body))).json();
+  const redeem = async (slug: string, token: string) => (await connect(json(`/api/remote/${slug}/phone/connect`, "POST", { pair: token }), ctx(slug))).json();
+  const slug = activityTable("instance-1");
+  const link = await (await issue(json(`/api/remote/${slug}/phone`, "POST", { kind: "desktop" }), ctx(slug))).json();
+  const { credential } = await post({ action: "remember", device: (await redeem(slug, link.token)).device });
+  const replace = () => issue(json(`/api/remote/${slug}/phone`, "POST", { kind: "desktop" }), ctx(slug));
+  return { slug, claim: () => post({ action: "claim", credential }), redeem, replace };
+}
+
+it("forgetting a PC reaches the ws relay for every table, also when the video server fails for one", async () => {
+  const { DELETE: forgetPcs } = await import("../app/api/remote/camera-devices/route");
+  const pc = await rememberedPc();
+  const second = activityTable("instance-2");
+  await pc.redeem(second, (await pc.claim()).token);
+  const rechecked: string[] = [];
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (new URL(url).pathname === "/internal/remote/video-revoked") rechecked.push(JSON.parse(init.body).slug);
+    return new Response(null, { status: 204 });
+  });
+  state.failRoom = "*first";
+  await forgetPcs(json("/api/remote/camera-devices", "DELETE"));
+  expect(rechecked.sort()).toEqual([pc.slug, second].sort());
+}, 20_000);
+
+it("forgetting a PC waits for the relay recheck of a camera link that was replaced a moment ago", async () => {
+  const { DELETE: forgetPcs } = await import("../app/api/remote/camera-devices/route");
+  const pc = await rememberedPc();
+  const asked: string[] = [], answered: string[] = [];
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (new URL(url).pathname !== "/internal/remote/video-revoked") return new Response(null, { status: 204 });
+    const { slug } = JSON.parse(init.body);
+    asked.push(slug);
+    await new Promise(resolve => setTimeout(resolve, 500)); // A slow relay.
+    answered.push(slug);
+    return new Response(null, { status: 204 });
+  });
+  state.slowRemoval = 500;
+  const replaced = pc.replace(); // The old camera is revoked; its cleanup is on its way.
+  await vi.waitFor(() => expect(asked).toEqual([pc.slug]), { interval: 5 });
+  expect(answered).toEqual([]);
+  await forgetPcs(json("/api/remote/camera-devices", "DELETE"));
+  expect(answered).toEqual([pc.slug]);
+  // One cleanup for the one pair: Forget joined the work that was running.
+  expect(asked).toEqual([pc.slug]);
+  expect(state.removals).toBe(1);
+  await replaced;
+}, 20_000);
+
+/** The ws relay as the web app sees it: `down` answers 503, and every other answer is recorded. */
+function relay() {
+  const ws = { down: 0, older: false, answered: [] as string[] };
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (new URL(url).pathname !== "/internal/remote/video-revoked") return new Response(null, { status: 204 });
+    if (ws.older) return new Response("Not found", { status: 404 }); // A ws server from before this endpoint.
+    if (ws.down > 0) { ws.down--; return new Response("down", { status: 503 }); }
+    ws.answered.push(JSON.parse(init.body).slug);
+    return new Response(null, { status: 204 });
+  });
+  return ws;
+}
+
+it("Revoke answers success only after the relay confirmed it, also when an earlier recheck failed", async () => {
+  const phone = await import("../app/api/remote/[slug]/phone/route");
+  const pc = await rememberedPc();
+  const revoke = () => phone.DELETE(json(`/api/remote/${pc.slug}/phone`, "DELETE"), ctx(pc.slug));
+  const ws = relay();
+  state.slowRemoval = 150; ws.down = 1; // The replaced camera: its recheck fails while LiveKit still works on it.
+  await pc.replace();
+  expect((await revoke()).status).toBe(200);
+  expect(ws.answered).toContain(pc.slug);
+
+  // A relay that stays down gives an honest error, and the next Revoke confirms it.
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  ws.down = 99; ws.answered.length = 0;
+  const failed = await revoke();
+  expect(failed.status).toBe(503);
+  expect((await failed.json()).code).toBe("PHONE_REVOKE_UNCONFIRMED");
+  ws.down = 0;
+  expect((await revoke()).status).toBe(200);
+  expect(ws.answered).toContain(pc.slug);
+
+  // A new link over a live camera asks the same way and warns; the retry has its own route and keeps the new link.
+  const { POST: retry } = await import("../app/api/remote/[slug]/phone/confirm-removal/route");
+  const again = () => retry(json(`/api/remote/${pc.slug}/phone/confirm-removal`, "POST", {}), ctx(pc.slug));
+  const roster = async () => (await phone.GET(json(`/api/remote/${pc.slug}/phone`, "GET"), ctx(pc.slug))).json();
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  ws.down = 99;
+  const link = await (await pc.replace()).json();
+  expect(link).toMatchObject({ token: expect.any(String), earlierCamera: "unconfirmed" });
+  expect((await roster()).unremoved).toMatchObject([{ slug: pc.slug }]);
+  // The companion has no roster: its camera answers carry the same warning, and drop it after the confirmation.
+  const { POST: companion } = await import("../app/api/remote/camera-device/route");
+  const live = (await pc.redeem(pc.slug, link.token)).device;
+  const follow = async () => (await companion(json("/api/remote/camera-device", "POST", { action: "follow", live }))).json();
+  expect(await follow()).toEqual({ state: "connected", slug: pc.slug, earlierCamera: "unconfirmed" });
+  expect((await again()).status).toBe(503);
+  ws.down = 0;
+  expect((await again()).status).toBe(200);
+  expect(await roster()).toMatchObject({ phones: [{ paired: true }] });
+  expect((await roster()).unremoved).toBeUndefined();
+  expect(await follow()).toEqual({ state: "connected", slug: pc.slug });
+
+  // An older ws server has no recheck: the same answer as before that endpoint.
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  ws.older = true;
+  expect((await revoke()).status).toBe(200);
+  ws.older = false;
+
+  // A video server that stalls holds the answer for 5 seconds at most; the removal goes on and clears its row.
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  state.slowRemoval = 6_500;
+  const started = Date.now();
+  expect((await revoke()).status).toBe(503);
+  expect(Date.now() - started).toBeLessThan(6_000);
+  await vi.waitFor(() => expect(state.db!.prepare("select count(*) from remote_phone_pairs where cleanup_pending=1").pluck().get()).toBe(0), { timeout: 5_000 });
+}, 30_000);
+
+it("Stop does not depend on another table's cleanup, and a repeat succeeds", async () => {
+  const phone = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const pc = await rememberedPc();
+  relay();
+  state.failRoom = `remote-${pc.slug}`; // The video server fails for the old table: its cleanup stays pending.
+  expect((await phone.DELETE(json(`/api/remote/${pc.slug}/phone`, "DELETE"), ctx(pc.slug))).status).toBe(503);
+  const second = activityTable("instance-2");
+  const link = await (await phone.POST(json(`/api/remote/${second}/phone`, "POST", { kind: "desktop" }), ctx(second))).json();
+  const camera = await pc.redeem(second, link.token);
+  const stop = () => device(json("/api/remote/camera-device", "POST", { action: "stop", device: camera.device }));
+  expect((await stop()).status).toBe(200);
+  expect((await stop()).status).toBe(200);
+  // The removal that still waits belongs to the first table: at the second one it is a warning that names the first.
+  const unremoved = async (slug: string) => (await (await phone.GET(json(`/api/remote/${slug}/phone`, "GET"), ctx(slug))).json()).unremoved;
+  expect(await unremoved(second)).toMatchObject([{ slug: pc.slug }]);
+  expect(await unremoved(pc.slug)).toMatchObject([{ slug: pc.slug }]);
+  expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=? and used_at is not null").pluck().all(pc.slug)).toEqual([1]);
+}, 20_000);
+
+it("a PC that is forgotten while its claim runs gets no link", async () => {
+  const pc = await rememberedPc();
+  state.db!.prepare("update remote_phone_pairs set used_at=used_at-60000").run(); // Past the join grace: the room is asked.
+  state.duringList = () => { state.db!.prepare("update remote_camera_devices set revoked_at=?").run(Date.now()); }; // Another process.
+  expect(await pc.claim()).toEqual({ state: "idle" });
+  expect(state.db!.prepare("select count(*) from remote_phone_pairs where used_at is null").pluck().get()).toBe(0);
 }, 20_000);
 
 it("a solo table gets a desktop link only for a Discord Activity request, and no remembered PC claims it without an Activity check-in", async () => {
@@ -240,10 +404,8 @@ it("a live camera follows its player between a voice table and a solo table with
   await setCameraMode(room(), 101, "webcam");
   const phone = await link(solo, "phone");
   expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
-  // A phone pair stays even when the seat's mode says webcam.
-  await setCameraMode(room(), 101, "webcam");
-  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
   const phoneDevice = (await redeem(solo, phone)).device;
+  expect((await follow(voiceCamera.device)).body).toEqual({ state: "busy", slug: solo });
   // A phone camera cannot follow.
   expect((await follow(phoneDevice)).status).toBe(401);
   await link(solo);

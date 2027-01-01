@@ -15,7 +15,10 @@ import { cardInfo, loadCards } from "./catalog";
 import { readSavedCamera, saveCamera, savedCameraIfPresent } from "./camera-choice";
 import { CAMERA_UNPLUGGED_MESSAGE, cameraErrorMessage, listCameras, openCamera, watchCameras } from "@/lib/remote/camera-hotplug";
 import { companionCameraMode } from "./companion-camera";
+import { phoneCameraAllowed } from "@/lib/remote/phone-access";
+import type { SetupView } from "@/lib/remote/setup-help";
 import { noteRosterRead } from "./roster-age";
+import phoneStyles from "@/components/remote/phone/phone.module.css";
 import { recognitionPriorsFor } from "@/lib/remote/recognition-priors";
 import { READ_CHECK_TIMEOUT_MS, checkDecklistReads, peekCandidates, scopePeek, scopeReadResult } from "@/lib/remote/read-check";
 import { optimizeRecognitionCapture, releaseCameraLock } from '@/lib/remote/camera-lock';
@@ -44,10 +47,16 @@ type Hub = {
   setRescanHandler(handler: ((from: number) => RescanReply) | null): void;
   /** False until the room's saved camera choice (phone, manual) has loaded. Do not start a camera before this is true. */
   rosterReady: boolean;
+  /** The last roster read. Only the hub reads it from the server. */
+  roster?: { help?: SetupView[]; modes: { seat: number; mode: string }[] };
   phones: PhoneMember[];
+  /** The ended table whose phone waits for my seat to ask for it ("Use my phone again"). */
+  phoneBack?: string;
   phoneScan: PhoneScan | null;
   clearPhoneScan(note?: string): void;
   manual(seat: number): boolean;
+  /** The seat's chosen camera is a phone. The choice outlives an expired or revoked QR. */
+  phoneMode(seat: number): boolean;
   refreshPhones(): Promise<unknown>;
   receivePhone(): Promise<void>;
   answerPhoneScan(note: string): void;
@@ -83,7 +92,19 @@ type Hub = {
   peerVision(seat: number): PeerVision | undefined;
   subscribePeerVision(listener: () => void): () => void;
   setFrozen(seat: number, frozen: boolean): void;
-  enableCamera(): Promise<void>;
+  /** Read this before a wait (a permission check), and give it to `enableCamera`: a phone chosen in between then wins. */
+  cameraPick(): number;
+  /** Call when the player asks for a phone, before the request: an open webcam start ends even if the roster is late. */
+  phonePicked(): void;
+  /**
+   * Sends a request that removes a camera of my seat. False: the server could not confirm it; the camera stays on screen
+   * and a message offers a retry. Every other failure throws. It reads the roster once, so the caller must not read it
+   * again; `read: false` is for a caller that reads it later, or never (an unconfirmed removal is still read).
+   */
+  removeCamera(send: () => Promise<Response>, read?: boolean): Promise<boolean>;
+  /** The answer to a new camera link: `earlierCamera: "unconfirmed"` warns at once, before the next roster read. */
+  warnEarlierCamera?(slug: string, answer: { earlierCamera?: string }): void;
+  enableCamera(pick?: number): Promise<void>;
   /** Leave manual or phone mode and start this device's webcam. */
   useWebcam(): Promise<void>;
   disableCamera(): Promise<void>;
@@ -112,11 +133,13 @@ type Hub = {
 };
 const emptyBacks:FieldBack[]=[];
 const noop = async () => undefined;
+/** A camera removal the server has not confirmed. `slug`: the table it belongs to. */
+type PendingRemoval = PhoneMember & { slug?: string };
 /** One budget for the decklist check and the feed owner's closed read together, counted from the start of the local read. A later caller deadline (a cold reader waits up to 20 s) only shortens it. */
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
 const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
-const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, shareLobbyCamera: () => undefined, unrelayed: () => false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
+const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, phoneMode: () => false, cameraPick: () => 0, phonePicked: () => undefined, removeCamera: async send => (await send()).ok, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, shareLobbyCamera: () => undefined, unrelayed: () => false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
   read: async () => ({ guesses: [], reader: "none", frames: 0, note: "" }), askAi: async () => ({ status: "off", note: "" }), recordFeedback: async () => ({ ok: false, note: "" }),
@@ -146,19 +169,66 @@ const HIDDEN_ROSTER_MS = 5000;
 
 export function VideoHubProvider({ room, children }: { room: RemoteRoom; children: ReactNode }) {
   const solo = room.solo;
-  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
+  // Only a player who may pair a phone waits for a good roster read. For all others a failed read counts as read.
+  const phoneUser = phoneCameraAllowed(room);
+  const rosterSeen = useRef(false);
+  // A new link said that the earlier camera is not confirmed off. Only a roster read that began later can take it back.
+  const [warned, setWarned] = useState<{ slug: string; after: number } | null>(null);
+  const reads = useRef(0);
+  const warnEarlierCamera = useCallback((slug: string, answer: { earlierCamera?: string }) => {
+    if (answer.earlierCamera === "unconfirmed") setWarned({ slug, after: reads.current });
+  }, []);
+  // The only read of this key: SWR sends a retry to one registration, and one without a fetcher would lose it.
+  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[];help?:SetupView[];phoneBack?:string;unremoved?:PendingRemoval[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
+    const read = ++reads.current;
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
-    // A server or gateway failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
-    if (response.status >= 500 || response.status === 429) throw new Error(`Camera roster unavailable (${response.status})`);
-    if (!response.ok) return {phones:[],modes:[]};
+    // A server, gateway or timeout failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
+    if (response.status >= 500 || response.status === 429 || (response.status === 408 && rosterSeen.current)) throw new Error(`Camera roster unavailable (${response.status})`);
+    if (!response.ok) {
+      // A first read that fails says nothing about the saved phone choice.
+      if (phoneUser && !rosterSeen.current) throw new Error(`Camera roster unavailable (${response.status})`);
+      return {phones:[],modes:[]};
+    }
     const data = await response.json();
+    rosterSeen.current = true;
     noteRosterRead(room.slug);
+    if (!data.unremoved?.length) setWarned(old => old && old.slug === room.slug && read > old.after ? null : old);
     return data;
   // A hidden lobby page still reads, slowly: the player may be fixing their webcam in another window.
   // In the lobby the others' setup steps ride on this poll. SWR's default 2 s dedupe would drop every other 1.5 s tick.
-  }, {refreshInterval:()=>typeof document!=="undefined"&&document.hidden?HIDDEN_ROSTER_MS:1500,refreshWhenHidden:room.status==="lobby"&&room.mySeat>=0,dedupingInterval:room.status==="lobby"?1000:2000});
-  const rosterReady = roster.data !== undefined || !!roster.error;
-  const phones = roster.data?.phones ?? [];
+  }, {refreshInterval:()=>typeof document!=="undefined"&&document.hidden?HIDDEN_ROSTER_MS:1500,refreshWhenHidden:room.status==="lobby"&&room.mySeat>=0,dedupingInterval:room.status==="lobby"?1000:2000,
+    // The wait must end: SWR's own backoff grows to many minutes.
+    ...(phoneUser ? {onErrorRetry:(_error,_key,_config,revalidate,options)=>{setTimeout(()=>void revalidate(options),HIDDEN_ROSTER_MS);}} : {})});
+  const rosterReady = roster.data !== undefined || (!phoneUser && !!roster.error);
+  // A removal is not shown before the server confirmed it: my seat's camera stays while the request runs (`held`), and after
+  // that while the server still lists it as not confirmed (`unremoved`, which a reload reads again). A removal of another
+  // table is only reported: it is not a camera here.
+  const [held, setHeld] = useState<{ slug: string; phones: PhoneMember[] } | null>(null);
+  const inFlight = held?.slug === room.slug ? held.phones : null;
+  const phones = useMemo(() => {
+    const read = roster.data?.phones ?? [];
+    const kept = inFlight ?? roster.data?.unremoved?.filter(p => !p.slug || p.slug === room.slug);
+    return kept?.length && !read.some(p => p.seat === room.mySeat) ? [...read, ...kept] : read;
+  }, [roster.data, inFlight, room.mySeat, room.slug]);
+  const pending = inFlight ? undefined : roster.data?.unremoved;
+  const warnedHere = warned?.slug === room.slug;
+  const unconfirmed = !inFlight && (warnedHere || !!pending?.length);
+  const elsewhere = warnedHere ? undefined : pending?.every(p => p.slug && p.slug !== room.slug) ? pending[0]?.slug : undefined;
+  const removal = useRef({ slug: room.slug, mine: [] as PhoneMember[] });
+  removal.current = { slug: room.slug, mine: phones.filter(p => p.seat === room.mySeat) };
+  const removeCamera = useCallback(async (send: () => Promise<Response>, read = true) => {
+    const { slug, mine } = removal.current;
+    setHeld({ slug, phones: mine });
+    try {
+      const response = await send();
+      const data = response.ok ? null : await response.json().catch(() => ({})) as { code?: string; error?: string };
+      if (data && data.code !== "PHONE_REVOKE_UNCONFIRMED") throw new Error(data.error ?? "Could not remove the camera");
+      if (read || data) await Promise.resolve(roster.mutate()).catch(() => undefined); // The server's state first, then the hold ends.
+      return !data;
+    } finally { setHeld(null); }
+  }, [roster.mutate]);
+  // Its own route: an older server refuses it, where a second DELETE would remove the camera that works now.
+  const retryRemoval = () => void removeCamera(() => fetch(`/api/remote/${room.slug}/phone/confirm-removal`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).catch(() => undefined);
   const phoneWanted = phones.some(p => p.seat === room.mySeat);
   const phonePaired = phones.some(p => p.seat === room.mySeat && p.paired);
   // In the Activity without a camera permission, the camera of a solo table comes through table video (the browser companion).
@@ -168,6 +238,15 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const localOwn = solo && !companion;
   const [phoneScan,setPhoneScan] = useState<PhoneScan|null>(null);
   const manual = useCallback((seat:number) => roster.data?.modes.some(m => m.seat===seat && m.mode==="manual") ?? false,[roster.data]);
+  // My own saved phone choice counts only while I may use a phone.
+  const phoneMode = useCallback((seat:number) => (phoneUser || seat !== room.mySeat) && (roster.data?.modes.some(m => m.seat===seat && m.mode==="phone") ?? false),[roster.data,phoneUser,room.mySeat]);
+  // Moves when a phone takes my seat. A webcam start reads it first, and opens nothing once it has moved.
+  const pick = useRef(0);
+  const cameraPick = useCallback(() => pick.current, []);
+  const phonePicked = useCallback(() => { ++pick.current; }, []);
+  // A companion link is a webcam, so it does not count.
+  const phoneTaken = phones.some(p => p.seat === room.mySeat && p.kind !== "desktop");
+  useEffect(() => { if (phoneTaken) ++pick.current; }, [phoneTaken]);
   const roomRef = useRef(room); roomRef.current = room;
   const rescanHandler = useRef<((from: number) => RescanReply) | null>(null);
   const setRescanHandler = useCallback((handler: ((from: number) => RescanReply) | null) => { rescanHandler.current = handler; }, []);
@@ -218,7 +297,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   useEffect(() => {
     if (localOnly || room.status === "ended") return;
     const video = new RemoteVideo({
-      slug: room.slug, guildId: room.guildId, seat: mySeat, members: JSON.parse(members),
+      slug: room.slug, guildId: room.guildId, seat: mySeat, members: JSON.parse(members), cameraPick,
       onPhoneScan: setPhoneScan, onPhonePresence: () => { void roster.mutate(); }, onRescan: from => rescanHandler.current?.(from) ?? "off",
       readPhone: (canvas,point,signal) => readCard(null,point,recognitionPriorsFor(roomRef.current,mySeat),signal,undefined,[canvas]),
       ownerBusy: () => readerBusy(false),
@@ -255,20 +334,27 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const inLobby = room.status === "lobby";
   // My seat's camera is not this page's: another seat's phone or camera page says nothing about it (`cameraOn`).
   const ownOtherCamera = phoneWanted || manual(mySeat) || companion;
-  const otherReceive = ownOtherCamera || phones.some(p=>p.paired);
+  // A saved phone choice with no pair left still watches the others.
+  const otherReceive = ownOtherCamera || phoneMode(mySeat) || phones.some(p=>p.paired);
   const shouldReceive = !!controller && (otherReceive || (inLobby && !solo));
   // A failed join (network, proxy, ICE) or a later drop tries again: at once, then after 1.5 s, 3 s, 6 s and 8 s.
   const receiveAttempt = useRef(0);
   // What the player wants from table video. Only "receive" joins and retries by itself; a stopped camera or a webcam session is left alone.
   const receiveModeRef = useRef<"idle" | "receive" | "webcam" | "stopped">("idle");
   const prevShouldReceiveRef = useRef(false);
+  // A new phone link for my seat joins table video again, also after I left it.
+  const ownPairId = phones.find(p => p.seat === mySeat && p.kind !== "desktop")?.id;
+  const prevPairRef = useRef<string | undefined>(undefined);
   // A failed join can go Connecting -> Disconnected in one render batch. Then snap.connection does not change, so this tick runs the retry effect again.
   const [retryTick, setRetryTick] = useState(0);
-  useEffect(() => { receiveModeRef.current = "idle"; prevShouldReceiveRef.current = false; receiveAttempt.current = 0; }, [controller]);
+  useEffect(() => { receiveModeRef.current = "idle"; prevShouldReceiveRef.current = false; prevPairRef.current = undefined; receiveAttempt.current = 0; }, [controller]);
   useEffect(() => {
     if (!controller) return;
     const rose = shouldReceive && !prevShouldReceiveRef.current;
     prevShouldReceiveRef.current = shouldReceive;
+    const newPair = !!ownPairId && ownPairId !== prevPairRef.current;
+    prevPairRef.current = ownPairId;
+    if (newPair) { receiveModeRef.current = "receive"; receiveAttempt.current = 0; }
     if (!shouldReceive) { receiveAttempt.current = 0; if (receiveModeRef.current === "receive") receiveModeRef.current = "idle"; return; }
     if (rose && (receiveModeRef.current === "idle" || phoneWanted || manual(mySeat))) receiveModeRef.current = "receive";
     if (receiveModeRef.current !== "receive") return;
@@ -284,7 +370,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     if (attempt === 0) { receiveAttempt.current = 1; join(); return () => { cancelled = true; }; }
     const timer = setTimeout(() => { receiveAttempt.current = attempt + 1; join(); }, Math.min(8_000, 1_500 * 2 ** (attempt - 1)));
     return () => { cancelled = true; clearTimeout(timer); };
-  },[controller,shouldReceive,phoneWanted,manual,mySeat,snap.connection,retryTick]);
+  },[controller,shouldReceive,phoneWanted,ownPairId,manual,mySeat,snap.connection,retryTick]);
   useEffect(() => { controller?.setLobby?.(inLobby); }, [controller, inLobby]);
   // The lobby preview's track: the table gets a copy of it (`RemoteVideo.shareCamera`), which stays on after the start.
   const [shared, setShared] = useState<MediaStreamTrack | null>(null);
@@ -317,7 +403,9 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     // A remembered camera can be gone too (unplugged, or the id changed): openCamera then falls back to the default camera.
     const wanted = (gone ? "" : deviceId) || await savedCameraIfPresent(setupUser) || readSavedCamera(setupUser);
     if (epoch !== localEpoch.current) return;
-    const media = await openCamera(wanted);
+    const picked = pick.current;
+    const media = await openCamera(wanted, () => picked !== pick.current).catch(error => { if (picked === pick.current) throw error; return null; });
+    if (!media) return;
     if (epoch !== localEpoch.current) { media.getTracks().forEach(track => track.stop()); return; }
     localRef.current = media;
     try { await optimizeRecognitionCapture(media.getVideoTracks()[0]); }
@@ -354,32 +442,42 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     finally { setStarting(false); }
   }, [controller]);
 
-  const openWebcam = useCallback(async () => {
+  const openWebcam = useCallback(async (start: number) => {
     receiveModeRef.current = "webcam";
     const id = await savedCameraIfPresent(setupUser);
+    if (start !== pick.current) { receiveModeRef.current = "receive"; return; }
     // A lost webcam reopens inside the connected room; anything else joins table video with it.
     if (controller?.getSnapshot().captureLost) await controller.restartCamera(id); else await controller?.connect(id);
   }, [controller, setupUser]);
-  const takeWebcam = useCallback(async () => {
+  const takeWebcam = useCallback(async (start = pick.current) => {
     const slug = roomRef.current.slug;
     // A paired phone is dropped first; its row would otherwise keep the table in phone mode.
-    if (phones.some(p => p.seat === roomRef.current.mySeat)) { const gone = await fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }); if (!gone.ok) throw new Error("Could not leave phone mode"); setPhoneScan(null); }
-    const response = await fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) });
-    if (!response.ok) throw new Error("Could not select webcam mode");
-    await roster.mutate();
-    if (solo) await startLocal(localCamera); else await openWebcam();
-  }, [phones, solo, startLocal, localCamera, roster.mutate, openWebcam]);
-  const useWebcam = useCallback(() => guard(takeWebcam), [guard, takeWebcam]);
-  const enableCamera = useCallback(() => guard(async () => {
+    if (phones.some(p => p.seat === roomRef.current.mySeat)) { if (!await removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }), false)) return; setPhoneScan(null); }
+    if (!await removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) }))) return;
+    if (start !== pick.current) return;
+    if (solo) await startLocal(localCamera); else await openWebcam(start);
+  }, [phones, solo, startLocal, localCamera, openWebcam, removeCamera]);
+  const useWebcam = useCallback(() => guard(() => takeWebcam()), [guard, takeWebcam]);
+  const enableCamera = useCallback((start = pick.current) => guard(async () => {
+    // A phone was chosen since the caller began: this callback may still know nothing about it.
+    if (start !== pick.current) return;
     // A silent companion: the player's press drops it and starts this page's webcam.
-    if (companionLost) return takeWebcam();
+    if (companionLost) return takeWebcam(start);
     if(phoneWanted){receiveModeRef.current="receive";await controller?.connect("",false);return;}
-    const response=await fetch(`/api/remote/${roomRef.current.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"webcam"})});
-    if(!response.ok)throw new Error("Could not select webcam mode");
-    await roster.mutate();
-    if(localOnly)await startLocal(localCamera);else await openWebcam();
-  }), [guard, companionLost, takeWebcam, localOnly, phoneWanted, startLocal, localCamera, controller,roster.mutate,openWebcam]);
-  const disableCamera = useCallback(() => guard(async () => { receiveModeRef.current = "stopped"; if (localOnly) await stopLocal(); else await controller?.stop(); }), [guard, localOnly, stopLocal, controller]);
+    if(!await removeCamera(()=>fetch(`/api/remote/${roomRef.current.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"webcam"})})))return;
+    if(start!==pick.current)return;
+    if(localOnly)await startLocal(localCamera);else await openWebcam(start);
+  }), [guard, companionLost, takeWebcam, localOnly, phoneWanted, startLocal, localCamera, controller,openWebcam,removeCamera]);
+  const disableCamera = useCallback(async () => {
+    // A paired phone is the camera: leaving table video here would not stop it for anyone, so it is removed like "Revoke phone".
+    if (removal.current.mine.some(p => p.kind !== "desktop")) {
+      setLocalError("");
+      try { if (await removeCamera(() => fetch(`/api/remote/${roomRef.current.slug}/phone`, { method: "DELETE" }))) setPhoneScan(null); }
+      catch (e) { setLocalError(e instanceof Error ? e.message : "Could not stop the phone camera"); }
+      return;
+    }
+    await guard(async () => { receiveModeRef.current = "stopped"; if (localOnly) await stopLocal(); else await controller?.stop(); });
+  }, [guard, localOnly, stopLocal, controller, removeCamera]);
   const selectCamera = useCallback((id: string) => guard(async () => {
     if (localOnly) await startLocal(id); else await controller?.selectCamera(id);
     // A camera picked at the table is the one the next lobby and table open.
@@ -528,7 +626,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [priorsOf, privateDeckSeat]);
 
   const value = useMemo<Hub>(() => ({
-    solo, rosterReady, phones, phoneScan, manual, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
+    solo, rosterReady, roster: roster.data, cameraPick, phonePicked, removeCamera, warnEarlierCamera, phones, phoneBack: roster.data?.phoneBack, phoneScan, manual, phoneMode, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
     requestRescan: seat => controller && !localOnly ? controller.requestRescan(seat) : Promise.resolve<RescanResult>("unavailable"),
     receivePhone: async () => {
       await stopLocal(); receiveModeRef.current = "receive"; receiveAttempt.current = 1;
@@ -545,6 +643,9 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
     sourceFor, health, trafficStats: () => controller?.trafficStats() ?? Promise.resolve([]), setFrozen, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, tapMode,
     enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
-  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
-  return <Ctx value={value}>{children}</Ctx>;
+  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, roster.data, cameraPick, phonePicked, localOnly, phones, phoneScan, manual, phoneMode, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock, removeCamera, warnEarlierCamera]);
+  return <Ctx value={value}>{children}{unconfirmed ? <div className={phoneStyles.unremoved} role="alert" data-testid="camera-off-unconfirmed">
+    <span>{elsewhere ? `The camera at table ${elsewhere} is not confirmed off yet.` : "The camera is not confirmed off yet."}</span>
+    <button type="button" onClick={retryRemoval}>Try again</button>
+  </div> : null}</Ctx>;
 }

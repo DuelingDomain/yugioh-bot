@@ -5,7 +5,7 @@ import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
 import { inActivity as inDiscordActivity, remoteNavigate, remotePath } from "@/lib/activity/runtime";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { HAND_ACTIVATION_FALLBACK_MS, REMOTE_FORMATS, REMOTE_HAND_SUGGESTION_EVENT, type RemoteHandSuggestionEvent, isRemoteTimerEdit, matchCardsByName, pendingRemoteHandActivations, previousYgoPhase, normalizeRemoteFormat, remoteHandActivationAction, remoteOwnFirstPending, remoteProxyLayoutOf, remoteRecognitionRef, remoteRecognitionRefs, type RemoteActionProposal, type RemoteEvent, type RemoteRoom, type RemoteUndoEntry } from "@yugidraft/shared/remote";
 import { useSeatFocus } from "./seat-focus";
 import { cardInfo, isLinkInfo, isMonsterInfo, loadCards, searchCards, useCardInfo, warmCardArt } from "./catalog";
@@ -99,6 +99,7 @@ import { DeckMenu, LeaveDock, SurrenderConfirm } from "./surrender";
 import { RemoteResultSlot } from "@/components/tournament/matches/remote-result-panel";
 import type { RemoteTournamentLink } from "@/lib/remote-tournament-link";
 import { PhoneScanReview } from "../phone/scan-review";
+import { PhoneLost } from "../phone/phone-lost";
 import s from "./remote-ui.module.css";
 import matchStyles from "./match-ui.module.css";
 
@@ -379,13 +380,15 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     if (handoff.current || !gameLive || !hub.rosterReady) return;
     handoff.current = true;
     const fromLobby = takeCameraReady(room.slug);
-    if (!(fromLobby || cameraWanted(room.slug)) || hub.manual(mySeat) || hub.phones.some(item => item.seat === mySeat) || hub.cameraOn) return;
+    if (!(fromLobby || cameraWanted(room.slug)) || hub.manual(mySeat) || hub.phoneMode?.(mySeat) || hub.phones.some(item => item.seat === mySeat) || hub.cameraOn) return;
     if (fromLobby) { void hub.enableCamera(); return; }
     // A reload: the camera was on in this tab, so it comes back by itself when the browser already allows it. Otherwise the Turn camera on button stays.
-    void cameraPermissionGranted().then(granted => { if (granted) void hub.enableCamera(); });
+    const pick = hub.cameraPick?.();
+    void cameraPermissionGranted().then(granted => { if (granted) void hub.enableCamera(pick); });
   }, [gameLive, hub, room.slug, mySeat]);
   // A paired phone or companion is the camera then: a later reload must not open this page's webcam by itself.
-  const otherCamera = hub.phones.some(item => item.seat === mySeat && item.paired);
+  // The saved phone choice counts too: a QR that was revoked or never scanned leaves no pair behind.
+  const otherCamera = !!hub.phoneMode?.(mySeat) || hub.phones.some(item => item.seat === mySeat && item.paired);
   useEffect(() => { if (otherCamera) rememberCameraWanted(room.slug, false); else if (hub.cameraOn) rememberCameraWanted(room.slug, true); }, [hub.cameraOn, otherCamera, room.slug]);
 
   // Nobody has the turn until the opening die roll is decided: no turn glow, tag or banner before that.
@@ -2743,7 +2746,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     const registration = room.seats.find(item => item.seat === seat), deck = registration?.deck?.deck;
     const plate = !!picking && seat !== picking.seat && canTarget(seat);
     const direct = !solo && mySeat >= 0 && myTurn && live && state.phase === "battle" && !state.attack && seat !== mySeat && !state.seats[seat].eliminated ? { atk: directAtk } : undefined;
-    return <SeatPanel key={seat} index={seat} seat={seat} focus={commandDeckUi ? undefined : seatFocus(seat)} name={name(seat)} safetyControls={seat !== mySeat && !solo && room.seats.find(item => item.seat === seat)?.userId != null} onRescan={seat !== mySeat && mySeat >= 0 && !solo && !isTournamentTable(room) && room.seats.find(item => item.seat === seat)?.userId != null ? () => hub.requestRescan(seat).then(rescanText) : undefined} color={COLORS[seat]} you={seat === mySeat} rotated={seat === mySeat && selfRotation.rotated} turn={seat === turnShown} next={seat === nextSeat && seatCount > 2}
+    // The phone card is drawn into the seat's camera frame (a portal), so it adds nothing to the stage.
+    return <Fragment key={seat}><SeatPanel index={seat} seat={seat} focus={commandDeckUi ? undefined : seatFocus(seat)} name={name(seat)} safetyControls={seat !== mySeat && !solo && room.seats.find(item => item.seat === seat)?.userId != null} onRescan={seat !== mySeat && mySeat >= 0 && !solo && !isTournamentTable(room) && room.seats.find(item => item.seat === seat)?.userId != null ? () => hub.requestRescan(seat).then(rescanText) : undefined} color={COLORS[seat]} you={seat === mySeat} rotated={seat === mySeat && selfRotation.rotated} turn={seat === turnShown} next={seat === nextSeat && seatCount > 2}
       speaking={seat === mySeat && voice.speaking} frozen={hub.health(seat).label === "Frozen"} eliminated={!!state.seats[seat]?.eliminated} lp={lpOf(seat)} startingLp={startingLp}
       health={hub.health(seat)} healthOpen={layers.layer === "log" && drawerTab === "info"} onHealth={el => openDrawer("info", el)}
       marks={liveMarks(seat)} reticles={reticles[seat] ?? []} onBegin={beginRead} onMiss={noCard} onSearch={searchHere} onPoint={(sd, x, y, point) => void startRead(sd, x, y, { point })} onSelect={(sd, hit) => void startRead(sd, hit.x, hit.y, { hit })}
@@ -2761,7 +2765,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       emptyFeedAction={seat !== mySeat || room.status === "ended" ? undefined : activityUi && companionCameraMode()
         ? !companion.live && !hub.sourceFor(seat) ? <button type="button" className={`${s.btn} ${s.sm} ${s.camOnActivity}`} disabled={companion.busy} title={companion.error || "Opens your webcam in your browser. It shows here in a few seconds."} onClick={event => { event.stopPropagation(); void companion.open(); }} data-testid="camera-on-feed">{companion.opened ? "Open camera again" : "Turn camera on"}</button> : undefined
         : !hub.cameraOn && !hub.starting ? <button type="button" className={`${s.btn} ${s.sm} ${s.go}`} onClick={event => { event.stopPropagation(); void (hub.manual(seat) ? hub.useWebcam() : hub.enableCamera()); }} data-testid="camera-on-feed">Turn camera on</button> : undefined}
-      emptyFeedText={hub.manual(seat) ? `No camera (manual). Use ${voiceRecognition ? "voice, " : ""}typing and ${showVirtualBoard ? "your board twin" : "the pile buttons"}.` : hub.health(seat).label === "Scan mode" ? `Scan mode · follow the ${showVirtualBoard ? "board twin and " : ""}log.` : bot ? "Test opponent. No camera." : seat === mySeat ? (hub.starting ? "Starting your camera…" : "Your camera is off.") : `Waiting for ${name(seat)}'s camera.`} />;
+      emptyFeedText={hub.manual(seat) ? `No camera (manual). Use ${voiceRecognition ? "voice, " : ""}typing and ${showVirtualBoard ? "your board twin" : "the pile buttons"}.` : hub.health(seat).label === "Scan mode" ? `Scan mode · follow the ${showVirtualBoard ? "board twin and " : ""}log.` : bot ? "Test opponent. No camera." : seat === mySeat ? (hub.starting ? "Starting your camera…" : "Your camera is off.") : `Waiting for ${name(seat)}'s camera.`} /><PhoneLost room={room} seat={seat} name={name(seat)} active={room.status === "active" && !tableOver} /></Fragment>;
   };
   const bottomBarNode = !resultShown && (room.status === "ended" || (state.ended && !state.match)) ? null : <BottomBar players={players} turnSeat={turnShown} turn={state.turn} phase={state.phase} canAct={canPass && myTurn} canPass={canPass} nextSeat={nextSeat} passHot={state.phase === "end"} practice={practice} mine={(!solo || practice) && mySeat === turnShown} turnIn={turnIn}
     activity={classicActivityUi || commandDeckUi ? { canPhase: canPass && myTurn, onPhase: phaseAsk.pick } : undefined}

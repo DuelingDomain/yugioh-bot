@@ -12,14 +12,15 @@ import c from "./setup-help.module.css";
  * wait stands out by itself; nobody presses anything.
  */
 export function SetupStatusCard({ item }: { item: SetupStatus }) {
+  const phone = !!useVideoHub().phones?.some(pair => pair.seat === item.seat && pair.kind === "phone");
   const tone = setupTone(item);
   const stuck = item.minutes >= 1 ? `No change for ${item.minutes} min` : "No change for a while";
   return <div className={c.status} data-testid={`setup-status-${item.seat}`} data-step={item.step} data-problem={item.problem ?? undefined} data-tone={tone}>
     {tone === "bad" ? <TriangleAlert size={16} strokeWidth={1.9} aria-hidden /> : tone === "wait" ? <Clock size={16} strokeWidth={1.9} aria-hidden /> : <i className={c.dot} aria-hidden />}
     <div role="status">
       <p className={c.statusStep}>{phaseText(item.step)}: {phaseTitle(item.step)}</p>
-      <p className={c.statusNow}>{statusText(item)}</p>
-      {tone !== "ok" ? <p className={c.statusFix}>{fixText(item)}</p> : null}
+      <p className={c.statusNow}>{statusText(item, phone)}</p>
+      {tone !== "ok" ? <p className={c.statusFix}>{fixText(item, phone)}</p> : null}
     </div>
     {item.long ? <p className={c.statusWait}>{stuck}</p> : null}
   </div>;

@@ -29,13 +29,19 @@ export function deleteRemoteRooms(db: Database.Database, rooms: {id: number; slu
   return deleted;
 }
 
+/** On top of the 15 minutes: an unconfirmed removal is kept 24 hours after its table ended. */
+const PENDING_REMOVAL_EXTRA_MS = 24 * 3_600_000 - 15 * 60_000;
+
 /** Remove ended-room sessions and expired rate limits; keep all replay/history inputs. */
 export function pruneRemoteSessions(db: Database.Database, now: number): void {
   // These are live session bookkeeping, never inputs to history, replay or Undo.
   // Leave time for phone teardown retries and the ten-minute game-end Undo window.
   const endedBefore = now - 15 * 60_000;
   for (const name of ["remote_phone_pairs", "remote_phone_modes", "remote_phone_attempts"]) {
-    if (hasTable(db, name)) db.prepare(`delete from ${name} where exists (select 1 from remote_tables t where t.slug=${name}.slug and t.status='ended' and t.ended_at<?)`).run(endedBefore);
+    // A camera removal that the video servers did not confirm stays a day after the table ended: the player keeps the
+    // warning and the retries go on. By then the 12-hour camera pass is over.
+    const pending = name === "remote_phone_pairs" ? `-(case when ${name}.cleanup_pending=1 then ${PENDING_REMOVAL_EXTRA_MS} else 0 end)` : "";
+    if (hasTable(db, name)) db.prepare(`delete from ${name} where exists (select 1 from remote_tables t where t.slug=${name}.slug and t.status='ended' and t.ended_at<?${pending})`).run(endedBefore);
   }
   for (const name of ["remote_spectators", "remote_spectator_tabs", "remote_admin_watch"]) {
     db.prepare(`delete from ${name} where exists (select 1 from remote_tables t where t.id=${name}.table_id and t.status='ended' and t.ended_at<?)`).run(endedBefore);

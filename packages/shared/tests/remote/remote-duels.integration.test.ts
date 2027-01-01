@@ -4322,7 +4322,7 @@ it('prunes sessions with indexed room lookups only after the Undo and phone clea
     const room=service.create({guildId:'g',userId:users[0],displayName:'Owner',gameId:'ygo',seatCount:2},now-age);
     const {id}=db.prepare('select id from remote_tables where slug=?').get(room.slug) as {id:number};
     db.prepare("update remote_tables set status='ended',ended_at=? where id=?").run(now-age,id);
-    db.prepare('insert into remote_phone_pairs values(?,?,?,1,1)').run(room.slug,room.slug,users[0]);
+    db.prepare('insert into remote_phone_pairs values(?,?,?,1,0)').run(room.slug,room.slug,users[0]);
     db.prepare('insert into remote_phone_modes values(?,?)').run(room.slug,users[0]);
     db.prepare('insert into remote_phone_attempts values(?,?,?,1)').run(room.slug,room.slug,now);
     db.prepare('insert into remote_spectators values(?,?,?)').run(id,users[1],now);
@@ -4355,6 +4355,15 @@ it('prunes sessions with indexed room lookups only after the Undo and phone clea
   db.prepare("update remote_tables set status='active',ended_at=null where id=?").run(rooms[2].id);
   service.pruneSessions(now+1);
   for(const name of sessions) expect(db.prepare(`select count(*) n from ${name}`).get(),name).toEqual({n:1});
+
+  // A removal that the video servers did not confirm stays 24 hours after the table ended, past the 12-hour camera pass.
+  db.prepare('insert into remote_phone_pairs values(?,?,?,1,1)').run('pending',rooms[0].slug,users[0]);
+  const pending=()=>db.prepare("select count(*) n from remote_phone_pairs where id='pending'").get();
+  const dayAfterEnd=now-grace-1+24*3_600_000;
+  service.pruneSessions(dayAfterEnd);
+  expect(pending()).toEqual({n:1});
+  service.pruneSessions(dayAfterEnd+1);
+  expect(pending()).toEqual({n:0});
 });
 
 it('keeps history and replay indefinitely, prunes transient data, and supports an optional retention cap', async () => {
@@ -4368,7 +4377,7 @@ it('keeps history and replay indefinitely, prunes transient data, and supports a
   vi.stubEnv('REMOTE_DUELS_RETENTION_DAYS','');
   try {
     // Web-owned optional tables have no foreign keys into the room schema.
-    db.exec(`create table remote_phone_pairs(id text primary key,slug text,user_id integer);
+    db.exec(`create table remote_phone_pairs(id text primary key,slug text,user_id integer,cleanup_pending integer default 0);
       create table remote_phone_modes(slug text,user_id integer);
       create table remote_phone_attempts(bucket text primary key,started_at integer,count integer);
       create table remote_vision_ai_limits(user_id integer primary key,window_started_at integer,attempts integer);`);
@@ -4376,7 +4385,7 @@ it('keeps history and replay indefinitely, prunes transient data, and supports a
     migrate(db); // Existing pairing buckets predate the room association.
     const roomId=(slug:string)=>(db.prepare('select id from remote_tables where slug=?').get(slug) as {id:number}).id;
     const attach=(slug:string)=>{
-      db.prepare('insert into remote_phone_pairs values(?,?,?)').run(slug,slug,users[0]);
+      db.prepare('insert into remote_phone_pairs(id,slug,user_id) values(?,?,?)').run(slug,slug,users[0]);
       db.prepare('insert into remote_phone_modes values(?,?)').run(slug,users[0]);
       db.prepare('insert into remote_phone_attempts(bucket,started_at,count,slug) values(?,?,1,?)').run(slug,now,slug);
       db.prepare('insert into remote_spectators values(?,?,?)').run(roomId(slug),users[1],now);
@@ -4432,7 +4441,7 @@ it('keeps history and replay indefinitely, prunes transient data, and supports a
     service.leave(other.slug,'g',users[0],now); // Past actors must not retain a room after account deletion.
     const unrelated=service.create({guildId:'g',userId:users[1],displayName:'Other',gameId:'ygo',seatCount:2},now);
     db.prepare('insert into remote_spectators values(?,?,?)').run(roomId(unrelated.slug),users[0],now);
-    db.prepare('insert into remote_phone_pairs values(?,?,?)').run('stale-pair',unrelated.slug,users[0]);
+    db.prepare('insert into remote_phone_pairs(id,slug,user_id) values(?,?,?)').run('stale-pair',unrelated.slug,users[0]);
     db.prepare('insert into remote_phone_modes values(?,?)').run(unrelated.slug,users[0]);
     db.prepare('insert into remote_vision_ai_limits values(?,?,1)').run(users[0],now);
     deleteUserAccount(db,users[0]);

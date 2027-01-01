@@ -11,7 +11,7 @@ import {HAND_ACTIVATION_LINK_MS,pendingRemoteHandActivations,RemoteDuelError,rem
 import {laneOf,PILE_LANES} from '@/lib/remote/room-mutations';
 import type {RoomMutation,RoomTransaction} from '@/lib/remote/room-mutations';
 import {NOT_A_CARD_EVENT} from '@/lib/remote/set-card-diagnostics';
-import {DESKTOP_COMPANION_CAMERA_KEY,useFieldWatcher} from '@/lib/remote/use-field-watcher';
+import {DESKTOP_COMPANION_CAMERA_KEY,PHONE_CAMERA_KEY,useFieldWatcher} from '@/lib/remote/use-field-watcher';
 import {e2eFieldHook} from '@/lib/remote/e2e-field-hook';
 import {fieldPositionMatches,applyFieldFaceFlip,fieldFaceProposal,fieldSetMove,fieldStrongBack,fieldTwinPosition,fieldNamedBanish,fieldPileEvidence,fieldPileTrackEvidence,fieldLeaveLabel,FIELD_LEAVE_DESTINATIONS,heldFieldReadPending,fieldPlacementProposals,fieldCameraWriteAllowed,fieldReadingOnly,fieldNeedsName,fieldPromptCurrent,fieldEvidenceMatches,simultaneousFieldCopies,applyVerifiedFieldMutation,StaleFieldPlacementError,observedFieldZone,staleFieldOccupant,retryFieldMutation,FieldSaveError,FIELD_RETRY_MS} from '@/lib/remote/field-proposals';
 import {OutageGaveUpError,onOutageEnd,outageDown} from '@/lib/remote/outage';
@@ -138,8 +138,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const hub=useVideoHub(),seat=room.mySeat,source=hub.sourceFor(seat);
   const phone=hub.phones.find(p=>p.seat===seat&&p.paired);
   const ownsSource=!!source&&(source.local||!!phone&&phone.mode!=='scan');
-  // The desktop companion has a new pairing id at every table: a stable key keeps its calibration.
-  const cameraKey=phone?(phone.kind==='desktop'?DESKTOP_COMPANION_CAMERA_KEY:`phone:${phone.id}`):hub.cameraId;
+  // A phone or the desktop companion has a new pairing id at every table: a stable key keeps its calibration.
+  const cameraKey=phone?(phone.kind==='desktop'?DESKTOP_COMPANION_CAMERA_KEY:PHONE_CAMERA_KEY):hub.cameraId;
   const activitySlot=useActivityTableSlot();
   const activityUi=!!activitySlot||inDiscordActivity();
   const autoPiles=useAutoPiles();
@@ -1838,7 +1838,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const tournament=isTournamentTable(room);
   const playerId=room.seats.find(s=>s.seat===seat)?.userId??undefined;
   const [overlay]=useGridPreference(playerId,true);
-  const watch=useFieldWatcher({overlay,playerId,detectionDefault:tournamentDetectionDefault(room),owner:ownsSource,active:hub.cameraOn&&room.status==='active'&&!room.state.ended&&!room.state.seats[seat].eliminated,seatKey:`${room.guildId}:${room.seats.find(s=>s.seat===seat)?.userId??'local'}:${seat}`,duelKey:room.slug,captureSize,deviceKey:cameraKey,deviceLabel:hub.devices.find(d=>d.deviceId===hub.cameraId)?.label||undefined,sourceKey:readerKey,
+  const watch=useFieldWatcher({overlay,playerId,detectionDefault:tournamentDetectionDefault(room),owner:ownsSource,active:hub.cameraOn&&room.status==='active'&&!room.state.ended&&!room.state.seats[seat].eliminated,seatKey:`${room.guildId}:${room.seats.find(s=>s.seat===seat)?.userId??'local'}:${seat}`,duelKey:room.slug,captureSize,deviceKey:cameraKey,deviceLabel:phone?undefined:hub.devices.find(d=>d.deviceId===hub.cameraId)?.label||undefined,sourceKey:readerKey,
     async create(){const resources=await ownFieldResources(()=>(recognitionPriorsFor(current.current.room,seat)));if(!resources)return null;entries.current=new Map(resources.entries.map(e=>[e.cardId,e]));return {...resources,profile:yugioh,placeUnsure:!!current.current.room.unsureNamesEnabled,earlyExitMargin:.02,format:current.current.room.format?.id??current.current.room.state.deckChecks.format.id,getKnownCards:known,onHeldCard:handleHeld,onHeldUnsure:handleHeldUnsure,cpuBusy:(urgent?:boolean)=>resources.cpuBusy(urgent)||calibrationBusy.current};},onEvent:handle,onVacancy:(track,at)=>{
       const card=current.current.room.state.seats[seat].twin.find(c=>c.ref===ownsTrack(track));
       if(live()&&card&&knownZone(card)===track.zone)askDeparture(card,at,track,undefined,true);

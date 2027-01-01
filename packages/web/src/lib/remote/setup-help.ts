@@ -105,8 +105,51 @@ export const phaseTitle = (step: SetupStep) => LOBBY_STEPS[PHASE[step]]!;
 export const phaseText = (step: SetupStep) => `Step ${PHASE[step] + 1} of ${LOBBY_STEPS.length}`;
 export const OPTIONAL_STEPS: ReadonlySet<SetupStep> = new Set(["aim"]);
 
+/** A phone is the camera: the words that name the webcam page or the webcam change. What is the same falls through. */
+type PhoneWords = Partial<Record<SetupProblem | SetupStep, string>>;
+const phoneWord = (words: PhoneWords, { step, problem }: SetupNow) => problem ? words[problem] : words[step];
+const PHONE_STATUS: PhoneWords = {
+  "waiting-page": "Opening the phone page", "link-expired": "The phone code ran out", "link-error": "The phone cannot read the link",
+  "page-open": "Opened the phone page", "page-closed": "Closed the phone page", permission: "The phone asks for the camera",
+  blocked: "The phone blocks the camera", "in-use": "Another app uses the phone camera", "no-camera": "No camera on the phone",
+  "no-connection": "The phone cannot connect", open: "Has not scanned the code",
+};
+const PHONE_FIX: PhoneWords = {
+  "waiting-page": "They must look at their phone.", "link-expired": "They must scan the new code.", "link-error": "They must scan the new code.",
+  "page-closed": "They must scan the code again.", "page-open": "They must tap Start camera on their phone.",
+  permission: "They must tap Allow on their phone.", blocked: "They must allow the camera on their phone.",
+  "in-use": "They must close the other app on their phone.", "no-camera": "They must open the link in Safari or Chrome.",
+  "no-connection": "They must check the Wi-Fi of their phone.", "no-picture": "They must keep the phone page open.",
+  slow: "They must move their phone closer to the Wi-Fi.", frozen: "They must unlock their phone.",
+  stopped: "They must scan the code again.", open: "They must scan the code with their phone.",
+  allow: "They must allow the camera on their phone.", picture: "They must keep the phone page open.",
+};
+const PHONE_OWN: PhoneWords = {
+  "waiting-page": "Look at your phone. The camera page opens there.",
+  "link-expired": "The code ran out. Scan the new code with your phone.",
+  "link-error": "Your phone cannot read the link. Scan the code again.",
+  "page-closed": "The phone page is closed. Scan the code again.",
+  stopped: "Your camera is off. Scan the code with your phone.",
+  "page-open": "On your phone, tap Start camera.",
+  permission: "On your phone, tap Allow.",
+  blocked: "Allow the camera on your phone. The page on your phone shows how.",
+  "in-use": "Close other apps that use the camera on your phone. Then tap Try again there.",
+  "no-camera": "Your phone found no camera. Open the link in Safari or Chrome.",
+  "no-connection": "Your phone cannot connect. Check its Wi-Fi.",
+  "no-picture": "Your phone is connected. The picture comes in a moment.",
+  slow: "Your phone connection is slow. Move the phone closer to the Wi-Fi.",
+  frozen: "Your picture stopped. Unlock your phone.",
+  open: "Scan the code with your phone.",
+  allow: "Tap Allow on your phone.",
+  picture: "Your phone is connecting. Keep its camera page open.",
+  aim: "Point your phone at your mat. Click a face-up card on your picture to test the reader.",
+};
+
 /** What the others read about this player: the exact problem, or what the player does now. */
-export function statusText({ step, problem }: SetupNow): string {
+export function statusText(now: SetupNow, phone = false): string {
+  const own = phone ? phoneWord(PHONE_STATUS, now) : undefined;
+  if (own) return own;
+  const { step, problem } = now;
   switch (problem) {
     case "waiting-page": return "Opening the webcam page";
     case "link-expired": return "The webcam link ran out";
@@ -134,7 +177,10 @@ export function statusText({ step, problem }: SetupNow): string {
 }
 
 /** One short line for the others: what the player must do. */
-export function fixText({ step, problem }: SetupNow): string {
+export function fixText(now: SetupNow, phone = false): string {
+  const own = phone ? phoneWord(PHONE_FIX, now) : undefined;
+  if (own) return own;
+  const { step, problem } = now;
   switch (problem) {
     case "waiting-page": return "They must look in their web browser.";
     case "link-expired": case "link-error": case "page-closed": return "They must open the webcam page again.";
@@ -167,8 +213,11 @@ function allowAgain(browser: Browser | null) {
     : browser === "chrome" ? "Click the camera icon in the address bar and choose Allow."
     : "Open the site settings from the address bar and set Camera to Allow.";
 }
-/** What the player themselves should do now: one plain instruction. `local`: the camera is in this page, not on a webcam page. */
-export function ownText({ step, problem }: SetupNow, browser: Browser | null, local = false): string {
+/** What the player themselves should do now: one plain instruction. `local`: the camera is in this page, not on a webcam page. `phone`: it is their phone. */
+export function ownText(now: SetupNow, browser: Browser | null, local = false, phone = false): string {
+  const own = phone ? phoneWord(PHONE_OWN, now) : undefined;
+  if (own) return own;
+  const { step, problem } = now;
   const again = local ? "Then press Try again." : TRY_AGAIN;
   switch (problem) {
     case "waiting-page": return "Look in your web browser. The webcam page opens there.";

@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { createRemoteDuelService, TournamentRemoteError } from "@yugidraft/shared/services";
 import { remoteActionSchema, remoteAssert, remoteBestOfSchema, type RemoteTable, type RemoteRoom, type RemoteRevealedHand, type RemoteFirstPlayerMode, RemoteDuelError, type SeatCount } from "@yugidraft/shared/remote";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
-import { isOwnerUser } from "@yugidraft/shared/access/owner-access";
+import { isOwnerUser, phoneCameraAllowed } from "@yugidraft/shared/access/owner-access";
 import { signedTransport } from "@yugidraft/shared/internal-auth";
-import { errorResponseBody, log } from "@yugidraft/shared/observability";
+import { errorResponseBody, log, report } from "@yugidraft/shared/observability";
 import { requireWebAccess } from "./web-access";
 import { getDb } from "./db";
 import { broadcaster } from "./notify";
@@ -42,9 +42,10 @@ export function remoteRoomForViewer<T extends RemoteTable & { mySeat?: number; s
   const voiceEnabled = room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator && remoteVoiceEnabledFor(userId);
   // Diagnostic clips: an owner-listed account at its own seat only (see the dev-clip route, which checks the same).
   const devClip = room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator && isOwnerUser(userId);
+  const phoneAllowed = room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator && phoneCameraAllowed(userId);
   // A watching owner keeps the chosen playmat overlay; a seated one already has `devClip`.
   const skinOwner = !!room.spectator && isOwnerUser(userId);
-  return { ...room, ...(devClip ? { devClip } : {}), ...(skinOwner ? { skinOwner } : {}), unsureNamesEnabled:room.mySeat!==undefined&&room.mySeat>=0&&!room.spectator&&remoteUnsureNamesEnabledFor(userId), voiceEnabled, voiceDiagnosticsEnabled: voiceEnabled && remoteVoiceDiagnosticsEnabledFor(userId) };
+  return { ...room, ...(devClip ? { devClip } : {}), ...(skinOwner ? { skinOwner } : {}), ...(phoneAllowed ? { phoneCameraAllowed: true } : {}), unsureNamesEnabled:room.mySeat!==undefined&&room.mySeat>=0&&!room.spectator&&remoteUnsureNamesEnabledFor(userId), voiceEnabled, voiceDiagnosticsEnabled: voiceEnabled && remoteVoiceDiagnosticsEnabledFor(userId) };
 }
 /** For pages and files that have no actor yet: the signed-in viewer, against the switch and the rollout list. */
 export async function remoteDuelViewerId(): Promise<number | null> {
@@ -110,6 +111,8 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
     const body: Record<string, unknown> = operation === "close" || operation === "start" || operation === "activity" || operation === "lobby" ? {}
       : operation === "leave" ? await readSmallJsonObject(request, 8192) ?? {} : await remoteBody(request, keys[operation]);
     if (operation === "leave") remoteAssert(Object.keys(body).every(key => keys.leave.includes(key)), "Invalid JSON object or unexpected fields");
+    // If startup could not bring the phone triggers up to date, they are brought up before this write.
+    (await import("./remote/phone-server")).retryPhoneSchema();
     // A website session at a DuelCam voice-channel table: its Activity check-ins stop counting (no stale seat release).
     if (actor.source !== "discord_activity") actor.remote.seenFromWebsite(slug, actor.guildId, actor.userId);
     let result;
@@ -165,15 +168,26 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
         timings.push(`remote-commit;dur=${(performance.now()-commitAt).toFixed(2)}`);break;
       }
     }
+    // The player asked for this next table themselves: a phone that waits may follow there. A Rematch vote counts by itself.
+    const askedFor = operation === "seat" ? slug : operation === "lobby" && "rematch" in result ? result.rematch?.slug : undefined;
+    if (askedFor) {
+      const { markPhoneReturn } = await import("./remote/phone-server");
+      // The action is committed: a phone problem never turns it into an error.
+      try { markPhoneReturn(askedFor, actor.userId); } catch { log("warn", "Phone follow mark skipped", { slug }); }
+    }
+    // Camera cleanup (ws relay and video server) never delays the reply. The database part of a revoke is done before it.
+    const { removeQuitPhones, startCleanup } = await import("./remote/phone-server");
+    // Quit match ends the camera at once, also while the others play on.
+    if (operation === "actions" && (body.action as { type?: unknown } | undefined)?.type === "player.leave")
+      void removeQuitPhones(slug, actor.userId).catch(error => report(error, { tags: { operation: "phone-cleanup" } }));
     if (operation === "actions" && result.tournamentMatchId && (result.status === "ended" || (body.action as {type?:string})?.type === "undo")) {
       const linked=getDb().prepare(`select t.web_slug from tournaments t join tournament_matches tm on tm.tournament_id=t.id
         where tm.id=? and t.guild_id=?`).get(result.tournamentMatchId,actor.guildId) as {web_slug:string|null}|undefined;
       if (linked?.web_slug) void broadcaster.tournament({kind:"match-updated",slug:linked.web_slug});
     }
     // SQLite phone triggers revoke capabilities in the same transaction as leave/end.
-    // Retry durable SFU cleanup here; failures do not roll back an accepted game action.
-    const { cleanupPhones } = await import("./remote/phone-server");
-    await cleanupPhones(slug).catch(() => log("warn", "Phone participant cleanup pending", { slug }));
+    // Durable SFU cleanup starts here; failures do not roll back an accepted game action.
+    startCleanup(slug);
     // The action is committed and the reply carries the room. A board action does not wait for the ws round trip (up to 2 s when ws is slow):
     // the caller's serial queue sends the next write only after this reply, so waiting here delayed every write behind it. Other viewers get the broadcast as before.
     const publishAt=performance.now();

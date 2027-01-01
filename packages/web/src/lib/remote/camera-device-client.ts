@@ -5,7 +5,7 @@
 const KEY = "dd-camera-device";
 const CAMERA_KEY = "dd-desktop-camera-id";
 export type StoredDevice = { credential: string; id: string; label: string };
-export type Claim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
+export type Claim = { state: "idle" } | { state: "connected" | "busy"; slug: string; earlierCamera?: "unconfirmed" } | { state: "pair"; slug: string; token: string; expiresAt: number; earlierCamera?: "unconfirmed" };
 
 export function readDevice(): StoredDevice | null {
   try { const value = JSON.parse(localStorage.getItem(KEY) ?? "null") as StoredDevice | null; return value && typeof value.credential === "string" ? value : null; }
@@ -56,7 +56,8 @@ export async function startDevice(device: StoredDevice, signal?: AbortSignal): P
   try { return await call({ action: "start", credential: device.credential }, signal) as Claim; }
   catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
 }
-export type LinkPreview = { table: string; seat: number; name: string; kind: "phone" | "desktop"; trusted: boolean; duelcamThemes?: boolean };
+/** `recorded`: this camera picture could be recorded. Absent: not known. */
+export type LinkPreview = { table: string; seat: number; name: string; kind: "phone" | "desktop"; trusted: boolean; duelcamThemes?: boolean; recorded?: boolean };
 /** Whose seat a camera link is for, before it is used. `trusted`: this browser remembers the same player. Throws with `status`. */
 export async function previewLink(slug: string, token: string, signal?: AbortSignal): Promise<LinkPreview> {
   const device = readDevice();
@@ -66,4 +67,11 @@ export async function previewLink(slug: string, token: string, signal?: AbortSig
   signal?.throwIfAborted();
   if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Could not read the camera link"), { status: response.status });
   return value as LinkPreview;
+}
+/** The phone page after its table ended: the link for the player's next table, once there is one. Throws with `status`. */
+export async function followNextTable(slug: string, deviceToken: string, signal?: AbortSignal): Promise<{ state: "idle" } | { state: "pair"; slug: string; token: string }> {
+  const response = await fetch(`/api/remote/${encodeURIComponent(slug)}/phone/connect`, { method: "POST", headers: { "content-type": "application/json" }, cache: "no-store", signal, body: JSON.stringify({ follow: deviceToken }) });
+  const value = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Could not find the next table"), { status: response.status });
+  return value as { state: "idle" } | { state: "pair"; slug: string; token: string };
 }

@@ -34,8 +34,6 @@
 .phoneText{display:grid;gap:8px;min-width:0}
 .code{margin:0;font:500 26px/1 var(--duel-f-num);letter-spacing:.28em;color:var(--duel-chain-ink)}
 .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.linkButton{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border:1px solid var(--duel-rule-lo);border-radius:6px;font-size:13px;text-decoration:none;color:var(--duel-ink-2)}
-.linkButton:hover{color:var(--duel-ink);border-color:var(--duel-rule)}
 
 .spin{animation:lcp-spin .9s linear infinite}
 @keyframes lcp-spin{to{transform:rotate(360deg)}}

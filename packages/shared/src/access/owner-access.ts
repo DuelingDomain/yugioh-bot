@@ -18,6 +18,17 @@ export function isOwnerUser(userId: number): boolean {
   return Number.isSafeInteger(userId) && userId > 0 && ownerUserIds().has(userId);
 }
 
+/** Set to true to open the phone camera of Remote Duels to everybody. */
+export const PHONE_CAMERA_OPEN_TO_ALL: boolean = false;
+
+/** Who may pair a phone as the table camera. First release: the owner list only. The webcam companion is not affected. */
+export function phoneCameraAllowed(userId: number): boolean {
+  if (PHONE_CAMERA_OPEN_TO_ALL) return true;
+  if (!isOwnerUser(userId)) return false;
+  const allowed = process.env.PHONE_CAMERA_USER_IDS;
+  return allowed === undefined || allowed.split(",").some(id => id.trim() === String(userId));
+}
+
 export interface OwnerPlayerActor {
   guildId: string;
   playerId: number;

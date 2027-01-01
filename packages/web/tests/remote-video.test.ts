@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 const media = vi.hoisted(() => ({
   stop: vi.fn(), restart: vi.fn(async (_options?: unknown, _isUnmuting?: boolean) => {}),
   raw: { contentHint: "", readyState: "live" }, rooms: [] as any[], publish: vi.fn(async () => {}),
+  /** Set to hold the next camera open, as a slow permission prompt does. */
+  opening: undefined as Promise<void> | undefined,
 }));
 vi.mock("livekit-client", () => ({
   ConnectionState: { Disconnected: "disconnected", Connecting: "connecting", Connected: "connected" },
@@ -25,7 +27,7 @@ vi.mock("livekit-client", () => ({
     constructor(public mediaStreamTrack: unknown) {}
     on() {} stop() {} async restart() {} async getDeviceId() { return "camera-a"; }
   },
-  createLocalVideoTrack: async () => ({ mediaStreamTrack: media.raw, stop: media.stop, restart: media.restart,
+  createLocalVideoTrack: async () => (await media.opening, { mediaStreamTrack: media.raw, stop: media.stop, restart: media.restart,
     async restartTrack(options: unknown) { await this.restart(options); },
     getDeviceId: async () => "camera-a", isMuted: false, on: () => undefined }),
 }));
@@ -322,6 +324,24 @@ it("keeps a table camera request made during the lobby receive-only join", async
   expect(video.getSnapshot().watching).toBe(false);
   expect(video.getSnapshot().feeds.find(feed => feed.seat === 0)?.video).toBeTruthy();
   await video.stop();
+  video.dispose();
+});
+
+it("a phone choice cancels a webcam that is still opening, and table video stays", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ seat: 0, room: "remote-t", url: "ws://local", token: "test" })));
+  let open!: () => void;
+  media.opening = new Promise<void>(done => { open = done; });
+  let pick = 0;
+  const video = new RemoteVideo({ slug: "t", guildId: "g", seat: 0, members: [{ seat: 0, userId: 1 }], cameraPick: () => pick });
+  const room = media.rooms.at(-1), starting = video.connect();
+  await vi.waitFor(() => expect(room.state).toBe("connected"));
+  pick++; // A phone takes the seat.
+  open(); await starting;
+  media.opening = undefined;
+  expect(room.localParticipant.publishTrack).not.toHaveBeenCalled();
+  expect(media.stop).toHaveBeenCalled();
+  expect(video.rawLocalTrack).toBeUndefined();
+  expect(video.getSnapshot()).toMatchObject({ connection: "connected", watching: true, error: "" });
   video.dispose();
 });
 

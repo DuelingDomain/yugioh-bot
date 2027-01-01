@@ -64,7 +64,7 @@ function DockPopover({ label, icon, testId, open, onOpen, onClose, children }: {
  * Settings reads top to bottom: `detection` (the Auto-detect switch), then the panel's own `advanced` slot (Playmat zones),
  * then "Reader & device settings", closed: `device` (the card reader) and the panel's `device` slot (camera window, remembered PCs).
  */
-export function CameraDock({ modes, detection, device, onSlots }: { modes: ReactNode; detection?: ReactNode; device?: ReactNode; onSlots: (slots: GreenroomSlots) => void }) {
+export function CameraDock({ modes, call, detection, device, onSlots }: { modes: ReactNode; /** One action next to the camera source switch. */ call?: ReactNode; detection?: ReactNode; device?: ReactNode; onSlots: (slots: GreenroomSlots) => void }) {
   const [pop, setPop] = useState<"" | "tips" | "advanced">("");
   const [live, setLive] = useState<HTMLElement | null>(null);
   const [status, setStatus] = useState<HTMLElement | null>(null);
@@ -75,6 +75,7 @@ export function CameraDock({ modes, detection, device, onSlots }: { modes: React
   const close = useRef(() => setPop("")).current;
   return <div className={g.dock} data-dc="box" data-testid="activity-camera-dock">
     {modes ? <div className={g.dockModes}>{modes}</div> : null}
+    {call}
     <div className={g.dockLive} ref={setLive} />
     <div className={g.dockStatus} ref={setStatus} />
     <span className={g.dockGrow} />

@@ -1,6 +1,6 @@
 import { RoomServiceClient } from "livekit-server-sdk";
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
-import { createRemoteDuelService, REMOTE_SPECTATOR_CAP } from "@yugidraft/shared/services";
+import { createRemoteDuelService, phonePairMayPublish, REMOTE_SPECTATOR_CAP } from "@yugidraft/shared/services";
 import { remoteAssert } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 
@@ -41,10 +41,8 @@ async function reconcile(sdk: RoomServiceClient, slug: string) {
   // Deleted accounts lose their pairing rows. Discover orphaned SFU identities here so
   // deleting credentials also disconnects old phones, including refreshed-token rejoins.
   const pairsExist = db.prepare("select 1 from sqlite_master where type='table' and name='remote_phone_pairs'").get();
-  const phones = new Set(pairsExist ? (db.prepare(`select p.id from remote_phone_pairs p
-    join remote_tables t on t.slug=p.slug join remote_seats s on s.table_id=t.id and s.user_id=p.user_id and s.seat=p.seat
-    where p.slug=? and p.revoked=0 and p.used_at is not null and p.device_expires_at>?`).all(slug,Date.now()) as {id:string}[])
-    .map(p=>`remote-phone-${p.id}`) : []);
+  const phones = new Set((pairsExist ? db.prepare("select id from remote_phone_pairs where slug=? and revoked=0 and used_at is not null").all(slug) as {id:string}[] : [])
+    .filter(p=>phonePairMayPublish(db,p.id)).map(p=>`remote-phone-${p.id}`));
   const stale = inRoom.filter(identity => { const user = userOf(identity, SPECTATOR); return (user !== null && !slots.has(user)) || noSeat(identity) || (identity.startsWith("remote-phone-") && !phones.has(identity)); });
   await Promise.all([...stale.map(identity => drop(sdk, room, identity)), ...inVoice.filter(noSeat).map(identity => drop(sdk, voice, identity))]);
   return inRoom.filter(identity => !stale.includes(identity));
@@ -85,12 +83,12 @@ async function retireFinishedRooms(sdk: RoomServiceClient) {
   // Match mediaRosters' 15-minute grace; retained history must not keep media alive.
   const live = getDb().prepare("select 1 from remote_tables where slug=? and (status!='ended' or ended_at>?)");
   const cutoff = Date.now() - 15 * 60_000;
-  for (const room of rooms) {
+  await Promise.all(rooms.map(async room => {
     const match = /^remote-([a-z0-9]{8})(?:-voice)?$/.exec(room.name);
-    if (!match || live.get(match[1], cutoff)) continue;
+    if (!match || live.get(match[1], cutoff)) return;
     // A failed delete leaves the SFU room discoverable on the next tick, including old-token rejoins.
     try { await sdk.deleteRoom(room.name); } catch { /* Retry from the next SFU listing. */ }
-  }
+  }));
 }
 /** Slot expiry, rollout removal and finished/deleted tables have no request of their own, so this ends their media. */
 export function startSpectatorCleanup() {
@@ -101,9 +99,9 @@ export function startSpectatorCleanup() {
   root[janitorKey] = setInterval(async () => {
     if (running) return; running = true;
     try {
-      const sdk = client(); if (!sdk) return;
-      await retireFinishedRooms(sdk).catch(() => undefined);
-      for (const { slug } of createRemoteDuelService(getDb()).mediaRosters()) await reconcile(sdk, slug).catch(() => undefined);
+      // Each room on its own and with a time limit: one slow or failed table holds back no other.
+      await Promise.all([bounded(retireFinishedRooms),
+        ...createRemoteDuelService(getDb()).mediaRosters().map(({ slug }) => bounded(sdk => reconcile(sdk, slug)))]);
     } catch { /* The next tick tries again. */ }
     finally { running = false; }
   }, SWEEP_MS);

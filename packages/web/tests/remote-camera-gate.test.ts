@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({ db: undefined as unknown as InstanceType<typeo
 vi.mock("@/lib/db", () => ({ getDb: () => mocks.db }));
 vi.mock("@/lib/web-access", () => ({ requireWebAccess: async () => ({ ok: true, userId: mocks.userId, userName: `P${mocks.userId}`, discordUserId: null, source: "website" }) }));
 vi.mock("@/lib/notify", () => ({ broadcaster: { tournament: vi.fn() } }));
-vi.mock("@/lib/remote/phone-server", () => ({ cleanupPhones: async () => undefined, cameraModes: () => [], phoneRoster: () => [] }));
+vi.mock("@/lib/remote/phone-server", () => ({ cleanupPhones: async () => undefined, startCleanup: () => {}, removeQuitPhones: async () => undefined, retryPhoneSchema: () => true, cameraModes: () => [], phoneRoster: () => [] }));
 
 beforeEach(() => {
   vi.stubEnv("REMOTE_DUELS", "1"); vi.stubEnv("DISCORD_GUILD_ID", "gate"); vi.stubEnv("WS_INTERNAL_URL", ""); vi.stubEnv("E2E_AUTH", "");

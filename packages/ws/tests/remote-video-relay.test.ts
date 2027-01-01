@@ -9,6 +9,8 @@ import {
   REMOTE_VIDEO_PHONE_TOPIC, REMOTE_VIDEO_ROOM_SEAT, RemoteVideoCodec, RemoteVideoFlags, RemoteVideoType,
   type RemoteConnectionTokenClaims, type RemotePhoneClaims, type RemoteVideoFrame,
 } from "@yugidraft/shared/ws";
+import { signedRequestHeaders } from "@yugidraft/shared/internal-auth";
+import { createInternalHttpHandler } from "../src/internal-http.js";
 import { attachRemoteVideoRelay, REMOTE_VIDEO_CLOSE, type RemoteVideoRelayOptions } from "../src/remote-video-relay.js";
 
 const SECRET = "remote-video-secret";
@@ -213,6 +215,34 @@ describe("remote video relay auth", () => {
     const { client } = await publisher(url);
     active.delete(PAIR);
     expect((await client.closed).code).toBe(REMOTE_VIDEO_CLOSE.REVOKED);
+  });
+
+  it("a recheck or a new viewer closes a revoked camera at once and gives out none of its cached pictures", async () => {
+    const { url, active, relay } = await setup({ keyframeRequestIntervalMs: 0 }); // No heartbeat within this test.
+    const pub = await publisher(url);
+    const first = await viewer(url, viewerToken({ userId: 10, seat: 0 }));
+    pub.client.send(video(KEY, bytes(0x01)));
+    expect([...(await first.client.nextFrame(RemoteVideoType.VIDEO)).payload]).toEqual([0x01]);
+    active.delete(PAIR);
+    pub.client.send(video(KEY, bytes(0x02))); // In flight before anybody asked: the signed call is what stops the camera.
+    expect([...(await first.client.nextFrame(RemoteVideoType.VIDEO)).payload]).toEqual([0x02]);
+    // The web app's signed call, through the internal endpoint.
+    const internal = createInternalHttpHandler({ io: {} as never, secret: SECRET, recheckRemoteVideo: (slug, guildId) => relay.recheck(guildId, slug) });
+    const body = JSON.stringify({ slug: SLUG, guildId: GUILD }), target = new URL("http://ws.test/internal/remote/video-revoked");
+    const headers = signedRequestHeaders({ secret: SECRET, purpose: "ws-broadcast", url: target, method: "POST", body });
+    expect((await internal(new Request(target, { method: "POST", headers, body }))).status).toBe(204);
+    expect((await pub.client.closed).code).toBe(REMOTE_VIDEO_CLOSE.REVOKED);
+    expect(relay.stats()).toMatchObject({ publishers: 0 });
+
+    // Without that call, the next viewer that joins is checked first.
+    active.add(PAIR);
+    const again = await publisher(url);
+    again.client.send(video(KEY, bytes(0x03)));
+    expect([...(await first.client.nextFrame(RemoteVideoType.VIDEO)).payload]).toEqual([0x03]);
+    active.delete(PAIR);
+    const late = await viewer(url, viewerToken({ userId: 20, seat: null }));
+    expect((await again.client.closed).code).toBe(REMOTE_VIDEO_CLOSE.REVOKED);
+    expect((await late.client.drain()).filter(frame => frame.type === RemoteVideoType.VIDEO)).toEqual([]);
   });
 
   it("leaves Socket.IO on the same HTTP server untouched", async () => {

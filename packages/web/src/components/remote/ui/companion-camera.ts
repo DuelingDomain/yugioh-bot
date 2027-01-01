@@ -34,6 +34,7 @@ export function useCompanionCamera(room: RemoteRoom) {
       const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "desktop" }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
+      hub.warnEarlierCamera?.(room.slug, data);
       openOutside(`${publicOrigin()}/duels/remote/${room.slug}/cam#pair=${encodeURIComponent(data.token)}&mode=desktop${duelcamThemeLinkPart(theme)}`);
       setOpened({ expiresAt: data.expiresAt }); await hub.refreshPhones();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not open the camera page"); }
@@ -42,9 +43,8 @@ export function useCompanionCamera(room: RemoteRoom) {
   const stop = useCallback(async () => {
     setBusy(true); setError("");
     try {
-      const response = await fetch(api, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "off" }) });
-      if (!response.ok) throw new Error((await response.json()).error);
-      setOpened(null); await hub.refreshPhones();
+      if (!await hub.removeCamera(() => fetch(api, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "off" }) }))) return false;
+      setOpened(null); // `removeCamera` read the roster.
       return true;
     } catch (e) { setError(e instanceof Error ? e.message : "Could not stop the camera"); return false; }
     finally { setBusy(false); }

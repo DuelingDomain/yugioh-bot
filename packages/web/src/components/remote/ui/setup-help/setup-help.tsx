@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import useSWR from "swr";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import { cameraFailed, inOrder, isHardProblem, lobbySetup, resolveSetup, type CamState, type LobbyInput, type SetupNow, type SetupView } from "@/lib/remote/setup-help";
 import { workerInterval } from "@/lib/remote/keep-alive";
@@ -20,7 +19,7 @@ import c from "./setup-help.module.css";
 export type SetupHelp = {
   room: RemoteRoom;
   /** Null until the camera step has reported, or when this person is not a seated player. */
-  mine: { now: SetupNow; view: SetupView | undefined; ready: boolean; manual: boolean; live: boolean; /** The camera is in this page, not on a webcam page. */ local: boolean } | null;
+  mine: { now: SetupNow; view: SetupView | undefined; ready: boolean; manual: boolean; live: boolean; /** The camera is in this page, not on a webcam page. */ local: boolean; /** The camera is the player's phone. */ phone: boolean } | null;
   views: SetupView[];
   /** This player finished the setup before (on this device): show the small version. */
   returning: boolean;
@@ -51,8 +50,8 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
   const me = room.seats.find(seat => seat.seat === mySeat);
   const ready = !!me?.ready;
   const enabled = !room.solo && room.status === "lobby" && !!me;
-  const roster = useSWR<{ help?: SetupView[]; modes?: { seat: number; mode: string }[] }>(`remote-phones:${slug}`);
-  const views = useMemo(() => roster.data?.help ?? [], [roster.data]);
+  const roster = hub.roster;
+  const views = useMemo(() => roster?.help ?? [], [roster]);
   const [companion] = useState(companionCameraMode);
 
   // Steps the player passed on purpose, for this table.
@@ -82,7 +81,7 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
     manual, companion: companion || byPhone, local: setup?.local, live,
     health: label === "Frozen" || label === "Lost" ? "frozen" : label === "Weak" || label === "Reconnecting" ? "slow" : "ok",
     pair: byPhone ? (phonePaired ? "paired" : "none") : pair?.paired ? "paired" : expired ? "expired" : pair ? "waiting" : "none",
-    stopped: !!roster.data?.modes?.some(item => item.seat === mySeat && item.mode === "off"),
+    stopped: !!roster?.modes?.some(item => item.seat === mySeat && item.mode === "off"),
     aimed: !!setup?.cardCheck || skips.aim,
   };
   const facts = lobbySetup(input);
@@ -137,7 +136,7 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const value: SetupHelp = { room, views: enabled ? views : [], returning, skip, mine: known ? { now, view, ready, manual, live, local: !!setup?.local } : null };
+  const value: SetupHelp = { room, views: enabled ? views : [], returning, skip, mine: known ? { now, view, ready, manual, live, local: !!setup?.local, phone: byPhone } : null };
   // The real button of the present step gets a ring (see the CSS): it is the one clear next action.
   return <Context.Provider value={value}>
     <div className={c.host} data-setup-next={known && !ready && (now.step === "open" || now.step === "ready") ? now.step : undefined}>{children}</div>

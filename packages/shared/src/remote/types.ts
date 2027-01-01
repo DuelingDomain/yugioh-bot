@@ -157,6 +157,7 @@ export type RemoteTable = {
 };
 /** `isDeveloper` is decided on the server (owner list); the browser only reads it to show developer tools. */
 export type RemoteRoom = RemoteTable & { state: RemoteState; events: RemoteEvent[]; mySeat: number; isDeveloper?: boolean; /** The viewer is an owner-listed account at their own seat: they may capture and send diagnostic clips. */ devClip?: boolean;
+  /** The viewer holds a seat and may pair a phone as their camera (`phoneCameraAllowed` on the server). */ phoneCameraAllowed?: boolean;
   /** Viewer capabilities added by the web server, never inferred from browser env or room broadcasts. */
   unsureNamesEnabled?: boolean;
   voiceEnabled?: boolean; voiceDiagnosticsEnabled?: boolean;

@@ -74,8 +74,12 @@ const remoteEvents = remoteAccess ? registerRemoteEventHandlers(io, {
     catch (error) { if (error instanceof Error && "status" in error && error.status === 404) return null; throw error; }
   },
 }) : null;
+let videoRelay: ReturnType<typeof attachRemoteVideoRelay> | null = null;
 if (remoteAccess && remoteEvents) {
   const publishTimers = (tables: ReturnType<typeof remoteAccess.sweepMatchTime>) => {
+    // First, for every table that the sweep ended or changed: its cameras that may not publish go now, not at the next
+    // heartbeat. A failed broadcast below holds back none of them.
+    for (const table of tables) videoRelay?.recheck(table.guildId, table.slug);
     for (const table of tables) {
       remoteEvents.publish(table.slug, table.guildId);
       if (table.status === "ended" && table.endReason === "game" && table.tournamentMatchId) {
@@ -97,10 +101,10 @@ if (remoteAccess && remoteEvents) {
   httpServer.on("close", () => { clearInterval(timer); clearInterval(matchTimer); remoteAccess.close(); });
   // Binary video relay on /remote-video for Discord Activities, where WebRTC is off. Socket.IO keeps /socket.io/.
   if (WS_INTERNAL_SECRET) {
-    const videoRelay = attachRemoteVideoRelay(httpServer, {
+    const relay = videoRelay = attachRemoteVideoRelay(httpServer, {
       secret: WS_INTERNAL_SECRET, canRead: remoteAccess.canRead, canPublish: remoteAccess.canPublish, checkPhoneActive: claims => remoteAccess.phonePairActive(claims),
     });
-    httpServer.on("close", () => { void videoRelay.close(); });
+    httpServer.on("close", () => { void relay.close(); });
   } else {
     log("warn", "[ws] WS_INTERNAL_SECRET not set - remote video relay disabled");
   }
@@ -116,6 +120,7 @@ if (WS_INTERNAL_SECRET) {
     io, secret: WS_INTERNAL_SECRET, port: WS_INTERNAL_PORT,
     readRemoteBroadcast: remoteEvents?.snapshot,
     publishRemote: remoteEvents?.publish,
+    recheckRemoteVideo: (slug, guildId) => videoRelay?.recheck(guildId, slug),
     beforeDraftBroadcast: slug => { adminEvents.prune("draft", slug); draftEvents.pruneDraftRoom(slug); },
     beforeTournamentBroadcast: draftEvents.pruneTournamentRoom,
     beforeDuelBroadcast: (slug, guildId) => {

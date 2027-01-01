@@ -40,9 +40,9 @@ export function watchCameras(onChange: (cameras: MediaDeviceInfo[]) => void): ()
 }
 
 /** The asked camera; if it is gone or fails, the default camera; if that fails at the field size, any picture the webcam gives. */
-export async function openCamera(deviceId: string): Promise<MediaStream> {
+export async function openCamera(deviceId: string, cancelled: () => boolean = () => false): Promise<MediaStream> {
   const open = (video: MediaTrackConstraints | true) => navigator.mediaDevices.getUserMedia({ video, audio: false });
-  const otherwise = (next: () => Promise<MediaStream>) => (error: unknown) => { if (cameraBlocked(error)) throw error; return next(); };
+  const otherwise = (next: () => Promise<MediaStream>) => (error: unknown) => { if (cameraBlocked(error) || cancelled()) throw error; return next(); };
   const byDefault = () => open(FIELD_CAMERA_CONSTRAINTS).catch(otherwise(() => open(true)));
   return deviceId ? open({ deviceId: { exact: deviceId }, ...FIELD_CAMERA_CONSTRAINTS }).catch(otherwise(byDefault)) : byDefault();
 }

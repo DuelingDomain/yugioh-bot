@@ -111,6 +111,8 @@ type BroadcastOptions = {
   /** Sends each viewer its own message (a patch for patch sockets, the old messages for the rest). False when the table does not exist. Preferred over `readRemoteBroadcast`. */
   publishRemote?: (slug: string, guildId: string) => boolean;
   beforeDuelBroadcast?: (slug: string, guildId: string) => boolean;
+  /** Closes the relay cameras of a remote table that may not publish any more. */
+  recheckRemoteVideo?: (slug: string, guildId: string) => void;
 };
 
 export function createInternalHttpHandler(opts: BroadcastOptions) {
@@ -234,6 +236,12 @@ export function createInternalHttpHandler(opts: BroadcastOptions) {
           opts.io.to(remoteSocketRoom(data.guildId, data.slug)).emit("remote:changed", snapshot);
           return new Response(null, { status: 204 });
         } catch { return new Response("Remote access unavailable", { status: 503 }); }
+      }
+      case "/internal/remote/video-revoked": {
+        const data = parseDuelChanged(parsed);
+        if (!data) return new Response("Bad payload", { status: 400 });
+        opts.recheckRemoteVideo?.(data.slug, data.guildId); // No relay: nothing to close.
+        return new Response(null, { status: 204 });
       }
       case "/internal/duel/changed": {
         const data = parseDuelChanged(parsed);
