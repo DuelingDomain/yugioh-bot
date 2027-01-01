@@ -355,7 +355,9 @@ describe("SettingsTab Run Guided Setup again", () => {
     expect(onRunGuidedSetup).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // Automatic Graveyard and Banished tracking has a switch: off until the player turns it on in this browser.
+    expect(screen.queryByTestId("auto-piles-toggle")).toBeNull();
+    fireEvent.click(screen.getByTestId("zone-grid-toggle"));
+    // Automatic Graveyard and Banished tracking needs the zones, so its switch shows with them: off until the player turns it on in this browser.
     const piles = screen.getByRole("switch", { name: "Track GY and banished cards automatically" });
     expect(piles).toHaveAttribute("aria-checked", "false");
     fireEvent.click(piles);
