@@ -282,6 +282,82 @@ function renderActivityTable(room: RemoteRoom, activity = true) {
 }
 
 describe("Command Deck integration in RemoteTableScreen", () => {
+  it("lets either survivor pass an eliminated player's turn without taking over the phases", async () => {
+    for (const mySeat of [1, 2]) {
+      const room = applyTap(makeRoom(3), mySeat === 1 ? { type: "player.concede", actorSeat: 0 }
+        : { type: "lp.change", actorSeat: 0, seat: 0, delta: -8000, reason: "Damage" });
+      const { action, unmount } = renderActivityTable({ ...room, mySeat });
+      const pass = screen.getByTestId("pass-turn");
+      expect(pass).toBeEnabled();
+      expect(pass).toHaveTextContent("Pass for P1");
+      expect(pass.title).toMatch(/Player 1.*out.*Player 2.*P/);
+      expect(screen.getByTestId("phase-main1")).toHaveAttribute("aria-disabled", "true");
+      fireEvent.keyDown(document.body, { key: "p", repeat: true });
+      await act(async () => { fireEvent.click(pass); fireEvent.keyDown(document.body, { key: "p" }); });
+      expect(action.mock.calls.map(([a]) => a)).toEqual(Array(2).fill({ type: "turn.end", actorSeat: mySeat }));
+      unmount();
+    }
+  });
+
+  it("requires a new target when the declared monster disappears", async () => {
+    const room = makeRoom(2);
+    room.state.phase = "battle";
+    room.state.seats[0].twin.push({ ref: "a", name: "Attacker", zone: "monster", slot: 1, faceUp: true, position: "attack" });
+    room.state.seats[1].twin.push({ ref: "b", name: "Replacement", zone: "monster", slot: 2, faceUp: true, position: "attack" });
+    room.state.attack = { id: "battle", attackerSeat: 0, attackerCardRef: "a", targetSeat: 1, targetCardRef: "gone" };
+    const { action } = renderActivityTable(room);
+    action.mockImplementationOnce(async a => Object.assign(room, applyTap(room, a)));
+    const prompt = within(screen.getByTestId("proposal"));
+    expect(screen.queryByTestId("wc-battle")).toBeNull();
+    expect(prompt.getByRole("button", { name: /Cancel/ })).toBeEnabled();
+    await act(async () => fireEvent.click(prompt.getByRole("button", { name: /Retarget/ })));
+    await act(async () => fireEvent.click(within(screen.getByTestId("wc-cards-1")).getByText(/Replacement/)));
+    expect(action.mock.calls.map(([a]) => a)).toEqual([
+      { type: "attack.resolve", actorSeat: 0, attackId: "battle", outcome: "cancelled" },
+      { type: "attack.declare", actorSeat: 0, attackerSeat: 0, attackerCardRef: "a", targetSeat: 1, targetCardRef: "b" },
+    ]);
+  });
+
+  it("gives the Duel menu priority over attack confirmation until Escape closes it", () => {
+    const room = makeRoom(2);
+    room.state.attack = { id: "battle", attackerSeat: 0, targetSeat: 1, direct: true };
+    const { action } = renderActivityTable(room, false);
+    const menu = screen.getByTestId("bar-more");
+    fireEvent.click(menu);
+    expect(screen.queryByTestId("proposal")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape", repeat: true });
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("proposal")).toBeInTheDocument();
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("only asks and waits for surviving seats to confirm a result", () => {
+    const room = applyTap(makeRoom(3), { type: "player.concede", actorSeat: 2 });
+    room.state.match.pendingResult = { id: "result", winnerSeat: 0, confirmed: [0] };
+    renderActivityTable({ ...room, mySeat: 2 });
+    expect(screen.queryByTestId("declare-confirm")).toBeNull();
+    cleanup();
+    renderActivityTable(room);
+    expect(screen.getByTestId("declare-pending")).toHaveTextContent("Waiting for Player 2 to agree");
+  });
+
+  it("distinguishes counter changes on identical tokens by field owner and zone", () => {
+    let room = makeRoom(3);
+    for (const slot of [1, 2]) {
+      const ref = "sheep" + slot;
+      room.state.seats[1].twin.push({ ref, name: "Sheep Token", zone: "monster", slot, faceUp: true, position: "defense", token: { atk: 0, def: 0, by: 0 } });
+      room = applyTap(room, { type: "twin.counters", actorSeat: 0, seat: 1, cardRef: ref, delta: 1 });
+    }
+    renderActivityTable(room);
+    expect(screen.getByTestId("undo").title).toMatch(/Player 2.*M2/);
+    fireEvent.click(screen.getByTestId("history-button"));
+    const rows = screen.getAllByTestId("history-entry");
+    expect(rows[0]).toHaveTextContent(/Player 2.*M2.*Sheep Token/);
+    expect(rows[1]).toHaveTextContent(/Player 2.*M1.*Sheep Token/);
+  });
+
   it.each([0, 1])("lets attack participant %i resolve without a mic or keyboard", async mySeat => {
     const room = makeRoom(2);
     room.state.attack = { id: "battle", attackerSeat: 0, targetSeat: 1, direct: true };

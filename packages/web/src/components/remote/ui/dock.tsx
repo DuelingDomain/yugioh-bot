@@ -6,7 +6,7 @@ import type { MicState } from "./use-voice";
 import s from "./remote-ui.module.css";
 
 export type Transcript = { text: string; live: boolean; result: string; ignored: boolean };
-export type Proposal = { id: number; title: string; sub: string; confirmLabel: string };
+export type Proposal = { id: number; title: string; sub: string; confirmLabel: string | null };
 
 const BARS = 9;
 
@@ -37,7 +37,7 @@ export function VoxSection({ recognition = true, transcript, proposal, samples, 
       <Icon name="check" className={s.pi} />
       <div className={s.pm}><div className={s.pt}>{proposal.title}</div><div className={s.ps}>{proposal.sub}</div></div>
       <div className={s.pb}>
-        <button type="button" className={`${s.btn} ${s.go}`} onClick={onConfirm} data-testid="proposal-confirm">{proposal.confirmLabel} <kbd>Enter</kbd></button>
+        {proposal.confirmLabel ? <button type="button" className={`${s.btn} ${s.go}`} onClick={onConfirm} data-testid="proposal-confirm">{proposal.confirmLabel} <kbd>Enter</kbd></button> : null}
         <button type="button" className={`${s.btn} ${s.q}`} onClick={onCancel}>Cancel <kbd>Esc</kbd></button>
       </div>
     </div> : null}
