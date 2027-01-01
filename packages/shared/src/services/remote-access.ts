@@ -33,18 +33,20 @@ export function remoteSeatQuit(db: Database.Database, stateJson: string, seat: n
 }
 /**
  * The one rule for "this phone or webcam pair may send video now": not revoked or expired, the account and owner lists,
- * the same seat at a table that is not ended or idle, no Quit match, and the seat's camera choice. Every path asks it:
+ * the same seat at a table that is not ended or idle, no Quit match, the seat's camera choice, and for a followed camera the
+ * recorded consent for this table (a follow that another process granted without it gets nothing). Every path asks it:
  * redemption, renewal, the last look before a video token, camera reports, the roster, the SFU sweep and the relay.
  */
 export function phonePairMayPublish(db: Database.Database, pairId: string, now = Date.now()): boolean {
   try {
-    const p = db.prepare(`select p.user_id as userId, p.seat as seat, p.kind as kind, m.mode as mode, t.state_json as state from remote_phone_pairs p
+    const p = db.prepare(`select p.user_id as userId, p.seat as seat, p.kind as kind, m.mode as mode, t.state_json as state,
+      p.follow_of is null or p.consent_slug is p.slug as consented from remote_phone_pairs p
       join remote_tables t on t.slug=p.slug and t.guild_id=p.guild_id
       join remote_seats s on s.table_id=t.id and s.user_id=p.user_id and s.seat=p.seat
       left join remote_phone_modes m on m.slug=p.slug and m.user_id=p.user_id
       where p.id=? and p.revoked=0 and p.device_expires_at>? and t.status<>'ended' and (t.last_event_at>? or ${REMOTE_NO_IDLE_LIMIT_SQL})`)
-      .get(pairId, now, now - REMOTE_IDLE_CLOSE_MS) as { userId: number; seat: number; kind: string; mode: string | null; state: string } | undefined;
-    return !!p && isRemoteDuelAccount(db, p.userId) && (p.kind !== "phone" || phoneCameraAllowed(p.userId))
+      .get(pairId, now, now - REMOTE_IDLE_CLOSE_MS) as { userId: number; seat: number; kind: string; mode: string | null; state: string; consented: number } | undefined;
+    return !!p && !!p.consented && isRemoteDuelAccount(db, p.userId) && (p.kind !== "phone" || phoneCameraAllowed(p.userId))
       && (p.mode === null || p.mode === (p.kind === "phone" ? "phone" : "webcam"))
       && !remoteSeatQuit(db, p.state, p.seat);
   } catch { return false; } // The web app creates the pair tables on first use; until then no pair may publish.

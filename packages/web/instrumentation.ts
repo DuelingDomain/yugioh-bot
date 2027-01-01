@@ -1,4 +1,4 @@
-import { log } from "@yugidraft/shared/observability";
+import { log, report } from "@yugidraft/shared/observability";
 import * as Sentry from "@sentry/nextjs";
 
 export async function register() {
@@ -7,7 +7,11 @@ export async function register() {
     if (process.env.NEXT_PHASE !== "phase-production-build") {
       const { startWebHealth } = await import("./src/lib/vps-health-reporter");
       startWebHealth();
-      const { startPhoneCleanup } = await import("./src/lib/remote/phone-server");
+      const { preparePhoneSchema, startPhoneCleanup } = await import("./src/lib/remote/phone-server");
+      // Before the first request and the cleanup loops. A failure does not stop the site; the first phone use tries again.
+      if (process.env.REMOTE_DUELS === "1") {
+        try { preparePhoneSchema(); } catch (error) { report(error, { tags: { operation: "phone-schema" } }); }
+      }
       startPhoneCleanup();
       const { startSpectatorCleanup } = await import("./src/lib/remote/spectator-server");
       startSpectatorCleanup();
