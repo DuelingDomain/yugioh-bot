@@ -354,13 +354,14 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     if (handoff.current || !live || !hub.rosterReady) return;
     handoff.current = true;
     const fromLobby = takeCameraReady(room.slug);
-    if (!(fromLobby || cameraWanted(room.slug)) || hub.manual(mySeat) || hub.phones.some(item => item.seat === mySeat) || hub.cameraOn) return;
+    if (!(fromLobby || cameraWanted(room.slug)) || hub.manual(mySeat) || hub.phoneMode?.(mySeat) || hub.phones.some(item => item.seat === mySeat) || hub.cameraOn) return;
     if (fromLobby) { void hub.enableCamera(); return; }
     // A reload: the camera was on in this tab, so it comes back by itself when the browser already allows it. Otherwise the Turn camera on button stays.
     void cameraPermissionGranted().then(granted => { if (granted) void hub.enableCamera(); });
   }, [live, hub, room.slug, mySeat]);
   // A paired phone or companion is the camera then: a later reload must not open this page's webcam by itself.
-  const otherCamera = hub.phones.some(item => item.seat === mySeat && item.paired);
+  // The saved phone choice counts too: a QR that was revoked or never scanned leaves no pair behind.
+  const otherCamera = !!hub.phoneMode?.(mySeat) || hub.phones.some(item => item.seat === mySeat && item.paired);
   useEffect(() => { if (otherCamera) rememberCameraWanted(room.slug, false); else if (hub.cameraOn) rememberCameraWanted(room.slug, true); }, [hub.cameraOn, otherCamera, room.slug]);
 
   // Nobody has the turn until the opening die roll is decided: no turn glow, tag or banner before that.

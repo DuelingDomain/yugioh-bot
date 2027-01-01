@@ -37,6 +37,12 @@ it("shows the card on my camera after 3 s with no phone picture, keeps it throug
   view.rerender(table(room));
   expect(screen.queryByTestId("phone-lost")).toBeNull();
   expect(screen.queryByTestId("phone-pair-dialog")).toBeNull();
+
+  // A new code made elsewhere (Settings) drops the working phone. Nobody scans it: the card comes back.
+  hub.current = video(false, [{ ...phone, id: "third", paired: false }]);
+  view.rerender(table(room));
+  act(() => { vi.advanceTimersByTime(3_100); });
+  expect(screen.getByTestId("phone-lost").textContent).toContain("Scan the new QR");
 });
 
 it("offers no new QR without phoneCameraAllowed, and tells the others only whose camera stopped", () => {

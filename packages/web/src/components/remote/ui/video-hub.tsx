@@ -260,20 +260,27 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const inLobby = room.status === "lobby";
   // My seat's camera is not this page's: another seat's phone or camera page says nothing about it (`cameraOn`).
   const ownOtherCamera = phoneWanted || manual(mySeat) || companion;
-  const otherReceive = ownOtherCamera || phones.some(p=>p.paired);
+  // A saved phone choice with no pair left still watches the others.
+  const otherReceive = ownOtherCamera || phoneMode(mySeat) || phones.some(p=>p.paired);
   const shouldReceive = !!controller && (otherReceive || (inLobby && !solo));
   // A failed join (network, proxy, ICE) or a later drop tries again: at once, then after 1.5 s, 3 s, 6 s and 8 s.
   const receiveAttempt = useRef(0);
   // What the player wants from table video. Only "receive" joins and retries by itself; a stopped camera or a webcam session is left alone.
   const receiveModeRef = useRef<"idle" | "receive" | "webcam" | "stopped">("idle");
   const prevShouldReceiveRef = useRef(false);
+  // A new phone or companion link for my seat joins table video again, also after I left it.
+  const ownPairId = phones.find(p => p.seat === mySeat)?.id;
+  const prevPairRef = useRef<string | undefined>(undefined);
   // A failed join can go Connecting -> Disconnected in one render batch. Then snap.connection does not change, so this tick runs the retry effect again.
   const [retryTick, setRetryTick] = useState(0);
-  useEffect(() => { receiveModeRef.current = "idle"; prevShouldReceiveRef.current = false; receiveAttempt.current = 0; }, [controller]);
+  useEffect(() => { receiveModeRef.current = "idle"; prevShouldReceiveRef.current = false; prevPairRef.current = undefined; receiveAttempt.current = 0; }, [controller]);
   useEffect(() => {
     if (!controller) return;
     const rose = shouldReceive && !prevShouldReceiveRef.current;
     prevShouldReceiveRef.current = shouldReceive;
+    const newPair = !!ownPairId && ownPairId !== prevPairRef.current;
+    prevPairRef.current = ownPairId;
+    if (newPair) { receiveModeRef.current = "receive"; receiveAttempt.current = 0; }
     if (!shouldReceive) { receiveAttempt.current = 0; if (receiveModeRef.current === "receive") receiveModeRef.current = "idle"; return; }
     if (rose && (receiveModeRef.current === "idle" || phoneWanted || manual(mySeat))) receiveModeRef.current = "receive";
     if (receiveModeRef.current !== "receive") return;
@@ -289,7 +296,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     if (attempt === 0) { receiveAttempt.current = 1; join(); return () => { cancelled = true; }; }
     const timer = setTimeout(() => { receiveAttempt.current = attempt + 1; join(); }, Math.min(8_000, 1_500 * 2 ** (attempt - 1)));
     return () => { cancelled = true; clearTimeout(timer); };
-  },[controller,shouldReceive,phoneWanted,manual,mySeat,snap.connection,retryTick]);
+  },[controller,shouldReceive,phoneWanted,ownPairId,manual,mySeat,snap.connection,retryTick]);
   useEffect(() => { controller?.setLobby?.(inLobby); }, [controller, inLobby]);
   // The lobby preview's track: the table gets a copy of it (`RemoteVideo.shareCamera`), which stays on after the start.
   const [shared, setShared] = useState<MediaStreamTrack | null>(null);

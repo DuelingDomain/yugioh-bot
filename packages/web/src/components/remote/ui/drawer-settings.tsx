@@ -195,10 +195,19 @@ function DetectionSection({ room, phone, onClose, grouped = false }: { room: Rem
 }
 
 /** My camera: on or off, which camera, my side of the image. The quick on/off button is also in the webcam's Camera menu. */
+/** What my paired phone does now. A redeemed code says nothing about the picture. */
+function phoneStatus(hub: ReturnType<typeof useVideoHub>, seat: number, phone: { paired: boolean; mode: string }): "Connected" | "Waiting for your phone" | "Reconnecting" | "Camera stopped" {
+  if (!phone.paired) return "Waiting for your phone";
+  if (phone.mode === "scan") return "Connected";
+  const label = hub.health(seat).label;
+  return label === "Reconnecting" ? "Reconnecting" : !hub.sourceFor(seat) || label === "Frozen" ? "Camera stopped" : "Connected";
+}
+
 function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup }) {
   const hub = useVideoHub(), grid = useZoneGrid();
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
-  const phone = hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop");
+  const pair = hub.phones.find(item => item.seat === room.mySeat && item.kind !== "desktop"), phone = !!pair;
+  const phoneNow = pair ? phoneStatus(hub, room.mySeat, pair) : null;
   const choose = (hub.cameraOn || hub.captureLost) && hub.devices.length > 1, side = !!grid.setCalibration && hasCamera;
   const inActivity = !!useActivityTableSlot();
   // DuelCam Activity: the switch opens or stops the browser companion; the in-frame camera is blocked by Discord.
@@ -212,7 +221,7 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
     <RememberedPcsRow />
   </>;
   return <>
-    <Row label="Camera" note={hub.starting ? "Starting the camera..." : hub.cameraOn ? (phone ? "Your phone sends the table video." : "On. Opponents see your table.") : "Off. Turn it on to show your table."}>
+    <Row label="Camera" note={hub.starting ? "Starting the camera..." : phoneNow === "Camera stopped" ? "Your phone camera stopped." : hub.cameraOn ? (phone ? "Your phone sends the table video." : "On. Opponents see your table.") : "Off. Turn it on to show your table."}>
       <Switch on={hub.cameraOn} disabled={hub.starting} label="Camera" testId="camera-switch"
         onChange={on => { if (on) void (hub.manual(room.mySeat) ? hub.useWebcam() : hub.enableCamera()); else setup.onCameraOff(); }} />
     </Row>
@@ -234,7 +243,7 @@ function CameraSourceCard({ room }: { room: RemoteRoom }) {
   const browser = useCompanionCamera(room);
   const phone = hub.phones.find(item => item.seat === room.mySeat && item.kind !== "desktop");
   const [source, status, on]: [string, string, boolean] = hub.manual(room.mySeat) ? ["Manual", "No camera", false]
-    : phone ? ["Phone", phone.paired ? "Connected" : "Waiting for your phone", !!phone.paired]
+    : phone ? ["Phone", phoneStatus(hub, room.mySeat, phone), phoneStatus(hub, room.mySeat, phone) === "Connected"]
     : companion ? ["Webcam", browser.live ? "Connected" : browser.pair ? (browser.pair.paired ? "Camera lost" : "Waiting for your browser") : "Off", !!browser.live]
     : ["Webcam", hub.starting ? "Starting" : hub.cameraOn ? "Connected" : "Off", hub.cameraOn];
   const choose = !companion && (hub.cameraOn || hub.captureLost) && hub.devices.length > 1;
