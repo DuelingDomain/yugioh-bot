@@ -31,7 +31,7 @@ ygoprodeck.com (public). Absolute `DATABASE_PATH` and `CARD_IMAGE_CACHE_DIR`. Fo
 
 ## Run it by hand
 
-A restart runs Genesys and image cleanup at once.
+A restart runs Genesys and image cleanup at once. The restart run of Genesys writes only for a new list. Card data and Genesys syncs write changed rows only, in short batches, so other writers do not wait long ([details](../architecture/card-data/genesys-points.md#write-lock)).
 
 ```bash
 docker compose -f docker-compose.yml restart worker

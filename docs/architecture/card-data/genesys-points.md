@@ -2,8 +2,8 @@
 
 `createCardCatalogService(db).syncGenesysPoints()` downloads the complete **TCG**
 YGOPRODeck response from `format=genesys&misc=yes`. It validates before writing,
-caches source cards and artworks, and atomically publishes points, their revision,
-and `genesys_points_meta`. Ordinary catalog refreshes preserve points. A missing
+caches source cards and artworks, and then atomically publishes points, their
+revision, and `genesys_points_meta`. Ordinary catalog refreshes preserve points. A missing
 points property means zero only in an accepted complete response; missing misc
 data, invalid values, pagination, shrinking responses and unverified point changes
 leave the last successful snapshot unchanged. Cards absent from an accepted new
@@ -22,6 +22,21 @@ with its own date and replaces an older list without env overrides. The revision
 `tcg-sha256-<hash>`; adding zero cards or artworks does not change the list revision.
 Every publication rechecks current metadata inside its transaction to prevent a
 late older response from replacing a newer list.
+
+## Write lock
+
+Other processes (sign-in, duels, lobbies) wait at most 5 s for the SQLite write
+lock, so no sync step can hold it for long:
+
+- Card and artwork writes happen before the publication, in batches of about 50 ms
+  with a pause between batches. This applies to every catalog writer, not only this
+  sync. Only rows that differ are written; `cached_at` is the time of the last change.
+- The publication is one short transaction that writes only changed points rows and
+  `genesys_points_meta`. A new list changes the revision on every card row.
+- Until the publication, readers see the complete old list. A new card from the
+  response can show unknown points during this time.
+- If the sync stops before the publication, the old list stays active and some card
+  data is already current. The next start or weekly run writes the rest.
 
 ## Scheduling
 

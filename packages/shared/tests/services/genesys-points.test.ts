@@ -141,7 +141,7 @@ describe("Genesys points snapshots", () => {
     const changed = completeSnapshot();
     changed.data.pop();
     const snapshot = parseGenesysPointsSnapshot(changed, { expectedRevision: first.revision });
-    expect(() => publishGenesysPointsSnapshot(db, snapshot, { cacheCards: () => {}, canonicalId: code => code }))
+    expect(() => publishGenesysPointsSnapshot(db, snapshot, { canonicalId: code => code }))
       .toThrow(/incomplete card list/);
     expect(createGenesysPointsReader(db).list()).toEqual(first);
   });
@@ -250,6 +250,34 @@ describe("Genesys points snapshots", () => {
     expect(reader.list()).toEqual(list);
     expect(reader.points([1])).toEqual(new Map([[1, 5]]));
   });
+
+  it("writes card data in separate batches, keeps the old list after an interrupted sync, then writes only differences", async () => {
+    const { db, catalog, payload } = setup();
+    const first = await catalog.syncGenesysPoints();
+    const changed = completeSnapshot();
+    changed.data[0].misc_info = [{ genesys_points: 7 }];
+    for (const card of changed.data) Object.assign(card, { desc: "New text" });
+    const approval = { effectiveDate: "2027-01-01", expectedRevision: parseGenesysPointsResponse(changed).revision };
+    payload(changed);
+    db.exec(`create trigger stop_sync before update on card_catalog when new.ygoprodeck_id = 14615
+      begin select raise(abort, 'stopped'); end`);
+    await expect(catalog.syncGenesysPoints(approval)).rejects.toThrow("stopped");
+    // Earlier batches stay committed (one transaction for all cards would undo them); the list does not move.
+    expect(catalog.findByIds([1])[0]).toMatchObject({ effectText: "New text", genesysPoints: 5 });
+    const reader = createGenesysPointsReader(db);
+    expect(reader.list()).toEqual(first);
+    expect(reader.cardCount()).toBe(14_615);
+
+    db.exec("drop trigger stop_sync");
+    await catalog.syncGenesysPoints(approval);
+    expect(catalog.findByIds([14_615])[0]).toMatchObject({ effectText: "New text", genesysPoints: 0 });
+    expect(reader.points([1]).get(1)).toBe(7);
+
+    const totalChanges = () => (db.prepare("select total_changes() as n").get() as { n: number }).n;
+    const before = totalChanges();
+    await catalog.syncGenesysPoints();
+    expect(totalChanges() - before).toBe(1); // the list's sync time
+  }, 30_000);
 
   it("invalidates absent cards and stale revisions without guessing zero, and refreshes long-lived readers", async () => {
     const { db, catalog, payload } = setup();

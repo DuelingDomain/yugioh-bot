@@ -119,9 +119,11 @@ export function parseGenesysPointsSnapshot(payload: unknown, options: GenesysSna
   return { ...snapshot, effectiveDate };
 }
 
-/** Caller caches source cards inside this transaction, so newly released cards get points too. */
+/**
+ * Publish one list atomically. The caller caches the source cards first, so newly released cards get points too.
+ * Keep card data writes out of this transaction: it holds the write lock, and only changed points rows belong here.
+ */
 export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: GenesysPointsSnapshot, options: {
-  cacheCards: () => void;
   canonicalId: (code: number) => number;
   expectedRevision?: string;
 }): GenesysPointsList {
@@ -135,21 +137,28 @@ export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: Ge
     }
     const minimumCards = Math.ceil(active.cardCount() * (options.expectedRevision === snapshot.revision ? VERIFIED_CARD_COUNT_RATIO : 1));
     if (snapshot.cards.length < minimumCards) invalid("incomplete card list");
-    options.cacheCards();
+    // One query for all families: a lookup per code would keep the write lock longer.
+    const families = new Map((db.prepare("select artwork_id, card_id from card_artworks").all() as
+      { artwork_id: number; card_id: number }[]).map(row => [row.artwork_id, row.card_id]));
+    const canonicalId = (code: number) => families.get(code) ?? options.canonicalId(code);
     const points = new Map<number, number>();
     for (const card of snapshot.cards) {
       for (const code of [card.id, ...card.artworkIds]) {
-        const canonical = options.canonicalId(code);
+        const canonical = canonicalId(code);
         if (points.has(canonical) && points.get(canonical) !== card.points) invalid("conflicting artwork points");
         points.set(canonical, card.points);
       }
     }
     const update = db.prepare("update card_catalog set genesys_points = ?, genesys_revision = ? where ygoprodeck_id = ?");
-    const rows = db.prepare("select ygoprodeck_id from card_catalog").all() as { ygoprodeck_id: number }[];
+    const rows = db.prepare("select ygoprodeck_id, genesys_points, genesys_revision from card_catalog")
+      .all() as { ygoprodeck_id: number; genesys_points: number | null; genesys_revision: string | null }[];
     for (const row of rows) {
-      const value = points.get(options.canonicalId(row.ygoprodeck_id));
+      const value = points.get(canonicalId(row.ygoprodeck_id));
+      const revision = value === undefined ? null : snapshot.revision;
       // Missing identities become unknown, including rows left over from older lists.
-      update.run(value ?? null, value === undefined ? null : snapshot.revision, row.ygoprodeck_id);
+      if (row.genesys_points !== (value ?? null) || row.genesys_revision !== revision) {
+        update.run(value ?? null, revision, row.ygoprodeck_id);
+      }
     }
     const list: GenesysPointsList = { revision: snapshot.revision, effectiveDate: snapshot.effectiveDate,
       sourceUrl: GENESYS_POINTS_SOURCE_URL, syncedAt: new Date().toISOString() };
@@ -158,7 +167,7 @@ export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: Ge
       effective_date = excluded.effective_date, source_url = excluded.source_url, synced_at = excluded.synced_at`)
       .run(list.revision, list.effectiveDate, list.sourceUrl, list.syncedAt);
     return list;
-  })();
+  }).immediate();
 }
 
 /** Uses the application DB, never cards.cdb. No process cache survives a list change. */
