@@ -24,6 +24,8 @@ export async function POST(request:Request,context:RemoteRouteContext) {
   if (!remoteDuelsEnabled()) return remoteJson({error:"Not found"},404);
   try {
     const {slug} = await context.params;
+    // A header, not a body field: an older server ignores it.
+    const phonePage = request.headers.get("x-camera-page") === "phone";
     const body = await remoteBody(request,["pair","code","device","follow","preview","credential","report","cam","browser","tab"]);
     if (body.report !== undefined) return remoteJson(setupReport(slug, body));
     remoteAssert(body.cam === undefined && body.browser === undefined && body.tab === undefined, "Invalid JSON object or unexpected fields");
@@ -34,11 +36,11 @@ export async function POST(request:Request,context:RemoteRouteContext) {
       return next ? remoteJson(next) : remoteJson({error:"Not found"},404);
     }
     // Before a camera link is used: whose seat and which table (the page asks for one Start click). Not a redemption.
-    if (body.preview !== undefined) { limitPhoneAttempts(request,slug); return remoteJson(previewPair(slug,body.preview,body.credential)); }
+    if (body.preview !== undefined) { limitPhoneAttempts(request,slug); return remoteJson(previewPair(slug,body.preview,body.credential,phonePage)); }
     remoteAssert(body.credential === undefined, "Unexpected credential",400);
     remoteAssert(Object.keys(body).length === 1 && Object.values(body).every(value => typeof value === "string" && value.length>0 && value.length<=4096), "Choose one pairing credential",400);
     if (!body.device) limitPhoneAttempts(request,slug);
-    const connected = await connectPhone(slug,body);
+    const connected = await connectPhone(slug,body,phonePage);
     return connected ? remoteJson(connected) : remoteJson({error:"Not found"},404);
   } catch(e) { return remoteError(e); }
 }

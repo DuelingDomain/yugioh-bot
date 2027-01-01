@@ -277,7 +277,7 @@ export class PhoneCameraSession {
   private begin(phase:Phase){this.cancelScan();this.generation.end();this.generation=new Generation();this.retrying=false;this.phase=phase;return this.generation;}
   private post(slug:string,body:object,generation:Generation){
     return generation.request(async signal=>{
-      const response=await fetch(`/api/remote/${encodeURIComponent(slug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal});
+      const response=await fetch(`/api/remote/${encodeURIComponent(slug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json","x-camera-page":"phone"},body:JSON.stringify(body),cache:"no-store",signal});
       // A success that is not JSON is no success (a proxy or error page).
       const value=await response.json().catch(()=>{if(response.ok)throw new Error("No answer. Try again.");return {};}) as Record<string,unknown>;
       return {ok:response.ok,status:response.status,value};

@@ -29,6 +29,11 @@ describe("signedTransport", () => {
     const [calledUrl, init] = fetchMock.mock.calls[0];
     expect(calledUrl).toBe("http://ws:4002/internal/draft/pick");
     expect(await readSignedRequest(new Request(calledUrl, init), { secret: "s3cret", purpose: "ws-broadcast" })).toEqual({ ok: true, body: { slug: "abc" } });
+
+    // A base with a trailing slash reaches the same route.
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    await signedTransport({ purpose: "ws-broadcast", url: "http://ws:4002/", secret: "s3cret" }).post("/internal/draft/pick", "{}");
+    expect(fetchMock.mock.calls[1][0]).toBe("http://ws:4002/internal/draft/pick");
   });
 
   it("returns ok:false without throwing when not configured", async () => {

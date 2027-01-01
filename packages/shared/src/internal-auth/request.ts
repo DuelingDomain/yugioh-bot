@@ -22,7 +22,8 @@ export function signedTransport(cfg: { url: string; secret: string; purpose: Pur
       const signal = controller ? AbortSignal.any([controller.signal, ...(cfg.signal ? [cfg.signal] : [])]) : cfg.signal;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const url = new URL(`${cfg.url}${path}`);
+        // A base with a trailing slash would give "//internal/...", which no route matches.
+        const url = new URL(`${cfg.url.replace(/\/+$/, "")}${path}`);
         const headers = signedRequestHeaders({ ...cfg, url, method: "POST", body });
         const request = (async () => {
           const res = await fetch(url.toString(), {

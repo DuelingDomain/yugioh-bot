@@ -29,14 +29,14 @@ const openExternal = vi.fn();
 const getUserMedia = vi.fn(async () => { throw new Error("blocked"); });
 
 /** A running 1v1 table, seat 0 is mine. `activity` renders it like DuelCam does: runtime + table slot with the real More menu. */
-function duel({ activity, source = false, remoteOnly = false, opening = false, eliminated = false, pairError }: { eliminated?: boolean; activity: boolean; source?: boolean; remoteOnly?: boolean; opening?: boolean; pairError?: string }) {
+function duel({ activity, source = false, remoteOnly = false, opening = false, eliminated = false, pairError, phones = [] }: { phones?: object[]; eliminated?: boolean; activity: boolean; source?: boolean; remoteOnly?: boolean; opening?: boolean; pairError?: string }) {
   const base = tapRoom();
   if (eliminated) base.state.seats[0].eliminated = true;
   const rolls = [6, 1];
   const state = opening ? { ...base.state, match: { bestOf: 1, games: [], phase: "duel", opening: rollRemoteOpening(2, Date.now(), () => rolls.shift() ?? 1) } } : base.state;
   const room = { ...base, state, lastEventAt: Date.now(), startedAt: Date.now() } as typeof base;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => !String(url).endsWith("/phone") ? Response.json({})
-    : init?.method !== "POST" ? Response.json({ phones: [], modes: [] })
+    : init?.method !== "POST" ? Response.json({ phones, modes: [] })
     : pairError ? Response.json({ error: pairError }, { status: 500 }) : Response.json({ token: "pair-token", expiresAt: Date.now() + 120_000 })));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia, enumerateDevices: async () => [] }, configurable: true });
@@ -366,4 +366,16 @@ it("hides Auto-detect in both the HUD and Settings after elimination", () => {
   expect(screen.queryByTestId("cd-auto-detect")).toBeNull();
   fireEvent.click(screen.getByTestId("settings-button"));
   expect(screen.queryByTestId("card-detection")).toBeNull();
+});
+
+it("keeps the website Camera switch on while a paired phone films, and off removes the phone with the server's confirmation", async () => {
+  localStorage.setItem("dd-duelcam-ui", "classic");
+  duel({ activity: false, phones: [{ id: "p", seat: 0, userId: 1, kind: "phone", paired: true, mode: "video" }] });
+  fireEvent.click(screen.getByTestId("settings-button"));
+  // Table video is not even connected here: the phone sends all the same, so the switch must not say Off.
+  await waitFor(() => expect(screen.getByTestId("camera-switch")).toHaveAttribute("aria-checked", "true"));
+  await act(async () => { fireEvent.click(screen.getByTestId("camera-switch")); });
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/phone")).map(([, init]) => init?.method)).toContain("DELETE");
+  // The stub still lists the phone, so the switch stays on: only the server's roster turns it off.
+  expect(screen.getByTestId("camera-switch")).toHaveAttribute("aria-checked", "true");
 });

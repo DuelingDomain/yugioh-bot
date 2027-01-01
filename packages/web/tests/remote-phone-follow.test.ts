@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { migrate } from "@yugidraft/shared/db";
-import { createRemoteDuelService } from "@yugidraft/shared/services";
+import { createRemoteDuelService, phonePairMayPublish } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
 const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), whileRoom: null as null | (() => Promise<unknown>), failRoom: "" }));
@@ -70,6 +70,18 @@ async function harness() {
 it("the owner's phone follows its player to the next table after a match, until revoke, leave or 10 minutes; others cannot pair", async () => {
   const { phone, remote, post, issue, table, end, nextTable, pairAt, paired } = await harness();
   const { GET: readRoom } = await import("../app/api/remote/[slug]/route");
+
+  // The ws server can start before web: its check works on the older table, and the shared migration adds the columns.
+  const older = table();
+  state.db!.exec(`ALTER TABLE remote_phone_pairs ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone';
+    CREATE TABLE remote_phone_modes (slug TEXT NOT NULL,user_id INTEGER NOT NULL,seat INTEGER NOT NULL,mode TEXT NOT NULL,PRIMARY KEY(slug,user_id));`);
+  state.db!.prepare("insert into remote_phone_pairs(id,slug,guild_id,user_id,seat,code_hash,expires_at,used_at,device_expires_at) values('older',?,?,101,0,'x',0,1,?)")
+    .run(older, GUILD, Date.now() + 60_000);
+  expect(phonePairMayPublish(state.db!, "older")).toBe(true);
+  migrate(state.db!);
+  expect(state.db!.prepare("select name from pragma_table_info('remote_phone_pairs') where name in ('follow_of','consent_slug','unconfirmed')").all()).toHaveLength(3);
+  expect(phonePairMayPublish(state.db!, "older")).toBe(true);
+  state.db!.exec("delete from remote_phone_pairs");
 
   // Only the owner list: another seated player gets no button and no link.
   signIn(202);
@@ -307,6 +319,12 @@ it("a video server failure at one table holds back no relay call for another", a
   state.failRoom = "";
   expect((await noCamera(next)).status).toBe(200);
   expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=?").pluck().all(old.slug)).toEqual([0]);
+
+  // A ws server without the recheck answers 404: a phone camera is then not confirmed off.
+  const third = await paired();
+  vi.stubGlobal("fetch", async () => new Response("Not found", { status: 404 }));
+  expect((await noCamera(third.slug)).status).toBe(503);
+  expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=?").pluck().all(third.slug)).toEqual([1]);
 }, 30_000);
 
 it("a followed camera without a recorded consent, as another process could grant it, gets no video", async () => {

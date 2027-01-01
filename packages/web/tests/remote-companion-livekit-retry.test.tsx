@@ -7,7 +7,7 @@ import type { RemoteRoom } from "@yugidraft/shared/remote";
 
 // Table video without LiveKit: a fake RemoteVideo whose first receive-only join fails (a network glitch) and whose next one connects.
 // `joins` sets how joins end: the first fails and the next connect (default), every join fails, or every join connects.
-const video = vi.hoisted(() => ({ instances: [] as unknown[], joins: "first-fails" as "first-fails" | "always-fail" | "ok", roster: undefined as unknown }));
+const video = vi.hoisted(() => ({ instances: [] as unknown[], joins: "first-fails" as "first-fails" | "always-fail" | "ok", roster: undefined as unknown, sent: [] as string[], read: null as null | (() => Promise<unknown>) }));
 vi.mock("@/lib/remote/video", () => {
   class RemoteVideo {
     snapshot = { connection: "disconnected", feeds: [], devices: [], cameraId: "", microphone: false, error: "", videoRate: 30 } as Record<string, unknown>;
@@ -33,7 +33,8 @@ vi.mock("@/lib/remote/video", () => {
   }
   return { RemoteVideo };
 });
-vi.mock("swr", () => { const mutate = async () => undefined; return { default: () => ({ data: video.roster, mutate }) }; });
+vi.mock("swr", () => { const mutate = async () => { video.sent.push("roster"); };
+  return { default: (key: string | null, fetcher: () => Promise<unknown>) => { if (key?.startsWith("remote-phones:")) video.read = fetcher; return { data: video.roster, mutate }; } }; });
 vi.mock("../src/components/remote/ui/recognizer", () => ({
   cardReaderInstalled: async () => false, detectCards: vi.fn(), prewarmRecognizer: vi.fn(async () => undefined), disposeRecognizer: vi.fn(),
   readerBusy: () => false, makeRecognizeRawFeed: () => vi.fn(), readCard: vi.fn(), readTapCard: vi.fn(), askAi: vi.fn(), recordFeedback: vi.fn(), peekCard: vi.fn(), readBoard: vi.fn(),
@@ -168,4 +169,85 @@ it("tells the DuelCam player when table video joins or is down, and Reconnect jo
   expect(open).toHaveBeenCalledTimes(1);
   expect(receivePhone).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).not.toMatch(/workaround|bypass|unlock|scrape/i);
+});
+
+/** Every camera request of the hub, in order, with each roster read. */
+const record = (answer: (url: string, init?: RequestInit) => Response = () => Response.json({ ok: true })) => {
+  video.joins = "ok"; video.sent.length = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (!/\/phone(\/|$)/.test(url)) return Response.json({ devices: [], autoStart: false });
+    video.sent.push(`${init?.method} ${url.split("/phone")[1]}${init?.body ? ` ${init.body}` : ""}`);
+    return answer(url, init);
+  }));
+};
+const companionPair = { id: "d", seat: 0, userId: 16, kind: "desktop", paired: true, mode: "webcam" };
+
+it("with no phone, a webcam start and a companion Stop send the same requests as before the phone feature", async () => {
+  video.roster = { phones: [], modes: [] };
+  record();
+  let hub!: ReturnType<typeof videoHub.useVideoHub>, companion!: ReturnType<typeof companionCamera.useCompanionCamera>;
+  function Capture() { hub = videoHub.useVideoHub(); companion = companionCamera.useCompanionCamera(room); return null; }
+  const view = () => <videoHub.VideoHubProvider room={room}><Capture /></videoHub.VideoHubProvider>;
+  const { rerender } = render(view());
+  await act(flush);
+  video.sent.length = 0;
+  await act(async () => { await hub.enableCamera(); await flush(); });
+  expect(video.sent).toEqual(['PATCH  {"mode":"webcam"}', "roster"]);
+
+  video.roster = { phones: [companionPair], modes: [] };
+  rerender(view());
+  await act(flush);
+  video.sent.length = 0;
+  await act(async () => { await hub.useWebcam(); await flush(); });
+  expect(video.sent).toEqual(["DELETE ", 'PATCH  {"mode":"webcam"}', "roster"]);
+  video.sent.length = 0;
+  await act(async () => { await companion.stop(); await flush(); });
+  expect(video.sent).toEqual(['PATCH  {"mode":"off"}', "roster"]);
+});
+
+it("holds an unconfirmed removal only at its own table, and retries it on its own route", async () => {
+  const pending = { id: "p", seat: 0, userId: 16, kind: "phone", paired: true, mode: "video" };
+  video.roster = { phones: [], modes: [], unremoved: [{ ...pending, slug: "older-table" }] };
+  record();
+  let hub!: ReturnType<typeof videoHub.useVideoHub>;
+  function Capture() { hub = videoHub.useVideoHub(); return null; }
+  const view = () => <videoHub.VideoHubProvider room={room}><Capture /></videoHub.VideoHubProvider>;
+  const { rerender } = render(view());
+  await act(flush);
+  expect(hub.phones).toEqual([]);
+  expect(screen.getByTestId("camera-off-unconfirmed")).toHaveTextContent("The camera at table older-table is not confirmed off yet.");
+  video.sent.length = 0;
+  await act(async () => { await hub.enableCamera(); await flush(); });
+  expect(video.sent).toContain('PATCH  {"mode":"webcam"}');
+
+  video.roster = { phones: [], modes: [], unremoved: [{ ...pending, slug: room.slug }] };
+  rerender(view());
+  await act(flush);
+  expect(hub.phones).toHaveLength(1);
+  expect(screen.getByTestId("camera-off-unconfirmed")).toHaveTextContent("The camera is not confirmed off yet.");
+  video.sent.length = 0;
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); await flush(); });
+  expect(video.sent[0]).toBe("POST /confirm-removal {}");
+
+  // A new link that says so warns at once; only a later successful roster read without removals takes it back.
+  let companion!: ReturnType<typeof companionCamera.useCompanionCamera>;
+  function Companion() { companion = companionCamera.useCompanionCamera(room); return null; }
+  cleanup(); video.roster = { phones: [], modes: [] };
+  let roster: () => Response = () => new Response("down", { status: 503 });
+  record((url, init) => init?.method === "POST" ? Response.json({ token: "t", expiresAt: Date.now() + 60_000, earlierCamera: "unconfirmed" }) : roster());
+  render(<videoHub.VideoHubProvider room={room}><Companion /></videoHub.VideoHubProvider>);
+  await act(flush);
+  expect(screen.queryByTestId("camera-off-unconfirmed")).toBeNull();
+  await act(async () => { await companion.open(); await flush(); });
+  const warning = () => screen.queryByTestId("camera-off-unconfirmed")?.textContent;
+  expect(warning()).toContain("The camera is not confirmed off yet.");
+  const read = () => act(async () => { await video.read!().catch(() => undefined); await flush(); });
+  await read();
+  expect(warning()).toContain("The camera is not confirmed off yet.");
+  roster = () => Response.json({ phones: [], modes: [], unremoved: [{ ...pending, slug: room.slug }] });
+  await read();
+  expect(warning()).toContain("The camera is not confirmed off yet.");
+  roster = () => Response.json({ phones: [], modes: [] });
+  await read();
+  expect(warning()).toBeUndefined();
 });
