@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import React from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ConnectionState } from "livekit-client";
+import type { RemoteRoom } from "@yugidraft/shared/remote";
+
+const hub = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock("../src/components/remote/ui/video-hub", () => ({ useVideoHub: () => hub.current }));
+import { PhoneLost } from "../src/components/remote/phone/phone-lost";
+
+const phone = { id: "first", seat: 0, userId: 101, paired: true, mode: "video", kind: "phone" as const };
+const room = { slug: "t", status: "active", mySeat: 0, seats: [], phoneCameraAllowed: true } as unknown as RemoteRoom;
+const video = (picture: boolean, phones = [phone]) => ({ phones, phoneMode: () => true, connection: ConnectionState.Connected,
+  sourceFor: () => picture ? {} : null, health: () => ({ label: "" }), refreshPhones: async () => undefined, useWebcam: vi.fn(), manual: () => false, clearPhoneScan: () => undefined });
+const table = (value: RemoteRoom, seat = 0) => <><div data-testid={`feed-box-${seat}`} /><PhoneLost room={value} seat={seat} name="Alice" active /></>;
+
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("shows the card on my camera after 3 s with no phone picture, keeps it through a new QR, and removes it with the picture", async () => {
+  vi.useFakeTimers();
+  hub.current = video(false);
+  const view = render(table(room));
+  act(() => { vi.advanceTimersByTime(2_900); });
+  expect(screen.queryByTestId("phone-lost")).toBeNull();
+  act(() => { vi.advanceTimersByTime(200); });
+  expect(screen.getByTestId("phone-lost").textContent).toContain("Phone camera stopped.Unlock your phone.");
+
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ code: "ABCD2345", token: "a.b", expiresAt: Date.now() + 300_000 })));
+  await act(async () => { fireEvent.click(screen.getByTestId("phone-lost-qr")); });
+  expect(screen.getByTestId("phone-pair-url").getAttribute("href")).toContain("/duels/remote/t/cam#pair=a.b");
+  hub.current = video(false, [{ ...phone, id: "second", paired: false }]);
+  view.rerender(table(room));
+  expect(screen.getByTestId("phone-lost").textContent).toContain("Scan the new QR");
+
+  hub.current = video(true, [{ ...phone, id: "second" }]);
+  view.rerender(table(room));
+  expect(screen.queryByTestId("phone-lost")).toBeNull();
+  expect(screen.queryByTestId("phone-pair-dialog")).toBeNull();
+});
+
+it("offers no new QR without phoneCameraAllowed, and tells the others only whose camera stopped", () => {
+  vi.useFakeTimers();
+  hub.current = video(false);
+  const { phoneCameraAllowed: _, ...denied } = room as RemoteRoom & { phoneCameraAllowed?: boolean };
+  render(table(denied as RemoteRoom));
+  act(() => { vi.advanceTimersByTime(3_100); });
+  expect(screen.queryByTestId("phone-lost-qr")).toBeNull();
+  expect(screen.getByTestId("phone-lost-webcam")).toBeTruthy();
+  cleanup();
+
+  render(table({ ...room, mySeat: 1 }));
+  act(() => { vi.advanceTimersByTime(3_100); });
+  expect(screen.getByTestId("phone-lost-0").textContent).toBe("Alice's camera stopped");
+  expect(screen.queryByRole("button")).toBeNull();
+});

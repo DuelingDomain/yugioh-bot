@@ -1,0 +1,40 @@
+/* The card lies inside one camera frame (a size container named "feed"): it can never cover another camera or the dock. */
+.layer { composes: theme from "../ui/theme.module.css"; position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; padding: 8px; box-sizing: border-box; pointer-events: none; color: var(--ink); font-family: var(--font-duel-ui), sans-serif; text-align: center; }
+/* My own dead picture is dimmed. Clicks pass through everywhere but on the card. */
+.mine { background: rgb(var(--ground-rgb) / .82); }
+.card, .notice { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; max-width: 100%; max-height: 100%; border: 1px solid var(--line2); border-radius: 12px; background: rgb(var(--p1-rgb) / .96); box-shadow: 0 10px 30px rgb(0 0 0 / .52); }
+.card { pointer-events: auto; gap: 8px; min-width: min(260px, 100%); padding: 16px 18px; }
+.notice { gap: 6px; padding: 10px 16px; }
+.icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--pen-ink); }
+.icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.title { font: 700 15px/1.25 var(--font-duel-display), sans-serif; overflow-wrap: anywhere; }
+.line { color: var(--ink2); font-size: 13px; line-height: 1.35; }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.actions button { min-height: 34px; padding: 0 14px; border-radius: 8px; font: 600 13px/1 var(--font-duel-ui), sans-serif; white-space: nowrap; cursor: pointer; }
+.actions button:disabled { opacity: .5; cursor: wait; }
+.actions button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.primary { background: var(--accent); color: var(--on-accent); border: 1px solid rgb(var(--accent-rgb) / .5); }
+.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.secondary { background: var(--p2); color: var(--ink); border: 1px solid var(--line2); }
+.secondary:hover:not(:disabled) { border-color: var(--accent-hi); }
+.error { color: var(--loss); font-size: 12px; }
+
+/* A small camera (the self-view, a tile of a 3 or 4 player table): no icon, and room above for the self-view tools. */
+@container feed (max-height: 230px) {
+  .mine { padding: 28px 6px 4px; }
+  .card { gap: 3px; padding: 7px 10px; border-radius: 10px; }
+  .notice { padding: 6px 10px; }
+  .icon { display: none; }
+  .title { font-size: 12.5px; }
+  .line { font-size: 11.5px; }
+  .actions { gap: 6px; margin-top: 3px; }
+  .actions button { min-height: 26px; padding: 0 10px; font-size: 12px; }
+}
+@container feed (max-height: 120px) {
+  .mine { padding: 24px 4px 2px; }
+  .card { gap: 1px; padding: 4px 8px; }
+  .title { font-size: 11px; }
+  .line { font-size: 10.5px; }
+  .actions { margin-top: 2px; }
+  .actions button { min-height: 22px; padding: 0 8px; font-size: 11px; }
+}

@@ -48,6 +48,8 @@ type Hub = {
   phoneScan: PhoneScan | null;
   clearPhoneScan(note?: string): void;
   manual(seat: number): boolean;
+  /** The seat's chosen camera is a phone. The choice outlives an expired or revoked QR. */
+  phoneMode(seat: number): boolean;
   refreshPhones(): Promise<unknown>;
   receivePhone(): Promise<void>;
   answerPhoneScan(note: string): void;
@@ -116,7 +118,7 @@ const noop = async () => undefined;
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
 const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
-const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, shareLobbyCamera: () => undefined, unrelayed: () => false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
+const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, phoneMode: () => false, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, shareLobbyCamera: () => undefined, unrelayed: () => false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
   read: async () => ({ guesses: [], reader: "none", frames: 0, note: "" }), askAi: async () => ({ status: "off", note: "" }), recordFeedback: async () => ({ ok: false, note: "" }),
@@ -168,6 +170,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const localOwn = solo && !companion;
   const [phoneScan,setPhoneScan] = useState<PhoneScan|null>(null);
   const manual = useCallback((seat:number) => roster.data?.modes.some(m => m.seat===seat && m.mode==="manual") ?? false,[roster.data]);
+  const phoneMode = useCallback((seat:number) => roster.data?.modes.some(m => m.seat===seat && m.mode==="phone") ?? false,[roster.data]);
   const roomRef = useRef(room); roomRef.current = room;
   const rescanHandler = useRef<((from: number) => RescanReply) | null>(null);
   const setRescanHandler = useCallback((handler: ((from: number) => RescanReply) | null) => { rescanHandler.current = handler; }, []);
@@ -528,7 +531,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [priorsOf, privateDeckSeat]);
 
   const value = useMemo<Hub>(() => ({
-    solo, rosterReady, phones, phoneScan, manual, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
+    solo, rosterReady, phones, phoneScan, manual, phoneMode, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
     requestRescan: seat => controller && !localOnly ? controller.requestRescan(seat) : Promise.resolve<RescanResult>("unavailable"),
     receivePhone: async () => {
       await stopLocal(); receiveModeRef.current = "receive"; receiveAttempt.current = 1;
@@ -545,6 +548,6 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
     sourceFor, health, trafficStats: () => controller?.trafficStats() ?? Promise.resolve([]), setFrozen, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, tapMode,
     enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
-  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
+  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, phoneMode, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
   return <Ctx value={value}>{children}</Ctx>;
 }
