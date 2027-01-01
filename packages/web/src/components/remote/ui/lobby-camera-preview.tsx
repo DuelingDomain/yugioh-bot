@@ -536,7 +536,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone, website = false
 
   async function forget() {
     setBusy(true); setError("");
-    try { const response = await fetch("/api/remote/camera-devices", { method: "DELETE" }); if (!response.ok) throw new Error((await response.json()).error); await remembered.mutate(); }
+    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }), () => void forget())) await remembered.mutate(); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not forget the PCs"); }
     finally { setBusy(false); }
   }

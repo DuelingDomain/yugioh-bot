@@ -42,6 +42,7 @@ function Row({ label, note, children, stack = false, testId, keys, keys2 }: { la
 function RememberedPcsRow({ compact = false }: { compact?: boolean }) {
   const [devices, setDevices] = useState<{ id: string; label: string }[]>([]);
   const [busy, setBusy] = useState(false);
+  const hub = useVideoHub();
   useEffect(() => {
     let live = true;
     void fetch("/api/remote/camera-devices", { cache: "no-store" }).then(r => r.ok ? r.json() : { devices: [] }).then(data => { if (live) setDevices(data.devices ?? []); }, () => undefined);
@@ -50,7 +51,8 @@ function RememberedPcsRow({ compact = false }: { compact?: boolean }) {
   if (!devices.length) return null;
   const forget = async () => {
     setBusy(true);
-    try { const response = await fetch("/api/remote/camera-devices", { method: "DELETE" }); if (response.ok) { clearDevice(); setDevices([]); } }
+    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }), () => void forget())) { clearDevice(); setDevices([]); } }
+    catch { /* The row stays: the PC is still remembered. */ }
     finally { setBusy(false); }
   };
   // DuelCam Camera Source card: one quiet footer line.
