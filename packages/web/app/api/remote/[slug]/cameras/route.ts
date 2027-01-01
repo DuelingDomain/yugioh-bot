@@ -11,7 +11,7 @@ async function lobbyCameras(slug: string, guildId: string) {
   const states = cameraStates(slug, cameraSeats(slug, guildId));
   const table = setupTable(slug, guildId);
   // The readers use only the slug and the seats.
-  const pairs = new Map(phoneRoster({ slug, seats: table?.seats ?? [] } as unknown as RemoteRoom).filter(item => item.kind === "desktop").map(item => [item.seat, item.id]));
+  const pairs = new Map(phoneRoster({ slug, seats: table?.seats ?? [] } as unknown as RemoteRoom).map(item => [item.seat, item.id]));
   return {
     manual: await manualSeats(slug, guildId),
     ...states,

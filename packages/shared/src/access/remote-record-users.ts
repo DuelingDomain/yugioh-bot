@@ -26,3 +26,8 @@ export function isRemoteTableRecorded(seatUserIds: Iterable<number | null | unde
   for (const userId of seatUserIds) if (userId != null && isRemoteRecordUser(userId)) return true;
   return false;
 }
+
+/** True when the switches could record some table now or later (a listed player can still join it). For recording notices. */
+export function isRemoteRecordingPossible(): boolean {
+  return isRemoteRecordAll() || (process.env.REMOTE_RECORD_USERS ?? "").split(",").some(part => /^[1-9]\d*$/.test(part.trim()));
+}
