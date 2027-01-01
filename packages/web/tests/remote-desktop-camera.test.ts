@@ -202,7 +202,15 @@ it("Revoke answers success only after the relay confirmed it, also when an earli
   ws.down = 0;
   expect((await revoke()).status).toBe(200);
   expect(ws.answered).toContain(pc.slug);
-}, 20_000);
+
+  // A video server that stalls holds the answer for 5 seconds at most; the removal goes on and clears its row.
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  state.slowRemoval = 6_500;
+  const started = Date.now();
+  expect((await revoke()).status).toBe(503);
+  expect(Date.now() - started).toBeLessThan(6_000);
+  await vi.waitFor(() => expect(state.db!.prepare("select count(*) from remote_phone_pairs where cleanup_pending=1").pluck().get()).toBe(0), { timeout: 5_000 });
+}, 30_000);
 
 it("Stop does not depend on another table's cleanup, and a repeat succeeds", async () => {
   const phone = await import("../app/api/remote/[slug]/phone/route");
