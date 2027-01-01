@@ -320,6 +320,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     outputs:
+      verified: ${{ steps.cutover.outputs.verified }}
       receipt: ${{ steps.receipt.outcome }}
       record: ${{ steps.record.outcome }}
     timeout-minutes: 180
@@ -437,6 +438,7 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
       - name: Deploy over SSH
+        id: cutover
         if: ${{ env.VM_DEPLOY_ENABLED == 'true' }}
         run: |
           set -eu
@@ -580,17 +582,31 @@ jobs:
              : > "$release_dir/images.jsonl"
              # List once so a Docker error cannot be mistaken for a previously absent tag.
              docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' > "$transfer/local-tags"
+             recovery_tag="recovery-$DEPLOY_ATTEMPT"
+             printf '%s\n' "$recovery_tag" > "$release_dir/recovery-tag"
              preserve_previous_image() {
-               if [ -f "$transfer/keep-prev" ] && grep -q "^$3 " "$transfer/local-tags"; then
+               # An older :prev may belong to a different release. Pin this attempt independently.
+               docker tag "$2" "yugioh-bot-$1:$recovery_tag"
+               previous_id=$(awk -v tag="$3" '$1 == tag { print $2 }' "$transfer/local-tags")
+               if [ -f "$transfer/keep-prev" ] && [ -n "$previous_id" ]; then
                  echo "Keeping existing $3 until a predecessor is recorded."
                  return
                fi
                confirmed_image=$(awk -v service="$1" '$1 == service { print $2 }' "$transfer/previous-ids")
                DEPLOY_CONFIRMED_IMAGE="$confirmed_image" sh "$DEPLOY_IMAGES" preserve "$DEPLOY_COMMIT" "$2" "$3"
              }
-             for container in $(docker compose -f docker-compose.yml ps -aq); do
+             # A command substitution in a for list swallows failures even under sh -e.
+             containers=$(docker compose -f docker-compose.yml ps -aq)
+             saved_services=
+             for container in $containers; do
+               oneoff=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$container")
+               case "$oneoff" in True|true) continue ;; esac
                service=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$container")
                case "$service" in duel|web|bot|ws|worker)
+                 case " $saved_services " in
+                   *" $service "*) echo "Ambiguous recovery inventory for $service" >&2; exit 1 ;;
+                 esac
+                 saved_services="$saved_services $service"
                  image_id=$(docker inspect -f '{{.Image}}' "$container")
                  docker image inspect --format '{{json .RepoDigests}}' "$image_id" >> "$release_dir/previous-image-digests.jsonl"
                  docker inspect -f '{"service":"{{index .Config.Labels "com.docker.compose.service"}}","imageId":"{{.Image}}","imageRef":"{{.Config.Image}}"}' "$container" >> "$release_dir/images.jsonl"
@@ -600,9 +616,12 @@ jobs:
              done
              # Also keep :latest when a service has no existing container (for example after an owner stop).
              for service in duel web worker ws bot; do
-               if ! grep -q "\"service\":\"$service\"" "$release_dir/images.jsonl" && \
-                 docker image inspect "yugioh-bot-$service:latest" >/dev/null 2>&1; then
-                 preserve_previous_image "$service" "yugioh-bot-$service:latest" "yugioh-bot-$service:prev"
+               case " $saved_services " in *" $service "*) continue ;; esac
+               tag="yugioh-bot-$service:latest"
+               image_id=$(awk -v tag="$tag" '$1 == tag { print $2 }' "$transfer/local-tags")
+               if [ -n "$image_id" ]; then
+                 printf '{"service":"%s","imageId":"%s","imageRef":"%s"}\n' "$service" "$image_id" "$tag" >> "$release_dir/images.jsonl"
+                 preserve_previous_image "$service" "$image_id" "yugioh-bot-$service:prev"
                fi
              done
              DUELING_BACKUP_DIR="$release_dir/online" python3 scripts/backup/dueling-backup
@@ -709,6 +728,11 @@ jobs:
                  --filter label=com.docker.compose.service=bot --format '{{.ID}} {{.Label "com.docker.compose.oneoff"}}')
                retired_ids=$(printf '%s\n' "$bots" | awk 'NF && tolower($2) != "true" {print $1}')
              fi
+             # The online copy and idle wait may have consumed the space needed after shutdown.
+             if [ "$partial" != 1 ]; then
+               echo "Deploy phase: check drained backup space"
+               DUELING_BACKUP_DIR="$release_dir/drained" python3 "$DEPLOY_BACKUP" --check-space
+             fi
              # Leave this marker across failures and retries, until a new receipt is durable.
              pending="${DEPLOY_RECEIPT%/*}/cutover-pending"
              printf '%s\n' "$DEPLOY_ATTEMPT" > "$pending"
@@ -721,7 +745,7 @@ jobs:
              if [ -n "$stop_services" ]; then
                docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot stop $stop_services
              fi
-             # Once schema work can begin, failure must leave traffic stopped. Never restart old binaries.
+             # Never restart old binaries on failure. Once startup begins, replacements may be serving.
              if [ "$partial" = 1 ]; then
                # Duel keeps running with the same engine, bundle and database schema: no drain, no
                # idle-close pass and no migration check are needed. Only the changed services restart.
@@ -840,16 +864,21 @@ jobs:
                mv data/production-image-commit.tmp data/production-image-commit
              # Preserve the manual recovery set until automatic rollback has a predecessor.
              if rm -f "$pending" && python3 "$DEPLOY_RUNTIME_SERVICES" can-prune; then
+               touch "$transfer/prune-verified"
                sh "$DEPLOY_IMAGES" drop-prev || echo "WARNING: could not remove previous images" >&2
                python3 "$DEPLOY_BACKUP" --prune-releases \
                  || echo "WARNING: could not prune old release DB copies" >&2
              else
-               echo "WARNING: keeping :prev and release backups for manual recovery" >&2
+               echo "WARNING: keeping :prev, recovery tags and release backups for manual recovery. Skipping GHCR tag updates." >&2
              fi
              cleanup
              trap - EXIT
              echo "Production deployed SHA: $DEPLOY_COMMIT"
           REMOTE
+          # Only authorize registry tag updates for a verified predecessor on this attempt.
+          if vm_ssh "test -f '$remote_dir/prune-verified'"; then
+            echo 'verified=true' >> "$GITHUB_OUTPUT"
+          fi
           printf 'Production deployed SHA: `%s`\n' "$DEPLOY_COMMIT" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Fetch confirmed VM receipt
@@ -890,7 +919,7 @@ jobs:
   retain:
     name: Retain healthy production images in GHCR
     needs: [prepare, deploy]
-    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.receipt == 'success' && needs.deploy.outputs.record == 'success' }}
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.verified == 'true' && needs.deploy.outputs.receipt == 'success' && needs.deploy.outputs.record == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

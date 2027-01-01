@@ -160,10 +160,13 @@ case "$operation" in
     # A confirmed image can have the target SHA on a manual rebuild.
     # Keep the known good :prev across failed retries, regardless of revision.
     if printf '%s' "$revision" | grep -Eq '^[0-9a-f]{40}$' &&
-      [ "$image_id" != "${DEPLOY_CONFIRMED_IMAGE:-}" ] &&
-      docker image inspect "$previous" >/dev/null 2>&1; then
-      echo "Keeping $previous: the running GHCR release has not passed health checks."
-      exit 0
+      [ "$image_id" != "${DEPLOY_CONFIRMED_IMAGE:-}" ]; then
+      # An empty successful listing means absent. A Docker error must abort preservation.
+      previous_id=$(docker image ls --quiet "$previous")
+      if [ -n "$previous_id" ]; then
+        echo "Keeping $previous: the running GHCR release has not passed health checks."
+        exit 0
+      fi
     fi
     docker tag "$image" "$previous"
     ;;
@@ -180,9 +183,12 @@ case "$operation" in
     # container is refused by Docker (no force); that only warns. Later rollbacks pull from GHCR.
     if [ "$operation" = drop-prev ]; then
       for service in $services; do
-        if docker image inspect "yugioh-bot-$service:prev" >/dev/null 2>&1; then
-          docker image rm "yugioh-bot-$service:prev" || echo "Warning: could not remove yugioh-bot-$service:prev" >&2
-        fi
+        local_tags=$(docker image ls --format '{{.Repository}}:{{.Tag}}' "yugioh-bot-$service")
+        for tag in $local_tags; do
+          if printf '%s\n' "$tag" | grep -Eq "^yugioh-bot-$service:(prev|recovery-[1-9][0-9]*[.][1-9][0-9]*)$"; then
+            docker image rm "$tag" || echo "Warning: could not remove $tag" >&2
+          fi
+        done
       done
     fi
     for service in $services; do

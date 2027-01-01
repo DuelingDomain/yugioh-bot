@@ -577,6 +577,17 @@ class BackupTests(unittest.TestCase):
         self.assertFalse(missing.exists())
         self.assertEqual(list(self.destination.glob("*.tmp")), [])
 
+    def test_check_space_includes_wal_without_copying_or_pruning(self):
+        self.destination.mkdir()
+        required = 3 * (self.source.stat().st_size + Path(str(self.source) + "-wal").stat().st_size)
+        with mock.patch.dict(os.environ, self.environment()), mock.patch.object(sys, "argv", ["backup", "--check-space"]):
+            namespace = runpy.run_path(str(BACKUP_SCRIPT))
+            for free, expected in [(required - 1, 1), (required, 0)]:
+                with mock.patch("shutil.disk_usage", return_value=SimpleNamespace(free=free)), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(namespace["main"](), expected)
+                self.assertEqual(list(self.destination.iterdir()), [])
+
     def test_insufficient_space_includes_wal_size_and_fails_before_copying(self):
         required = 3 * (self.source.stat().st_size + Path(str(self.source) + "-wal").stat().st_size)
         with mock.patch.dict(os.environ, self.environment()):

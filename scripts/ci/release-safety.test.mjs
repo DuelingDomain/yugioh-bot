@@ -135,7 +135,10 @@ test('retain tags all healthy manifests with the release SHA after fresh health 
   writeFileSync(join(release, 'confirmed.json'), JSON.stringify([current]));
   const calls = [];
   const manifestReads = new Set();
-  const script = workflow('deploy').jobs.retain.steps.find(step => step.with?.script).with.script;
+  const { deploy, retain: retention } = workflow('deploy').jobs;
+  assert.match(retention.if, /needs.deploy.outputs.verified == 'true'/);
+  assert.match(deploy.outputs.verified, /steps.cutover.outputs.verified/);
+  const script = retention.steps.find(step => step.with?.script).with.script;
   const retain = new AsyncFunction('context', 'core', 'fetch', 'process', script);
   await assert.rejects(retain({ runId: 7 }, {}, assert.fail,
     { env: { RUNNER_TEMP: dir, RUN_ATTEMPT: '3', DEPLOY_COMMIT: sha(42) } }), /this deployment attempt/);

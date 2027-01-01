@@ -300,6 +300,8 @@ process.stdout.write(JSON.stringify({
                         bundle_src=str(self.root), runtime_compose=str(self.root / "runtime.json"))
         subprocess.run(["sh", "-ec", self.controls["save"]], cwd=ROOT,
                        env=self.env, text=True, capture_output=True, check=True)
+        self.env["DEPLOY_BACKUP"] = str(self.saved / "dueling-backup")
+        self.env["DUELING_BACKUP_SRC"] = str(self.root / "data/bot.sqlite")
         self.env["DEPLOY_RUNTIME_PREPARE"] = str(self.saved / "prepare-runtime-data.sh")
         (self.root / "runtime.json").write_text('{"name":"production-fixture"}')
         data = self.root / "data"
@@ -358,6 +360,24 @@ esac
             "removed", "ownership", "started",
         ])
 
+    def test_drained_space_failure_precedes_marker_and_all_stops(self):
+        remote = self.controls["remote"]
+        self.assertLess(remote.index('DUELING_BACKUP_DIR="$release_dir/online"'), remote.index("--check-space"))
+        # Simulate the remaining space after the online copy.
+        check = self.root / "capacity.py"
+        check.write_text("""import os, sys
+assert sys.argv[1:] == ["--check-space"]
+assert os.environ["DUELING_BACKUP_DIR"].endswith("/drained")
+sys.exit("insufficient free space")
+""")
+        result = self.run_cutover(DEPLOY_BACKUP=str(check))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("insufficient free space", result.stderr)
+        self.assertFalse(self.phases.exists())
+        self.assertFalse((self.root / "cutover-pending").exists())
+        result = self.run_cutover(DEPLOY_BACKUP=str(check), partial="1", deploy_services="", edge_service="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_disk_slimming_runs_only_after_success_is_recorded_from_staged_scripts(self):
         remote = self.controls["remote"]
         drop = remote.index('"$DEPLOY_IMAGES" drop-prev')
@@ -375,7 +395,12 @@ esac
         block = remote[start:remote.index("cleanup\n", start)]
         runtime = self.runtime()
         pending = self.root / "cutover-pending"
-        for n in [1, 2]:
+        self.command("docker", """[ "$1 $2" = "manifest inspect" ] || exit 2
+echo "$3" >> manifests
+case "$3" in *worker@*) [ "$MISSING" != yes ] || exit 1 ;; esac
+echo '{"schemaVersion":2}'
+""")
+        for n, missing in [(1, "no"), (2, "yes"), (2, "no")]:
             with patch.dict(os.environ, DEPLOY_RECEIPT=self.env["DEPLOY_RECEIPT"],
                             DEPLOY_COMMIT=f"{n:040x}", DEPLOY_ATTEMPT=f"{n}.1", SENTRY_RELEASE="a"*40):
                 runtime.confirm({s: f"sha256:{n:064x}" for s in runtime.REQUIRED},
@@ -385,15 +410,46 @@ esac
             backup = self.root / "prune.py"
             backup.write_text('import sys\nwith open("commands.log", "a") as log: print(sys.argv[1], file=log)')
             result = subprocess.run(["sh", "-ec", block], cwd=self.root, text=True, capture_output=True,
-                env=dict(self.env, pending=str(pending), DEPLOY_RUNTIME_SERVICES=str(self.saved / "runtime-services.py"),
+                env=dict(self.env, pending=str(pending), transfer=str(self.root), MISSING=missing,
+                         DEPLOY_RUNTIME_SERVICES=str(self.saved / "runtime-services.py"),
                          DEPLOY_IMAGES=str(self.bin / "prune"), DEPLOY_BACKUP=str(backup)))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(pending.exists())
             if n == 1:
                 self.assertIn("manual recovery", result.stderr)
                 self.assertFalse(self.log.exists())
+            elif missing == "yes":
+                self.assertIn("ghcr.io/duelingdomain/yugioh-bot-worker@", result.stderr)
+                self.assertIn("manual recovery", result.stderr)
+                self.assertFalse(self.log.exists())
+                self.assertFalse((self.root / "prune-verified").exists())
+                self.assertEqual((self.root / "manifests").read_text().count("worker@"), 3)
+                (self.root / "manifests").unlink()
             else:
                 self.assertEqual(self.log.read_text().splitlines(), ["drop-prev", "--prune-releases"])
+                self.assertTrue((self.root / "prune-verified").exists())
+                self.assertCountEqual((self.root / "manifests").read_text().splitlines(),
+                                      [runtime.REGISTRY + s + f"@sha256:{1:064x}" for s in runtime.REQUIRED])
+
+    def test_registry_check_retries_and_fails_closed_on_timeout_or_invalid_output(self):
+        runtime = self.runtime()
+        refs = {"worker": "sha256:" + "1"*64}
+        prior = {"digests": refs}
+        with patch.object(runtime, "prunable_history", return_value=[{}, prior, prior]), patch("time.sleep"):
+            timeout = subprocess.TimeoutExpired("docker", 10)
+            for failure in (timeout, FileNotFoundError(), b"", b"{}"):
+                with self.subTest(failure=failure), patch.object(subprocess, "check_output",
+                        side_effect=[failure]*3) as inspect:
+                    with self.assertRaisesRegex(SystemExit, "worker@"):
+                        runtime.can_prune()
+                    self.assertEqual(inspect.call_count, 3)
+            with patch.object(subprocess, "check_output", side_effect=[timeout, b'{"schemaVersion":2}']) as inspect:
+                runtime.can_prune()
+                self.assertEqual(inspect.call_count, 2)
+            with patch("time.monotonic", side_effect=[0, 91]), patch.object(subprocess, "check_output") as inspect:
+                with self.assertRaisesRegex(SystemExit, "timed out"):
+                    runtime.can_prune()
+                inspect.assert_not_called()
 
     def test_every_staged_helper_travels_in_the_release_artifact(self):
         # Helpers are copied in the prepare job but sent to the VM by the deploy job on another runner.
@@ -450,7 +506,7 @@ esac
         commit, sentry = "a"*40, "b"*40
         services = [*runtime.REQUIRED, "bot"]
         ids = {s: f"sha256:{i:064x}" for i, s in enumerate(services)}
-        digests = {s: f"sha256:{i+20:064x}" for i, s in enumerate(services)}
+        digests = ids.copy()  # Docker 29 on the VM uses the manifest digest as the image ID.
         containers = {s: {"Image": ids.get(s, "edge"), "RestartCount": 0,
             "Config": {"Env": [f"SENTRY_RELEASE={sentry}"]},
             "State": {"Status": "running", "Health": {"Status": "healthy"}}}
@@ -460,7 +516,7 @@ esac
             ref = runtime.REGISTRY + s + "@" + digests[s]
             images[image_id] = {"Id": image_id, "Os": "linux", "Architecture": "arm64",
                 "Config": {"Labels": {"org.opencontainers.image.revision": "d"*40}},
-                "RepoDigests": ["other@" + digests["web"], ref]}
+                "RepoDigests": [f"yugioh-bot-{s}@" + digests[s], ref]}
             images[ref] = {"Id": image_id}
 
         def docker(*args):
@@ -502,8 +558,19 @@ esac
             self.assertEqual(prior["commit"], commit)
             with self.assertRaises(SystemExit):
                 runtime.prunable_history()
-            runtime.confirm(digests, ids, "production")
+            replacement = dict(digests, worker="sha256:" + "e"*64)
+            runtime.confirm(replacement, replacement, "production")
             self.assertEqual(runtime.history()[1], prior)
+            # The local digest resolved during bootstrap. GHCR has since lost the worker.
+            def registry(command, **kwargs):
+                self.assertEqual(command[:3], ["docker", "manifest", "inspect"])
+                self.assertLessEqual(kwargs["timeout"], 10)
+                if command[-1] == runtime.REGISTRY + "worker@" + digests["worker"]:
+                    raise subprocess.CalledProcessError(1, command)
+                return '{"schemaVersion":2}'
+            with patch("time.sleep"), patch.object(subprocess, "check_output", side_effect=registry):
+                with self.assertRaisesRegex(SystemExit, "worker@"):
+                    runtime.can_prune()
             with patch.dict(os.environ, DEPLOY_ROLLBACK="true", DEPLOY_COMMIT=commit), \
                     redirect_stdout(io.StringIO()) as out:
                 runtime.prepare()
@@ -514,13 +581,16 @@ esac
             with self.assertRaisesRegex(SystemExit, "unresolved"):
                 runtime.cleanup_snapshot()
             runtime.pending().unlink()
+            containers["worker"]["Image"] = replacement["worker"]
+            images[replacement["worker"]] = {"Id": replacement["worker"],
+                "RepoDigests": [runtime.REGISTRY + "worker@" + replacement["worker"]]}
             with patch.dict(containers["duel"], Image="other"), self.assertRaises(SystemExit):
                 runtime.cleanup_snapshot()
             alias = "sha256:" + "f"*64
             images[ids["web"]]["RepoDigests"].append(runtime.REGISTRY + "web@" + alias)
             with redirect_stdout(io.StringIO()) as out:
                 runtime.cleanup_snapshot()
-            self.assertEqual(set(json.loads(out.getvalue())["running"]), {*digests.values(), alias})
+            self.assertEqual(set(json.loads(out.getvalue())["running"]), {*replacement.values(), alias})
 
     def test_https_prerequisites_and_bounded_retries(self):
         runtime = self.runtime()
@@ -543,9 +613,38 @@ esac
                     runtime.probe("site.test", route, body)
                 self.assertEqual(curl.call_count, 6)
 
+    def test_preserve_actual_worker_and_fail_closed_on_inventory_error(self):
+        remote = self.controls["remote"]
+        block = remote[remote.index("# List once"):remote.index('DUELING_BACKUP_DIR="$release_dir/online"')]
+        (self.root / "keep-prev").touch()
+        (self.root / "previous-ids").touch()
+        self.command("docker", """case "$*" in
+  "image ls "*) echo 'yugioh-bot-worker:prev id-X' ;;
+  "compose -f docker-compose.yml ps -aq") echo active; exit "$PS_STATUS" ;;
+  "inspect -f "*oneoff*) echo False ;;
+  "inspect -f "*'"imageId"'*) echo '{"service":"worker","imageId":"id-A"}' ;;
+  "inspect -f "*service*) echo worker ;;
+  "inspect -f {{.Image}} active") echo id-A ;;
+  "image inspect --format "*) echo '[]' ;;
+  "image inspect "*) exit 1 ;;
+  "tag "*) echo "$*" >> "$TEST_LOG" ;;
+  *) exit 2 ;;
+esac""")
+        for status in ["1", "0"]:
+            result = subprocess.run(["sh", "-ec", block], cwd=self.root, text=True, capture_output=True,
+                                    env=dict(self.env, transfer=str(self.root), PS_STATUS=status))
+            if status == "1":
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.log.exists())
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log.read_text().splitlines(), ["tag id-A yugioh-bot-worker:recovery-7.2"])
+                self.assertEqual(json.loads((self.root / "images.jsonl").read_text())["imageId"], "id-A")
+                self.assertEqual((self.root / "recovery-tag").read_text().strip(), "recovery-7.2")
+
     def test_refusal_restores_retry_tags_and_removes_new_tags(self):
         remote = self.controls["remote"]
-        block = remote[remote.index("# List once"):remote.index("for container in $(docker compose")]
+        block = remote[remote.index("# List once"):remote.index("containers=$(docker compose")]
         (self.root / "keep-prev").touch()
         block += "preserve_previous_image web id-B yugioh-bot-web:prev\n"
         block += remote[remote.index("# A retry can start"):remote.index('git reset --hard "$DEPLOY_COMMIT"')]

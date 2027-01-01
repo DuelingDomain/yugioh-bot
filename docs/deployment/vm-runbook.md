@@ -209,7 +209,7 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    a healthy bot with the exact checkout revision. Each application image must have a unique digest
    for its GHCR repository that resolves locally to the running image ID.
    Look for `Recorded live predecessor` in the log. If verification fails, Deploy warns and continues
-   with local recovery. Keep the matching release backup and `:prev` images. Until two distinct SHAs
+   with local recovery. Keep the matching release backup, recovery tags and `:prev` images. Until two distinct SHAs
    are recorded, Deploy preserves existing `:prev` tags, skips post-deploy pruning and leaves registry
    pointers in place. Weekly registry deletion also waits. Daily backup expiry still applies.
    After preflight, the helper checks free space on Docker's disk. It requires at least **6 GiB free**
@@ -227,9 +227,10 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    image is still missing. The SSH calls share one connection (`ControlMaster`) and still use the pinned host keys.
    The workflow then saves matching checkout/deploy commits, image digests and actual container image IDs
    for duel/web/bot/WS/worker, protected env and a WAL-safe online backup under
-   `/var/backups/yugioh-bot/pr2-<UTC timestamp>` (directory 0700, env 0600). It tags those image IDs
-   as `:prev` before updating the checkout, even on a same-SHA redeploy. An unconfirmed GHCR image
-   cannot replace an existing rollback image. Preservation compares IDs with the newest receipt.
+   `/var/backups/yugioh-bot/pr2-<UTC timestamp>` (directory 0700, env 0600). Before checkout it pins each
+   image ID as `yugioh-bot-<service>:recovery-<run ID>.<attempt>`. The release's `recovery-tag` file
+   gives the tag suffix and `images.jsonl` records the IDs. A failed or ambiguous inventory aborts
+   before cutover. Deploy also saves `:prev` when allowed. An existing `:prev` can belong to an older release.
    For a service with no container, its existing local `:latest` is saved with the same checks. The VM then updates the checkout, ensures the duel secret, and
    retags the pulled images as `yugioh-bot-<service>:latest`. Compose uses these explicit local names.
    No image is built on the VM. A private 0600 temporary Compose JSON file has all `build` fields
@@ -267,10 +268,13 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    ten seconds per request, one second between attempts, with certificate verification enabled.
    Immediately before recording the receipt, Deploy repeats the container checks and compares container IDs
    and start times with the pre-probe snapshot. A failure leaves the previous receipt intact.
-   The full path stops web/duel/worker and WS, captures a final drained backup, installs the engine bundle,
+   After the online backup and final guard, the full path rechecks free space on the drained
+   backup filesystem. It requires three times the combined database and WAL size before stopping
+   any service. The backup checks again after shutdown because usage can still change.
+   The full path stops the bot, web, duel, worker and WS, captures a final drained backup, installs the engine bundle,
    runs `sh scripts/deployment/prepare-runtime-data.sh data`, and runs one migration with the new worker image before starting consumers. FK and integrity
-   failures abort. The EXIT trap only cleans temporary files; after the coordinated stop, failure
-   leaves traffic stopped and backups intact. Never restart old binaries against the migrated schema.
+   failures abort. The EXIT trap only cleans temporary files. After any interruption,
+   [check which services are running](#failed-cutover) before retrying or restoring data.
    Production application images built in Actions run as `node` (uid/gid 1000). The workflow
    carries its ownership helper through the release artifact and SSH transfer, including for
    older deploy refs that lack the helper. The ownership step is idempotent:
@@ -301,15 +305,19 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    by the compiled host). Set `DUEL_BUNDLE_SRC_ON_START=/opt/duel-engine` only for a deliberate fresh-volume
    installation with drained duels; normal production starts should leave it unset. Container restarts
    do not replace, re-download or recompile the bundle.
-   Once all checks pass and the receipt contains a predecessor, the VM runs
-   `production-images.sh drop-prev`. It untags the local `:prev` images, removes the old GHCR SHA tags and digest
+   After confirmation, the VM checks each distinct predecessor digest in the receipt against GHCR
+   with `docker manifest inspect` before local pruning. Each reference gets up to three attempts
+   of ten seconds each within a shared 90-second budget. A missing manifest, timeout or other
+   verification failure leaves the healthy deploy in place, skips GHCR tag updates and keeps
+   all local recovery tags, `:prev` images and release backups. Daily expiry still applies.
+   With a verified predecessor the VM runs `production-images.sh drop-prev`. It removes local
+   `:prev` and deployment recovery tags, removes old GHCR SHA tags and digest
    references that no longer match `:latest`, and prunes dangling images (no force; running images and
    caddy/livekit are never touched). It then runs `dueling-backup --prune-releases` (the copy staged from the workflow revision, so an old rollback checkout cannot ignore the flag), which deletes the DB copies
    (`online`, `drained`, `*.sqlite*`) of every `pr2-*` release except the newest; their small metadata stays and
    the daily run removes whole directories after 14 days. The count limit applies only in this post-deploy mode;
-   the daily timer keeps the 14-day rule alone, so two failed deploys in a row keep both pre-migration copies. Both steps only warn on failure. A failed or retried
-   deploy never reaches them, so `:prev` and the previous release copies stay for the retry. Every later rollback
-   pulls from GHCR (`rollback=true`).
+   the daily timer keeps the 14-day rule alone, so two failed deploys in a row keep both pre-migration copies. Both steps only warn on failure.
+   A successful retry can prune the original pre-migration copies. After pruning, use GHCR rollback (`rollback=true`).
    These deploys create no VM build cache. The owner removed the old cache on 2026-10-13.
 6. Caddy serves `https://<SITE_DOMAIN>` and 308-redirects `www.<SITE_DOMAIN>`
    and every plain-HTTP host (including old IP links), preserving path and query.
@@ -370,6 +378,43 @@ with Compose; the duel target needs the prepared named engine context described 
 7. Staging is removed for now; it returns later on a separate server. The removed workflow cannot build on production.
    When staging returns, it needs its own server and Clerk key.
 
+### Failed cutover
+
+On the VM, check the last Deploy phase, `/var/backups/yugioh-bot/cutover-pending` and
+`confirmed.json`. The marker means confirmation is unresolved or cleanup was interrupted.
+The receipt identifies the last confirmed attempt. Neither tells you whether traffic is flowing.
+From `/opt/yugioh-bot`, set `SITE_DOMAIN` to the production app hostname and run these read-only checks.
+
+```sh
+docker compose -f docker-compose.yml ps -a
+# Check for orphaned writers too. Compare image IDs with images.jsonl and confirmed.json.
+containers=$(docker ps -aq --filter label=com.docker.compose.project) || exit 1
+for container in $containers; do
+  docker inspect -f '{{.Name}} {{.Image}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}' "$container" || exit 1
+done
+for path in /healthz /api/auth/session; do
+  curl --disable --silent --show-error --max-time 10 --noproxy '*' \
+    --resolve "${SITE_DOMAIN:?}:443:127.0.0.1" --write-out ' HTTP %{http_code}\n' "https://$SITE_DOMAIN$path"
+done
+```
+
+- **Stopped.** After a complete drain and before startup, all application containers are stopped
+  or absent. Caddy may still serve maintenance responses. Keep writers stopped while investigating
+  migration and engine state. Never restart old binaries against a possibly migrated schema.
+- **Replacement is serving.** Once Compose starts replacements, even a failed startup or confirmation
+  can leave them accepting writes. HTTP 200 with `ok` and `null` respectively confirms the web path.
+  Compare IDs and start times to identify the running release. Preserve current data, drain gameplay
+  and reconcile intervening writes before any restore.
+- **Mixed or uncertain.** A failed stop or partial deployment can leave old and new services running.
+  A failed HTTP check cannot rule out writers. Treat these as live until every writer is verified stopped.
+
+**Before retrying a failed migration**, save the original attempt's `drained/bot-*.sqlite` and matching
+`.sha256` together in a separate root-only directory on the VM outside the `pr2-*` trees.
+Use a new directory (0700), preserve file modes (0600), and run `sha256sum -c -- *.sqlite.sha256`
+inside the copy. Stop if verification fails. Record the source release and remove the temporary
+copy after recovery within the original retention deadline. A successful retry normally keeps only
+its own backups, which may already contain partially migrated data.
+
 ### Image rollback
 
 For a compatible release already in GHCR, dispatch **Deploy** from `main`, set `ref` to its full SHA,
@@ -388,21 +433,33 @@ release: old readers cannot decode `valueHash`. If expanding positions for rollb
 
 For immediate local image recovery, first drain gameplay and acquire the shared build lock. Choose
 the matching release metadata, preserve current data, and restore compatible checkout/env/engine data
-before starting services. Verify all required `:prev` IDs against the matching `images.jsonl`
+before starting services. Set `release_dir` to the chosen backup directory. Use its `recovery-tag`
+or, for older backups without that file, `prev`. Verify all required IDs against `images.jsonl`
 before stopping the old bot and `web duel worker ws`. Include bot when the recovery checkout declares it.
-After a healthy deployment with a recorded predecessor, use automatic rollback because Deploy removes `:prev`.
+After successful pruning, use automatic rollback.
 
 Keep a copy of the current ownership helper outside the checkout before selecting older code.
 If that code lacks the helper, use the saved copy in the preparation step below, or use the Deploy rollback workflow.
 
 ```sh
+tag=prev
+if [ -f "${release_dir:?}/recovery-tag" ]; then tag=$(cat "$release_dir/recovery-tag") || exit 1; fi
 services="duel web worker ws"
 if grep -q '^  bot:' docker-compose.yml; then services="$services bot"; fi
 for service in $services; do
-  docker image inspect "yugioh-bot-$service:prev" >/dev/null || exit 1
+  expected=$(python3 -c 'import json,sys
+image, = [r["imageId"] for r in map(json.loads, open(sys.argv[1])) if r["service"] == sys.argv[2]]
+print(image)' "$release_dir/images.jsonl" "$service") || exit 1
+  actual=$(docker image inspect -f '{{.Id}}' "yugioh-bot-$service:$tag") || exit 1
+  [ -n "$expected" ] && [ "$actual" = "$expected" ] || exit 1
 done
+```
+
+Continue in the same shell only after the coordinated stop and compatibility checks above.
+
+```sh
 for service in $services; do
-  docker tag "yugioh-bot-$service:prev" "yugioh-bot-$service:latest" || exit 1
+  docker tag "yugioh-bot-$service:$tag" "yugioh-bot-$service:latest" || exit 1
 done
 sh scripts/deployment/prepare-runtime-data.sh data
 docker compose -f docker-compose.yml up -d --no-build $services caddy
@@ -420,7 +477,7 @@ docker compose -f docker-compose.yml exec -T duel node -e 'fetch("http://127.0.0
 Recheck duel is running with zero restarts after the other checks before accepting recovery.
 Image rollback does not reverse database migrations, Clerk changes,
 engine/passcode changes or new writes. For the first release after this change, the previous images
-can be VM-built images with no GHCR SHA tag; use `:prev` and the matching release backup for those (until a healthy deploy records a predecessor).
+can be VM-built images with no GHCR SHA tag; use the matching release backup and its verified local recovery tags.
 
 ### Internal signing cutover
 
@@ -1043,7 +1100,7 @@ backup while containers are stopped leaves the sidecars usable by the applicatio
 
 After a successful backup, the server keeps up to **1** automatic `bot-YYYYmmdd-HHMMSSZ.sqlite` files by UTC filename and deletes older ones with their sidecars. `DUELING_BACKUP_KEEP` (default 1) changes that count and must be an integer >= 1; set it in a systemd service drop-in on the VM. A separate **14-day age cap** (applied from 13 days, because the timer runs once a day) removes expired automatic files even when fewer than the configured count exist: missed timers and manual runs make count-only retention insufficient. At least the newest automatic snapshot is retained. A successful run creates a fresh snapshot before pruning, so that safeguard does not retain an expired snapshot during normal operation. Completion lines include `kept` and `total_bytes` for retained automatic SQLite files, excluding sidecars and manual files.
 
-The same daily service then prunes release directories in its backup root, without requiring another deployment. Only exact `pr2-YYYYmmdd-HHMMSSZ` directory names with valid UTC timestamps qualify; age and newest-release selection use the name, not filesystem mtime. After a healthy deploy only the **newest** release keeps its database copies (`DUELING_RELEASE_KEEP`, default 1, integer >= 1, used only by `--prune-releases`). The daily run does not apply that count: a release's database copies expire after **14 days** (removed by the first daily run after they turn 13 days old, so none outlives 14 days), including entire `online/` and `drained/` trees and any `*.sqlite*` entries elsewhere within the release. `DUELING_RELEASE_KEEP_DAYS` can shorten this database window to an integer from 1 to 14; invalid values warn and fall back to 14 days. Whole release directories older than 14 days are deleted except the newest release overall. That newest release keeps its small `checkout-commit`, `deploy-commit`, `images.jsonl`, image digest files and `runtime.env` metadata for code-only rollback, but its database copies still expire. `runtime.env` contains secrets and remains protected; do not publish or print it. Database rollback further than 14 days is not possible from release directories.
+The same daily service then prunes release directories in its backup root, without requiring another deployment. Only exact `pr2-YYYYmmdd-HHMMSSZ` directory names with valid UTC timestamps qualify; age and newest-release selection use the name, not filesystem mtime. After a healthy deploy with verified pruning only the **newest** release keeps its database copies (`DUELING_RELEASE_KEEP`, default 1, integer >= 1, used only by `--prune-releases`). The daily run does not apply that count: a release's database copies expire after **14 days** (removed by the first daily run after they turn 13 days old, so none outlives 14 days), including entire `online/` and `drained/` trees and any `*.sqlite*` entries elsewhere within the release. `DUELING_RELEASE_KEEP_DAYS` can shorten this database window to an integer from 1 to 14; invalid values warn and fall back to 14 days. Whole release directories older than 14 days are deleted except the newest release overall. That newest release keeps its small `checkout-commit`, `deploy-commit`, `images.jsonl`, image digest files and `runtime.env` metadata for code-only rollback, but its database copies still expire. `runtime.env` contains secrets and remains protected; do not publish or print it. Database rollback further than 14 days is not possible from release directories.
 
 Pruning resolves paths inside the backup root and refuses symlinks. Release-pruning failures emit `WARNING: dueling-backup: release pruning:` in the service journal without failing the verified daily backup, and pruning continues with other safe releases. Review these warnings and correct the affected paths or permissions so expired copies do not persist. If free space is short, release pruning runs before the space check fails, and it also runs when the daily prune fails. Expiry is evaluated on each daily run, including catch-up after downtime; an inactive timer or failed backup delays cleanup. The deploy workflow's `online/` and `drained/` invocations use their own backup destinations and do not prune the parent backup root.
 

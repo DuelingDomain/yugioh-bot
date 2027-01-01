@@ -181,6 +181,32 @@ def prunable_history():
     return releases
 
 
+def can_prune():
+    # Local RepoDigests may outlive the corresponding GHCR manifests. Check
+    # each distinct rollback reference again, including after a skipped prune.
+    releases = prunable_history()
+    references = {REGISTRY + service + "@" + digest for release in releases[1:]
+                  for service, digest in release["digests"].items()}
+    deadline = time.monotonic() + 90
+    for ref in sorted(references):
+        for attempt in range(3):
+            if attempt:
+                time.sleep(1)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                sys.exit("Cleanup suspended: GHCR verification timed out at " + ref)
+            try:
+                raw = subprocess.check_output(["docker", "manifest", "inspect", ref],
+                                              stdin=subprocess.DEVNULL, timeout=min(10, remaining))
+                manifest = json.loads(raw)
+                if isinstance(manifest, dict) and manifest.get("schemaVersion") == 2:
+                    break
+            except (OSError, subprocess.SubprocessError, ValueError):
+                continue
+        else:
+            sys.exit("Cleanup suspended: cannot verify predecessor manifest in GHCR: " + ref)
+
+
 def cleanup_snapshot():
     releases = prunable_history()
     current = releases[0]
@@ -320,7 +346,7 @@ if __name__ == "__main__":
     elif mode == "cleanup":
         cleanup_snapshot()
     elif mode == "can-prune":
-        prunable_history()
+        can_prune()
     elif mode == "prepare":
         prepare()
     elif mode in ("plan", "confirm"):

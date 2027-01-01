@@ -163,6 +163,25 @@ def prune_backups(keep):
     return len(retained), sum(path.stat().st_size for _, path in retained)
 
 
+def check_space(source, destination, *, prune_expired=False):
+    source_size = source.stat().st_size
+    try:
+        wal_size = Path(str(source) + "-wal").stat().st_size
+    except FileNotFoundError:
+        wal_size = 0
+    required = SPACE_MULTIPLIER * (source_size + wal_size)
+    free = shutil.disk_usage(destination).free
+    if free < required and prune_expired:
+        # Expired release copies may be what filled the disk; free them before giving up.
+        try:
+            prune_releases()
+        except Exception as error:
+            warn_release_pruning(error)
+        free = shutil.disk_usage(destination).free
+    if free < required:
+        raise RuntimeError("insufficient free space: need {} bytes, have {} in {}".format(required, free, destination))
+
+
 def create_backup():
     try:
         keep = int(os.environ.get(KEEP_ENV, str(DEFAULT_KEEP)))
@@ -183,22 +202,7 @@ def create_backup():
             raise RuntimeError("another backup is already running for " + str(destination))
 
         source = SRC.absolute()
-        source_size = source.stat().st_size
-        try:
-            wal_size = Path(str(source) + "-wal").stat().st_size
-        except FileNotFoundError:
-            wal_size = 0
-        required = SPACE_MULTIPLIER * (source_size + wal_size)
-        free = shutil.disk_usage(destination).free
-        if free < required:
-            # Expired release copies may be what filled the disk; free them before giving up.
-            try:
-                prune_releases()
-            except Exception as error:
-                warn_release_pruning(error)
-            free = shutil.disk_usage(destination).free
-        if free < required:
-            raise RuntimeError("insufficient free space: need {} bytes, have {} in {}".format(required, free, destination))
+        check_space(source, destination, prune_expired=True)
 
         fd, temporary_name = tempfile.mkstemp(prefix=".dueling-backup-", suffix=".tmp", dir=str(destination))
         temporary = Path(temporary_name)
@@ -288,6 +292,11 @@ def main():
             warn_release_pruning(error)
             return 1
     try:
+        if sys.argv[1:] == ["--check-space"]:
+            destination = safe_path(DEST_DIR)
+            destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+            check_space(SRC.absolute(), destination)
+            return 0
         path, size, checksum, kept, total_bytes = create_backup()
         print("{} {} {} kept={} total_bytes={}".format(path, size, checksum, kept, total_bytes))
         return 0

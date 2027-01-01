@@ -42,6 +42,7 @@ case "$1 $2" in
     esac ;;
 
   'image ls')
+    [ "\${TEST_INVENTORY_ERROR:-}" != 1 ] || exit 2
     case "$*" in
       *--digests*) printf '%s\\n' "\${TEST_DIGEST_IMAGES:-}" ;;
       *ghcr.io*) printf '%s\\n' '${registry}-web:${sha}' '${registry}-web:latest' '${registry}-web:prev' '${registry}-web:pre-ghcr' '${registry}-web:buildcache' '${registry}-web:nextcache' ;;
@@ -131,6 +132,7 @@ test('drop-prev leaves only the latest image: :prev, old SHA tags and old digest
   const [oldSha, ancientSha] = ['c'.repeat(40), 'd'.repeat(40)];
   const rows = [
     ['yugioh-bot-web:latest', 'L'], ['yugioh-bot-web:prev', 'P'], ['caddy:latest', 'P'],
+    ['yugioh-bot-web:recovery-123.4', 'P'], ['yugioh-bot-web:recovery-owner', 'P'],
     [`${web}:${sha}`, 'L'], [`${web}:${oldSha}`, 'P'], [`${web}:${ancientSha}`, 'O'],
     [`${web}@${digest}`, 'L'], [`${web}@sha256:${'e'.repeat(64)}`, 'P'],
   ];
@@ -150,7 +152,7 @@ esac
 `);
   assert.equal(f.run('drop-prev').status, 0);
   const left = readFileSync(state, 'utf8').trim().split('\n').map(line => line.split(' ')[0]);
-  assert.deepEqual(left.sort(), ['caddy:latest', 'yugioh-bot-web:latest', `${web}:${sha}`, `${web}@${digest}`].sort());
+  assert.deepEqual(left.sort(), ['caddy:latest', 'yugioh-bot-web:latest', 'yugioh-bot-web:recovery-owner', `${web}:${sha}`, `${web}@${digest}`].sort());
   assert.match(f.commands().trim().split('\n').at(-1), /^image prune -f --filter/);
 });
 
@@ -215,6 +217,14 @@ test('a retry after failed health checks keeps the old VM-built previous image',
   assert.equal(f.run('preserve', sha, {}, ['vm-built-id', previous]).status, 0);
   assert.equal(f.run('preserve', sha, { TEST_CURRENT_REVISION: sha }, ['failed-ghcr-id', previous]).status, 0);
   assert.match(f.commands(), /tag vm-built-id yugioh-bot-web:prev/);
+  assert.doesNotMatch(f.commands(), /tag failed-ghcr-id/);
+});
+
+test('a failed tag inventory cannot authorize overwriting an existing rollback image', t => {
+  const f = fixture(t);
+  const result = f.run('preserve', sha, { TEST_CURRENT_REVISION: sha, TEST_INVENTORY_ERROR: '1' },
+    ['failed-ghcr-id', 'yugioh-bot-web:prev']);
+  assert.notEqual(result.status, 0);
   assert.doesNotMatch(f.commands(), /tag failed-ghcr-id/);
 });
 
