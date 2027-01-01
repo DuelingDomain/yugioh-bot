@@ -85,6 +85,10 @@ it("the setup of a seat is written only by that player, read only at the table, 
   later(1000);
   await post(101, { at: "aim" });
   expect(await help(102)).toMatchObject([{ step: "aim", problem: null }]);
+  // A page from before the two-step release says "deck": it counts as done, and its fault is not lost.
+  expect((await post(101, { at: "deck", problem: "frozen" })).status).toBe(200);
+  expect(await help(102)).toMatchObject([{ step: "ready", problem: "frozen" }]);
+  await post(101, { at: "aim" });
   await post(101, { at: "picture", problem: "no-picture" });
   // A reload: the new page sends video, then the old page's "closed" arrives late. It must not count.
   await page({ report: device, tab: 2, cam: "sending", browser: "firefox" });

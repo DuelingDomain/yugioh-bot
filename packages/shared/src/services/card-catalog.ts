@@ -510,10 +510,12 @@ export function createCardCatalogService(
 
   return {
     /** The entire unpaginated TCG points list, published atomically after validation. */
-    async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string } = {}) {
+    async syncGenesysPoints(options: { effectiveDate?: string; expectedRevision?: string; /** Write nothing when the active list is already this one. */ onlyIfChanged?: boolean } = {}) {
       const validation = { ...options, minimumCards: genesys.cardCount(), previousList: genesys.list() };
       const cards = await fetchCardsWith({ format: "genesys", misc: "yes" }, undefined, validation);
       const snapshot = parseGenesysPointsSnapshot({ data: cards }, validation);
+      const active = genesys.list();
+      if (options.onlyIfChanged && active?.revision === snapshot.revision) return active;
       return publishGenesysPointsSnapshot(db, snapshot, {
         cacheCards: () => { upsertCards(cards); }, canonicalId, expectedRevision: options.expectedRevision,
       });

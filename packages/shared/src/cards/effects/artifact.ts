@@ -12,8 +12,8 @@ import { ArchetypeProfile, readProfile } from "./synergy.js";
 import { cleanReleaseMonth } from "./releases.js";
 import type { Card } from "./card.js";
 
-export const CARD_EFFECT_ARTIFACT_VERSION = "011522cdff6c3383d5816b91dd18791317a63bc51cd253349e98016f58eabd97";
-export const CARD_EFFECT_ARTIFACT_MANIFEST_SHA256 = "a5d3ac4f46d80b3b5d56d0956995b1be6084065a4c9c5009683a2001ed46a0d0";
+export const CARD_EFFECT_ARTIFACT_VERSION = "95316332431f15c181c34931345c654f3e33b047449561498bcb0bf0d4b1b907";
+export const CARD_EFFECT_ARTIFACT_MANIFEST_SHA256 = "49032553bf91a57cffc0adc341278bcc00467971bdd518118b4de71983978122";
 export const CARD_EFFECT_ARTIFACT_SCHEMA_VERSION = 1;
 export const CARD_EFFECT_ARTIFACT_SOURCE_COMMIT = "9b2d952f8e7c389e13267d4bba6504cc8ea4cb5c";
 export const DEFAULT_CARD_EFFECT_ARTIFACT_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), "../../../data/effects");

@@ -95,6 +95,7 @@ flowchart LR
   bundle --> art[(1-day artifact)]
   test -->|all jobs pass| deploy[Deploy workflow]
   deploy -->|SSH| vm[VM]
+  deploy -->|completed with successful SSH| suite[Full Suite on deployed SHA]
   ghcr -->|pull by digest| vm
   art -->|copy + verify| vm
 ```

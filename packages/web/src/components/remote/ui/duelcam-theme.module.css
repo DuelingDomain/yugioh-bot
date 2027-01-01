@@ -1,0 +1,19 @@
+/* The colour theme swatches in Settings: one uniform grid. */
+.picker { display: grid; gap: 10px; padding: 8px 0; min-width: 0; text-align: left; }
+.label { margin: 0; font-weight: 600; font-size: 14px; color: var(--ink); }
+.label small { display: block; margin-top: 3px; font-weight: 500; font-size: 12px; line-height: 1.3; color: var(--ink3); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.swatch {
+  position: relative; display: grid; gap: 8px; align-content: start; min-width: 0; min-height: 64px; padding: 10px;
+  border: 1px solid var(--line2); border-radius: 10px; background: none; color: var(--ink2); cursor: pointer; text-align: left;
+  font: 600 12.5px/1.2 var(--font-duel-ui), "Sofia Sans Semi Condensed", system-ui, sans-serif;
+}
+.swatch:hover:not(:disabled) { border-color: var(--pen); color: var(--ink); }
+.swatch:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+.swatch[aria-checked="true"] { border-color: var(--accent-hi); box-shadow: inset 0 0 0 1px var(--accent-hi); color: var(--ink); }
+.swatch:disabled { cursor: default; color: var(--ink3); }
+.swatch:disabled .dots { opacity: .55; }
+.dots { display: flex; gap: 4px; }
+.dots i { width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(128 128 128 / .6); }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swatch .lock { position: absolute; top: 10px; right: 10px; width: 13px; height: 13px; color: var(--ink3); }

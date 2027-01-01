@@ -23,6 +23,7 @@ const size = { width: 1280, height: 720 };
 const asked = vi.fn();
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); mocks.detect.mockResolvedValue({ status: "ready", cards: [] });
+  localStorage.setItem("dd-zone-overlay:v2:7:own", "1"); // The zone tools show only while the overlay is on.
   const track = { label: "Desk cam", kind: "video", readyState: "live", getSettings: () => ({ deviceId: "cam-a", ...size }), getCapabilities: () => ({}), getConstraints: () => ({}), applyConstraints: async () => undefined, addEventListener: vi.fn(), removeEventListener: vi.fn(), stop: vi.fn() };
   const media = { getVideoTracks: () => [track], getTracks: () => [track] };
   asked.mockResolvedValue(media);
@@ -57,7 +58,10 @@ it("proposes a grid to adjust when no zones are found, and lets the player go on
   expect(screen.getByRole("dialog", { name: "Calibrate field zones" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Cancel calibration" }));
   fireEvent.click(screen.getByTestId("zones-nudge-skip"));
+  // Turning the overlay off hides the grid and the zone tools.
+  fireEvent.click(screen.getByTestId("lobby-zones-toggle"));
   expect(screen.queryByTestId("lobby-cam-grid")).toBeNull();
+  expect(screen.queryByTestId("zones-nudge")).toBeNull();
   expect(loadFieldCalibrationRecord("g:7:0", "cam-a", "Desk cam", size).placed).toBe(false);
   expect(readDuelcamSetup(7)).toMatchObject({ duelcamSetupCompleted: true, playsWithoutZones: true });
 });

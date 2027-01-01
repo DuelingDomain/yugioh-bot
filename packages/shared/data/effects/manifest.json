@@ -19,11 +19,11 @@
     "profiles": {
       "path": "profiles.jsonl.gz",
       "sourcePath": "upstream-profiles-plus-validated-batch-results",
-      "records": 531,
-      "bytes": 1281841,
-      "sha256": "8c546bf7bd9f02f7fab5745d47f1494ef8d0211f67dc7575bbbfd944fae280ee",
-      "gzipBytes": 221634,
-      "gzipSha256": "a8fd177f35883e9b4d098de2c57ae6ce16074e7ccbb2398c797a081cddc5f236",
+      "records": 533,
+      "bytes": 1283556,
+      "sha256": "8e584fbde84722448b053600eec8e6f84eec6daa411ab4aee74304dfa68e91a7",
+      "gzipBytes": 223942,
+      "gzipSha256": "e023b01d4ea7245e3f318e8724ce6cbd4fcfebd6919364f4af3c5186175e1d98",
       "baseSourcePath": "data/synergy/profiles.jsonl",
       "baseSourceSha256": "fdeef2f9fdfc4e62e8a11f4bae107223ec95637523c1759e3fbfd200b02e11de"
     },
@@ -51,36 +51,57 @@
     "releases": {
       "path": "releases.json.gz",
       "sourcePath": "https://db.ygoprodeck.com/api/v7/cardinfo.php?misc=yes",
-      "sourceSha256": "8c34c95e6bbfae4c477ff8ef7ef2f453e7d4b320100757d94700a983f82fde2a",
-      "records": 14565,
-      "bytes": 1644433,
-      "sha256": "64347781b80b15ce083a19acec7df5b01eded62b024902f8d97595affd56a99f",
-      "gzipBytes": 299268,
-      "gzipSha256": "b5bbc97456aeaafe8813083eeb0095bff7fd5349c9658b0f9c77fd5290d85bcd",
+      "sourceSha256": "7e53712dba4eef885e239b6be1849d9b15dfa1b2cf63ccccf0234af724c67b83",
+      "records": 14683,
+      "bytes": 1658419,
+      "sha256": "a7e8e3593a710b2519d79e8dbda7c2b42cb8416331efb5a613ddf3791b2c9fa4",
+      "gzipBytes": 301582,
+      "gzipSha256": "f842c71ce9c77b36b4691d787abe0cf565c8e53f02e0b41e92e7da7692a60690",
       "baseSourcePath": "data/cards.json",
       "baseSourceSha256": "6ea3b8b1fa9897fa9e6a1f7c3b7b9d9db06a8b55dd1274521d1f5f42fb15b7ae"
     }
   },
-  "artifactVersion": "011522cdff6c3383d5816b91dd18791317a63bc51cd253349e98016f58eabd97",
+  "artifactVersion": "95316332431f15c181c34931345c654f3e33b047449561498bcb0bf0d4b1b907",
   "generation": {
     "kind": "anthropic-message-batches",
     "models": [
       "claude-haiku-5-5"
     ],
-    "baseArtifactVersion": "610320f23aa3b68a3dd922bef2266a09402aef67e63385a21928c6989113056d",
+    "baseArtifactVersion": "011522cdff6c3383d5816b91dd18791317a63bc51cd253349e98016f58eabd97",
     "inputSource": "prepared-engine-card-text",
     "normalization": "newline-trim-pendulum-first-v1",
     "acceptedCards": 0,
-    "acceptedProfiles": 2,
-    "generatedAt": "2026-10-28T14:21:59.120Z",
+    "acceptedProfiles": 23,
+    "generatedAt": "2026-12-30T15:31:51.273Z",
     "reservationIds": [
-      "2b98cdb9dab70d2a8c1b2304fecb4990",
-      "3c6042ef13ba6538f3331eacd6370654"
+      "1b3153cadebb69ebcbef60b736db217f",
+      "35574c8b828ef9afc575eeaa5767b848",
+      "439fb907d56da7aa8aa060a8c81ffbd5",
+      "4ea9ab934b0e8270634b81b72e092b1d",
+      "512e19bd3c5b76d19830f050c45c3c0e",
+      "60268ed94bbcdff4680b1f58afb1eb05",
+      "6845b5daf5784d7d7d1629ec7240c75d",
+      "83bc14199a3d7d46c2b88b2163d4bb00",
+      "9192aef635f731d37bbc18c2eb04abc9",
+      "a9de2b46dce3bbca48ac3c464a2010e2",
+      "b49693f9a50d87645bb8245ac22f860d",
+      "ba471ec66d08e9712b6911f4d22730b1",
+      "ca01b3a9b23b6a3be4d075ff74920259",
+      "ca182b777b0f133a9a3803580f4d9f75",
+      "d6e707506b5cc74bc90247e4aaf53ca3",
+      "d8c7dc8a9eef83e75c291fcf02c84b13",
+      "daccbc458861af37f8d29327cf80be17",
+      "e6582bf76e8d71fe9e417299ad0adb4a",
+      "e709f6efc8bd08beb2b6b108ee7d3467",
+      "ebfb684d25ef11f79ab2f506dcf2bee1",
+      "f0095df9d3394e8eb3650eb5d10cd246",
+      "f6f8c6e9440f5d6bc3adadccf6326325",
+      "f98ea45638af94319503ba48c3e5173c"
     ],
     "promptHashes": [
       "4ae304fc8cf92aa42e337573187520517c12ca98d8980275f6f9ec39b1e1fdbc"
     ],
-    "acceptedProfilesSha256": "306b390f20e51947ff9721ec64e17efac4be5ce32d8c88e3edadaded4470939d",
+    "acceptedProfilesSha256": "e7def797414bd13f4d59c233bf385622957f50b07cec96aa4dcbefedff86652f",
     "acceptedResultsSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   }
 }

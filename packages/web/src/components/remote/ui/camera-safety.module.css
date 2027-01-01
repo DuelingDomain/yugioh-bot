@@ -53,7 +53,7 @@
 .actions button { height: 36px; padding: 0 15px; font-size: 14px; font-weight: 700; border-radius: 8px; border: 1px solid var(--line2); background: var(--p2); color: var(--ink); cursor: pointer; }
 .actions button:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 1px; }
 /* Light on red is about 5:1, the same as the Surrender confirm. */
-.actions .send { background: var(--lossd); border-color: var(--lossd); color: #1b0604; }
+.actions .send { background: var(--lossd); border-color: var(--lossd); color: var(--on-loss, #1b0604); }
 .actions .send:disabled { opacity: 0.5; }
 .actions .primary { background: var(--pen); border-color: var(--pen); color: var(--p1); }
 .actions .primary:disabled { opacity: 0.5; }

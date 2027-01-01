@@ -329,7 +329,8 @@ jobs:
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
 
     steps:
-      - name: Validate prepare commit output
+      # Expose the resolved target in attempt metadata even for symbolic manual refs.
+      - name: Validate prepare commit output ${{ needs.prepare.outputs.commit }}
         shell: bash
         run: |
           if [[ ! "$DEPLOY_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then

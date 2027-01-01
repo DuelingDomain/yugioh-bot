@@ -17,6 +17,7 @@ import { useVideoHub, useFieldBacks, useTapSeat, usePeerVision, type Health } fr
 import { PeerVisionChip } from "./peer-vision-chip";
 import { TapModeBanner, TapModeChip } from "./tap-mode-banner";
 import { ZoneGridOverlay, FieldDebugOverlay } from "./zone-grid";
+import { cardAnchors } from "./card-anchor";
 import { HubFeedCards } from "./feed-cards";
 import { DevClipQuick } from "./dev-clip-quick";
 import { setMarkers } from "./set-markers";
@@ -26,8 +27,6 @@ import { turnPoint } from "@/lib/remote/feed-rotation";
 import { useTapToIdentify, useZoneGrid, useGridPreference, useHoverFreeze, currentZoneGrid, useFieldDebugEnabled } from "@/lib/remote/zone-grid";
 import s from "./remote-ui.module.css";
 import { isTypingTarget } from "@/lib/typing-target";
-import { inActivity } from "@/lib/activity/runtime";
-import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { isThemedListOpen } from "@/components/ui/themed-select";
 import type { TournamentMode } from "@/lib/remote/tournament-detection";
 import { watchTapFeed } from "./tap-preread";
@@ -255,10 +254,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
   const opponentTap = tapSeat || announcedMode === "tap" || peerVision?.detect === "tap" ||
     (announcedMode !== "auto" && peerVision?.detect !== "auto");
   const tap = you ? tapOwn : opponentTap;
-  // DuelCam Activity: the own overlay can always be turned on, in Tap mode too. The website shows it only while Auto-detect is on.
-  const activityFeed = !!useActivityTableSlot() || inActivity();
-  const showGridControls = you ? (activityFeed ? zoneGrid.ownSeat === seat && (!!zoneGrid.calibrate || !tapOwn) : !tapOwn && !!zoneGrid.calibrate && zoneGrid.ownSeat === seat)
-    : !opponentTap;
+  const showGridControls = you ? zoneGrid.ownSeat === seat : !opponentTap;
   const prereadEnabled = tapOwn && !!prereadScope && health.label !== "Camera muted";
   const fieldTwin = useRef(twin); fieldTwin.current = twin;
   const { peek, trackedAt, tapMode, cameraId } = hub;
@@ -647,6 +643,21 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
     const h = box.height * CARD_H; const w = h * CARD_ASPECT;
     return { left: box.left + vp.x * box.width - w / 2, top: box.top + vp.y * box.height - h / 2, width: w, height: h };
   };
+  // Name and Set labels share the visible edge, leaving the lower edge for battle stats.
+  const edgeLabel = (quad: Pt[] | undefined, warning = false) => {
+    if (!box || !quad) return;
+    const view = viewQuad(quad), anchor = cardAnchors(view);
+    if (!anchor) return;
+    const above = anchor.top.y * box.height >= (warning ? 62 : 32);
+    const point = above ? anchor.top : anchor.bottom, b = bounds(view);
+    const x = point.x * box.width;
+    const style: CSSProperties = {
+      left: x - b.left * box.width, top: (above ? point.y * box.height - 6 : Math.min(point.y * box.height + 10, box.height - (warning ? 62 : 32))) - b.top * box.height,
+      maxWidth: Math.min(240, box.width),
+      transform: `translate(clamp(${-x}px, -50%, calc(${box.width - x}px - 100%)), ${above ? "-100%" : "0px"})`,
+    };
+    return { style, warning: { ...style, marginTop: above ? -24 : 24 } };
+  };
   const shown = hover >= 0 ? hover : active;
   const spot = frozen?.cards.find(c => c.id === selected) ?? (shown >= 0 ? frozen?.cards[shown] : undefined);
   const isFrozen = !!frozen;
@@ -688,7 +699,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
       <div className={s.grain} />
       {tip && tipContent && !frozen ? <div className={s.peek2} ref={tipBox} data-testid="hover-tip" style={{ left: tip.left, top: tip.top, transform: tip.flip ? "translateX(calc(-100% - 28px))" : undefined }} aria-hidden="true">
         <b>{tipContent.label}</b>{tipContent.detail ? <em>{tipContent.detail}</em> : null}{tipContent.hint && tip.wide ? <span className={s.peekKey} data-testid="hover-tip-key"><kbd>E</kbd>{tipContent.hint}</span> : null}</div> : null}
-      {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} visible={(gridOn && !tapSeat) || !!openZones?.length} rotated={rotated} openZones={openZones} onControlsEnter={calmHover} /> : null}
+      {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} overlayOn={gridOn && !tapSeat} visible={(gridOn && !tapSeat) || !!openZones?.length} rotated={rotated} openZones={openZones} twin={twin} onControlsEnter={calmHover} /> : null}
       {source && !frozen && you ? hintSlot ? createPortal(<FirstRunHint camRef={cam} />, hintSlot) : <FirstRunHint camRef={cam} /> : null}
       <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} frozen={isFrozen} rotated={rotated} onProxyEnter={calmHover} />
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} rotated={rotated} /> : null}
@@ -715,18 +726,22 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
         <span>{board.text}</span>{board.state === "reading" ? <i aria-hidden="true" /> : <button type="button" onClick={() => setBoard(null)} aria-label="Dismiss"><Icon name="x" /></button>}
       </div> : null}
       {source && !frozen ? setMarkers(backs, twin).map(back => {
-        const r=rect(0,0,back.quad),rh=typeof r.height==='number'?r.height:0,rt=typeof r.top==='number'?r.top:0;
-        const flip=box?rt+rh+30>(wrap.current?.clientHeight??0):false;
+        const r = rect(0, 0, back.quad);
         return <div key={back.ref} className={`${s.lk} ${s.show}`} style={r}>
-          <span className={s.lb} style={flip?{top:'auto',bottom:'calc(100% + 8px)'}:undefined} data-testid="set-marker">Set</span>
+          <span className={s.lb} style={edgeLabel(back.quad)?.style} data-testid="set-marker">Set</span>
         </div>;
       }) : null}
       {source && !frozen ? marks.map(mark => {
-        const r = rect(mark.x, mark.y, mark.quad); const rh = typeof r.height === "number" ? r.height : 0; const rt = typeof r.top === "number" ? r.top : 0;
-        const flip = box ? rt + rh + (mark.notInDecklist ? 62 : 30) > (wrap.current?.clientHeight ?? 0) : false;
+        const tracked = mark.ref && (zoneGrid.ownSeat === seat
+          ? zoneGrid.tracks.find(track => track.id === mark.ref)
+          : hub.trackedCards(seat).find(track => track.ref === mark.ref));
+        const quad = tracked ? [...tracked.quad] : mark.quad;
+        const r = rect(mark.x, mark.y, quad);
+        const label = edgeLabel(quad, mark.notInDecklist);
+        const flip = !label && box && typeof r.top === "number" && typeof r.height === "number" && r.top + r.height + (mark.notInDecklist ? 62 : 30) > box.top + box.height;
         return <div key={mark.id} className={`${s.lk} ${mark.notInDecklist ? s.nid : ""} ${mark.show ? s.show : ""}`} style={r} data-testid="lock">
-          <span className={s.lb} style={flip ? { top: "auto", bottom: "calc(100% + 8px)" } : undefined}>{mark.label}</span>
-          {mark.notInDecklist ? <span className={s.nidc} style={flip ? { top: "auto", bottom: "calc(100% + 32px)" } : undefined}>
+          <span className={s.lb} style={label?.style ?? (flip ? { top: "auto", bottom: "calc(100% + 8px)" } : undefined)}>{mark.label}</span>
+          {mark.notInDecklist ? <span className={s.nidc} style={label ? label.warning : flip ? { top: "auto", bottom: "calc(100% + 32px)" } : undefined}>
             <Icon name="warn" />Not in decklist{mark.canAdd ? <button type="button" onClick={() => onAdd(mark)}>Add to decklist</button> : null}
           </span> : null}
         </div>;

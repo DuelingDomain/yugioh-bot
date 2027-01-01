@@ -8,7 +8,7 @@ export type RecognitionMode = "auto" | "gpu" | "cpu";
 export type EngineBackend = "webgpu" | "wasm";
 export type RecognitionBackendState = {
   hybridEnabled: boolean;
-  /** True only for owner-listed accounts: regular users use the default reader without seeing the Current/Hybrid switcher. */
+  /** True only for the owner, as the server says: everybody else uses the default reader and sees no Current/Hybrid switch. */
   readerSwitchAllowed: boolean;
   reader: CardReader;
   readerNote: string;
@@ -83,14 +83,18 @@ function lowEndDevice() {
   const ipad = /Macintosh/i.test(nav?.userAgent ?? "") && (nav?.maxTouchPoints ?? 0) > 1;
   return mobile || ipad || (nav?.deviceMemory !== undefined && nav.deviceMemory < 4);
 }
-/** Hybrid is the default, except on a low-end device. Only a "current" the person chose after that change (marked by READER_CHOICE_KEY) keeps Current; a saved "hybrid" was always a choice. */
+/**
+ * Everybody reads with Hybrid; a low-end device starts with Current by itself. Only the owner can keep Current by choice
+ * (a saved "current" marked by READER_CHOICE_KEY, or `?visionReader=current`). A saved "hybrid" holds for anybody.
+ */
 function preferredReader(): CardReader {
+  const owner = load().readerSwitchAllowed;
   let reader: CardReader = lowEndDevice() ? "current" : "hybrid";
   try {
     const saved = localStorage.getItem(READER_KEY);
-    if (saved === "hybrid" || saved === "current" && localStorage.getItem(READER_CHOICE_KEY) === "1") reader = saved;
+    if (saved === "hybrid" || owner && saved === "current" && localStorage.getItem(READER_CHOICE_KEY) === "1") reader = saved;
   } catch {}
-  try {const forced=new URL(location.href).searchParams.get("visionReader");if(forced==="current"||forced==="hybrid")reader=forced;}catch{}
+  try {const forced=new URL(location.href).searchParams.get("visionReader");if(forced==="hybrid"||owner&&forced==="current")reader=forced;}catch{}
   return reader;
 }
 function update(patch: Partial<RecognitionBackendState>) {
@@ -123,9 +127,16 @@ export function setHybridReaderEnabled(enabled: boolean) {
   if (load().hybridEnabled === enabled) return;
   updateReader(enabled ? preferredReader() : "current", enabled);
 }
-/** Set when the viewer is an owner-listed account and may see/switch between Current and Hybrid models. */
+/** Set when the server says the viewer is the owner, who may switch between Current and Hybrid. It can arrive after the reader starts. */
 export function setReaderSwitchAllowed(allowed: boolean) {
+  if (load().readerSwitchAllowed === allowed) return;
   update({ readerSwitchAllowed: allowed });
+  // Gone again (the seat or the flag is lost): the owner's Current choice stops at once too.
+  if (load().hybridEnabled) updateReader(preferredReader(), true);
+}
+/** For a seated player who is not the owner: an old "Current" choice goes, so nobody stays on it. */
+export function forgetSavedCurrentReader() {
+  try { if (localStorage.getItem(READER_KEY) === "current") { localStorage.removeItem(READER_KEY); localStorage.removeItem(READER_CHOICE_KEY); } } catch {}
 }
 export function setCardReader(reader:CardReader) {
   const now = load();

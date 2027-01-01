@@ -17,7 +17,7 @@ const UNDO_MS=5000;
 
 /**
  * Effect notices for the player: the search choice, the next-Set context, the announcement lines and the notes.
- * They sit in the "Card notices" panel of the seat (the notify dock), so nothing floats over the camera.
+ * These are optional, including the skippable hand search. They stay in History.
  */
 export function EffectControls({room,act,docks,onOpen}:{room:RemoteRoom;act:Act;docks:Record<number,HTMLElement|null>;onOpen:(id:string)=>void}) {
   const [skipped,setSkipped]=useState<Skipped>(()=>loadSkipped(room.slug));
@@ -47,8 +47,8 @@ export function EffectControls({room,act,docks,onOpen}:{room:RemoteRoom;act:Act;
     await act({type:"twin.place",actorSeat:seat,seat,zone,card:{ref:crypto.randomUUID(),faceUp:false,position:monster ? "defense" : "attack",slot}});
   }
   const notice=(key:string,text:string,actions?:ReactNode,label?:string)=><div key={key} className={s.effectNotice} role="group" aria-label={label ?? text} data-testid="effect-notice">
-    <p role="status">{text}</p>
-    {actions ? <div>{actions}</div> : null}
+    <p>{text}</p>
+    {actions && (room.solo || !room.state.seats[room.mySeat]?.eliminated) ? <div>{actions}</div> : null}
   </div>;
   for(const [seat,context] of Object.entries(tracking.contexts)) if(owns(Number(seat))) put(Number(seat),notice("context:"+seat,`Your next Set comes from ${context.source.name}.`,<>
     <button className={s.btn} type="button" onClick={()=>void setCard(Number(seat))}>Set face-down</button>
