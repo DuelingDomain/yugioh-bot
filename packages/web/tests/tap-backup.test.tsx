@@ -32,7 +32,7 @@ import { useLayers } from '../src/components/remote/ui/use-layers';
 import { createChangedZones } from '../src/lib/remote/changed-zones';
 import type { FieldTrack } from '@yugidraft/vision';
 import { tapRoom, applyTap } from './tap-room-fixture';
-import { autoDetectOptedIn, readTapReason, saveTableTapChoice, saveTapChoice, tableAutoDetect } from '../src/lib/remote/tap-offer';
+import { autoDetectOptedIn, readTapReason, saveTableTapChoice, saveTapChoice, slowFallbackActive, tableAutoDetect } from '../src/lib/remote/tap-offer';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 
@@ -65,6 +65,16 @@ it('keeps detection changes at a tournament table out of the personal preference
   expect(readTapReason(player)).toBe('slow');
   saveTableTapChoice('keep', player, 'player', 'player', 'choice-table');
   expect(autoDetectOptedIn(player)).toBe(true);
+});
+
+it('restores click-only Tap after a slow tournament fallback for that table alone', () => {
+  saveTableTapChoice('switch', 4107, 'slow', 'auto', 'slow-table');
+  expect(tableAutoDetect('auto', 4107, 'slow-table')).toBe(false);
+  expect(slowFallbackActive(4107, 'auto', 'slow-table')).toBe(true);
+  expect(slowFallbackActive(4107, 'auto', 'other')).toBe(false);
+  expect(slowFallbackActive(4107)).toBe(false);
+  saveTableTapChoice('switch', 4107, 'player', 'auto', 'slow-table');
+  expect(slowFallbackActive(4107, 'auto', 'slow-table')).toBe(false);
 });
 
 it.each([null, 'switch'] as const)('migrates the global detection choice once with a saved choice of %s', saved => {

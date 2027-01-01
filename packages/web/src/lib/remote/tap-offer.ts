@@ -41,23 +41,23 @@ export function saveTapChoice(choice:TapChoice,player?:number,reason:TapReason='
 const tableKey=(duelKey:string,player?:number)=>`dd-remote-table-detection:v1:${duelKey}:${player??'local'}`;
 const fixedMode=(start?:RemoteDetectionDefault)=>start==='auto'||start==='tap';
 
+function tableChoice(duelKey:string,player?:number) {
+  try{return sessionStorage.getItem(tableKey(duelKey,player));}catch{return null;}
+}
 export function tableAutoDetect(start?:RemoteDetectionDefault,player?:number,duelKey?:string) {
   if(!fixedMode(start))return autoDetectOptedIn(player);
-  if(duelKey){
-    try {
-      const choice=sessionStorage.getItem(tableKey(duelKey,player));
-      if(choice==='keep'||choice==='switch')return choice==='keep';
-    }catch{/* Use the table starting mode when storage is unavailable. */}
-  }
+  const choice=duelKey&&tableChoice(duelKey,player);
+  if(choice==='keep'||choice==='switch'||choice==='slow-v2')return choice==='keep';
   return start==='auto';
 }
 export function saveTableTapChoice(choice:TapChoice,player?:number,reason?:TapReason,start?:RemoteDetectionDefault,duelKey?:string) {
   if(!fixedMode(start))saveTapChoice(choice,player,reason);
   else if(duelKey){
-    try {sessionStorage.setItem(tableKey(duelKey,player),choice);}catch{/* The in-memory switch still works. */}
+    try {sessionStorage.setItem(tableKey(duelKey,player),choice==='switch'&&reason==='slow'?'slow-v2':choice);}catch{/* The in-memory switch still works. */}
   }
 }
-export const slowFallbackActive=(player?:number)=>read(key('reason',player))==='slow-v2';
+export const slowFallbackActive=(player?:number,start?:RemoteDetectionDefault,duelKey?:string)=>
+  fixedMode(start)&&duelKey?tableChoice(duelKey,player)==='slow-v2':read(key('reason',player))==='slow-v2';
 export function readTapReason(player?:number):TapReason|null {
   if(read(key('offer',player))!=='switch')return null;
   const reason=read(key('reason',player));

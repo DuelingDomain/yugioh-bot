@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PhoneCamera, initialPhoneState } from "@/lib/remote/phone-capture";
 import { PHONE_ZONES, type PhoneZone } from "@/lib/remote/phone-protocol";
+import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
 import { previewLink, type LinkPreview } from "@/lib/remote/camera-device-client";
 import { duelFontClasses } from "@/components/duel/fonts";
 import s from "./phone.module.css";
@@ -14,6 +15,7 @@ export function PhoneCameraPage({slug}:{slug:string}){
   // "confirm": a camera link waits for one Start click that names the seat owner and the table, so nobody streams to a stranger's seat by accident.
   // "linkerror": the link could not be read (network, server); Try again reads it again.
   const [opened,setOpened]=useState<"code"|"confirm"|"linkerror"|"link"|"expired">("code");const [linkInfo,setLinkInfo]=useState<LinkPreview|null>(null);
+  useEffect(()=>opened==="confirm"?applyCameraTheme(linkInfo?.duelcamThemes):undefined,[opened,linkInfo]);
   const readLink=useCallback((token:string)=>{setOpened("confirm");setLinkInfo(null);void previewLink(slug,token).then(setLinkInfo,error=>setOpened((error as {status?:number}).status===401?"expired":"linkerror"));},[slug]);
   // A phone or tablet has a rear camera; a desktop browser has one camera, so the words say "camera".
   const [handheld,setHandheld]=useState(true);

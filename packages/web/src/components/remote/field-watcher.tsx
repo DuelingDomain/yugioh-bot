@@ -238,13 +238,20 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const [kept,setKept]=useState<KeptNotice[]>([]),[noticeHeld,setNoticeHeld]=useState(false);
   /** The notice on screen and when it came up; a new notice pushes an Undo notice that still has time into `kept`. */
   const shownNotice=useRef<{text:string;undoId:string}|null>(null),noticeLeft=useRef(0),noticeKey=useRef(''),settledUndo=useRef(new Set<string>());
-  const [notice,setNotice]=useState(''),[undoId,setUndoId]=useState(''),[pending,setPending]=useState(false),[recovery,setRecovery]=useState<StaleFieldPlacementError|null>(null);
+  const [{text:notice,undoId},showNotice]=useState({text:'',undoId:''});
+  const setNotice=useCallback((text:string,undoId='')=>showNotice({text,undoId}),[]);
+  const [pending,setPending]=useState(false),[recovery,setRecovery]=useState<StaleFieldPlacementError|null>(null);
   const heldTimers=useRef(new Map<string,ReturnType<typeof setInterval>>()),departureTimers=useRef(new Map<string,ReturnType<typeof setTimeout>>());
   /** Keep a dismissed or resolved reveal quiet until the pile top changes or the camera sees it again. */
-  const promptedPileTops=useRef(new Map<PileCell,string>());
-  const waitingReveals=useRef(new Map<PileCell,()=>void>());
-  useEffect(()=>()=>waitingReveals.current.clear(),[room.slug,seat,source,room.state.match.games.length]);
-  useEffect(()=>()=>promptedPileTops.current.clear(),[room.slug,seat]);
+  const promptedPileTops=useRef(new Map<PileCell,{top:string;asked:Set<string>}>());
+  type RevealQueue={lower:string;since:number;remaining:TwinCard[];timer?:ReturnType<typeof setTimeout>};
+  const waitingReveals=useRef(new Map<PileCell,RevealQueue>());
+  const clearReveals=useCallback(()=>{
+    for(const queue of waitingReveals.current.values())clearTimeout(queue.timer);
+    waitingReveals.current.clear();
+    promptedPileTops.current.clear();
+  },[]);
+  useEffect(()=>clearReveals,[room.slug,seat,source,room.state.match.games.length,autoPiles,clearReveals]);
   /** Monsters out of view during the departure wait (track id): an Extra Deck summon in that window takes them as materials. */
   const pileWrites=useRef(new Map<string,number>());
   const pendingLeft=useRef(new Map<string,FieldVanish>());
@@ -262,14 +269,16 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const autoScanAt=useRef(-Infinity);
   useEffect(()=>setRecovery(null),[room.slug,seat]);
   const setDeparture=(value:Departure|null)=>{departureRef.current=value;setDepartureState(value);};
-  // Recheck the latest sighting from each waiting pile against the current board.
   useEffect(()=>{
-    for(const [zone,check] of waitingReveals.current){
-      if(departureRef.current?.zone==='pending')break;
-      waitingReveals.current.delete(zone);
-      check();
+    if(!autoPiles){
+      if(departureRef.current?.pile)setDeparture(null);
+      return;
     }
-  },[departure]);
+    for(const [zone,queue] of waitingReveals.current){
+      if(departureRef.current?.zone==='pending')break;
+      if(!queue.timer)checkPileDeparture(zone,queue);
+    }
+  },[departure,autoPiles]);
   function askDeparture(card: TwinCard, observedAt=performance.now(), track?:FieldTrack, arrived?:PileArrival, tentative=false, removal?:FieldEvent) {
     if(!publicField(card.zone)||undoKept.current.has(card.ref)||card.token||card.ownerSeat!==undefined)return;
     const proof=!!arrived||!!removal?.uncoveredRef||removal?.reason==='empty'||track?.emptyProofAt!==undefined||
@@ -868,40 +877,48 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     (bindings.current.get(other.id)??other.id)===card.ref);
   const pileDepartureStillMissing=(value:Departure,card:TwinCard)=>card.zone===value.pile&&
     !watch.getTracks().some(t=>t.visible&&!t.removed&&(bindings.current.get(t.id)??t.id)===value.ref);
-  function offerPileDeparture(track:FieldTrack,lower:TwinCard,upper:readonly TwinCard[],zone:PileCell,pile:PublicPile) {
-    const key=`pile-reveal:${zone}`;
-    const retryUntil=performance.now()+PILE_EXIT_MS;
-    clearTimeout(departureTimers.current.get(key));
-    waitingReveals.current.delete(zone);
-    const check=()=>{
-      departureTimers.current.delete(key);
-      const snap=watch.getSnapshot?.();
-      if(!live()||!snap||!pileVisible(snap,zone,track.firstSeen)||fannedPile(snap,zone))return;
-      if(departureRef.current?.zone==='pending'){waitingReveals.current.set(zone,check);return;}
-      const twins=current.current.room.state.seats[seat].twin;
-      const top=twins.filter(c=>c.zone===pile).at(-1);
-      if(!top||promptedPileTops.current.get(zone)===top.ref)return;
-      const currentLower=twins.find(c=>c.ref===lower.ref&&c.zone===pile);
-      const visible=snap.tracks.filter(t=>t.visible&&!t.removed);
-      const refOf=(t:FieldTrack)=>bindings.current.get(t.id)??t.id;
-      if(!currentLower||!visible.some(t=>t.zone===zone&&t.firstSeen===track.firstSeen&&refOf(t)===lower.ref))return;
-      const outside=visible.filter(t=>t.zone!==zone&&t.lastSeen>=track.firstSeen);
-      const stillAbove=twins.slice(twins.indexOf(currentLower)+1);
-      const missing=upper.find(c=>stillAbove.some(t=>t.ref===c.ref&&t.zone===pile)&&
-        !visible.some(t=>refOf(t)===c.ref)&&
-        !outside.some(t=>t.cardId&&t.cardId===String(cardCode(c)??'')&&!twins.some(twin=>twin.ref===refOf(t))));
-      if(!missing)return;
-      const now=performance.now();
-      // A hand or an unread destination can delay the field move past the first reveal check.
-      if(now-pileActivity(snap)[zone]<PILE_REVEAL_WAIT_MS||outside.some(t=>!t.cardId&&(t.state==='candidate'||t.state==='prompt'))){
-        if(now<retryUntil)departureTimers.current.set(key,setTimeout(check,PILE_REVEAL_RECHECK_MS));
-        return;
-      }
-      const name=missing.name??cardInfo(cardCode(missing))?.name??'Card';
-      promptedPileTops.current.set(zone,top.ref);
-      setDeparture({ref:missing.ref,name,zone:'pending',pile});
-    };
-    departureTimers.current.set(key,setTimeout(check,PILE_REVEAL_WAIT_MS));
+  function offerPileDeparture(track:FieldTrack,lower:TwinCard,upper:readonly TwinCard[],zone:PileCell) {
+    if(!autoPilesEnabled())return;
+    const previous=waitingReveals.current.get(zone);
+    clearTimeout(previous?.timer);
+    const prompted=promptedPileTops.current.get(zone);
+    const remaining=upper.filter(c=>!prompted?.asked.has(c.ref));
+    if(!remaining.length){waitingReveals.current.delete(zone);return;}
+    const queue:RevealQueue={lower:lower.ref,since:track.firstSeen,remaining};
+    waitingReveals.current.set(zone,queue);
+    queue.timer=setTimeout(()=>checkPileDeparture(zone,queue),PILE_REVEAL_WAIT_MS);
+  }
+  // Keep every missing card in top-first order. Time spent answering a different question never expires this evidence.
+  function checkPileDeparture(zone:PileCell,queue:RevealQueue) {
+    queue.timer=undefined;
+    if(waitingReveals.current.get(zone)!==queue||departureRef.current?.zone==='pending')return;
+    const pile=observedPile(zone)!;
+    const snap=watch.getSnapshot?.();
+    const visible=snap?.tracks.filter(t=>t.visible&&!t.removed)??[];
+    const refOf=(t:FieldTrack)=>bindings.current.get(t.id)??t.id;
+    if(!autoPilesEnabled()||!live()||!snap||!pileVisible(snap,zone,queue.since)||fannedPile(snap,zone)||
+      !visible.some(t=>t.zone===zone&&t.firstSeen===queue.since&&refOf(t)===queue.lower)){
+      waitingReveals.current.delete(zone);return;
+    }
+    const outside=visible.filter(t=>t.zone!==zone&&t.lastSeen>=queue.since);
+    if(performance.now()-pileActivity(snap)[zone]<PILE_REVEAL_WAIT_MS||outside.some(t=>!t.cardId&&(t.state==='candidate'||t.state==='prompt'))){
+      queue.timer=setTimeout(()=>checkPileDeparture(zone,queue),PILE_REVEAL_RECHECK_MS);
+      return;
+    }
+    const twins=current.current.room.state.seats[seat].twin;
+    const members=twins.filter(c=>c.zone===pile),lower=members.findIndex(c=>c.ref===queue.lower);
+    const missing=queue.remaining.filter(c=>lower>=0&&members.some((t,i)=>i>lower&&t.ref===c.ref)&&
+      !visible.some(t=>refOf(t)===c.ref)&&
+      !outside.some(t=>t.cardId&&t.cardId===String(cardCode(c)??'')&&!twins.some(twin=>twin.ref===refOf(t))));
+    const next=missing.shift();
+    queue.remaining=missing;
+    if(!missing.length)waitingReveals.current.delete(zone);
+    if(!next)return;
+    const top=members.at(-1)!.ref,previous=promptedPileTops.current.get(zone);
+    const asked=previous?.top===top?previous.asked:new Set<string>();
+    asked.add(next.ref);
+    promptedPileTops.current.set(zone,{top,asked});
+    setDeparture({ref:next.ref,name:next.name??cardInfo(cardCode(next))?.name??'Card',zone:'pending',pile});
   }
   /** True when a token holds the cell: ask the player (one click to remove it, e.g. after a Tribute Summon) and place nothing. */
   function tokenClash(event:FieldEvent,zone:FieldZone,twins:readonly TwinCard[],name:string|undefined,facts?:ReturnType<typeof cardInfo>) {
@@ -954,7 +971,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       // A manual removal normally holds its cell against the camera. This one invites the detected card into it.
       correctionsFor(updated,holder).release(proxy.ref);
       setProxyClashes(list=>list.filter(p=>p!==clash));
-      setNotice('Proxy removed · Undo');setUndoId(updated.state.undo?.actionId??'');
+      setNotice('Proxy removed · Undo',updated.state.undo?.actionId);
       handle(event);
     },event).finally(()=>setPending(false));
   }
@@ -997,7 +1014,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         const updated=await act({type:'twin.place',source:'auto',actorSeat:seat,seat,zone,fromActivation:auto.fromActivation,fromRef:ref,
           card:{ref,cardId:auto.card.cardId,name:auto.card.name,faceUp:true,position:'attack'}});
         if(!updated?.state.seats[seat].twin.some(c=>c.ref===ref&&c.zone===zone))return true;
-        setUndoId(updated.state.undo?.actionId??'');
+        setNotice(`${auto.card.name??'Card'} → ${zone==='graveyard'?'GY':'Banished'} · auto`,updated.state.undo?.actionId);
       }
       bindings.current.set(event.track.id,ref);watch.confirm(event.track.id,track.cardId,ref,false);
       return true;
@@ -1018,8 +1035,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       watch.confirm(event.track.id,track.cardId,bound,false);
     }
     if(placement){
-      setNotice(`${shown.name??'Card'} activated from hand, then sent to the ${zone==='graveyard'?'GY':'banished pile'} · auto`);
-      setUndoId(placement.actionId);
+      setNotice(`${shown.name??'Card'} activated from hand, then sent to the ${zone==='graveyard'?'GY':'banished pile'} · auto`,placement.actionId);
     }
     return true;
   }
@@ -1113,9 +1129,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
             const cardRefs=[...members.filter(c=>c!==matching).map(c=>c.ref),matching.ref];
             const updated=await mutate({type:'pile.order',source:'auto',actorSeat:seat,seat,zone:pile,cardRefs});
             if(!updated)return;
-            setUndoId(updated.state.undo?.actionId??'');
+            setNotice(`${entry.name} on top of the ${pile==='graveyard'?'Graveyard':'banished pile'} · auto`,updated.state.undo?.actionId);
           }else if(!track.pileReturn&&sureTop&&snap&&pileVisible(snap,zone,track.firstSeen)&&(!manualOrder||track.firstSeen>watcherTime(lastOrder.at))){
-            offerPileDeparture(track,matching,members.slice(members.indexOf(matching)+1).reverse(),zone,pile);
+            offerPileDeparture(track,matching,members.slice(members.indexOf(matching)+1).reverse(),zone);
           }
         }
         bindings.current.set(event.track.id,matching.ref);watch.confirm(event.track.id,track.cardId,matching.ref,humanChoice);
@@ -1150,7 +1166,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     const material=['GY','BANISHED'].includes(track.zone)?twins.find(c=>c.zone==='material'&&!!c.materialOf&&(c.ref===track.id||c.ref===bindings.current.get(event.track.id)||c.ref===event.bindRef)):undefined;
     if(material){
       const updated=await act({type:'twin.detach',actorSeat:seat,seat,cardRef:material.materialOf!,materialRef:material.ref,zone:track.zone==='GY'?'graveyard':'banished'});
-      if(updated){bindings.current.set(event.track.id,material.ref);watch.confirm(event.track.id,track.cardId,material.ref,false);setNotice(`${material.name??'Material'} detached · auto`);setUndoId(updated.state.undo?.actionId??'');}
+      if(updated){bindings.current.set(event.track.id,material.ref);watch.confirm(event.track.id,track.cardId,material.ref,false);setNotice(`${material.name??'Material'} detached · auto`,updated.state.undo?.actionId);}
       return;
     }
     existing=freshBinding.existing??lateHand?.card??pileExit(track,entry,twins);
@@ -1207,7 +1223,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(setBack.kind==='flip')face.current.flipped(card.ref,performance.now());
         bindings.current.set(event.track.id,card.ref);watch.confirm(event.track.id,undefined,card.ref,false);
         rememberPhysical(card.ref,track.zone);setPrompts(list=>list.filter(p=>p.track.id!==event.track.id));
-        setNotice(`Set card ${setBack.kind==='flip'?'turned over':setBack.kind==='return'?'put back':'moved'} · auto`);setUndoId(updated.state.undo?.actionId??'');
+        setNotice(`Set card ${setBack.kind==='flip'?'turned over':setBack.kind==='return'?'put back':'moved'} · auto`,updated.state.undo?.actionId);
       }finally{setPending(false);}
       return;
     }
@@ -1216,7 +1232,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const code=catalogCardId(entry),ref=existing.ref;if(!code)return;
       const updated=await mutate({type:'card.identified',actorSeat:seat,seat,cardRef:ref,cardId:code,name:entry.name,source:'auto',nameCandidates:null,bestMatch:false,zone:existing.zone,...(existing.slot?{slot:existing.slot}:{})});
       const saved=updated?.state.seats[seat].twin.find(card=>card.ref===ref);
-      if(updated&&saved&&cardCode(saved)===code){bindings.current.set(event.track.id,saved.ref);watch.confirm(event.track.id,track.cardId,saved.ref,false);setPrompts(list=>list.filter(p=>p.track.id!==event.track.id));setNotice(`${entry.name} identified · auto`);setUndoId(updated.state.undo?.actionId??'');}
+      if(updated&&saved&&cardCode(saved)===code){bindings.current.set(event.track.id,saved.ref);watch.confirm(event.track.id,track.cardId,saved.ref,false);setPrompts(list=>list.filter(p=>p.track.id!==event.track.id));setNotice(`${entry.name} identified · auto`,updated.state.undo?.actionId);}
       return;
     }
     // A revive: the same card lies in the GY/banished pile and a hand was just over that pile. Let the pile settle
@@ -1390,10 +1406,10 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         noteRowFix(target.card.ref);
         return;
       }
-      setNotice(summon?`${fieldSummonNotice(summon.kind,entry?.name??'Card',summon.materialRefs.map(materialName))} · auto`:`${track.bestMatch?'Best match · ':''}${track.faceDown?'Face-down card':entry?.name} placed${projected.moved?` · ${projected.moved}`:''} · auto`);setUndoId(updated?.state.undo?.actionId??'');
+      setNotice(summon?`${fieldSummonNotice(summon.kind,entry?.name??'Card',summon.materialRefs.map(materialName))} · auto`:`${track.bestMatch?'Best match · ':''}${track.faceDown?'Face-down card':entry?.name} placed${projected.moved?` · ${projected.moved}`:''} · auto`,updated?.state.undo?.actionId);
       if(tokenUndo.current?.trackId===event.track.id&&updated?.state.undo?.actionId){setChain(updated.state.undo.actionId,{ids:[tokenUndo.current.actionId]});tokenUndo.current=undefined;}
       if(fromActivation&&updated?.state.undoHistory?.some(item=>item.actionId===updated.state.undo?.actionId&&item.undoWith===fromActivation))
-        setNotice(`${entry?.name??'Card'} activated from hand, then placed · auto`);
+        setNotice(`${entry?.name??'Card'} activated from hand, then placed · auto`,updated.state.undo?.actionId);
       if(projected.moved)noteRowFix(target.card.ref);
     }finally{setPending(false);}
   }
@@ -1418,7 +1434,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     const updated=await act({...decision,cam:fieldCameraStamp(timing)},actionKey);
     const actionId=updated?.state.undo?.actionId;
     if(!updated||!actionId)return;
-    setNotice(decision.type==='effect.activated'?`${name} activated from hand · auto`:`${name} added to hand · auto`);setUndoId(actionId);
+    setNotice(decision.type==='effect.activated'?`${name} activated from hand · auto`:`${name} added to hand · auto`,actionId);
   }
   function handleHeld(event:HeldCardEvent) {
     const entry=entries.current.get(event.cardId),cardId=entry?catalogCardId(entry):Number(event.cardId);
@@ -1451,7 +1467,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           const actionKey=event.id.slice(0,100);
           bindFieldTiming(actionKey,current.current.room.slug,event.timing);
           const updated=await act({...decision,cam:fieldCameraStamp(event.timing)},actionKey);
-          if(updated){setNotice(`${entry?.name??'Card'} added to hand · auto`);setUndoId(updated.state.undo?.actionId??'');}
+          if(updated){setNotice(`${entry?.name??'Card'} added to hand · auto`,updated.state.undo?.actionId);}
         });
       },100);
       heldTimers.current.set(event.id,timer);
@@ -1559,7 +1575,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           const latest=current.current.room.state.seats[seat].twin.find(c=>c.ref===ref);
           if(!live()||!latest||!publicField(latest.zone)||undoKept.current.has(ref)||!watch.isRemoved(event.track.id))return;
           const updated=await act({type:'twin.remove',source:'auto',actorSeat:seat,seat,cardRef:ref});
-          if(updated&&!updated.state.seats[seat].twin.some(c=>c.ref===ref)){watch.forget(event.track.id);setNotice(`${latest.faceUp?'Unread card':'Face-down card'} removed: nothing on the mat there · auto`);setUndoId(updated.state.undo?.actionId??'');}
+          if(updated&&!updated.state.seats[seat].twin.some(c=>c.ref===ref)){watch.forget(event.track.id);setNotice(`${latest.faceUp?'Unread card':'Face-down card'} removed: nothing on the mat there · auto`,updated.state.undo?.actionId);}
         },event);
         return;
       }
@@ -1668,7 +1684,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(updated){
           rememberPhysical(ref,zone);
           if(departureRef.current?.ref===ref)setDeparture(null);
-          setNotice('Set card put back · auto');setUndoId(updated.state.undo?.actionId??'');
+          setNotice('Set card put back · auto',updated.state.undo?.actionId);
         }
         return;
       }
@@ -1677,7 +1693,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       if(card.zone==='material'){
         if(event.type==='moved'&&['GY','BANISHED'].includes(event.track.zone)&&card.materialOf){
           const updated=await act({type:'twin.detach',actorSeat:seat,seat,cardRef:card.materialOf,materialRef:card.ref,zone:event.track.zone==='GY'?'graveyard':'banished'});
-          if(updated){setNotice(`${card.name??'Material'} detached · auto`);setUndoId(updated.state.undo?.actionId??'');}
+          if(updated){setNotice(`${card.name??'Material'} detached · auto`,updated.state.undo?.actionId);}
         }
         return;
       }
@@ -1689,7 +1705,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         const summoning=!!s&&s.kind==='xyz'&&performance.now()-s.at<=SUMMON_WINDOW_MS;
         if(!top||!summoning&&!/\bxyz\b/i.test(cardInfo(cardCode(top))?.type??'')||!['monster','extra-monster'].includes(top.zone)||!top.faceUp||!card.faceUp||!['monster','extra-monster'].includes(card.zone))return;
         const attached=await act({type:'twin.attach',actorSeat:seat,seat,cardRef:top.ref,kind:'xyz',materialRefs:[card.ref]});
-        if(attached){if(summoning)s!.count++;setNotice(summoning?`${fieldSummonNotice('xyz',s!.name,[card.ref])} · auto`:`${card.name??'Card'} → under ${top.name??'Xyz'} · auto`);setUndoId(attached.state.undo?.actionId??'');}
+        if(attached){if(summoning)s!.count++;setNotice(summoning?`${fieldSummonNotice('xyz',s!.name,[card.ref])} · auto`:`${card.name??'Card'} → under ${top.name??'Xyz'} · auto`,attached.state.undo?.actionId);}
         return;
       }
       if(event.type==='moved') {
@@ -1971,6 +1987,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const modeReason=useRef<TournamentModeReason>('player');
   const [guarded,setGuarded]=useState(false);
   const setDetection=useCallback((on:boolean,slow=false)=>{
+    if(current.current.room.state.seats[seat].eliminated)return;
     modeReason.current=slow?'slow-offer':'player';
     setGuarded(slow);
     slowWatch.current=createSlowWatch();
@@ -1980,10 +1997,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       enabledRef.current=false;heldEvents.current.clear();releasingHeld.current.clear();setCalibrating(false);setShiftHint(false);setPrompts([]);setHeldPicks([]);
       setDifferentCard(null);keptDifferentCards.current.clear();
 
+      clearReveals();
       if(departureRef.current?.zone==='pending')setDeparture(null);
     }
     watch.setEnabled(on,slow?'slow':'player');
-  },[watch.setEnabled,watch.enabled,watch.zonesReady,seat,setSyncHold]);
+  },[watch.setEnabled,watch.enabled,watch.zonesReady,seat,setSyncHold,clearReveals]);
   const fallback=useCallback(()=>setDetection(false,true),[setDetection]);
   const weak=isWeakDevice(fieldPacerDevice());
   useEffect(()=>{
@@ -2129,7 +2147,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           const latest=current.current.room,twins=latest.state.seats[seat].twin,survivor=twins.find(c=>c.ref===keep.ref),duplicate=twins.find(c=>c.ref===ghost.ref),t=tracked(keep.ref),gone=tracked(ghost.ref);
           if(!live()||!survivor||!duplicate||!sameFieldSlot(survivor,duplicate)||!t?.visible||t.removed||(gone&&!gone.removed))return;
           const updated=await act({type:'twin.merge',actorSeat:seat,seat,keepRef:survivor.ref,removeRef:duplicate.ref,reason:'Camera sees one physical copy; absent duplicate merged'});
-          if(updated){mergedCopies.current.set(duplicate.ref,updated.lastSeq);missingCopies.current.delete(duplicate.ref);if(departureRef.current?.zone!=='pending')setDeparture(null);setNotice(`${survivor.name??'Card'} duplicate merged · one physical copy`);setUndoId(updated.state.undo?.actionId??'');}
+          if(updated){mergedCopies.current.set(duplicate.ref,updated.lastSeq);missingCopies.current.delete(duplicate.ref);if(departureRef.current?.zone!=='pending')setDeparture(null);setNotice(`${survivor.name??'Card'} duplicate merged · one physical copy`,updated.state.undo?.actionId);}
         },undefined,false,false,laneOf([keep.ref,ghost.ref],[knownZone(keep)])).finally(()=>{repairingCopies.current=false;});
         break;
       }
@@ -2193,7 +2211,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     previousBoard.current={seq:room.lastSeq,zones};
     for(const [zone,pile] of orderedPiles){
       const prompted=promptedPileTops.current.get(zone);
-      if(prompted&&room.state.seats[seat].twin.filter(c=>c.zone===pile).at(-1)?.ref!==prompted)promptedPileTops.current.delete(zone);
+      if(prompted&&room.state.seats[seat].twin.filter(c=>c.zone===pile).at(-1)?.ref!==prompted.top)promptedPileTops.current.delete(zone);
     }
     const value=departureRef.current;if(!value)return;
     const card=room.state.seats[seat].twin.find(c=>c.ref===value.ref);
@@ -2347,7 +2365,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         const adopted=await adoptPileCard(adopt,seen,item.ref,undoTarget);
         if(adopted){
           current.current.room=adopted.state;undoTarget=adopted.undoTarget;
-          if(choice){setNotice(`${item.name} → ${fieldLeaveLabel(move.zone,move.faceUp)}`);setUndoId(undoTarget);}
+          if(choice){setNotice(`${item.name} → ${fieldLeaveLabel(move.zone,move.faceUp)}`,undoTarget);}
         }
       }else if(!choice&&watch.enabled&&move.zone==='graveyard'){
         lateDefaults.current.set(item.ref,{at:performance.now(),lastSeen:evidence?.lastSeen??item.observedAt,cardId:evidence?.cardId??(cardCode(card)?String(cardCode(card)):undefined),pile:true});
@@ -2357,8 +2375,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         // DuelCam has one departure notice, "Left the field": no second one over the camera.
         if(!parks()){
           if(watch.enabled&&departureRef.current?.zone!=='pending')setDeparture({ref:item.ref,name:item.name,zone:move.zone,down:move.zone==='banished'&&!move.faceUp});
-          setNotice(`${item.name} left the field${seen?' · seen on camera':''} · auto`);
-          setUndoId(undoTarget);
+          setNotice(`${item.name} left the field${seen?' · seen on camera':''} · auto`,undoTarget);
         }
       }
       clearDepartureRead(item.ref);
@@ -2387,7 +2404,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const name=card.name??'Card';
       if(activityUi)return;
       if(departureRef.current?.zone!=='pending')setDeparture({ref,name,zone:seen.zone,...(seen.zone==='banished'&&!seen.faceUp?{down:true}:{})});
-      setNotice(`${name} → ${fieldLeaveLabel(seen.zone,seen.faceUp)} · seen on camera · auto`);setUndoId(adopted?.undoTarget??moved.state.undo?.actionId??'');
+      setNotice(`${name} → ${fieldLeaveLabel(seen.zone,seen.faceUp)} · seen on camera · auto`,adopted?.undoTarget??moved.state.undo?.actionId);
     }).finally(()=>{lateBusy.current=false;});
   }
   function chooseLate(ref:string) {
@@ -2416,7 +2433,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   function redirect(zone:string,down=false) {
     const value=departureRef.current;if(!value)return;
     void queueHuman('redirect',async act=>{
-      if(departureRef.current?.ref!==value.ref||!live())return;
+      if(departureRef.current?.ref!==value.ref||!live()||value.pile&&!autoPilesEnabled())return;
       const card=current.current.room.state.seats[seat].twin.find(c=>c.ref===value.ref);
       const pileChoice=value.zone==='pending'&&value.pile;
       if(pileChoice===zone)return;
@@ -2430,7 +2447,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
           ...(card.faceUp?{name:value.name}:{})});
         if(!updated)return;
         setDeparture({...value,zone,down:zone==='banished'&&down});
-        setNotice(`${value.name} → ${fieldLeaveLabel(zone,!down)}`);setUndoId(updated.state.undo?.actionId??'');
+        setNotice(`${value.name} → ${fieldLeaveLabel(zone,!down)}`,updated.state.undo?.actionId);
 
       }finally{setPending(false);}
     });
@@ -2439,11 +2456,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   function attachTo(target:{seat:number;ref:string;name:string}) {
     const value=departureRef.current;if(!value)return;
     void queueHuman('attach',async act=>{
-      if(departureRef.current?.ref!==value.ref||!live())return;
+      if(departureRef.current?.ref!==value.ref||!live()||value.pile&&!autoPilesEnabled())return;
       const card=current.current.room.state.seats[seat].twin.find(c=>c.ref===value.ref);
       if(!card||card.token||value.zone==='pending'&&!fieldDepartureMissing(value))return;
       setPending(true);
-      try{const updated=await act({type:'twin.attach',actorSeat:seat,seat:target.seat,cardRef:target.ref,kind:'xyz',materialRefs:[card.ref],...(target.seat!==seat?{materialSeat:seat}:{})});if(updated){setDeparture({...value,zone:'material'});setNotice(`${value.name} → under ${target.name} · auto`);setUndoId(updated.state.undo?.actionId??'');}}finally{setPending(false);}
+      try{const updated=await act({type:'twin.attach',actorSeat:seat,seat:target.seat,cardRef:target.ref,kind:'xyz',materialRefs:[card.ref],...(target.seat!==seat?{materialSeat:seat}:{})});if(updated){setDeparture({...value,zone:'material'});setNotice(`${value.name} → under ${target.name} · auto`,updated.state.undo?.actionId);}}finally{setPending(false);}
     });
   }
   const activeGrid=watch.zonesReady?watch.calibration:undefined;
@@ -2457,7 +2474,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const gridKey=watch.snapshot.tracks.filter(t=>t.visible&&!t.removed).map(t=>`${t.id}:${t.zone}:${t.card.quad.map(p=>`${p.x.toFixed(3)},${p.y.toFixed(3)}`).join(';')}`).join('|');
   const localAuto=watch.enabled&&watch.settingsLoaded&&ownsSource&&hub.cameraOn&&!watch.zonesReady&&!calibrating&&!weak&&
     room.status==='active'&&!room.state.ended&&!room.state.seats[seat].eliminated;
-  const clickOnly=weak||guarded||!watch.enabled&&slowFallbackActive(playerId);
+  const clickOnly=weak||guarded||!watch.enabled&&slowFallbackActive(playerId,tournamentDetectionDefault(room),room.slug);
   useEffect(()=>{
     publishZoneGrid({ownSeat:seat,format:gridFormat,defaultSide:defaultSideFor(phone&&phone.kind!=='desktop'?'phone':'webcam'),
       calibration:activeGrid,placed:!!activeGrid,clickOnly,localRead:localAuto?{onSlow:fallback}:undefined,
@@ -2506,7 +2523,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         if(updated){
           const rule=`${latest.name??'Card'}: ${zoneMoveLabel(facts,target)}`;
           noteRowFix(card.ref);
-          if(!zone.startsWith('S')||!target.startsWith('M')){setNotice(rule);setUndoId(updated.state.undo?.actionId??'');}
+          if(!zone.startsWith('S')||!target.startsWith('M')){setNotice(rule,updated.state.undo?.actionId);}
         }
       },undefined,false,false,laneOf([card.ref],[zone,target]));
     }
@@ -2740,7 +2757,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       // The log line is saved after the board is done: the scan does not wait one more round trip for it.
       if(changes&&!provenOnly)note=text;
       if(departureRef.current?.zone!=='pending'){
-        if(changes){setNotice(text);setUndoId(lastUndo);}
+        if(changes){setNotice(text,lastUndo);}
         else if(strict)setNotice('Board matches the camera');
       }
     },undefined,false,true,boardLanes()).finally(()=>{
@@ -2809,12 +2826,13 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   useEffect(()=>{
     if(!overlay)setCalibrating(false);
     if(watch.zonesReady)return;
+    clearReveals();
     clearInterval(scanTimer.current);scanTimer.current=undefined;setScanning(false);
     heldEvents.current.clear();releasingHeld.current.clear();departureReads.current.clear();
     setPrompts([]);setTokenPrompt(null);setProxyClashes([]);setDifferentCard(null);
     setLeaveChoice(null);setDeparture(null);setHeldPicks([]);setRecovery(null);
     setNotice('');setKept([]);setShiftHint(false);setAdviceReason(null);
-  },[overlay,watch.zonesReady]);
+  },[overlay,watch.zonesReady,clearReveals]);
   // The guard has done its job as soon as the scan has ended.
   useEffect(()=>{if(!scanning)clearTimeout(scanGuard.current);},[scanning]);
   /** `manual` is the player's own press. `auto`, `quiet` (the background check) and `remote` (a Rescan request) never end the sync hold and are silent unless they change the board. `quiet` keeps the 2 s proof before a removal. Returns false when it did not start. */
@@ -2839,7 +2857,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     },40);
     return true;
   },[watch.scanNow,watch.getSnapshot,localAuto,seat,watch.tracking,setSyncHold,syncHold,watcherError,reportOffFrame]);
-  useEffect(()=>{publishFieldScan({seat,scanning,enabled:watch.enabled,loaded:watch.settingsLoaded,ready:watch.tracking||localAuto,scan:scanField,setDetection,error:watcherError});},[seat,scanning,scanField,ownsSource,hub.cameraOn,watch.enabled,watch.settingsLoaded,watch.tracking,localAuto,setDetection,watcherError]);
+  const eliminated=room.state.seats[seat].eliminated;
+  useEffect(()=>{publishFieldScan({seat,scanning,enabled:watch.enabled,loaded:watch.settingsLoaded,ready:watch.tracking||localAuto,scan:scanField,setDetection:eliminated?undefined:setDetection,error:watcherError});},[eliminated,seat,scanning,scanField,ownsSource,hub.cameraOn,watch.enabled,watch.settingsLoaded,watch.tracking,localAuto,setDetection,watcherError]);
   useEffect(()=>()=>publishFieldScan({seat:null,scanning:false,enabled:false,ready:false}),[]);
   // What the camera and the board disagree about (a board card whose cell shows nothing, or a resting card inside a zone that no track follows),
   // once the board has been still for 3 s and the last full pass is fresh. Cards the player brought back with Undo or moved by hand do not count.
@@ -2972,7 +2991,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     if(!notice)return;
     const key=`${notice}\u0000${undoId}`;if(noticeKey.current!==key){noticeKey.current=key;noticeLeft.current=undoId?UNDO_NOTICE_MS:NOTICE_MS;}
     if(noticeHeld)return;
-    const started=Date.now(),timer=setTimeout(()=>{noticeLeft.current=-1;setNotice('');if(departureRef.current?.zone!=='pending')setDeparture(null);setUndoId('');},noticeLeft.current);
+    const started=Date.now(),timer=setTimeout(()=>{noticeLeft.current=-1;setNotice('');if(departureRef.current?.zone!=='pending')setDeparture(null);},noticeLeft.current);
     return()=>{clearTimeout(timer);if(noticeLeft.current>=0)noticeLeft.current=Math.max(1500,noticeLeft.current-(Date.now()-started));};
   },[notice,undoId,noticeHeld,departure]);
   useEffect(()=>{if(!kept.length||noticeHeld)return;const timer=setInterval(()=>setKept(list=>list.map(item=>({...item,left:item.left-500})).filter(item=>item.left>0)),500);return()=>clearInterval(timer);},[kept.length,noticeHeld]);
@@ -2984,7 +3003,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     const track=glareTracks.find(track=>!shownGlare.current.has(track.id)&&watch.getTrack(track.id)?.glare);
     if(!track)return;
     shownGlare.current.add(track.id);
-    setUndoId('');setNotice(`Glare on ${track.zone}: tilt the card or move the light`);
+    setNotice(`Glare on ${track.zone}: tilt the card or move the light`);
   },[glareTracks,notice,failedUpdate,recovery,leaveChoice,shiftHint,tokenPrompt,proxyPrompt,heldPick,calibrating,watch.getTrack]);
   const activePrompts=prompts.filter(event=>{
     const track=watch.getTrack(event.track.id)??(!watch.enabled&&observedPile(event.track.zone)?event.track:undefined);
@@ -3078,7 +3097,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       }
       bindings.current.set(id,ref);watch.confirm(trackId,entry.cardId,ref,true);
       setPrompts(prompts=>prompts.filter(prompt=>prompt.track.id!==id));
-      if(updated!==latest){setNotice(`${card.name} → ${zone==='graveyard'?'GY':'Banished'}`);setUndoId(updated.state.undo?.actionId??'');}
+      if(updated!==latest){setNotice(`${card.name} → ${zone==='graveyard'?'GY':'Banished'}`,updated.state.undo?.actionId);}
     }).catch(error=>setNotice(error instanceof Error?error.message:'Could not update the pile.')).finally(()=>setPending(false));
   }
   const st=room.state;
@@ -3110,7 +3129,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     clipAction('undo',{actionId:id});const departed=isCurrent&&departure?.zone!=='pending'?departure?.ref:undefined,link=undoChain.current.get(id),chain=link?.ids??[];undoChain.current.delete(id);
     try{
       let updated=await act({type:'undo',actorSeat:seat,targetActionId:id});for(const next of chain)if(updated)updated=await act({type:'undo',actorSeat:seat,targetActionId:next})??updated;
-      if(updated){settledUndo.current.add(id);if(link?.rebind){bindings.current.set(link.rebind.trackId,link.rebind.ref);watch.confirm(watch.getTrack(link.rebind.trackId)?link.rebind.trackId:link.rebind.adoptedRef,undefined,link.rebind.ref,false);readerRemovals.current.delete(link.rebind.ref);}if(departed&&updated.state.seats[seat].twin.some(card=>card.ref===departed&&publicField(card.zone)))watch.dismiss(departed);if(isCurrent){if(departed&&departureRef.current===departure)setDeparture(null);setNotice('Automatic field change undone');setUndoId('');}else setKept(list=>list.map(item=>item.key===id?{...item,text:'Automatic field change undone',undoId:'',left:2500}:item));}
+      if(updated){settledUndo.current.add(id);if(link?.rebind){bindings.current.set(link.rebind.trackId,link.rebind.ref);watch.confirm(watch.getTrack(link.rebind.trackId)?link.rebind.trackId:link.rebind.adoptedRef,undefined,link.rebind.ref,false);readerRemovals.current.delete(link.rebind.ref);}if(departed&&updated.state.seats[seat].twin.some(card=>card.ref===departed&&publicField(card.zone)))watch.dismiss(departed);if(isCurrent){if(departed&&departureRef.current===departure)setDeparture(null);setNotice('Automatic field change undone');}else setKept(list=>list.map(item=>item.key===id?{...item,text:'Automatic field change undone',undoId:'',left:2500}:item));}
     }catch(error){
       // An older notice that cannot be undone any more says why in its own place, and does not replace the notice on top or ask for a retry.
       if(isCurrent||!(error instanceof RemoteDuelError))throw error;
@@ -3195,7 +3214,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         ...(tokenPrompt?[{key:"token",prompt:`Token in ${tokenPrompt.zone} · Where should the card go?`,node:<>{tokenPrompt.choosing?<span data-testid="token-clash-zones">Which zone is the card in?
         {freeFieldZones(room.state.seats[seat].twin,tokenPrompt.facts,tokenPrompt.event.track.faceDown).map(zone=><button type="button" key={zone} disabled={pending} data-testid={`token-clash-zone-${zone}`} onClick={()=>{const {event,zone:cell}=tokenPrompt;setTokenPrompt(null);tokenAway.current.set(event.track.id,{cell,zone});void queue(act=>apply(event,act),event);}}>{zone}</button>)}
         <button type="button" onClick={()=>setTokenPrompt({...tokenPrompt,choosing:false})}>Back</button></span>:<span data-testid="token-clash">A token is in {tokenPrompt.zone}. Tribute/remove the token and place {tokenPrompt.name} here?
-        <button type="button" disabled={pending} onClick={()=>{const {event,token}=tokenPrompt;setTokenPrompt(null);tokenUndo.current=undefined;void queueHuman('token',async act=>{const removed=await act({type:'twin.remove',actorSeat:seat,seat,cardRef:token.ref});const actionId=removed?.state.undo?.actionId;if(!removed||!actionId)return;correctionsFor(current.current.room,seat).release(token.ref);tokenUndo.current={trackId:event.track.id,actionId};setNotice('Token removed · Undo');setUndoId(actionId);},event).then(()=>queue(act=>apply(event,act),event));}} data-testid="token-clash-remove">Remove token</button>
+        <button type="button" disabled={pending} onClick={()=>{const {event,token}=tokenPrompt;setTokenPrompt(null);tokenUndo.current=undefined;void queueHuman('token',async act=>{const removed=await act({type:'twin.remove',actorSeat:seat,seat,cardRef:token.ref});const actionId=removed?.state.undo?.actionId;if(!removed||!actionId)return;correctionsFor(current.current.room,seat).release(token.ref);tokenUndo.current={trackId:event.track.id,actionId};setNotice('Token removed · Undo',actionId);},event).then(()=>queue(act=>apply(event,act),event));}} data-testid="token-clash-remove">Remove token</button>
         <button type="button" onClick={()=>setTokenPrompt({...tokenPrompt,choosing:true})} data-testid="token-clash-other">Choose another zone</button></span>}
         <button type="button" data-notice-dismiss="" onClick={()=>{watch.dismiss(tokenPrompt.event.track.id);setTokenPrompt(null);}}>Dismiss</button></>}]:[]),
         ...(failedUpdate?[{key:"save",prompt:"Field update failed",size:failedUpdates.filter(f=>!f.waiting).length,node:<>{failedUpdate.text}<button type="button" disabled={pending} onClick={()=>void queue(failedUpdate.work,failedUpdate.event,failedUpdate.humanChoice)}>Retry field update</button><button type="button" data-notice-dismiss="" onClick={()=>dropFailed(f=>f===failedUpdate)}>Dismiss</button></>}]:[]),
@@ -3214,8 +3233,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       ]}
       noticePrompt={askingPile?`Where did ${departure.name} go?`:undefined}
       notice={notice||askingPile?<>
-        {askingPile?<span data-notice-line>{departure.name} left the {departure.pile==='graveyard'?'Graveyard':'banished pile'} · choose destination</span>:departure?<span data-notice-line>{notice}</span>:notice}
-        {departure?<span data-leave-tags>{departure.zone!=='pending'?` → ${fieldLeaveLabel(departure.zone,!departure.down)}`:null} {attachTargets.map(t=><button type="button" key={`attach-${t.ref}`} disabled={pending} onClick={()=>attachTo(t)}>Attach to {t.name}</button>)}{(departure.pile?handFirst:destinations).map(d=><button type="button" key={d.title} disabled={pending||(departure.zone==='pending'&&d.zone===departure.pile)||d.zone===departure.zone&&(d.zone!=='banished'||('down' in d)===!!departure.down)} onClick={()=>redirect(d.zone,'down' in d)}>{d.title}</button>)}</span>:null}
+        {askingPile?<span data-notice-line>{departure.name} left the {departure.pile==='graveyard'?'Graveyard':'banished pile'} · {live()?'choose destination':'reconnect camera to choose destination'}</span>:departure?<span data-notice-line>{notice}</span>:notice}
+        {departure?<span data-leave-tags>{departure.zone!=='pending'?` → ${fieldLeaveLabel(departure.zone,!departure.down)}`:null} {attachTargets.map(t=><button type="button" key={`attach-${t.ref}`} disabled={pending||!live()} onClick={()=>attachTo(t)}>Attach to {t.name}</button>)}{(departure.pile?handFirst:destinations).map(d=><button type="button" key={d.title} disabled={pending||!live()||(departure.zone==='pending'&&d.zone===departure.pile)||d.zone===departure.zone&&(d.zone!=='banished'||('down' in d)===!!departure.down)} onClick={()=>redirect(d.zone,'down' in d)}>{d.title}</button>)}</span>:null}
         {askingPile?<button type="button" data-notice-dismiss="Still here" disabled={pending} onClick={()=>setDeparture(null)}>Still here</button>:noticeUndo}</>:undefined}/>
     {overlay&&calibrating?<FieldCalibrationControl activity={activityUi} rotated={rotated} defaultSide={defaultSideFor(phone&&phone.kind!=='desktop'?'phone':'webcam')} video={video} initialCalibration={watch.calibration} placed={watch.placed} format={room.format?.id??room.state.deckChecks.format.id} detectCalibrationCards={async frame=>{const result=await detectCards(await createImageBitmap(frame));if(result.status!=='ready')throw new Error(result.note);return result.cards;}} onSave={grid=>{setShiftHint(false);updateCalibration(grid,true);setCalibrating(false);}} onCancel={()=>setCalibrating(false)}/>:null}
   </>;

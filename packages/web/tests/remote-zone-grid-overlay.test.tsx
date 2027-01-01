@@ -9,10 +9,11 @@ vi.mock("../src/components/remote/ui/video-hub", () => ({ useVideoHub: () => hub
 import { createFieldCalibration } from "@yugidraft/vision";
 import { ZoneGridOverlay } from "../src/components/remote/ui/zone-grid";
 import { clearZoneGrid, publishZoneGrid } from "../src/lib/remote/zone-grid";
+import { setActivityRuntime } from "../src/lib/activity/runtime";
 import { publishOwnMat } from "../src/lib/remote/auto-piles";
 import { resetMatOverlayPrefsForTest, setMatOverlayOwner, setMatOverlaySkin } from "../src/lib/remote/mat-overlay-skins";
 
-afterEach(() => { cleanup(); act(clearZoneGrid); });
+afterEach(() => { cleanup(); setActivityRuntime(null); act(clearZoneGrid); });
 const box = { left: 0, top: 0, width: 640, height: 360 };
 
 it("keeps my zone grid off when it is turned off, also while the zones need calibration", () => {
@@ -81,4 +82,11 @@ it("draws the owner's chosen style in website Tap mode, and dims the label of a 
   publishOwnMat(0, undefined);
   act(resetMatOverlayPrefsForTest);
   localStorage.clear();
+});
+
+it("keeps occupied opponent labels at normal brightness for ordinary Activity viewers", () => {
+  setActivityRuntime({ publicOrigin: "https://example.test", navigate: vi.fn(), openExternal: vi.fn() });
+  hub.trackedCalibration = () => createFieldCalibration([{ x: 0, y: 0 }, { x: 1, y: 1 }]);
+  const other = render(<ZoneGridOverlay seat={1} box={box} twin={[{ zone: "monster", slot: 2 }]} />);
+  expect(other.container.querySelector('[data-zone-label="M2"]')).not.toHaveAttribute("data-occupied");
 });

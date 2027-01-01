@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { PhoneCamera, initialPhoneState } from "@/lib/remote/phone-capture";
+import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
 import { claimDevice, followPair, forgetDevice, previewLink, readCameraId, readDevice, rememberDevice, saveCameraId, startDevice, stopPair, type LinkPreview, type StoredDevice } from "@/lib/remote/camera-device-client";
 import { holdWebLock, workerInterval } from "@/lib/remote/keep-alive";
 import { ThemedSelect } from "@/components/ui/themed-select";
@@ -80,9 +81,13 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     catch { if (cameraRef.current === cam) open(next, pair); }
   }, [open, showTable]);
   // The camera link waiting for its Start click (kept for Try again when the preview could not be read).
+  useEffect(() => mode === "confirm" ? applyCameraTheme(confirm?.preview?.duelcamThemes) : undefined, [mode, confirm]);
   const linkRef = useRef("");
+  const previewRequest = useRef(0);
   const readLink = useCallback((pair: string) => {
+    const request = ++previewRequest.current;
     void previewLink(firstSlug, pair).then(preview => {
+      if (request !== previewRequest.current) return;
       if (preview.trusted) open(firstSlug, pair); else { setConfirm({ preview, token: pair }); setMode("confirm"); }
     }, error => {
       if ((error as { status?: number }).status === 401) setMode(readDevice() ? "waiting" : "expired");
@@ -116,7 +121,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     const onShow = () => { if (shown()) { detach(); start(); } };
     const detach = () => { document.removeEventListener("visibilitychange", onShow); document.removeEventListener("prerenderingchange", onShow); };
     const timer = setTimeout(() => { if (shown()) start(); else { document.addEventListener("visibilitychange", onShow); document.addEventListener("prerenderingchange", onShow); } }, 0);
-    return () => { clearTimeout(timer); detach(); cameraRef.current?.dispose(); cameraRef.current = null; };
+    return () => { previewRequest.current++; clearTimeout(timer); detach(); cameraRef.current?.dispose(); cameraRef.current = null; };
   }, [firstSlug, open, readLink]);
 
   // One companion per browser: a newer window takes over, an idle older one steps back.

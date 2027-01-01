@@ -87,6 +87,24 @@ describe("desktop companion calibration", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps an outdated layout unplaced through direction edits and reload until confirmation", () => {
+    localStorage.setItem(fieldCalibrationKey(home, DESKTOP), JSON.stringify({
+      calibration: { ...grid(.2), layout: "old" }, cameraId: DESKTOP, placed: true,
+    }));
+    const mount = () => renderHook(() => useFieldWatcher({
+      overlay: true, owner: true, active: false, seatKey: home, deviceKey: DESKTOP, create: async () => null, onEvent: vi.fn(),
+    }));
+    const first = mount();
+    act(() => first.result.current.setCalibration(grid(.2, "bottom")));
+    expect(first.result.current.zonesReady).toBe(false);
+    first.unmount();
+    const next = mount();
+    act(() => next.result.current.setCalibration(grid(.2)));
+    expect(next.result.current.zonesReady).toBe(false);
+    act(() => next.result.current.setCalibration(grid(.2), true));
+    expect(next.result.current.zonesReady).toBe(true);
+  });
+
   it("keeps a side flip made at the table for the next table, without the webcam pointer", async () => {
     saveFieldCalibration(home, grid(0.2), DESKTOP, { placed: true });
     const options = { owner: false, active: false, deviceKey: DESKTOP, create: async () => null, onEvent: () => {} };

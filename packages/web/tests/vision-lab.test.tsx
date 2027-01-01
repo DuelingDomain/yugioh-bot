@@ -1104,11 +1104,59 @@ it.each(['Still here','Hand'])('keeps Undo with its placement and asks the next 
   await act(async()=>{fireEvent.click(undo);});
   expect(fixture.room().state.seats[0].twin).toEqual(members);
   expect(first).toHaveTextContent(cards[2].name);
+  if(answer==='Hand')await act(async()=>{now+=11000;await vi.advanceTimersByTimeAsync(11000);});
+  const unread=answer==='Hand'?fixture.addTrack({id:'unread',zone:'M4',cardId:undefined,state:'candidate',lastSeen:now}):undefined;
   await act(async()=>{fireEvent.click(within(first).getByRole('button',{name:answer}));});
+  if(unread){
+   unread.visible=false;
+   await act(async()=>{now+=300;await vi.advanceTimersByTimeAsync(300);});
+  }
   const second=screen.getByTestId('field-departure-toast');
   expect(second).toHaveTextContent(cards[4].name);
   expect(within(second).queryByRole('button',{name:'Undo'})).toBeNull();
  }finally{dock.remove();fixture.dispose();clock.mockRestore();vi.useRealTimers();}
+});
+
+it('asks for every missing card top first, pauses destinations offline and clears questions when piles turn off',async()=>{
+ const members=cards.slice(1).map((card,i)=>({ref:`pile-${i}`,zone:'graveyard',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
+ const fixture=await typedWatcherFixture(cards[1],'GY',members);
+ vi.useFakeTimers();
+ try{
+  Object.assign(fixture.track,{firstSeen:0,restSince:0});
+  await fixture.emit({result:{...result,tier:'sure',candidates:[{cardId:cards[1].cardId,score:.99}]}});
+  await act(()=>vi.advanceTimersByTimeAsync(1100));
+  const question=()=>screen.getByTestId('field-departure-toast');
+  expect(question()).toHaveTextContent(cards[4].name);
+  state.feedHub.cameraOn=false;fixture.refresh();
+  expect(within(question()).getByRole('button',{name:'Hand'})).toBeDisabled();
+  state.feedHub.cameraOn=true;fixture.refresh();
+  await act(async()=>{fireEvent.click(within(question()).getByRole('button',{name:'Hand'}));});
+  expect(question()).toHaveTextContent(cards[3].name);
+  expect(fixture.room().state.seats[0].twin).toContainEqual(expect.objectContaining({ref:'pile-3',zone:'hand'}));
+  act(()=>setAutoPiles(false));
+  await act(()=>vi.advanceTimersByTimeAsync(1500));
+  expect(screen.queryByTestId('field-departure-toast')).toBeNull();
+ }finally{fixture.dispose();vi.useRealTimers();}
+});
+
+it('keeps separate placement and pile reorder notices with their own Undo targets',async()=>{
+ const members=cards.slice(1,3).map((card,i)=>({ref:`pile-${i}`,zone:'graveyard',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
+ const fixture=await typedWatcherFixture(cards[0],'M2',members);
+ const dock=document.createElement('div');document.body.append(dock);
+ try{
+  state.fieldWatch.dock=dock;fixture.refresh();
+  await fixture.emit();fixture.refresh();
+  const placed=fixture.room().state.undo.actionId;
+  const lower=fixture.addTrack({id:'returned',zone:'GY',cardId:cards[1].cardId,pileReturn:true,restSince:0});
+  await fixture.emit({track:{...lower},result:{...result,tier:'sure',candidates:[{cardId:cards[1].cardId,score:.99}]}});
+  fixture.refresh();
+  const buttons=within(dock).getAllByRole('button',{name:'Undo'});
+  expect(buttons).toHaveLength(2);
+  expect(buttons.filter(button=>button.parentElement?.textContent?.includes(cards[0].name))).toHaveLength(1);
+  const undo=buttons.find(button=>button.parentElement?.textContent?.includes(cards[0].name))!;
+  await act(async()=>{fireEvent.click(undo);});
+  expect(fixture.post.mock.calls.at(-1)?.[0]).toMatchObject({type:'undo',targetActionId:placed});
+ }finally{dock.remove();fixture.dispose();}
 });
 
 it('keeps a dismissed pile departure quiet across new sightings until the top returns',async()=>{

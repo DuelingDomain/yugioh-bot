@@ -8,7 +8,7 @@ import { applyCameraTheme } from "./duelcam-theme";
 type Transport="livekit"|"ws";
 /** The relay takes at most 100 DATA messages per second from a camera: a long capture pauses after this many chunks. */
 const WS_CHUNKS_PER_SECOND=80;
-type Credentials={url:string;token:string;device:string;userId:number;seat:number;guildId:string;id:string};
+type Credentials={duelcamThemes?:boolean;url:string;token:string;device:string;userId:number;seat:number;guildId:string;id:string};
 export type CameraCapabilities=MediaTrackCapabilities & {torch?:boolean;focusMode?:string[];exposureMode?:string[];focusDistance?:{min:number;max:number};exposureTime?:{min:number;max:number};zoom?:{min:number;max:number}};
 /** Why the camera did not start: `busy` = another app holds it (Windows lets one app use a webcam), `denied` = blocked, `none` = no camera. */
 export type CameraProblem=""|"busy"|"denied"|"none";
@@ -30,6 +30,7 @@ export function frameQuality(source:CanvasImageSource,width:number,height:number
 }
 export class PhoneCamera {
   private room=new Room({adaptiveStream:false,dynacast:false});
+  private releaseTheme?:()=>void;
   private credentials?:Credentials;private camera?:LocalVideoTrack;private video?:HTMLVideoElement;
   private state=initialPhoneState;private listeners=new Set<()=>void>();private closed=false;private working=false;private renewal?:ReturnType<typeof setInterval>;private meter?:ReturnType<typeof setInterval>;private retry?:ReturnType<typeof setTimeout>;
   private wake?:WakeLockSentinel;private battery?:EventTarget;private batteryUpdate?:()=>void;private generation=0;
@@ -161,10 +162,10 @@ export class PhoneCamera {
     const abort=new AbortController();this.exchanges.add(abort);
     try{
       const response=await fetch(`/api/remote/${encodeURIComponent(this.slug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:abort.signal});
-      const value=await response.json();this.valid(gen);
-      if(!response.ok){if(response.status===401){applyCameraTheme(false);sessionStorage.removeItem(this.storageKey);await this.stop();this.patch({error:value.error??"Pairing expired. Get a new code.",expired:true});}throw new Error(value.error??"Pairing failed");}
+      const value=response.ok?await response.json():await response.json().catch(()=>({}));this.valid(gen);
+      if(!response.ok){if(response.status===401||response.status===404){sessionStorage.removeItem(this.storageKey);await this.stop();this.patch({error:value.error??"Pairing expired. Get a new code.",expired:true});}throw new Error(value.error??"Pairing failed");}
       this.credentials=value;sessionStorage.setItem(this.storageKey,value.device);
-      applyCameraTheme(value.duelcamThemes);
+      this.releaseTheme?.();this.releaseTheme=applyCameraTheme(value.duelcamThemes);
       // A renewed device token is used for the relay's next reconnect; a live relay socket stays open.
       this.wsPublisher?.updateAuth(value.device,this.state.mode);
       return value as Credentials;
@@ -238,6 +239,7 @@ export class PhoneCamera {
       finally{this.exchanges.delete(abort);}
       if(!current())return false;
       sessionStorage.removeItem(this.storageKey);
+      this.releaseTheme?.();this.releaseTheme=applyCameraTheme(c.duelcamThemes);
       this.slug=nextSlug;this.storageKey=`remote-phone:${nextSlug}`;this.credentials=c;
       sessionStorage.setItem(this.storageKey,c.device);sessionStorage.setItem(`${this.storageKey}:mode`,this.state.mode);
       this.lkOwnerReady=false;this.wsOwnerReady=false;this.ownerVia=undefined;
@@ -498,6 +500,7 @@ export class PhoneCamera {
   }
   async disconnect(){sessionStorage.removeItem(this.storageKey);await this.stop();}
   async stop(){
+    this.releaseTheme?.();this.releaseTheme=undefined;
     ++this.sessionGeneration;this.cancelScan();for(const abort of this.exchanges)abort.abort();this.exchanges.clear();
     if(this.renewal)clearInterval(this.renewal);if(this.retry)clearTimeout(this.retry);this.credentials=undefined;
     this.lkOwnerReady=false;this.wsOwnerReady=false;this.ownerVia=undefined;

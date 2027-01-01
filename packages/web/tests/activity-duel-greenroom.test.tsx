@@ -29,8 +29,9 @@ const openExternal = vi.fn();
 const getUserMedia = vi.fn(async () => { throw new Error("blocked"); });
 
 /** A running 1v1 table, seat 0 is mine. `activity` renders it like DuelCam does: runtime + table slot with the real More menu. */
-function duel({ activity, source = false, remoteOnly = false, opening = false, pairError }: { activity: boolean; source?: boolean; remoteOnly?: boolean; opening?: boolean; pairError?: string }) {
+function duel({ activity, source = false, remoteOnly = false, opening = false, eliminated = false, pairError }: { eliminated?: boolean; activity: boolean; source?: boolean; remoteOnly?: boolean; opening?: boolean; pairError?: string }) {
   const base = tapRoom();
+  if (eliminated) base.state.seats[0].eliminated = true;
   const rolls = [6, 1];
   const state = opening ? { ...base.state, match: { bestOf: 1, games: [], phase: "duel", opening: rollRemoteOpening(2, Date.now(), () => rolls.shift() ?? 1) } } : base.state;
   const room = { ...base, state, lastEventAt: Date.now(), startedAt: Date.now() } as typeof base;
@@ -343,10 +344,26 @@ it("keeps 'Turn camera on' on my empty DuelCam feed while LiveKit only receives 
   expect(screen.getByTestId("camera-on-feed")).toHaveTextContent("Turn camera on");
 });
 
-it("shows a toast when the DuelCam camera companion cannot open", async () => {
+it("shows a companion failure and reports later video errors after it expires", async () => {
   openExternal.mockClear();
-  duel({ activity: true, pairError: "Camera link failed" });
-  await act(async () => { fireEvent.click(screen.getByTestId("camera-on-feed")); });
-  expect(await screen.findByText("Camera link failed")).toBeInTheDocument();
-  expect(openExternal).not.toHaveBeenCalled();
+  duel({ activity: true, remoteOnly: true, pairError: "Camera link failed" });
+  vi.useFakeTimers();
+  try {
+    await act(async () => { fireEvent.click(screen.getByTestId("camera-on-feed")); });
+    expect(screen.getByText("Camera link failed")).toBeInTheDocument();
+    expect(openExternal).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(5100));
+    expect(screen.queryByText("Camera link failed")).toBeNull();
+    const hub = vi.mocked(videoHub.useVideoHub).mock.results.at(-1)!.value;
+    hub.error = "Video connection failed";
+    fireEvent.click(screen.getByTestId("settings-button"));
+    expect(screen.getByText("Video connection failed")).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
+});
+
+it("hides Auto-detect in both the HUD and Settings after elimination", () => {
+  duel({ activity: true, source: true, eliminated: true });
+  expect(screen.queryByTestId("cd-auto-detect")).toBeNull();
+  fireEvent.click(screen.getByTestId("settings-button"));
+  expect(screen.queryByTestId("card-detection")).toBeNull();
 });

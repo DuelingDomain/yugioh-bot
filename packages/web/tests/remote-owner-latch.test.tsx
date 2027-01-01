@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -8,7 +8,7 @@ const server = vi.hoisted(() => ({ read: vi.fn(), on: {} as Record<string, (payl
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 vi.mock("socket.io-client", () => ({ io: () => ({ on: (name: string, handler: (payload: unknown) => void) => { server.on[name] = handler; }, connect: vi.fn(), disconnect: vi.fn(), emit: vi.fn() }) }));
 vi.mock("../src/components/remote/ui/api", () => ({ remoteApi: server.read, tabId: "tab" }));
-vi.mock("../src/components/remote/ui/catalog", () => ({ cardInfo: () => undefined, preloadRoomCards: () => Promise.resolve() }));
+vi.mock("../src/components/remote/ui/catalog", () => ({ cardInfo: () => undefined, useCardInfo: () => () => undefined, preloadRoomCards: () => Promise.resolve() }));
 
 import { useRemoteRoom } from "../src/components/remote/ui/use-remote-room";
 
@@ -26,7 +26,42 @@ it("keeps the owner extras off after a refused read, also after a socket snapsho
   await act(async () => { server.on["remote:private"]({ table: { ...table, lastSeq: 2 }, state: {}, events: [] }); });
   expect(result.current.room?.lastSeq).toBe(2);
   expect(result.current.refused).toBe(true);
-  server.read.mockResolvedValue({ ...table, lastSeq: 2 });
+  server.read.mockResolvedValue({ ...table, isDeveloper: false });
   await act(async () => { await result.current.mutate(); });
   await waitFor(() => expect(result.current.refused).toBe(false));
+  expect(result.current.room?.lastSeq).toBe(2);
+  expect(result.current.viewer?.isDeveloper).toBe(false);
+});
+
+it("waits for a fresh answer on remount after a refusal despite a cached owner board", async () => {
+  const cache = new Map();
+  const mount = () => renderHook(() => useRemoteRoom("t1"), { wrapper: ({ children }) =>
+    <SWRConfig value={{ provider: () => cache, shouldRetryOnError: false }}>{children}</SWRConfig> });
+  server.read.mockResolvedValue(table);
+  const first = mount();
+  await waitFor(() => expect(first.result.current.viewer?.isDeveloper).toBe(true));
+  server.read.mockRejectedValue(Object.assign(new Error("Sign in"), { status: 401 }));
+  await act(async () => { await first.result.current.mutate(); });
+  expect(first.result.current.refused).toBe(true);
+  first.unmount();
+  let finish!: (room: typeof table) => void;
+  server.read.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const next = mount();
+  expect(next.result.current.room?.lastSeq).toBe(1);
+  expect(next.result.current.viewer).toBeUndefined();
+  await act(async () => finish(table));
+  await waitFor(() => expect(next.result.current.viewer?.isDeveloper).toBe(true));
+});
+
+it("restores the Activity theme from the authenticated replay response and releases it on exit", async () => {
+  const { DuelcamThemeScope } = await import("../src/components/remote/ui/duelcam-theme");
+  const { RemoteReplayScreen } = await import("../src/components/remote/ui/replay");
+  const { duelcamThemeKey, DUELCAM_THEME_ATTR } = await import("../src/lib/remote/duelcam-theme");
+  localStorage.setItem(duelcamThemeKey(7), "reef");
+  server.read.mockResolvedValue({ table, initial: { match: {}, seats: [] }, steps: [], skinOwner: true });
+  const replay = render(<DuelcamThemeScope userId={7}><RemoteReplayScreen slug="t1" /></DuelcamThemeScope>);
+  await waitFor(() => expect(document.documentElement).toHaveAttribute(DUELCAM_THEME_ATTR, "reef"));
+  replay.unmount();
+  expect(document.documentElement).not.toHaveAttribute(DUELCAM_THEME_ATTR);
+  localStorage.removeItem(duelcamThemeKey(7));
 });

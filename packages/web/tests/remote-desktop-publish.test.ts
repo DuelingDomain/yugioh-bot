@@ -18,6 +18,7 @@ vi.mock("livekit-client", () => ({
   RoomEvent: new Proxy({}, { get: (_, key) => String(key) }), ConnectionState: { Connected: "connected" }, Track: { Source: { Camera: "camera" } },
   VideoPreset: class {}, VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
 }));
+import { DUELCAM_THEME_ATTR, rememberCameraTheme } from "../src/lib/remote/duelcam-theme";
 import { PhoneCamera } from "../src/lib/remote/phone-capture";
 
 const getUserMedia = vi.fn();
@@ -201,4 +202,29 @@ it("moves a live camera to another table without a webcam restart or an automati
   await media.events.Disconnected();
   expect(camera.getSnapshot().connection).toBe("Reconnecting…");
   camera.dispose();
+});
+
+it("releases the camera theme on disconnect, expiry and disposal", async () => {
+  vi.useFakeTimers();
+  history.replaceState(null, "", "/cam#pair=link&theme=reef");
+  rememberCameraTheme();
+  vi.mocked(fetch).mockImplementation(async () => Response.json({
+    url: "ws://local", token: "t", device: "d", userId: 1, seat: 0, guildId: "g", id: "p", duelcamThemes: true,
+  }));
+  const camera = new PhoneCamera("t", { desktop: true });
+  const theme = () => document.documentElement.getAttribute(DUELCAM_THEME_ATTR);
+  try {
+    await camera.connect("pair");
+    expect(theme()).toBe("reef");
+    await camera.disconnect();
+    expect(theme()).toBeNull();
+    await camera.connect("pair");
+    expect(theme()).toBe("reef");
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(theme()).toBeNull();
+    await camera.connect("pair");
+    expect(theme()).toBe("reef");
+  } finally { camera.dispose(); }
+  expect(theme()).toBeNull();
 });

@@ -1,4 +1,3 @@
-import { applyCameraTheme } from "./duelcam-theme";
 /**
  * Browser side of "Remember this PC" for the DuelCam webcam companion. The credential is for the Remote camera only:
  * it can ask for a camera link to the owner's seated Activity table and forget itself. It never signs anybody in.
@@ -56,7 +55,7 @@ export async function startDevice(device: StoredDevice): Promise<Claim> {
   try { return await call({ action: "start", credential: device.credential }) as Claim; }
   catch (error) { if ((error as { status?: number }).status === 401) store(null); throw error; }
 }
-export type LinkPreview = { table: string; seat: number; name: string; kind: "phone" | "desktop"; trusted: boolean };
+export type LinkPreview = { table: string; seat: number; name: string; kind: "phone" | "desktop"; trusted: boolean; duelcamThemes?: boolean };
 /** Whose seat a camera link is for, before it is used. `trusted`: this browser remembers the same player. Throws with `status`. */
 export async function previewLink(slug: string, token: string): Promise<LinkPreview> {
   const device = readDevice();
@@ -64,6 +63,5 @@ export async function previewLink(slug: string, token: string): Promise<LinkPrev
     body: JSON.stringify(device ? { preview: token, credential: device.credential } : { preview: token }) });
   const value = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Could not read the camera link"), { status: response.status });
-  applyCameraTheme(value.duelcamThemes);
   return value as LinkPreview;
 }
