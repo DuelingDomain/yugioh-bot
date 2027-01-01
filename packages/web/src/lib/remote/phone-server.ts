@@ -16,6 +16,8 @@ import { isOwnerUser } from "@/lib/owner-access";
 const runningKey = Symbol.for("yugidraft.remote-phone-cleaning");
 /** Three relay tries of a player's own revoke fit in about 2 seconds. */
 const RELAY_TRIES = 3, RELAY_TIMEOUT_MS = 600, RELAY_RETRY_MS = 100;
+/** The longest a player's own revoke waits for the relay and LiveKit together. */
+const CONFIRM_LIMIT_MS = 5_000;
 /** `phone`: the QR / code camera page. `desktop`: the browser webcam companion that the DuelCam Activity opens (2-minute link, no code). */
 export type PairKind = "phone" | "desktop";
 type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_to: string | null; consent_slug: string | null };
@@ -233,10 +235,14 @@ export function markPhoneReturn(next: string, userId: number) {
     SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=?)`)
     .run(next, userId, next);
 }
-/** The pending pairs of this seat's camera: the ones at this table, and the followed cameras that went on from them. */
+/**
+ * The pending pairs of this seat's camera: the ones at this table and their whole follow chain, so also the earlier
+ * tables that a followed camera came from and the later ones that it went on to.
+ */
 const seatPairs = (userId: number, slug: string) => database().prepare(`WITH RECURSIVE camera(id) AS (
     SELECT id FROM remote_phone_pairs WHERE user_id=? AND slug=?
-    UNION SELECT p.id FROM remote_phone_pairs p JOIN camera c ON p.follow_of=c.id)
+    UNION SELECT p.id FROM camera c JOIN remote_phone_pairs own ON own.id=c.id
+      JOIN remote_phone_pairs p ON p.follow_of=own.id OR p.id=own.follow_of)
   SELECT * FROM remote_phone_pairs WHERE cleanup_pending=1 AND id IN (SELECT id FROM camera)`).all(userId, slug) as Pair[];
 /**
  * After a player's own Revoke, camera choice, Stop or Forget is committed. The answer depends on `mine` only, also the
@@ -245,8 +251,13 @@ const seatPairs = (userId: number, slug: string) => database().prepare(`WITH REC
 async function finishRevoke(userId: number, mine: Pair[]) {
   const pending = database().prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1").all(userId) as Pair[];
   for (const p of pending) if (!mine.some(own => own.id === p.id)) void cleanupPair(p).catch(error => report(error, { tags: { operation: "phone-cleanup" } }));
-  const confirmed = await Promise.all(mine.map(confirmPair));
-  remoteAssert(confirmed.every(Boolean), "The camera is revoked, but the video server did not confirm it yet. Try again.", 503, "PHONE_REVOKE_UNCONFIRMED");
+  // At the limit the answer is "not confirmed"; the steps that still run go on and clear their own rows.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const confirmed = await Promise.race([
+    Promise.all(mine.map(confirmPair)).then(results => results.every(Boolean)),
+    new Promise<false>(resolve => { timer = setTimeout(resolve, CONFIRM_LIMIT_MS, false); }),
+  ]).finally(() => clearTimeout(timer));
+  remoteAssert(confirmed, "The camera is revoked, but the video server did not confirm it yet. Try again.", 503, "PHONE_REVOKE_UNCONFIRMED");
 }
 /** The database part of a revoke; the caller holds the transaction. `phoneOnly`: a webcam companion stays. */
 function revokeSeatPhones(db: ReturnType<typeof database>, slug: string, userId: number, phoneOnly = false) {

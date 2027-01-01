@@ -279,7 +279,7 @@ it("Quit match stops the phone at once, also while the others play on", async ()
 
 it("a video server failure at one table holds back no relay call for another", async () => {
   signIn(101);
-  const { phone, paired } = await harness();
+  const { phone, paired, post, end, nextTable } = await harness();
   const first = await paired();
   const second = await paired();
   const rechecked: string[] = [];
@@ -295,6 +295,18 @@ it("a video server failure at one table holds back no relay call for another", a
   await noCamera(second.slug);
   expect(rechecked).toContain(second.slug);
   expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=?").pluck().all(second.slug)).toEqual([0]);
+
+  // One camera is one follow chain: No camera at the new table also waits for its removal at the earlier one.
+  state.failRoom = "";
+  const old = await paired();
+  state.failRoom = `remote-${old.slug}`;
+  end(old.slug);
+  const next = await nextTable(old.slug);
+  expect((await post(next, { pair: (await post(old.slug, { follow: old.device })).body.token })).status).toBe(200);
+  expect((await noCamera(next)).status).toBe(503);
+  state.failRoom = "";
+  expect((await noCamera(next)).status).toBe(200);
+  expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=?").pluck().all(old.slug)).toEqual([0]);
 }, 30_000);
 
 it("a followed camera without a recorded consent, as another process could grant it, gets no video", async () => {
