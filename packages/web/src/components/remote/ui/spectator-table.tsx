@@ -93,8 +93,9 @@ function SpectatorVisionChip({ video, seat, name }: { video: SpectatorVideo; sea
   return <PeerVisionChip stats={stats} name={name} />;
 }
 
-function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, format, gridOn, tap, reportable, controls }: {
+function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, format, gridOn, tap, reportable, controls, twin }: {
   /** The field layout shows the detection chip on the camera and the Hide and Report row under it. The deck has both under "Players". */ controls: boolean;
+  /** The seat's board, for the zone overlay. */ twin?: readonly TwinCard[];
   seat: number; name: string; /** A person sits here: the Hide and Report row under the camera. */ reportable: boolean; video: SpectatorVideo; format: FieldFormat; gridOn: boolean; /** This seat is in Tap to identify. */ tap: boolean; online: boolean; stopped: boolean; frozen: (seat: number, value: boolean) => void;
   /** A click on the camera at a point of the frame (0..1). */ onCard: (seat: number, x: number, y: number, anchor: Rect, feed: Rect) => void;
 }) {
@@ -131,7 +132,7 @@ function SpectatorFeed({ seat, name, video, online, stopped, frozen, onCard, for
         {track ? <video ref={element} autoPlay playsInline muted aria-hidden="true" /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
           <Icon name="camoff" /><span>{waiting.problem || (online ? `Waiting for ${name}'s camera.` : stopped ? "Table video is off." : "Connecting to table video…")}
             {waiting.problem ? <button type="button" className={v.retry} data-testid={`spectator-picture-retry-${seat}`} onClick={event => { event.stopPropagation(); waiting.retry(); }}>Try again</button> : null}</span></div>}
-        {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} /> : null}
+        {track ? <ZoneGridOverlay seat={seat} box={null} visible={gridOn} spectator={zoneGrid} twin={twin} /> : null}
         {track ? <FeedCards seat={seat} frame={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%" }} format={format} read={() => video.tracks.calibration(seat)} readTracks={() => video.tracks.snapshot(seat)} subscribe={video.tracks.subscribe} tap={tap} /> : null}
       </div>
     </div>
@@ -309,7 +310,7 @@ function SpectatorTable({ room, video }: { room: RemoteRoom; video: SpectatorVid
   const actions = activity ? <activity.Actions variant="bar" /> : null;
   const rules = [`Format: ${formatLabel}`, `Starting LP: ${startingLp}`, "You are a spectator. You see public information only."];
   const feedOf = (seat: number, boardOff: boolean, controls: boolean) => video
-    ? <SpectatorFeed seat={seat} name={name(seat)} reportable={room.seats.find(item => item.seat === seat)?.userId != null} controls={controls} format={format} gridOn={gridOn && !boardOff} tap={boardOff} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} />
+    ? <SpectatorFeed seat={seat} twin={state.seats[seat]?.twin} name={name(seat)} reportable={room.seats.find(item => item.seat === seat)?.userId != null} controls={controls} format={format} gridOn={gridOn && !boardOff} tap={boardOff} video={video} online={online} stopped={!!snapshot.error} frozen={onFrozen} onCard={onFeed} />
     : <div className={s.feedcol}><div className={s.cams} data-testid={`feed-${seat}`}><div className={s.nofeed}><Icon name="camoff" /><span>Table video is off.</span></div></div></div>;
   const twinOf = (seat: number) => state.seats[seat]?.twin ?? [];
   const fieldOf = (seat: number) => twinOf(seat).filter(card => ["monster", "extra-monster", "spell-trap", "field", "pendulum"].includes(card.zone));

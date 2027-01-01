@@ -28,10 +28,10 @@ export function DuelcamThemeScope({ userId, children }: { userId: number; childr
   </Viewer.Provider>;
 }
 
-/** The table screen passes each room answer here: the server's owner flag unlocks the themes, or locks them again. */
-export function useDuelcamThemeAccess(room: Parameters<typeof duelcamOwnerAnswer>[0] | undefined) {
+/** The table screen passes each room answer here: the server's owner flag unlocks the themes, or locks them again. A refused read locks them too. */
+export function useDuelcamThemeAccess(room: Parameters<typeof duelcamOwnerAnswer>[0] | undefined, refused = false) {
   const userId = useContext(Viewer);
-  const owner = room ? duelcamOwnerAnswer(room) : null;
+  const owner = refused ? false : room ? duelcamOwnerAnswer(room) : null;
   useEffect(() => { if (userId !== null) reportDuelcamOwner(userId, owner); }, [userId, owner]);
 }
 

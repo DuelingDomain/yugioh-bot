@@ -699,7 +699,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
       <div className={s.grain} />
       {tip && tipContent && !frozen ? <div className={s.peek2} ref={tipBox} data-testid="hover-tip" style={{ left: tip.left, top: tip.top, transform: tip.flip ? "translateX(calc(-100% - 28px))" : undefined }} aria-hidden="true">
         <b>{tipContent.label}</b>{tipContent.detail ? <em>{tipContent.detail}</em> : null}{tipContent.hint && tip.wide ? <span className={s.peekKey} data-testid="hover-tip-key"><kbd>E</kbd>{tipContent.hint}</span> : null}</div> : null}
-      {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} overlayOn={gridOn && !tapSeat} visible={(gridOn && !tapSeat) || !!openZones?.length} rotated={rotated} openZones={openZones} onControlsEnter={calmHover} /> : null}
+      {source && !frozen && showGridControls ? <ZoneGridOverlay seat={seat} box={box} overlayOn={gridOn && !tapSeat} visible={(gridOn && !tapSeat) || !!openZones?.length} rotated={rotated} openZones={openZones} twin={twin} onControlsEnter={calmHover} /> : null}
       {source && !frozen && you ? hintSlot ? createPortal(<FirstRunHint camRef={cam} />, hintSlot) : <FirstRunHint camRef={cam} /> : null}
       <HubFeedCards seat={seat} frame={source && box ? boxStyle : null} tap={tapOwn || tapSeat || (!you && (announcedMode === "tap" || peerVision?.detect === "tap"))} frozen={isFrozen} rotated={rotated} onProxyEnter={calmHover} />
       {source && !frozen && you && debugOn ? <FieldDebugOverlay box={box} rotated={rotated} /> : null}
