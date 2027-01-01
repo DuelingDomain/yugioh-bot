@@ -8,7 +8,7 @@ import { createRemotePhoneToken, verifyRemotePhoneToken, REMOTE_PHONE_PAIR_TTL_M
 import { createRemoteDuelService, phonePairMayPublish, remoteHasNoIdleLimit, remoteSeatQuit, REMOTE_NO_IDLE_LIMIT_SQL, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
 import { signedTransport } from "@yugidraft/shared/internal-auth";
-import { log } from "@yugidraft/shared/observability";
+import { log, report } from "@yugidraft/shared/observability";
 import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
 import { isOwnerUser } from "@/lib/owner-access";
@@ -57,6 +57,7 @@ function replaceTriggers(db: ReturnType<typeof getDb>) {
     for (const [name, sql] of FOLLOW_TRIGGERS) if (stored(name) !== sql) { db.exec(`DROP TRIGGER IF EXISTS ${name}`); db.exec(sql); }
   }).immediate();
 }
+let schemaPrepared = false;
 /** Additive web-owned schema; no game events/images are stored here. */
 function database() {
   const db = getDb();
@@ -98,6 +99,7 @@ function database() {
     id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, guild_id TEXT NOT NULL, secret_hash TEXT NOT NULL, label TEXT NOT NULL,
     created_at INTEGER NOT NULL, last_seen_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER);
     CREATE INDEX IF NOT EXISTS remote_camera_devices_user ON remote_camera_devices(user_id) WHERE revoked_at IS NULL;`);
+  schemaPrepared = true;
   return db;
 }
 /**
@@ -105,6 +107,14 @@ function database() {
  * otherwise run for the first Leave or table end.
  */
 export function preparePhoneSchema() { database(); }
+/**
+ * Before a remote write, when the startup preparation failed: try again. It never stops the write. Phone pairing stays
+ * closed until this succeeds, because every phone path prepares the schema before it does anything.
+ */
+export function retryPhoneSchema() {
+  if (schemaPrepared) return;
+  try { database(); } catch (error) { report(error, { tags: { operation: "phone-schema" } }); }
+}
 export function phoneConfig() {
   remoteAssert(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET, "Phone video is not configured", 503, "LIVEKIT_UNAVAILABLE");
   return { url: process.env.LIVEKIT_URL!, key: process.env.LIVEKIT_API_KEY!, secret: process.env.LIVEKIT_API_SECRET! };
@@ -174,10 +184,15 @@ export function markPhoneReturn(next: string, userId: number) {
     SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=?)`)
     .run(next, userId, next);
 }
+/** Each table on its own: one SFU failure holds back no other table's relay call or cleanup. The first failure is thrown. */
+async function cleanupTables(slugs: string[]) {
+  const failed = (await Promise.allSettled(slugs.map(slug => cleanupPhones(slug)))).find(result => result.status === "rejected");
+  if (failed) throw (failed as PromiseRejectedResult).reason;
+}
 /** A revoked follow camera can be on another table than the one of the request: all of this user's go at once. */
 async function cleanupUserPhones(userId: number) {
   const rows = database().prepare("SELECT DISTINCT slug FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1").all(userId) as { slug: string }[];
-  for (const row of rows) await cleanupPhones(row.slug);
+  await cleanupTables(rows.map(row => row.slug));
 }
 /** The database part of a revoke; the caller holds the transaction. `phoneOnly`: a webcam companion stays. */
 function revokeSeatPhones(db: ReturnType<typeof database>, slug: string, userId: number, phoneOnly = false) {
@@ -445,14 +460,15 @@ export function startPhoneCleanup() {
       for(const p of revoked){
         if(!rooms.has(p.slug)){
           try {rooms.set(p.slug,new Set((await service().listParticipants(`remote-${p.slug}`)).map(v=>v.identity)));}
-          catch(e){if((e as {code?:string}).code!=="not_found")throw e;rooms.set(p.slug,new Set());}
+          // A room that cannot be listed is tried again at the next tick; the others and the cleanup below still run.
+          catch{rooms.set(p.slug,new Set());}
         }
         if(rooms.get(p.slug)!.has(phoneIdentity(p.id)))db.prepare("UPDATE remote_phone_pairs SET cleanup_pending=1 WHERE id=?").run(p.id);
       }
       // Remembered PCs that ran out or were forgotten a day ago are gone for good.
       db.prepare("DELETE FROM remote_camera_devices WHERE expires_at<=? OR revoked_at<=?").run(now,now-24*60*60_000);
       const slugs=db.prepare("SELECT DISTINCT slug FROM remote_phone_pairs WHERE cleanup_pending=1").all() as {slug:string}[];
-      for(const row of slugs)await cleanupPhones(row.slug);
+      await cleanupTables(slugs.map(row=>row.slug));
     }catch{ /* Durable pending rows are retried at the next tick. No capabilities are logged. */ }
     finally{running=false;}
   },15_000);
@@ -509,7 +525,7 @@ export async function rememberCameraDevice(deviceToken: unknown, label: unknown)
     const extra = (db.prepare("SELECT id FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT -1 OFFSET ?").all(p.user_id, MAX_CAMERA_DEVICES) as { id: string }[]).map(r => r.id);
     if (extra.length) { db.prepare(`UPDATE remote_camera_devices SET revoked_at=? WHERE id IN (${extra.map(() => "?").join(",")})`).run(now, ...extra); dropped = revokeDevicePairs(db, extra); }
   })();
-  for (const slug of dropped) await cleanupPhones(slug);
+  await cleanupTables(dropped);
   return { credential: `${CAMERA_DEVICE_PREFIX}${id}.${key}`, id, label: name, expiresAt: now + CAMERA_DEVICE_TTL_MS };
 }
 export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
@@ -594,12 +610,18 @@ async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: 
   }
   // Two windows with one credential get the same unused link while it is valid (the token is a pure signature of the row).
   if (current && !current.used_at && current.expires_at > now) return { state: "pair", slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
-  let room: RemoteRoom;
-  try { room = createRemoteDuelService(getDb()).get(slug, guildId, userId); } catch { return { state: "idle" }; }
-  if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0) return { state: "idle" };
-  if (!wantsWebcam(db, slug, userId)) return { state: "busy", slug };
-  // The check-in behind `activitySeat` came from the Activity, so a solo or code-joined table gets the desktop link too.
-  const pair = await issuePhone(room, userId, { kind: "desktop", deviceId: target.deviceId, allowDesktop: true });
+  // The checks and the insert are one write transaction: another process can have saved No camera or ended the seat.
+  const pair = db.transaction(() => {
+    if (currentPair()?.id !== current?.id || !wantsWebcam(db, slug, userId)) return "busy" as const;
+    let room: RemoteRoom;
+    try { room = createRemoteDuelService(getDb()).get(slug, guildId, userId); } catch { return "idle" as const; }
+    if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0 || room.state.seats[room.mySeat]?.accountDeleted) return "idle" as const;
+    // The check-in behind `activitySeat` came from the Activity, so a solo or code-joined table gets the desktop link too.
+    return insertPair(room, userId, { kind: "desktop", deviceId: target.deviceId, allowDesktop: true });
+  }).immediate();
+  if (pair === "busy") return { state: "busy", slug };
+  if (pair === "idle") return { state: "idle" };
+  await cleanupPhones(slug);
   return { state: "pair", slug, token: pair.token, expiresAt: pair.expiresAt };
 }
 /**

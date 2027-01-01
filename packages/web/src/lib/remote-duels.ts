@@ -111,6 +111,8 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
     const body: Record<string, unknown> = operation === "close" || operation === "start" || operation === "activity" || operation === "lobby" ? {}
       : operation === "leave" ? await readSmallJsonObject(request, 8192) ?? {} : await remoteBody(request, keys[operation]);
     if (operation === "leave") remoteAssert(Object.keys(body).every(key => keys.leave.includes(key)), "Invalid JSON object or unexpected fields");
+    // If startup could not bring the phone triggers up to date, they are brought up before this write.
+    (await import("./remote/phone-server")).retryPhoneSchema();
     // A website session at a DuelCam voice-channel table: its Activity check-ins stop counting (no stale seat release).
     if (actor.source !== "discord_activity") actor.remote.seenFromWebsite(slug, actor.guildId, actor.userId);
     let result;
@@ -170,7 +172,8 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
     const askedFor = operation === "seat" ? slug : operation === "lobby" && "rematch" in result ? result.rematch?.slug : undefined;
     if (askedFor) {
       const { markPhoneReturn } = await import("./remote/phone-server");
-      markPhoneReturn(askedFor, actor.userId);
+      // The action is committed: a phone problem never turns it into an error.
+      try { markPhoneReturn(askedFor, actor.userId); } catch { log("warn", "Phone follow mark skipped", { slug }); }
     }
     // Quit match ends the camera at once, also while the others play on.
     if (operation === "actions" && (body.action as { type?: unknown } | undefined)?.type === "player.leave") {
