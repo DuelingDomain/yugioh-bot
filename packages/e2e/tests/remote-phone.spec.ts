@@ -57,7 +57,7 @@ async function showsPhone(page: Page, testId: string) {
   await expect.poll(frames, { timeout: 20_000 }).toBeGreaterThan(before + 5);
 }
 
-test("the owner's phone is the table camera: gate, duel, lost and back, rematch and lobby with no new scan; others get nothing", async ({ browser }) => {
+test("the owner's phone is the table camera: gate, duel, lost and back, rematch and lobby with no new scan, revoke, quit; others get nothing", async ({ browser }) => {
   // Set E2E_PHONE_SHOTS to a folder to keep pictures of each step.
   const shots = process.env.E2E_PHONE_SHOTS;
   const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
@@ -115,9 +115,27 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
 
     // The phone: no session, one Start click.
     const mobile = await phone.newPage();
+    // The page's real questions to the server: the link preview (is it recorded?) and "where is my next table?".
+    const previews: unknown[] = [], follows: string[] = [];
+    mobile.on("response", async response => {
+      if (!response.url().endsWith("/phone/connect") || !response.ok()) return;
+      const asked = response.request().postData() ?? "";
+      const answer = await response.json().catch(() => null) as { state?: string; recorded?: boolean } | null;
+      if (answer && asked.startsWith('{"preview"')) previews.push(answer.recorded);
+      if (answer && asked.startsWith('{"follow"')) follows.push(String(answer.state));
+    });
+    // Run with REMOTE_RECORD_ALL=1 to check the recorded case.
+    const recorded = process.env.REMOTE_RECORD_ALL === "1";
+    const saysRecorded = async () => {
+      await expect(mobile.getByTestId("phone-recording-notice")).toHaveCount(recorded ? 1 : 0);
+      await expect(mobile.getByTestId("phone-recording")).toHaveCount(recorded ? 1 : 0);
+    };
     await mobile.goto(url!);
-    await mobile.getByTestId("phone-link-start").click({ timeout: 120_000 });
+    await expect(mobile.getByTestId("phone-link-start")).toBeEnabled({ timeout: 120_000 });
+    await expect(mobile.getByTestId("phone-recording-notice")).toHaveCount(recorded ? 1 : 0);
+    await mobile.getByTestId("phone-link-start").click();
     await expect(mobile.getByTestId("phone-connection")).toContainText(/connected/, { timeout: 60_000 });
+    await saysRecorded();
     expect((await phone.cookies()).some(cookie => cookie.name.includes("session"))).toBe(false);
     await showsPhone(a, "lobby-seat-cam-0");
     await showsPhone(b, "lobby-seat-cam-0");
@@ -162,6 +180,10 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await showsPhone(a, "feed-0");
     await showsPhone(b, "feed-0");
     await shot(a, "7-rematch-phone-moved");
+    // The real follow and preview answers brought the phone here, with the right recording notice.
+    expect(follows).toContain("pair");
+    expect(previews).toEqual([recorded, recorded]);
+    await saysRecorded();
 
     // The opponent opens the lobby first and the owner's screen is moved there with no press of their own (the DuelCam
     // Activity does that): the phone stays until its player asks for it.
@@ -183,5 +205,29 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     // Revoke ends it: the phone is no camera any more.
     expect((await owner.request.delete(`/api/remote/${slug}/phone`)).ok()).toBe(true);
     await expect.poll(() => playsPhone(b, "lobby-seat-cam-0")).toBe(false);
+    await expect(mobile.getByText("This phone was disconnected")).toBeVisible({ timeout: 60_000 });
+    await shot(mobile, "10-phone-revoked");
+
+    // Quit match is final: pair again, duel, quit. The phone does not go to another table.
+    const pairing = await (await owner.request.post(`/api/remote/${slug}/phone`, { data: {} })).json() as { token: string };
+    await mobile.goto("about:blank");
+    await mobile.goto(`/duels/remote/${slug}/cam#pair=${pairing.token}`);
+    await mobile.getByTestId("phone-link-start").click({ timeout: 60_000 });
+    await showsPhone(b, "lobby-seat-cam-0");
+    await expect(a.getByTestId("ready")).toBeEnabled({ timeout: 60_000 });
+    await a.getByTestId("ready").click();
+    await expect(b.getByTestId("ready").or(b.getByTestId("lobby-cam-start")).first()).toBeVisible();
+    if (await b.getByTestId("lobby-cam-start").isVisible()) await b.getByTestId("lobby-cam-start").click();
+    await expect(b.getByTestId("ready")).toBeEnabled({ timeout: 60_000 });
+    await b.getByTestId("ready").click();
+    await expect(a.getByTestId("start")).toBeEnabled({ timeout: 60_000 });
+    await a.getByTestId("start").click();
+    await showsPhone(b, "feed-0");
+    const live = await (await owner.request.get(`/api/remote/${slug}`)).json();
+    const quit = await owner.request.post(`/api/remote/${slug}/actions`, { data: { baseSeq: live.lastSeq, action: { type: "player.leave", actorSeat: 0, quitMatch: true, idempotencyKey: `e2e-quit-${slug}` } } });
+    expect(quit.ok(), await quit.text()).toBe(true);
+    await expect(mobile.getByText("This phone was disconnected")).toBeVisible({ timeout: 60_000 });
+    await expect(mobile.getByTestId("phone-preview")).toHaveCount(0);
+    await shot(mobile, "11-phone-after-quit");
   } finally { await Promise.allSettled(contexts.map(context => context.close())); }
 });
