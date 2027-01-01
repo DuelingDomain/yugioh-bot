@@ -2,18 +2,27 @@ import { LocalVideoTrack, Room, RoomEvent, Track, ConnectionState } from "liveki
 import { canEncodeH264, discard, watchEncoder } from "./video-profile";
 import { PHONE_TOPIC, MAX_JPEG_CHARS, CHUNK_CHARS, phoneMessageSchema, type PhoneMessage, type PhoneZone, type PhoneCrop } from "./phone-protocol";
 import { WsVideoPublisher, type WsVideoPublisherState } from "./ws-video-publisher";
+import { followNextTable, previewLink } from "./camera-device-client";
 
 /** LiveKit (website viewers) or the `/remote-video` WebSocket relay (Discord Activities, which have no WebRTC). */
 type Transport="livekit"|"ws";
 /** The relay takes at most 100 DATA messages per second from a camera: a long capture pauses after this many chunks. */
 const WS_CHUNKS_PER_SECOND=80;
+/** After its table ends, the phone page keeps the camera and asks this long for the player's next table. */
+export const FOLLOW_MS=10*60_000;
+const FOLLOW_EVERY_MS=3000;
+const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 type Credentials={url:string;token:string;device:string;userId:number;seat:number;guildId:string;id:string};
 export type CameraCapabilities=MediaTrackCapabilities & {torch?:boolean;focusMode?:string[];exposureMode?:string[];focusDistance?:{min:number;max:number};exposureTime?:{min:number;max:number};zoom?:{min:number;max:number}};
 /** Why the camera did not start: `busy` = another app holds it (Windows lets one app use a webcam), `denied` = blocked, `none` = no camera. */
 export type CameraProblem=""|"busy"|"denied"|"none";
 export function cameraProblemOf(error:unknown):CameraProblem{const name=error instanceof Error?error.name:"";return name==="NotReadableError"||name==="TrackStartError"?"busy":name==="NotAllowedError"||name==="SecurityError"?"denied":name==="NotFoundError"||name==="DevicesNotFoundError"?"none":"";}
-export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string;/** The browser has the camera request open (it may be showing its permission question). */ asking?:boolean};
-export const initialPhoneState:PhoneCameraState={connection:"Not paired",error:"",problem:"",expired:false,ownerReady:false,mode:"video",stream:null,devices:[],deviceId:"",caps:{},note:"",busy:false,sharpness:0,light:0,resolution:"",wake:"",battery:"Keep the phone cool. Scan mode uses less battery."};
+export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string;/** The browser has the camera request open (it may be showing its permission question). */ asking?:boolean;
+  /** Phone page: the table ended. The camera stays on, nothing is sent, and the page asks for the next table. */ waiting?:boolean;
+  /** Why the wait ended with no next table: the time ran out, or the server refused (the phone was removed). */ ended?:"timeout"|"removed";
+  /** The table records this camera; undefined: not known. */ recorded?:boolean;
+  /** The table the camera is on now, when it moved to another one. */ slug?:string};
+export const initialPhoneState:PhoneCameraState={connection:"Not paired",error:"",problem:"",expired:false,ownerReady:false,mode:"video",stream:null,devices:[],deviceId:"",caps:{},note:"",busy:false,sharpness:0,light:0,resolution:"",wake:"",battery:""};
 /** Small sampled center-crop meter; a framing hint, never a claim that a card was detected. */
 export function frameQuality(source:CanvasImageSource,width:number,height:number,point?:{x:number;y:number}) {
   const w=point?64:160,h=point?64:120;
@@ -28,7 +37,10 @@ export function frameQuality(source:CanvasImageSource,width:number,height:number
   return {sharpness:Math.round(squared/n-(sum/n)**2),light:Math.round(light/gray.length/255*100)};
 }
 export class PhoneCamera {
-  private room=new Room({adaptiveStream:false,dynacast:false});
+  private room:Room;
+  private waitGeneration=0;private followToken="";private followUntil=0;private followTimer?:ReturnType<typeof setTimeout>;/** The wait whose request is open; 0: none. */ private following=0;
+  /** The camera started once in this session: a lock or another app can take it, and the page starts it again. */
+  private started=false;private repairing=false;private renewalError="";
   private credentials?:Credentials;private camera?:LocalVideoTrack;private video?:HTMLVideoElement;
   private state=initialPhoneState;private listeners=new Set<()=>void>();private closed=false;private working=false;private renewal?:ReturnType<typeof setInterval>;private meter?:ReturnType<typeof setInterval>;private retry?:ReturnType<typeof setTimeout>;
   private wake?:WakeLockSentinel;private battery?:EventTarget;private batteryUpdate?:()=>void;private generation=0;
@@ -71,7 +83,10 @@ export class PhoneCamera {
   /** `desktop`: a computer webcam (the DuelCam companion): no rear-camera preference, no battery tips. `deviceId`: the camera to try first. */
   constructor(private slug:string,private options:{desktop?:boolean;deviceId?:string}={}){
     this.storageKey=`remote-phone:${slug}`;
-    this.state={...initialPhoneState,deviceId:options.deviceId??"",battery:options.desktop?"":initialPhoneState.battery,mode:sessionStorage.getItem(`${this.storageKey}:mode`)==="scan"?"scan":"video"};
+    // The phone keeps its camera when the server removes it at table end (LiveKit stops local tracks by default).
+    this.room=new Room({adaptiveStream:false,dynacast:false,...(options.desktop?{}:{stopLocalTrackOnUnpublish:false})});
+    const recorded=sessionStorage.getItem(`${this.storageKey}:recorded`);
+    this.state={...initialPhoneState,deviceId:options.deviceId??"",recorded:recorded===null?undefined:recorded==="1",mode:sessionStorage.getItem(`${this.storageKey}:mode`)==="scan"?"scan":"video"};
     this.room.on(RoomEvent.DataReceived,(bytes,participant,_kind,topic,_encryption,identity)=>{
       const isOwner=participant?this.owner(participant):!!this.credentials && identity===`remote-user-${this.credentials.userId}`;
       if(topic!==PHONE_TOPIC || bytes.byteLength>12_000 || !isOwner) return;
@@ -85,10 +100,10 @@ export class PhoneCamera {
       if(this.options.desktop && this.camera && !this.hasLiveKitViewer())void this.unpublishIdle().catch(()=>undefined);
       if(!this.owner(p))return;
       this.lkOwnerReady=false;if(this.ownerVia==="livekit")this.ownerVia=undefined;
-      if(!this.wsOwnerReady){this.cancelScan();this.patch({ownerReady:false,note:"Desktop disconnected. Open the table there to resume scanning."});}
+      if(!this.wsOwnerReady){this.cancelScan();this.patch({ownerReady:false,note:"Your PC left the table. Open it there again."});}
     });
     this.room.on(RoomEvent.ConnectionStateChanged,connection=>{
-      if(this.switching)return;
+      if(this.switching || this.state.waiting)return;
       this.patch({connection:this.wsPublisher?.connected?ConnectionState.Connected:connection});
       if(connection === ConnectionState.Connected){
         void this.status();
@@ -97,12 +112,13 @@ export class PhoneCamera {
       }
     });
     this.room.on(RoomEvent.Disconnected,()=>{
-      if(this.switching || this.closed || !this.credentials)return;
+      if(this.switching || this.state.waiting || this.closed || !this.credentials)return;
       this.lkOwnerReady=false;if(this.ownerVia==="livekit")this.ownerVia=undefined;
       this.patch({connection:this.wsPublisher?.connected?ConnectionState.Connected:"Reconnecting…",ownerReady:this.wsOwnerReady});
       if(this.retry)clearTimeout(this.retry);this.retry=setTimeout(()=>void this.reconnect(),2000);
     });
     window.addEventListener("online",this.online);document.addEventListener("visibilitychange",this.visible);
+    if(!options.desktop)window.addEventListener("pageshow",this.visible);
   }
   subscribe=(listener:()=>void)=>{this.listeners.add(listener);return()=>{this.listeners.delete(listener);};};
   getSnapshot=()=>this.state;
@@ -132,11 +148,13 @@ export class PhoneCamera {
   private feedWs(){this.wsPublisher?.setStream(this.video??null,this.state.mode);}
   private onWsState(state:WsVideoPublisherState,code?:number){
     if(state!=="live"){this.wsOwnerReady=false;if(this.ownerVia==="ws")this.ownerVia=undefined;}
-    if(this.closed || !this.credentials || this.switching)return;
+    if(this.closed || !this.credentials || this.switching || this.state.waiting)return;
     // connect/switchTable set their own label when they finish.
     const label=this.working && !this.reconnecting?{}:{connection:this.connectionLabel()};
     this.patch({...label,ownerReady:this.lkOwnerReady||this.wsOwnerReady,...(code===4409?{note:"Another camera is now live for this seat."}:{})});
     if(state==="live")void this.status();
+    // The relay revoked this pair (table end): check now, not at the next renewal.
+    if(code===4403 && !this.options.desktop)void this.exchange({device:this.credentials.device}).catch(()=>undefined);
   }
   /** "connected" while either transport carries the camera. */
   private connectionLabel():string{
@@ -161,15 +179,22 @@ export class PhoneCamera {
     try{
       const response=await fetch(`/api/remote/${encodeURIComponent(this.slug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),cache:"no-store",signal:abort.signal});
       const value=await response.json();this.valid(gen);
-      if(!response.ok){if(response.status===401){sessionStorage.removeItem(this.storageKey);await this.stop();this.patch({error:value.error??"Pairing expired. Get a new code.",expired:true});}throw new Error(value.error??"Pairing failed");}
+      if(!response.ok){if(response.status===401){
+        // The phone page's own pass was refused: the table probably ended. Keep the camera and ask for the next one.
+        const device=(body as {device?:unknown}).device;
+        if(!this.options.desktop && typeof device==="string"){this.waitForNext(device);throw new DOMException("Table ended","AbortError");}
+        sessionStorage.removeItem(this.storageKey);await this.stop();this.patch({error:value.error??"Pairing expired. Get a new code.",expired:true});}throw new Error(value.error??"Pairing failed");}
       this.credentials=value;sessionStorage.setItem(this.storageKey,value.device);
       // A renewed device token is used for the relay's next reconnect; a live relay socket stays open.
       this.wsPublisher?.updateAuth(value.device,this.state.mode);
       return value as Credentials;
     }finally{this.exchanges.delete(abort);}
   }
-  async connect(pair?:string,code?:string){
-    if(this.working || this.capturing || this.closed)return;const gen=++this.sessionGeneration;this.working=true;this.patch({busy:true,error:"",problem:"",expired:false,connection:"Pairing…"});
+  /** `recorded`: what the link preview said about the table of this new link. */
+  async connect(pair?:string,code?:string,recorded?:boolean){
+    if(this.working || this.capturing || this.closed)return;const gen=++this.sessionGeneration;this.working=true;
+    this.stopFollow();if(pair||code)this.setRecorded(recorded);
+    this.patch({busy:true,error:"",problem:"",expired:false,ended:undefined,waiting:false,connection:"Pairing…"});
     try{
       // A fresh QR replaces a previous device capability; reloads resume with the stored scoped capability.
       const device=sessionStorage.getItem(this.storageKey);
@@ -205,12 +230,16 @@ export class PhoneCamera {
         });
       }
       this.patch({connection:this.connectionLabel()});
-    }catch(e){if(gen===this.sessionGeneration&&!this.closed)this.patch({error:e instanceof Error?e.message:"Could not connect",problem:cameraProblemOf(e)});}
+    }catch(e){if(gen===this.sessionGeneration&&!this.closed)this.patch({error:e instanceof Error?e.message:"Could not connect",problem:cameraProblemOf(e),...(this.credentials?{connection:this.connectionLabel()}:{})});}
     finally{this.working=false;this.patch({busy:false});}
   }
   private startRenewal(){
     if(this.renewal)clearInterval(this.renewal);
-    this.renewal=setInterval(()=>void this.exchange({device:this.credentials?.device}).then(()=>this.status()).catch(e=>{if((e as Error).name!=="AbortError")this.patch({error:e.message});}),20_000);
+    this.renewal=setInterval(()=>void this.exchange({device:this.credentials?.device}).then(()=>{
+      // A renewal that works again clears its own old error only.
+      if(this.renewalError && this.state.error===this.renewalError)this.patch({error:""});this.renewalError="";
+      return this.status();
+    }).catch(e=>{if((e as Error).name!=="AbortError"){this.renewalError=e.message;this.patch({error:e.message});}}),20_000);
   }
   /**
    * Moves the live camera to another table of the same player. The webcam keeps running (no new getUserMedia, no black
@@ -219,7 +248,7 @@ export class PhoneCamera {
    */
   async switchTable(nextSlug:string,pair:string):Promise<boolean>{
     if(this.working || this.capturing || this.closed || !this.credentials)return false;
-    const gen=++this.sessionGeneration;this.working=true;this.switching=true;
+    const gen=++this.sessionGeneration;this.working=true;this.switching=true;const previous=this.credentials;
     const current=()=>!this.closed && gen===this.sessionGeneration;
     try{
       this.cancelScan();this.patch({busy:true});
@@ -239,7 +268,7 @@ export class PhoneCamera {
       this.slug=nextSlug;this.storageKey=`remote-phone:${nextSlug}`;this.credentials=c;
       sessionStorage.setItem(this.storageKey,c.device);sessionStorage.setItem(`${this.storageKey}:mode`,this.state.mode);
       this.lkOwnerReady=false;this.wsOwnerReady=false;this.ownerVia=undefined;
-      this.patch({ownerReady:false,error:"",problem:"",expired:false,note:""});
+      this.patch({ownerReady:false,error:"",problem:"",expired:false,note:"",slug:nextSlug});
       // The relay moves first and on its own: a LiveKit failure below does not stop the Discord video.
       if(this.wsPublisher)this.wsPublisher.switchSession(c.device,this.state.mode);else this.startWs(c);
       this.feedWs();
@@ -263,7 +292,8 @@ export class PhoneCamera {
       return current();
     }finally{
       this.switching=false;this.working=false;
-      if(current() && this.credentials){
+      // A waiting phone that did not move stays as it is: its old pass is dead.
+      if(current() && this.credentials && !(this.state.waiting && this.credentials===previous)){
         this.startRenewal();
         const joined=this.lkConnected();
         if(!joined)this.retry=setTimeout(()=>void this.reconnect(),2000);
@@ -273,7 +303,7 @@ export class PhoneCamera {
     }
   }
   private async reconnect(){
-    if(this.closed || this.working || !this.credentials || this.room.state===ConnectionState.Connected)return;
+    if(this.closed || this.working || !this.credentials || this.state.waiting || this.room.state===ConnectionState.Connected)return;
     this.working=true;this.reconnecting=true;const gen=this.sessionGeneration;
     try{const c=await this.exchange({device:this.credentials.device});this.valid(gen);await this.room.connect(c.url,c.token,{autoSubscribe:false});this.valid(gen);if(this.state.mode === "video"){await this.startCamera();this.valid(gen);await this.publish();}}
     catch(e){
@@ -285,8 +315,93 @@ export class PhoneCamera {
     }
     finally{this.working=false;this.reconnecting=false;}
   }
-  private online=()=>void this.reconnect();
-  private visible=()=>{if(document.visibilityState === "visible"){void this.acquireWake();if(this.camera?.mediaStreamTrack.readyState === "ended")void this.setCamera(this.state.deviceId);void this.reconnect();}};
+  private online=()=>{if(this.state.waiting)void this.askNext(this.waitGeneration);else void this.reconnect();};
+  private visible=()=>{
+    if(document.visibilityState !== "visible")return;
+    void this.acquireWake();
+    if(this.state.waiting)void this.askNext(this.waitGeneration);
+    if(this.options.desktop){if(this.camera?.mediaStreamTrack.readyState === "ended")void this.setCamera(this.state.deviceId);void this.reconnect();return;}
+    void this.repair().then(()=>this.reconnect());
+  };
+  /**
+   * After a lock or a visit to another app a phone can give back a camera that ended, is muted or shows one still frame
+   * (iOS Safari). Play the video again; a camera that does not move after that starts again.
+   */
+  private async repair(){
+    if(this.repairing || this.closed || this.working || this.capturing || !this.credentials || this.state.mode!=="video")return;
+    this.repairing=true;
+    try{
+      const camera=this.camera,video=this.video;
+      if(camera?.mediaStreamTrack.readyState==="live" && video){
+        await video.play().catch(()=>undefined);
+        const at=video.currentTime;await pause(1500);
+        if(this.closed || this.camera!==camera || document.visibilityState!=="visible")return;
+        const track=camera.mediaStreamTrack;
+        if(track.readyState==="live" && !track.muted && !video.paused && video.currentTime!==at)return;
+      }else if(!camera && (!this.started || this.state.problem==="denied"))return;
+      await this.setCamera(this.state.deviceId);
+    }finally{this.repairing=false;}
+  }
+  private setRecorded(recorded:boolean|undefined){
+    if(recorded===undefined)sessionStorage.removeItem(`${this.storageKey}:recorded`);else sessionStorage.setItem(`${this.storageKey}:recorded`,recorded?"1":"0");
+    this.patch({recorded});
+  }
+  /** The table of this phone ended: stop sending, keep the camera on, and ask for the player's next table. */
+  private waitForNext(device:string){
+    if(this.closed || this.state.waiting)return;
+    ++this.sessionGeneration;const wait=++this.waitGeneration;
+    this.cancelScan();for(const abort of this.exchanges)abort.abort();this.exchanges.clear();
+    if(this.renewal)clearInterval(this.renewal);if(this.retry)clearTimeout(this.retry);
+    this.lkOwnerReady=false;this.wsOwnerReady=false;this.ownerVia=undefined;
+    this.patch({waiting:true,ownerReady:false,error:"",problem:"",expired:false,note:"",recorded:undefined,connection:"Waiting"});
+    const relay=this.wsPublisher;this.wsPublisher=undefined;relay?.dispose();
+    this.stopEncoderWatch?.();this.stopEncoderWatch=undefined;
+    void this.queued(async()=>{
+      const camera=this.camera,participant=this.room.localParticipant;
+      if(camera && participant.getTrackPublication(Track.Source.Camera))await participant.unpublishTrack(camera,false).catch(()=>undefined);
+      await this.room.disconnect(false);
+    }).catch(()=>undefined);
+    this.followToken=device;this.followUntil=Date.now()+FOLLOW_MS;
+    void this.askNext(wait);
+  }
+  private stopFollow(){++this.waitGeneration;if(this.followTimer)clearTimeout(this.followTimer);this.followTimer=undefined;}
+  private async askNext(wait:number){
+    if(wait!==this.waitGeneration || this.closed || this.following===wait)return;
+    if(this.followTimer)clearTimeout(this.followTimer);
+    this.following=wait;let next=FOLLOW_EVERY_MS;
+    try{
+      const answer=await followNextTable(this.slug,this.followToken);
+      if(wait!==this.waitGeneration || this.closed)return;
+      if(answer.state==="pair" && await this.moveTo(answer.slug,answer.token,wait))return;
+    }catch(e){
+      // Only a refused pass (401) or a feature that is off (404) is final. Anything else is asked again until the time runs out.
+      const status=(e as {status?:number}).status;
+      if(wait===this.waitGeneration && (status===401 || status===404)){await this.endWaiting("removed");return;}
+      next=5000;
+    }finally{if(this.following===wait)this.following=0;}
+    if(wait!==this.waitGeneration || this.closed)return;
+    if(Date.now()>=this.followUntil){await this.endWaiting("timeout");return;}
+    this.followTimer=setTimeout(()=>void this.askNext(wait),next);
+  }
+  /** True: the camera moved, or this wait is over. False: ask again. */
+  private async moveTo(slug:string,pair:string,wait:number):Promise<boolean>{
+    const preview=await previewLink(slug,pair).catch(()=>null);
+    if(wait!==this.waitGeneration || this.closed)return true;
+    if(this.credentials){
+      // The camera keeps running: only the room changes.
+      if(!await this.switchTable(slug,pair))return false;
+      this.stopFollow();this.setRecorded(preview?.recorded);this.patch({waiting:false});
+      return true;
+    }
+    // A reloaded page has no live camera to move: it starts on the new table.
+    this.slug=slug;this.storageKey=`remote-phone:${slug}`;this.patch({slug});
+    await this.connect(pair,undefined,preview?.recorded);
+    return true;
+  }
+  private async endWaiting(ended:"timeout"|"removed"){
+    await this.disconnect();
+    this.patch({ended,expired:true});
+  }
   private async acquireWake(){
     if(!this.credentials || document.visibilityState!=="visible")return;
     try{if(!this.wake || this.wake.released){this.wake=await navigator.wakeLock.request("screen");if(this.closed||!this.credentials){await this.wake.release();return;}this.wake.addEventListener("release",()=>this.patch({wake:"Keep this page open to keep the camera awake."}),{once:true});}this.patch({wake:"Screen stays awake"});}
@@ -296,12 +411,14 @@ export class PhoneCamera {
     const nav=navigator as Navigator & {getBattery?:()=>Promise<EventTarget & {level:number;charging:boolean}>};
     if(!nav.getBattery)return;
     const battery=await nav.getBattery();if(this.closed)return;this.battery=battery;
-    this.batteryUpdate=()=>this.patch({battery:`Battery ${Math.round(battery.level*100)}%${battery.charging?" · charging":""}. ${battery.level<.2?"Low battery: switch to scan mode. ":""}If the phone feels hot, use scan mode and let it cool.`});
+    this.batteryUpdate=()=>this.patch({battery:`Battery ${Math.round(battery.level*100)}%${battery.charging?", charging":""}.${battery.level<.2&&!battery.charging?" Plug in a charger.":""}`});
     battery.addEventListener("levelchange",this.batteryUpdate);battery.addEventListener("chargingchange",this.batteryUpdate);this.batteryUpdate();
   }
   private async startCamera(deviceId=this.state.deviceId){
     if(this.camera?.mediaStreamTrack.readyState === "live")return;
     if(!this.credentials||this.closed)throw new Error("Connect the camera first");
+    // A camera that ended leaves its hidden video element behind: clear it first.
+    if(this.camera || this.video)await this.stopCamera();
     const gen=++this.generation;
     // A computer webcam favours low delay (720p, 30 fps); a phone favours card detail.
     const size=this.options.desktop
@@ -320,9 +437,12 @@ export class PhoneCamera {
     // never pauses decoding or drops frames on a detached element when the tab is behind Discord.
     Object.assign(this.video.style,{position:"fixed",left:"-9999px",top:"0",width:"1px",height:"1px",opacity:"0.001",pointerEvents:"none"});
     document.body?.appendChild(this.video);
-    this.video.srcObject=stream;await this.video.play();
+    // A phone can refuse to play the hidden element (Low Power Mode); that is not a blocked camera.
+    this.video.srcObject=stream;const playing=this.video.play();await (this.options.desktop?playing:playing?.catch(()=>undefined));
     if(this.closed || gen!==this.generation){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;stream.getTracks().forEach(t=>t.stop());return;}
-    this.feedWs();
+    this.feedWs();this.started=true;
+    // The system took the camera while the page is in front (a call, another app): start it again once.
+    if(!this.options.desktop)track.addEventListener?.("ended",()=>{if(this.camera?.mediaStreamTrack===track && document.visibilityState==="visible")void this.repair();});
     const settings=track.getSettings();const caps=track.getCapabilities?.()??{};
     this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??this.video.videoWidth} × ${settings.height??this.video.videoHeight}`,devices:(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput")});
     if(this.ringTimer)clearInterval(this.ringTimer);
@@ -494,13 +614,13 @@ export class PhoneCamera {
       try{if(this.state.mode === "scan")await this.stopCamera();}finally{this.capturing=false;}
     }
   }
-  async disconnect(){sessionStorage.removeItem(this.storageKey);await this.stop();}
+  async disconnect(){sessionStorage.removeItem(this.storageKey);sessionStorage.removeItem(`${this.storageKey}:recorded`);await this.stop();}
   async stop(){
-    ++this.sessionGeneration;this.cancelScan();for(const abort of this.exchanges)abort.abort();this.exchanges.clear();
-    if(this.renewal)clearInterval(this.renewal);if(this.retry)clearTimeout(this.retry);this.credentials=undefined;
+    ++this.sessionGeneration;this.stopFollow();this.cancelScan();for(const abort of this.exchanges)abort.abort();this.exchanges.clear();
+    if(this.renewal)clearInterval(this.renewal);if(this.retry)clearTimeout(this.retry);this.credentials=undefined;this.started=false;
     this.lkOwnerReady=false;this.wsOwnerReady=false;this.ownerVia=undefined;
     const relay=this.wsPublisher;this.wsPublisher=undefined;relay?.dispose();
-    await this.stopCamera();await this.room.disconnect();await this.wake?.release().catch(()=>undefined);this.patch({connection:"Disconnected",busy:false,ownerReady:false});
+    await this.stopCamera();await this.room.disconnect();await this.wake?.release().catch(()=>undefined);this.patch({connection:"Disconnected",busy:false,ownerReady:false,waiting:false});
   }
-  dispose(){this.closed=true;void this.stop();window.removeEventListener("online",this.online);document.removeEventListener("visibilitychange",this.visible);if(this.batteryUpdate){this.battery?.removeEventListener("levelchange",this.batteryUpdate);this.battery?.removeEventListener("chargingchange",this.batteryUpdate);}this.listeners.clear();}
+  dispose(){this.closed=true;void this.stop();window.removeEventListener("online",this.online);document.removeEventListener("visibilitychange",this.visible);window.removeEventListener("pageshow",this.visible);if(this.batteryUpdate){this.battery?.removeEventListener("levelchange",this.batteryUpdate);this.battery?.removeEventListener("chargingchange",this.batteryUpdate);}this.listeners.clear();}
 }
