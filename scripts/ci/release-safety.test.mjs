@@ -16,12 +16,12 @@ const version = (id, tags, days = 30) => ({ id, name: `sha256:${sha(id).padStart
 const receipt = version => ({ commit: sha(version.id), digests: Object.fromEntries(
   ['duel', 'web', 'worker', 'ws', 'bot'].map(service => [service, version.name])) });
 
-async function cleanup(versions, now = cleanupNow, history = [receipt(version(999, []))]) {
+async function cleanup(versions, now = cleanupNow, history = [999, 998].map(id => receipt(version(id, []))), running = [version(999, []).name]) {
   const deleted = [];
   const packages = [];
   const script = workflow('ghcr-cleanup').jobs.cleanup.steps.find(step => step.with?.script).with.script;
   const dir = mkdtempSync(join(tmpdir(), 'cleanup-'));
-  writeFileSync(join(dir, 'confirmed.json'), JSON.stringify(history));
+  writeFileSync(join(dir, 'confirmed.json'), JSON.stringify({ receipts: history, running }));
   try {
     await new AsyncFunction('github', 'context', 'core', 'fetch', 'Date', 'process', script)({
       paginate: async (_, { package_name }) => { packages.push(package_name); return structuredClone(versions); },
@@ -112,6 +112,17 @@ test('cleanup protects a recent reuse even without any successful retention writ
   }
 });
 
+test('cleanup protects live registry aliases and refuses incomplete VM snapshots', async () => {
+  const history = [42, 41].map(id => receipt(version(id, [])));
+  const live = version(43, [], 100);
+  const result = await cleanup([live, version(44, [])], cleanupNow, history, [live.name]);
+  assert.deepEqual(result.deleted, [44]);
+  await assert.rejects(cleanup([live], cleanupNow, history.slice(0, 1)));
+  for (const invalid of [[], ['broken'], null]) {
+    await assert.rejects(cleanup([live], cleanupNow, history, invalid));
+  }
+});
+
 test('retain tags all healthy manifests with the release SHA after fresh health evidence', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'release-retain-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -128,6 +139,12 @@ test('retain tags all healthy manifests with the release SHA after fresh health 
   const retain = new AsyncFunction('context', 'core', 'fetch', 'process', script);
   await assert.rejects(retain({ runId: 7 }, {}, assert.fail,
     { env: { RUNNER_TEMP: dir, RUN_ATTEMPT: '3', DEPLOY_COMMIT: sha(42) } }), /this deployment attempt/);
+  const options = { env: { RUNNER_TEMP: dir, RUN_ATTEMPT: '2', DEPLOY_COMMIT: sha(42) } };
+  let warned = false;
+  await retain({ runId: 7 }, { warning() { warned = true; } }, assert.fail, options);
+  assert.ok(warned);
+  const previous = receipt({ id: 41, name: digest });
+  writeFileSync(join(release, 'confirmed.json'), JSON.stringify([current, previous]));
   await retain(
     { repo: { owner: 'Example' }, actor: 'fixture', runId: 7 }, { info() {} }, async (url, options = {}) => {
       if (url.includes('/token?')) return { ok: true, json: async () => ({ token: 'fixture' }) };
@@ -141,7 +158,7 @@ test('retain tags all healthy manifests with the release SHA after fresh health 
     }, { env: { RUNNER_TEMP: dir, RUN_ATTEMPT: '2', DEPLOY_COMMIT: sha(42), GHCR_TOKEN: 'fixture' } });
   assert.equal(calls.filter(url => url.endsWith(`/release-${sha(42)}`)).length, 5);
   assert.equal(calls.filter(url => url.endsWith('/production')).length, 5);
-  assert.equal(calls.filter(url => url.endsWith('/production-prev')).length, 0);
+  assert.equal(calls.filter(url => url.endsWith('/production-prev')).length, 5);
 });
 
 test('Docker build exports exact private maps and strips maps plus inherited and new Turbopack cache', t => {

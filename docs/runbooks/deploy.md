@@ -25,7 +25,7 @@ Automatic jobs: `prepare`, `deploy`, `retain`, `report-release`, `indexnow`. Fal
 
 ## Depends on
 
-`VM_HOST`, `VM_USER`, `VM_PORT`, `VM_SSH_KNOWN_HOSTS`, `VM_SSH_PRIVATE_KEY` (`production` environment). Optional `SENTRY_AUTH_TOKEN`. Public GHCR packages. Variable `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Docker and curl on the VM.
+`VM_HOST`, `VM_USER`, `VM_PORT`, `VM_SSH_KNOWN_HOSTS`, `VM_SSH_PRIVATE_KEY` (`production` environment). Optional `SENTRY_AUTH_TOKEN`. Public GHCR packages. Variable `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Docker Compose, HTTPS-capable curl and `ca-certificates` on the VM.
 
 ## Run it by hand
 
@@ -62,7 +62,9 @@ On the VM: `docker compose -f docker-compose.yml ps`.
 | SSH step fails | Check the VM secrets and `VM_SSH_KNOWN_HOSTS`. |
 | Health check fails | Read the VM logs. Use the rollback command. |
 
-Partial deploys restart changed services only; unchanged web must still pass the login/session checks. Caddy is recreated only for changed configuration or a stopped container on this path. Bot health is required within 180 seconds when declared. The final HTTPS checks run through local Caddy after the parallel waits. The VM atomically records all confirmed digests before cleanup. A receipt transfer warning leaves the deploy healthy and skips tag updates. SQLite lock/startup failures remain deployment failures.
+Before the first cutover, look for `Recorded live predecessor`. If the VM cannot verify the running images and digests, Deploy warns and continues. Keep the protected backup and `:prev` images for [local recovery](../deployment/vm-runbook.md#image-rollback). Deploy skips pruning and registry tag updates until a receipt includes a predecessor. A pre-cutover refusal restores the checkout and the original `:latest` IDs.
+
+Partial deploys restart changed services and retire a removed bot. Unchanged web must still pass the login/session checks. Caddy is recreated only for changed configuration or a stopped container on this path. Bot health is required within 180 seconds when declared. After the parallel waits, each HTTPS probe through local Caddy gets six attempts of up to ten seconds with a one-second delay between attempts. Deploy rechecks container health, identity and start times before writing the receipt. A failed cutover leaves `cutover-pending` in the backup directory and suspends GHCR cleanup until a successful deployment. A receipt transfer warning leaves the deploy healthy and skips tag updates. SQLite lock/startup failures remain deployment failures.
 
 ## Cost/limits
 

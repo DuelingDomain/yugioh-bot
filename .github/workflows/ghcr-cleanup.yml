@@ -12,6 +12,7 @@ concurrency:
   queue: max
 
 permissions:
+  contents: read
   packages: write
 
 jobs:
@@ -23,9 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      # Read directly from the serialized VM even when the post-deploy transfer failed.
-      # A missing or unreadable receipt stops cleanup before any registry request.
-      - name: Read confirmed VM releases
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # Use main's helper even when the VM checkout predates receipts.
+      - name: Check cutover status and read confirmed and live digests
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
@@ -37,8 +40,10 @@ jobs:
           printf '%s\n' "$VM_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/key"
           printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/hosts"
           trap 'rm -f "$RUNNER_TEMP/key"' EXIT
-          scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -o GlobalKnownHostsFile=/dev/null \
-            -i "$RUNNER_TEMP/key" -P "$VM_PORT" "$VM_USER@$VM_HOST:/var/backups/yugioh-bot/confirmed.json" "$RUNNER_TEMP/confirmed.json"
+          ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -o GlobalKnownHostsFile=/dev/null \
+            -i "$RUNNER_TEMP/key" -p "$VM_PORT" "$VM_USER@$VM_HOST" \
+            'flock -n /var/lock/yugidraft-build.lock env DEPLOY_RECEIPT=/var/backups/yugioh-bot/confirmed.json python3 - cleanup' \
+            < scripts/deployment/runtime-services.py > "$RUNNER_TEMP/confirmed.json"
 
       - name: Keep recent releases and rolling caches
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
@@ -47,9 +52,12 @@ jobs:
             const org = context.repo.owner;
             const sha = /^[0-9a-f]{40}$/;
             const { readFile } = await import('node:fs/promises');
-            const receipts = JSON.parse(await readFile(`${process.env.RUNNER_TEMP}/confirmed.json`, 'utf8'));
-            if (!Array.isArray(receipts) || !receipts.length || receipts.length > 10) throw new Error('Missing confirmed releases');
-            const protectedImages = new Set();
+            const { receipts, running } = JSON.parse(await readFile(`${process.env.RUNNER_TEMP}/confirmed.json`, 'utf8'));
+            if (!Array.isArray(receipts) || receipts.length < 2 || receipts.length > 10) throw new Error('Missing confirmed releases');
+            if (!Array.isArray(running) || !running.length || running.some(d => !/^sha256:[0-9a-f]{64}$/.test(d))) {
+              throw new Error('Missing or malformed live digests');
+            }
+            const protectedImages = new Set(running);
             for (const { commit, digests } of receipts) {
               if (!sha.test(commit) || !['duel,web,worker,ws', 'bot,duel,web,worker,ws'].includes(Object.keys(digests).sort().join())) {
                 throw new Error('Incomplete release receipt');

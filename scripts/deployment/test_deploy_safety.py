@@ -296,6 +296,7 @@ process.stdout.write(JSON.stringify({
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
                         TEST_LOG=str(self.log), TEST_PHASES=str(self.phases),
                         RUNNER_TEMP=str(self.saved), release_dir=str(self.root),
+                        DEPLOY_RECEIPT=str(self.root / "confirmed.json"), DEPLOY_ATTEMPT="7.2",
                         bundle_src=str(self.root), runtime_compose=str(self.root / "runtime.json"))
         subprocess.run(["sh", "-ec", self.controls["save"]], cwd=ROOT,
                        env=self.env, text=True, capture_output=True, check=True)
@@ -346,7 +347,7 @@ esac
         start = remote.index("# Retire the bot container")
         end = remote.index('docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot ps', start)
         script = remote[start:end].replace("/opt/yugioh-bot/data/duel-engine", str(self.root / "data/duel-engine"))
-        return subprocess.run(["sh", "-ec", "cleanup() { :; }\n" + script], cwd=self.root,
+        return subprocess.run(["sh", "-ec", "cleanup() { :; }\ncheck_prod_activity() { return 0; }\n" + script], cwd=self.root,
                               env=dict(self.env, **extra), text=True, capture_output=True, timeout=10)
 
     def test_installed_data_is_prepared_before_migration_and_again_before_start(self):
@@ -368,6 +369,32 @@ esac
         self.assertIn("trap - EXIT", remote[prune:])
         self.assertNotIn("python3 scripts/backup/dueling-backup --prune-releases", remote)
 
+    def test_first_receipt_keeps_previous_tags_and_backups(self):
+        remote = self.controls["remote"]
+        start = remote.index("# Preserve the manual recovery set")
+        block = remote[start:remote.index("cleanup\n", start)]
+        runtime = self.runtime()
+        pending = self.root / "cutover-pending"
+        for n in [1, 2]:
+            with patch.dict(os.environ, DEPLOY_RECEIPT=self.env["DEPLOY_RECEIPT"],
+                            DEPLOY_COMMIT=f"{n:040x}", DEPLOY_ATTEMPT=f"{n}.1", SENTRY_RELEASE="a"*40):
+                runtime.confirm({s: f"sha256:{n:064x}" for s in runtime.REQUIRED},
+                                {s: f"id-{n}" for s in runtime.REQUIRED}, "production")
+            pending.touch()
+            self.command("prune", 'echo "$*" >> "$TEST_LOG"')
+            backup = self.root / "prune.py"
+            backup.write_text('import sys\nwith open("commands.log", "a") as log: print(sys.argv[1], file=log)')
+            result = subprocess.run(["sh", "-ec", block], cwd=self.root, text=True, capture_output=True,
+                env=dict(self.env, pending=str(pending), DEPLOY_RUNTIME_SERVICES=str(self.saved / "runtime-services.py"),
+                         DEPLOY_IMAGES=str(self.bin / "prune"), DEPLOY_BACKUP=str(backup)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(pending.exists())
+            if n == 1:
+                self.assertIn("manual recovery", result.stderr)
+                self.assertFalse(self.log.exists())
+            else:
+                self.assertEqual(self.log.read_text().splitlines(), ["drop-prev", "--prune-releases"])
+
     def test_every_staged_helper_travels_in_the_release_artifact(self):
         # Helpers are copied in the prepare job but sent to the VM by the deploy job on another runner.
         import re
@@ -377,6 +404,181 @@ esac
         for name in staged:
             self.assertIn("${{ runner.temp }}/" + name, workflow, name + " missing from the release artifact")
             self.assertIn('cp "$RUNNER_TEMP/release/' + name + '" "$RUNNER_TEMP/' + name + '"', workflow, name + " not restored in the deploy job")
+
+    def runtime(self):
+        spec = importlib.util.spec_from_file_location("runtime", self.saved / "runtime-services.py")
+        runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runtime)
+        return runtime
+
+    def test_rendered_production_compose_unset_and_empty(self):
+        runtime = self.runtime()
+        env = dict(PATH=os.environ["PATH"], WEB_URL="https://site.test", SITE_DOMAIN="site.test",
+                   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="test", CLERK_SECRET_KEY="test",
+                   WS_INTERNAL_SECRET="test", DUEL_INTERNAL_SECRET="test", DISCORD_GUILD_ID="test")
+        raw = subprocess.check_output(["docker", "compose", "--env-file", "/dev/null", "-f",
+            "docker-compose.yml", "config", "--format", "json"], env=env, cwd=ROOT, text=True)
+        model = runtime.stamp(json.loads(raw))
+        key = "REMOTE_HYBRID_USER_IDS"
+        web = model["services"]["web"]
+        self.assertIsNone(web["environment"][key])
+        ids, containers = {}, {}
+        for name, service in model["services"].items():
+            ids[name] = "id-" + name
+            containers[name] = {"Id": name, "Image": ids[name], "RestartCount": 0,
+                "State": {"Status": "running", "StartedAt": "start", "Health": {"Status": "healthy"}},
+                "Config": {"Labels": service["labels"], "Env": [
+                    k if v is None else f"{k}={v}" for k, v in service["environment"].items()]}}
+        refs = {s: "sha256:" + "1"*64 for s in ids if s != "caddy"}
+        with patch.object(runtime, "snapshot", return_value=(ids, containers)), \
+                patch.object(runtime, "confirm") as confirm, \
+                patch.object(subprocess, "check_output", side_effect=["ok\n200", "null\n200"]):
+            runtime.check("confirm", model, refs)
+            confirm.assert_called_once()
+        actual = containers["web"]["Config"]["Env"]
+        actual.remove(key)
+        self.assertTrue(runtime.matches("web", web, ids["web"], containers["web"]))
+        actual.append(key + "=")
+        self.assertFalse(runtime.matches("web", web, ids["web"], containers["web"]))
+        web["environment"][key] = ""
+        self.assertTrue(runtime.matches("web", web, ids["web"], containers["web"]))
+        actual[-1] = key
+        self.assertFalse(runtime.matches("web", web, ids["web"], containers["web"]))
+
+    def test_legacy_bootstrap_rollback_and_cleanup(self):
+        runtime = self.runtime()
+        commit, sentry = "a"*40, "b"*40
+        services = [*runtime.REQUIRED, "bot"]
+        ids = {s: f"sha256:{i:064x}" for i, s in enumerate(services)}
+        digests = {s: f"sha256:{i+20:064x}" for i, s in enumerate(services)}
+        containers = {s: {"Image": ids.get(s, "edge"), "RestartCount": 0,
+            "Config": {"Env": [f"SENTRY_RELEASE={sentry}"]},
+            "State": {"Status": "running", "Health": {"Status": "healthy"}}}
+            for s in services + ["caddy"]}
+        images = {}
+        for s, image_id in ids.items():
+            ref = runtime.REGISTRY + s + "@" + digests[s]
+            images[image_id] = {"Id": image_id, "Os": "linux", "Architecture": "arm64",
+                "Config": {"Labels": {"org.opencontainers.image.revision": "d"*40}},
+                "RepoDigests": ["other@" + digests["web"], ref]}
+            images[ref] = {"Id": image_id}
+
+        def docker(*args):
+            if args[0] == "compose":
+                return json.dumps({"name": "production", "services": containers})
+            self.assertEqual(args[:2], ("image", "inspect"))
+            return json.dumps([images[args[2]]])
+
+        receipt = self.root / "confirmed.json"
+        (self.root / "data/production-image-commit").write_text(commit)
+        (self.root / "data/production-image-ids").write_text("".join(f"{s} {i}\n" for s, i in ids.items()))
+        cwd = Path.cwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.root)
+        with patch.dict(os.environ, DEPLOY_RECEIPT=str(receipt), DEPLOY_ROLLBACK="false",
+                        DEPLOY_IMAGE_REFS=str(self.root / "image-digests"), DEPLOY_ATTEMPT="8.1",
+                        DEPLOY_COMMIT="c"*40, SENTRY_RELEASE="c"*40), \
+                patch.object(subprocess, "check_output", return_value=commit), \
+                patch.object(runtime, "docker", side_effect=docker), \
+                patch.object(runtime, "running", return_value=containers):
+            for broken in [patch.dict(containers["bot"], Image="stale"),
+                           patch.dict(images[ids["web"]], RepoDigests=[]),
+                           patch.dict(images[runtime.REGISTRY + "ws@" + digests["ws"]], Id="wrong")]:
+                with broken, redirect_stderr(io.StringIO()) as log:
+                    runtime.prepare()
+                    self.assertIn("manual recovery", log.getvalue())
+                    self.assertFalse(receipt.exists())
+            self.assertTrue((self.root / "keep-prev").exists())
+            with patch.object(runtime, "records", return_value={s: ids[s] for s in runtime.REQUIRED}):
+                with self.assertRaisesRegex(SystemExit, "Unverified legacy bot"):
+                    runtime.bootstrap()
+                with patch.dict(images[ids["bot"]]["Config"]["Labels"], {"org.opencontainers.image.revision": commit}):
+                    self.assertEqual(runtime.bootstrap()["ids"], ids)
+            with redirect_stderr(io.StringIO()):
+                runtime.prepare()
+            prior, = runtime.history()
+            self.assertEqual(prior["ids"], ids)
+            self.assertEqual(prior["digests"], digests)
+            self.assertEqual(prior["commit"], commit)
+            with self.assertRaises(SystemExit):
+                runtime.prunable_history()
+            runtime.confirm(digests, ids, "production")
+            self.assertEqual(runtime.history()[1], prior)
+            with patch.dict(os.environ, DEPLOY_ROLLBACK="true", DEPLOY_COMMIT=commit), \
+                    redirect_stdout(io.StringIO()) as out:
+                runtime.prepare()
+                self.assertEqual(out.getvalue().strip(), sentry)
+                self.assertEqual(runtime.records(self.root / "rollback-digests"), digests)
+
+            runtime.pending().touch()
+            with self.assertRaisesRegex(SystemExit, "unresolved"):
+                runtime.cleanup_snapshot()
+            runtime.pending().unlink()
+            with patch.dict(containers["duel"], Image="other"), self.assertRaises(SystemExit):
+                runtime.cleanup_snapshot()
+            alias = "sha256:" + "f"*64
+            images[ids["web"]]["RepoDigests"].append(runtime.REGISTRY + "web@" + alias)
+            with redirect_stdout(io.StringIO()) as out:
+                runtime.cleanup_snapshot()
+            self.assertEqual(set(json.loads(out.getvalue())["running"]), {*digests.values(), alias})
+
+    def test_https_prerequisites_and_bounded_retries(self):
+        runtime = self.runtime()
+        remote = self.controls["remote"]
+        self.assertLess(remote.index('"$DEPLOY_RUNTIME_SERVICES" preflight'), remote.index('git reset --hard'))
+        with patch.object(subprocess, "check_output", side_effect=FileNotFoundError), self.assertRaises(FileNotFoundError):
+            runtime.preflight()
+        with patch.object(subprocess, "check_output", return_value="Protocols: http https"), \
+                patch.object(runtime, "CA_BUNDLE", str(self.root / "absent")), self.assertRaises(OSError):
+            runtime.preflight()
+        for route, body in [("/healthz", "ok"), ("/api/auth/session", "null")]:
+            with patch("time.sleep"), patch.object(subprocess, "check_output", side_effect=[
+                    subprocess.CalledProcessError(7, "curl"), "wrong\n200", body + "\n302", body + "\n200"
+                    ]) as curl:
+                runtime.probe("site.test", route, body)
+                self.assertEqual(curl.call_count, 4)
+                self.assertIn("--cacert", curl.call_args.args[0])
+            with patch("time.sleep"), patch.object(subprocess, "check_output", return_value="bad\n200") as curl:
+                with self.assertRaises(SystemExit):
+                    runtime.probe("site.test", route, body)
+                self.assertEqual(curl.call_count, 6)
+
+    def test_refusal_restores_retry_tags_and_removes_new_tags(self):
+        remote = self.controls["remote"]
+        block = remote[remote.index("# List once"):remote.index("for container in $(docker compose")]
+        (self.root / "keep-prev").touch()
+        block += "preserve_previous_image web id-B yugioh-bot-web:prev\n"
+        block += remote[remote.index("# A retry can start"):remote.index('git reset --hard "$DEPLOY_COMMIT"')]
+        guard = remote[remote.index("# Recheck after the pulls"):remote.index('echo "Deploy phase: stop writers"')]
+        (self.root / "checkout-commit").write_text("checkout-B")
+        refs = self.root / "image-digests"
+        refs.write_text("web digest-C\nbot digest-C\n")
+        self.command("git", 'echo "$*" >> "$TEST_LOG"')
+        self.command("docker", """case "$*" in
+  "image ls "*) printf '%s\\n' 'yugioh-bot-web:prev id-A' 'yugioh-bot-web:latest id-B' ;;
+  *) echo "$*" >> "$TEST_LOG" ;;
+esac""")
+        result = subprocess.run(["sh", "-ec", "cleanup() { :; }\ncheck_prod_activity() { return 1; }\n" +
+            block + 'docker tag id-C yugioh-bot-web:latest\n' + guard], cwd=self.root,
+            env=dict(self.env, transfer=str(self.root), DEPLOY_IMAGE_REFS=str(refs)), capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Do not run compose up", result.stderr)
+        self.assertIn("reset --hard checkout-B", self.log.read_text())
+        self.assertIn("tag id-B yugioh-bot-web:latest", self.log.read_text())
+        self.assertIn("image rm yugioh-bot-bot:latest", self.log.read_text())
+        self.assertNotIn("prev", self.log.read_text())
+        self.assertFalse((self.root / "cutover-pending").exists())
+
+    def test_partial_removal_stops_and_removes_only_the_old_bot(self):
+        self.command("docker", """case "$*" in
+  "ps "*project=production-fixture*service=bot*oneoff*) echo old-bot False; echo one-off True ;;
+  *) echo "$*" >> "$TEST_LOG" ;;
+esac""")
+        result = self.run_cutover(partial="1", deploy_services="bot", edge_service="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([line for line in self.log.read_text().splitlines() if not line.startswith("chown ")],
+                         ["stop old-bot", "rm old-bot"])
+        self.assertTrue((self.root / "cutover-pending").exists())
 
     def test_runtime_plan_and_confirmation_use_live_config_health_and_target_ids(self):
         helper = self.saved / "runtime-services.py"
@@ -390,6 +592,7 @@ esac
         self.command("curl", """
 case "$*" in
   *"--max-time 10"*"--resolve site.test:443:127.0.0.1"*"/healthz")
+    if [ -f after-probe ]; then mv after-probe containers; fi
     printf 'ok\\n%s' "${EDGE_STATUS:-200}" ;;
   *"/api/auth/session") [ -z "$HANG" ] || exit 28; printf 'null\\n200' ;;
   *) exit 1 ;;
@@ -414,8 +617,8 @@ esac
         target = json.loads(invoke("stamp", source).stdout)
         containers = {}
         for name, spec in target["services"].items():
-            containers[name] = {"Image": "id-" + name, "RestartCount": 0,
-                "State": {"Status": "running", "Health": {"Status": "healthy"}},
+            containers[name] = {"Id": name, "Image": "id-" + name, "RestartCount": 0,
+                "State": {"Status": "running", "StartedAt": "start", "Health": {"Status": "healthy"}},
                 "Config": {"Env": [k + "=" + v for k, v in spec["environment"].items()], "Labels": {
                     **spec["labels"], "com.docker.compose.service": name}}}
         self.command("docker", """
@@ -439,6 +642,24 @@ esac
         healthy = receipt.read_bytes()
         self.env["DEPLOY_ATTEMPT"] = "7.3"
         self.assertEqual(invoke("plan").stdout, "\n")
+        # A zero restart count alone cannot rule out a replacement during HTTPS.
+        for change in [{"RestartCount": 1}, {"Id": "replacement"},
+                       {"State": dict(containers["bot"]["State"], StartedAt="later")}]:
+            changed = dict(containers, bot=dict(containers["bot"], **change))
+            (self.root / "after-probe").write_text(json.dumps(list(changed.values())))
+            result = invoke("confirm")
+            self.assertIn("changed during HTTPS", result.stderr)
+            self.assertEqual(receipt.read_bytes(), healthy)
+            live()
+        without_bot = json.loads(compose.read_text())
+        del without_bot["services"]["bot"]
+        compose.write_text(json.dumps(without_bot))
+        all_refs = refs.read_text()
+        refs.write_text(all_refs.split("bot ")[0])
+        self.assertEqual(invoke("plan").stdout.strip(), "bot")
+        self.assertNotEqual(invoke("confirm").returncode, 0)
+        refs.write_text(all_refs)
+        compose.write_text(json.dumps(target))
         source["services"]["web"]["environment"]["SECRET"] = "new-secret"
         source["services"]["worker"]["mem_limit"] = "1g"
         source["services"]["caddy"]["environment"]["RTC_DOMAIN"] = "new.example"
@@ -502,7 +723,7 @@ esac
             def deploy(n):
                 os.environ["DEPLOY_COMMIT"] = f"{n:040x}"
                 runtime.confirm({s: f"sha256:{n:064x}" for s in runtime.REQUIRED},
-                                {s: f"id-{n}" for s in runtime.REQUIRED})
+                                {s: f"id-{n}" for s in runtime.REQUIRED}, "fixture")
 
             for n in range(1, 11):
                 deploy(n)

@@ -557,6 +557,7 @@ jobs:
              echo "Deploy phase: verify and pull runtime images"
              export DEPLOY_RECEIPT=/var/backups/yugioh-bot/confirmed.json
              transfer=$(dirname "$DEPLOY_IMAGE_REFS")
+             python3 "$DEPLOY_RUNTIME_SERVICES" preflight
              rollback_release=$(python3 "$DEPLOY_RUNTIME_SERVICES" prepare)
              if [ "$DEPLOY_ROLLBACK" = true ]; then
                export DEPLOY_CONFIRMED_REFS="$transfer/rollback-digests"
@@ -577,7 +578,13 @@ jobs:
              cp "$DEPLOY_IMAGE_REFS" "$release_dir/image-digests"
              : > "$release_dir/previous-image-digests.jsonl"
              : > "$release_dir/images.jsonl"
+             # List once so a Docker error cannot be mistaken for a previously absent tag.
+             docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' > "$transfer/local-tags"
              preserve_previous_image() {
+               if [ -f "$transfer/keep-prev" ] && grep -q "^$3 " "$transfer/local-tags"; then
+                 echo "Keeping existing $3 until a predecessor is recorded."
+                 return
+               fi
                confirmed_image=$(awk -v service="$1" '$1 == service { print $2 }' "$transfer/previous-ids")
                DEPLOY_CONFIRMED_IMAGE="$confirmed_image" sh "$DEPLOY_IMAGES" preserve "$DEPLOY_COMMIT" "$2" "$3"
              }
@@ -599,17 +606,24 @@ jobs:
                fi
              done
              DUELING_BACKUP_DIR="$release_dir/online" python3 scripts/backup/dueling-backup
-             # Restore checkout and :latest tags if any pre-cutover check aborts after git reset/promote.
+             # A retry can start with an unconfirmed checkout and :latest, distinct from :prev.
+             while read -r service digest; do
+               tag="yugioh-bot-$service:latest"
+               id=$(awk -v tag="$tag" '$1 == tag { print $2 }' "$transfer/local-tags")
+               printf '%s %s\n' "$tag" "${id:-absent}"
+             done < "$DEPLOY_IMAGE_REFS" > "$release_dir/latest-before"
              restore_pre_cutover() {
-               prev_commit=$(cat "$release_dir/checkout-commit" 2>/dev/null || true)
-               if [ -n "$prev_commit" ]; then
-                 git reset --hard "$prev_commit" >/dev/null 2>&1 || true
-               fi
-               for svc in duel web worker ws bot; do
-                 if docker image inspect "yugioh-bot-$svc:prev" >/dev/null 2>&1; then
-                   docker tag "yugioh-bot-$svc:prev" "yugioh-bot-$svc:latest" >/dev/null 2>&1 || true
+               git reset --hard "$(cat "$release_dir/checkout-commit")" >/dev/null ||
+                 echo "WARNING: failed to restore checkout" >&2
+               while read -r tag id; do
+                 if [ "$id" = absent ]; then
+                   if docker image inspect "$tag" >/dev/null 2>&1; then
+                     docker image rm "$tag" || echo "WARNING: failed to remove new $tag" >&2
+                   fi
+                 else
+                   docker tag "$id" "$tag" || echo "WARNING: failed to restore $tag to $id" >&2
                  fi
-               done
+               done < "$release_dir/latest-before"
              }
              trap 'restore_pre_cutover; cleanup' EXIT
              git reset --hard "$DEPLOY_COMMIT"
@@ -657,8 +671,8 @@ jobs:
              partial=0
              edge_service=caddy
              deploy_services="duel web worker ws bot"
+             changed=$(python3 "$DEPLOY_RUNTIME_SERVICES" plan "$resolved_compose")
              if [ "$DEPLOY_ROLLBACK" != true ] && [ -n "$DEPLOY_IMAGE_INPUTS" ]; then
-               changed=$(python3 "$DEPLOY_RUNTIME_SERVICES" plan "$resolved_compose")
                case " $changed " in
                  *" duel "*) ;; # Full drain and database migration path.
                  *)
@@ -669,16 +683,7 @@ jobs:
                esac
              fi
              echo "Services to restart: $deploy_services (partial=$partial)"
-             # Recheck after the pulls and promotion, immediately before any production service is stopped.
-             # A game may have started since the first check. Refusal restores checkout/:latest and leaves production running.
-             echo "Deploy phase: final gameplay guard"
-             if ! check_prod_activity; then
-               echo "Do not run compose up. Run Deploy again." >&2
-               exit 1
-             fi
-             trap cleanup EXIT
              # Retire the bot container before migration, including rollback to a release without it.
-             echo "Deploy phase: stop writers"
              project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$runtime_compose")
              if [ "$partial" = 1 ]; then
                stop_services=
@@ -690,15 +695,33 @@ jobs:
                stop_services="web duel worker ws"
                retire_bot=1
              fi
-             if [ "$retire_bot" = 1 ]; then
-               retired_ids=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=bot)
-               for container in $retired_ids; do docker stop "$container"; done
+             bot_service=$(python3 -c 'import json,sys; print("bot" if "bot" in json.load(open(sys.argv[1])).get("services", {}) else "")' "$runtime_compose")
+             # Recheck after the pulls and promotion, immediately before any production service is stopped.
+             # A game may have started since the first check. Refusal restores checkout/:latest and leaves production running.
+             echo "Deploy phase: final gameplay guard"
+             if ! check_prod_activity; then
+               echo "Do not run compose up. Run Deploy again." >&2
+               exit 1
              fi
+             retired_ids=
+             if [ "$retire_bot" = 1 ] || [ -z "$bot_service" ]; then
+               bots=$(docker ps -a --no-trunc --filter "label=com.docker.compose.project=$project" \
+                 --filter label=com.docker.compose.service=bot --format '{{.ID}} {{.Label "com.docker.compose.oneoff"}}')
+               retired_ids=$(printf '%s\n' "$bots" | awk 'NF && tolower($2) != "true" {print $1}')
+             fi
+             # Leave this marker across failures and retries, until a new receipt is durable.
+             pending="${DEPLOY_RECEIPT%/*}/cutover-pending"
+             printf '%s\n' "$DEPLOY_ATTEMPT" > "$pending"
+             trap cleanup EXIT
+             echo "Deploy phase: stop writers"
+             for container in $retired_ids; do
+               docker stop "$container"
+               if [ -z "$bot_service" ]; then docker rm "$container"; fi
+             done
              if [ -n "$stop_services" ]; then
                docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot stop $stop_services
              fi
              # Once schema work can begin, failure must leave traffic stopped. Never restart old binaries.
-             bot_service=$(python3 -c 'import json,sys; print("bot" if "bot" in json.load(open(sys.argv[1])).get("services", {}) else "")' "$runtime_compose")
              if [ "$partial" = 1 ]; then
                # Duel keeps running with the same engine, bundle and database schema: no drain, no
                # idle-close pass and no migration check are needed. Only the changed services restart.
@@ -815,12 +838,14 @@ jobs:
              fi
              printf '%s\n' "$DEPLOY_COMMIT" > data/production-image-commit.tmp &&
                mv data/production-image-commit.tmp data/production-image-commit
-             # Everything is healthy and recorded: free the disk. Rollbacks pull from GHCR, so the local :prev
-             # images, old SHA tags and old release DB copies are no longer needed. Never fails the deploy.
-             # DEPLOY_BACKUP is the workflow revision's script; an older rollback checkout may lack the flag.
-             sh "$DEPLOY_IMAGES" drop-prev || echo "WARNING: could not remove previous images" >&2
-             python3 "$DEPLOY_BACKUP" --prune-releases \
-               || echo "WARNING: could not prune old release DB copies" >&2
+             # Preserve the manual recovery set until automatic rollback has a predecessor.
+             if rm -f "$pending" && python3 "$DEPLOY_RUNTIME_SERVICES" can-prune; then
+               sh "$DEPLOY_IMAGES" drop-prev || echo "WARNING: could not remove previous images" >&2
+               python3 "$DEPLOY_BACKUP" --prune-releases \
+                 || echo "WARNING: could not prune old release DB copies" >&2
+             else
+               echo "WARNING: keeping :prev and release backups for manual recovery" >&2
+             fi
              cleanup
              trap - EXIT
              echo "Production deployed SHA: $DEPLOY_COMMIT"
@@ -891,6 +916,10 @@ jobs:
             if (current.commit !== process.env.DEPLOY_COMMIT || !/^[0-9a-f]{40}$/.test(current.commit) ||
                 current.attempt !== `${context.runId}.${process.env.RUN_ATTEMPT}`) {
               throw new Error('Retention requires a confirmed receipt from this deployment attempt.');
+            }
+            if (!previous) {
+              core.warning('Preserving existing registry pointers until a predecessor is recorded.');
+              return;
             }
             const { createHash } = await import('node:crypto');
             const services = ['duel', 'web', 'worker', 'ws'];

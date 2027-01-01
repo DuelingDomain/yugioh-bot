@@ -4,13 +4,16 @@ import json
 import os
 from pathlib import Path
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
+import time
 
 LABEL = "dev.duelingdomain.runtime"
 REQUIRED = ("duel", "web", "worker", "ws")
 REGISTRY = "ghcr.io/duelingdomain/yugioh-bot-"
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 
 
 def stamp(model):
@@ -24,18 +27,30 @@ def stamp(model):
     return model
 
 
-def matches(service, desired, image_id, container):
-    if not container or not image_id or container["Image"] != image_id:
-        return False
+def environment(container):
+    values = {}
+    for entry in container["Config"]["Env"] or []:
+        name, separator, value = entry.partition("=")
+        values[name] = value if separator else None
+    return values
+
+
+def healthy(service, container):
     state = container["State"]
     if state["Status"] != "running" or container["RestartCount"] != 0:
         return False
     if service not in ("web", "caddy") and state.get("Health", {}).get("Status") != "healthy":
         return False
+    return True
+
+
+def matches(service, desired, image_id, container):
+    if not container or not image_id or container["Image"] != image_id or not healthy(service, container):
+        return False
     actual = container["Config"]
     if actual["Labels"].get(LABEL) != desired["labels"][LABEL]:
         return False
-    env = dict(item.split("=", 1) for item in actual["Env"] or [])
+    env = environment(container)
     return all(env.get(key) == value for key, value in desired.get("environment", {}).items())
 
 
@@ -56,16 +71,20 @@ def snapshot(model, refs):
         expected["caddy"] = edge["Id"]
     except subprocess.CalledProcessError:
         expected["caddy"] = None  # Compose can pull it on first start.
-    ids = docker("ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project=" + model["name"]).split()
+    return expected, running(model["name"])
+
+
+def running(project):
+    ids = docker("ps", "-q", "--no-trunc", "--filter", "label=com.docker.compose.project=" + project).split()
     containers = {}
     for container in json.loads(docker("inspect", *ids)) if ids else []:
         labels = container["Config"]["Labels"]
         name = labels.get("com.docker.compose.service")
-        if name in expected and labels.get("com.docker.compose.oneoff", "").lower() != "true":
+        if name in (*REQUIRED, "bot", "caddy") and labels.get("com.docker.compose.oneoff", "").lower() != "true":
             if name in containers:
                 sys.exit("Multiple running containers for " + name)
             containers[name] = container
-    return expected, containers
+    return containers
 
 
 def records(path):
@@ -99,11 +118,101 @@ def validate(refs):
         sys.exit("Invalid release digests")
 
 
+def pending():
+    return Path(os.environ["DEPLOY_RECEIPT"]).with_name("cutover-pending")
+
+
+def registry_digests(name, image_id):
+    image, = json.loads(docker("image", "inspect", image_id))
+    prefix = REGISTRY + name + "@"
+    digests = {ref[len(prefix):] for ref in image["RepoDigests"] if ref.startswith(prefix)}
+    if image["Id"] != image_id or not digests or not all(
+            re.fullmatch(r"sha256:[a-f0-9]{64}", d) for d in digests):
+        sys.exit("Missing registry identity for " + name)
+    return image, digests
+
+
+def bootstrap():
+    # The previous workflow recorded only healthy image IDs and a SHA. An
+    # earlier partial rollout may have kept images built at different SHAs.
+    commit = Path("data/production-image-commit").read_text().strip()
+    if not re.fullmatch("[a-f0-9]{40}", commit) or commit != subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True, stdin=subprocess.DEVNULL).strip():
+        sys.exit("Unverified legacy checkout")
+    model = json.loads(docker("compose", "-f", "docker-compose.yml", "config", "--format", "json"))
+    containers = running(model["name"])
+    ids = records(Path("data/production-image-ids"))
+    # Legacy Deploy could finish before the first bot heartbeat. Accept that
+    # exception only for a healthy bot built for this exact checkout.
+    unrecorded_bot = "bot" in containers and "bot" not in ids
+    if unrecorded_bot:
+        ids["bot"] = containers["bot"]["Image"]
+    if set(containers) != set(model["services"]) or set(ids) != set(containers) - {"caddy"}:
+        sys.exit("Incomplete legacy release")
+    for name, container in containers.items():
+        if not healthy(name, container):
+            sys.exit("Unhealthy legacy service")
+    refs = {}
+    for name, image_id in ids.items():
+        if containers[name]["Image"] != image_id or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
+            sys.exit("Unconfirmed legacy image")
+        image, digests = registry_digests(name, image_id)
+        digest, = digests
+        revision = image["Config"]["Labels"]["org.opencontainers.image.revision"]
+        if (image["Os"], image["Architecture"]) != ("linux", "arm64") or not re.fullmatch("[a-f0-9]{40}", revision):
+            sys.exit("Incompatible rollback image")
+        if name == "bot" and unrecorded_bot and revision != commit:
+            sys.exit("Unverified legacy bot")
+        resolved, = json.loads(docker("image", "inspect", REGISTRY + name + "@" + digest))
+        if resolved["Id"] != image_id:
+            sys.exit("Legacy digest resolves to a different image")
+        refs[name] = digest
+    validate(refs)
+    sentry = environment(containers["web"])["SENTRY_RELEASE"]
+    if not re.fullmatch("[a-f0-9]{40}", sentry):
+        sys.exit("Unknown web release")
+    return dict(commit=commit, sentry=sentry, ids=ids, digests=refs, project=model["name"], attempt="legacy")
+
+
+def prunable_history():
+    releases = history()
+    if pending().exists() or len({r["commit"] for r in releases}) < 2:
+        sys.exit("Cleanup suspended: unresolved cutover or no confirmed predecessor")
+    return releases
+
+
+def cleanup_snapshot():
+    releases = prunable_history()
+    current = releases[0]
+    containers = running(current["project"])
+    if {s: c["Image"] for s, c in containers.items() if s != "caddy"} != current["ids"]:
+        sys.exit("Cleanup suspended: running images differ from confirmation")
+    live = set()
+    for name, image_id in current["ids"].items():
+        _, digests = registry_digests(name, image_id)
+        live.update(digests)
+    json.dump(dict(receipts=releases, running=sorted(live)), sys.stdout)
+
+
 def prepare():
     # Only the VM chooses rollback digests. Materialize the current IDs for
     # preservation, and the requested release for both pull and promotion.
     releases = history()
+    if not releases and os.environ["DEPLOY_ROLLBACK"] != "true":
+        try:
+            if pending().exists():
+                sys.exit("Unresolved first cutover")
+            predecessor = bootstrap()
+            write_history([predecessor])
+            releases = [predecessor]
+            print("Recorded live predecessor " + predecessor["commit"], file=sys.stderr)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError, SystemExit):
+            # Never fabricate a receipt or block a forward deploy on legacy metadata.
+            print("WARNING: cannot verify live predecessor. Keeping :prev and backups for manual recovery.",
+                  file=sys.stderr)
     directory = Path(os.environ["DEPLOY_IMAGE_REFS"]).parent
+    if len(releases) < 2:
+        (directory / "keep-prev").touch()
     ids = releases[0]["ids"] if releases else {}
     (directory / "previous-ids").write_text("".join(f"{s} {v}\n" for s, v in ids.items()))
     if os.environ["DEPLOY_ROLLBACK"] == "true":
@@ -116,23 +225,59 @@ def prepare():
         sys.exit("Rollback refused: no confirmed receipt for this SHA")
 
 
-def confirm(refs, ids):
-    path = Path(os.environ["DEPLOY_RECEIPT"])
+def confirm(refs, ids, project):
     commit = os.environ["DEPLOY_COMMIT"]
     release = dict(commit=commit, sentry=os.environ["SENTRY_RELEASE"], digests=refs,
-                   ids=ids, attempt=os.environ["DEPLOY_ATTEMPT"])
+                   ids=ids, project=project, attempt=os.environ["DEPLOY_ATTEMPT"])
     # A successful same-SHA rebuild replaces the whole set in one rename.
     previous = [r for r in history() if r["commit"] != commit]
+    write_history([release, *previous[:9]])
+
+
+def write_history(releases):
+    path = Path(os.environ["DEPLOY_RECEIPT"])
     temp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w")
     try:
         with temp:
-            json.dump([release, *previous[:9]], temp)
+            json.dump(releases, temp)
             temp.flush()
             os.fsync(temp.fileno())
         os.replace(temp.name, path)
     except OSError:
         Path(temp.name).unlink(missing_ok=True)
         raise
+
+
+def preflight():
+    version = subprocess.check_output(["curl", "--disable", "--version"], stdin=subprocess.DEVNULL, text=True)
+    if not any("https" in line.split() for line in version.splitlines() if line.startswith("Protocols:")):
+        sys.exit("Install curl with HTTPS support before deploying")
+    ssl.create_default_context(cafile=CA_BUNDLE)
+
+
+def probe(host, route, body):
+    for attempt in range(6):
+        if attempt:
+            time.sleep(1)
+        try:
+            response = subprocess.check_output([
+                "curl", "--disable", "--silent", "--show-error", "--max-time", "10", "--noproxy", "*",
+                "--cacert", CA_BUNDLE, "--resolve", f"{host}:443:127.0.0.1", "--write-out", "\n%{http_code}",
+                f"https://{host}{route}"], stdin=subprocess.DEVNULL, text=True)
+        except subprocess.CalledProcessError:
+            continue
+        content, _, status = response.rpartition("\n")
+        if status == "200" and content.strip() == body:
+            return
+    sys.exit("Final Caddy/web check failed for " + route)
+
+
+def inspect_services(model, refs):
+    expected, containers = snapshot(model, refs)
+    changed = [s for s in expected
+               if not matches(s, model["services"][s], expected[s], containers.get(s))]
+    changed.extend(sorted(containers.keys() - expected.keys()))
+    return expected, containers, changed
 
 
 def check(mode, model, refs):
@@ -142,9 +287,7 @@ def check(mode, model, refs):
         services.append("bot")
     if set(services) != set(refs):
         sys.exit("Release digests do not match Compose services")
-    expected, containers = snapshot(model, refs)
-    changed = [s for s in [*services, "caddy"]
-               if not matches(s, model["services"][s], expected[s], containers.get(s))]
+    expected, containers, changed = inspect_services(model, refs)
     if mode == "plan":
         releases = history()
         confirmed = releases[0]["ids"] if releases else {}
@@ -159,20 +302,25 @@ def check(mode, model, refs):
     # Exercise the local TLS listener with production SNI and certificate checks.
     host = model["services"]["caddy"]["environment"]["SITE_DOMAIN"]
     for route, body in [("/healthz", "ok"), ("/api/auth/session", "null")]:
-        response = subprocess.check_output([
-            "curl", "--silent", "--show-error", "--max-time", "10", "--noproxy", "*",
-            "--resolve", f"{host}:443:127.0.0.1", "--write-out", "\n%{http_code}",
-            f"https://{host}{route}"], stdin=subprocess.DEVNULL, text=True)
-        content, _, status = response.rpartition("\n")
-        if status != "200" or content.strip() != body:
-            sys.exit("Final Caddy/web check failed for " + route)
-    confirm(refs, {s: expected[s] for s in services})
+        probe(host, route, body)
+    final, live, changed = inspect_services(model, refs)
+    if changed or final != expected or any(
+            live[s]["Id"] != c["Id"] or live[s]["State"]["StartedAt"] != c["State"]["StartedAt"]
+            for s, c in containers.items()):
+        sys.exit("Service changed during HTTPS checks")
+    confirm(refs, {s: final[s] for s in services}, model["name"])
 
 
 if __name__ == "__main__":
     mode = sys.argv[1]
     if mode == "stamp":
         json.dump(stamp(json.load(sys.stdin)), sys.stdout)
+    elif mode == "preflight":
+        preflight()
+    elif mode == "cleanup":
+        cleanup_snapshot()
+    elif mode == "can-prune":
+        prunable_history()
     elif mode == "prepare":
         prepare()
     elif mode in ("plan", "confirm"):

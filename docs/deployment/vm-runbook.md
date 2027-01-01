@@ -167,7 +167,7 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    See [GitHub workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
    After successful VM health checks, the VM atomically replaces `/var/backups/yugioh-bot/confirmed.json`
    before pruning. The file holds the ten most recently confirmed distinct SHAs, newest first. Each entry
-   includes the deployment attempt, exact service digests, Docker IDs and Sentry release. A same-SHA rebuild
+   includes the deployment attempt, Compose project, exact service digests, Docker IDs and Sentry release. A same-SHA rebuild
    replaces its entire entry only on success. Preserve this file when replacing the VM.
    A separate best-effort SCP step retrieves the receipt for retention. A transfer failure leaves the successful
    SSH step visible to baseline selection. Tags can lag until the next successful retention job.
@@ -200,6 +200,18 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    For a new multi core under an identical base bundle, only a live Tag/FFA duel refuses. On refusal, the old
    checkout, images and containers stay as they were. The transfer tarball and preflight files use
    `mktemp` paths and are removed on refusal or any other exit.
+   The VM checks for HTTPS support in curl and loads the system CA bundle
+   (`/etc/ssl/certs/ca-certificates.crt`) before changing the checkout or stopping services.
+   Before the first cutover, Deploy tries to import the running release into `confirmed.json`.
+   It checks the checkout against `data/production-image-commit`, verifies the healthy Compose
+   containers against `data/production-image-ids`, and gets the Sentry release from the running web
+   container. The old workflow sometimes finished before the bot heartbeat. A missing bot ID requires
+   a healthy bot with the exact checkout revision. Each application image must have a unique digest
+   for its GHCR repository that resolves locally to the running image ID.
+   Look for `Recorded live predecessor` in the log. If verification fails, Deploy warns and continues
+   with local recovery. Keep the matching release backup and `:prev` images. Until two distinct SHAs
+   are recorded, Deploy preserves existing `:prev` tags, skips post-deploy pruning and leaves registry
+   pointers in place. Weekly registry deletion also waits. Daily backup expiry still applies.
    After preflight, the helper checks free space on Docker's disk. It requires at least **6 GiB free**
    before the first pull. Low or unreadable space stops the deploy without downloading layers.
    The VM resolves each digest locally or pulls it with `--platform=linux/arm64`. It checks
@@ -232,7 +244,9 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    any previous bot container is stopped by its project/service labels before migration.
    After image pulls and promotion, it checks gameplay again immediately before any prod service stop, waiting within
    the remaining automatic idle budget if a new game started.
-   A refusal leaves containers running. The exit trap attempts to restore the checkout and local tags.
+   A refusal leaves containers running. The exit trap restores the checkout and the exact pre-attempt
+   `:latest` IDs in `latest-before`, removing newly introduced tags. After an unconfirmed deployment,
+   these IDs may differ from `:prev`. Check the log for restore warnings before retrying.
    The job prints: **Do not run compose up. Run Deploy again.** Wait for downtime, then run the full workflow again.
    This is a snapshot guard, not an admission lock: the owner must prevent new games during the downtime window.
    The workflow hashes the resolved service configuration into a container label, including the Caddyfile
@@ -240,12 +254,19 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    Docker image ID. Application IDs must match both the target digest and the previous confirmation.
    Rollback, missing image metadata or a changed duel service takes the full path. A Sentry release change
    affects all services that consume that variable, including duel. Otherwise only changed services restart.
+   Bare environment names match unset values. An explicit empty string remains distinct.
+   A partial deployment to a target without the optional bot stops and removes the old bot in this
+   Compose project. A running surplus bot blocks confirmation.
+   Deploy writes `/var/backups/yugioh-bot/cutover-pending` after the final guard and before stopping
+   containers. Failed cutovers leave it in place. A successful confirmation clears it.
    Parallel waits cover duel, WS, worker and any declared bot, plus anonymous GETs of `/sign-in`,
    `/sign-up`, `/waitlist` and `/api/auth/session`. Bot gets up to 180 seconds, including in idle mode.
    All services and Caddy must pass a final configuration, image and restart check. The VM then uses curl
    with the production hostname and local TLS listener on port 443. Both `/healthz` and `/api/auth/session`
-   must return 200 with bodies `ok` and `null` respectively within ten seconds each. A failed check prevents
-   confirmation and leaves the previous receipt intact.
+   must return 200 with bodies `ok` and `null` respectively. Each route gets up to six attempts,
+   ten seconds per request, one second between attempts, with certificate verification enabled.
+   Immediately before recording the receipt, Deploy repeats the container checks and compares container IDs
+   and start times with the pre-probe snapshot. A failure leaves the previous receipt intact.
    The full path stops web/duel/worker and WS, captures a final drained backup, installs the engine bundle,
    runs `sh scripts/deployment/prepare-runtime-data.sh data`, and runs one migration with the new worker image before starting consumers. FK and integrity
    failures abort. The EXIT trap only cleans temporary files; after the coordinated stop, failure
@@ -280,7 +301,7 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    by the compiled host). Set `DUEL_BUNDLE_SRC_ON_START=/opt/duel-engine` only for a deliberate fresh-volume
    installation with drained duels; normal production starts should leave it unset. Container restarts
    do not replace, re-download or recompile the bundle.
-   Disk slimming (success only): after every check passes and the image IDs are recorded, the VM runs
+   Once all checks pass and the receipt contains a predecessor, the VM runs
    `production-images.sh drop-prev`. It untags the local `:prev` images, removes the old GHCR SHA tags and digest
    references that no longer match `:latest`, and prunes dangling images (no force; running images and
    caddy/livekit are never touched). It then runs `dueling-backup --prune-releases` (the copy staged from the workflow revision, so an old rollback checkout cannot ignore the flag), which deletes the DB copies
@@ -326,8 +347,9 @@ with Compose; the duel target needs the prepared named engine context described 
    All release artifacts expire after one day. After expiry, dispatch a new **Deploy** run for that SHA;
    **Re-run failed jobs** cannot download expired artifacts.
 4. `.github/workflows/ghcr-cleanup.yml` runs each Sunday at 05:17 UTC in the Deploy queue. It reads
-   the VM receipt via pinned SSH using the production environment secrets. Missing or invalid receipts
-   stop deletion. It protects all recorded digests regardless of creation date or tags, plus children
+   the VM receipt and running image digests together under the VM lock over pinned SSH. A pending cutover,
+   missing predecessor, unreadable state or mismatch between running and confirmed IDs stops deletion.
+   It protects live and recorded digests regardless of creation date or tags, plus children
    of retained indexes, production pointers, owner tags and old caches. See [cleanup](../runbooks/ghcr-cleanup.md).
    Retention publishes `release-<SHA>` and `production` from the newest receipt entry and `production-prev`
    from the preceding distinct SHA. It requires confirmation from this run and attempt. These pointers
@@ -354,7 +376,7 @@ For a compatible release already in GHCR, dispatch **Deploy** from `main`, set `
 set `rollback=true`, and normally keep `force=false`. The selected SHA must be on main and have a
 successful main push Test. Prepare restores or builds its matching engine bundle; the image matrix
 is skipped. Inspect the VM with `sudo python3 -m json.tool /var/backups/yugioh-bot/confirmed.json`.
-Only SHAs in that file can use automatic image rollback. Releases from before receipt collection require
+Only SHAs in that file can use automatic image rollback, including the imported predecessor. Other releases require
 verified matching backups and manual recovery. A missing digest or receipt fails before local tag or
 service changes. Do not use this for incompatible schema or auth changes without
 first restoring the matching database and protected runtime environment under the procedures below.
@@ -366,24 +388,27 @@ release: old readers cannot decode `valueHash`. If expanding positions for rollb
 
 For immediate local image recovery, first drain gameplay and acquire the shared build lock. Choose
 the matching release metadata, preserve current data, and restore compatible checkout/env/engine data
-before starting services. Stop the old bot if present, then stop `web duel worker ws`. Confirm all four
-`:prev` images exist before replacing any tag. After a healthy deploy they are removed, so normally pull the matching release from GHCR with the rollback workflow instead:
+before starting services. Verify all required `:prev` IDs against the matching `images.jsonl`
+before stopping the old bot and `web duel worker ws`. Include bot when the recovery checkout declares it.
+After a healthy deployment with a recorded predecessor, use automatic rollback because Deploy removes `:prev`.
 
 Keep a copy of the current ownership helper outside the checkout before selecting older code.
 If that code lacks the helper, use the saved copy in the preparation step below, or use the Deploy rollback workflow.
 
 ```sh
-for service in duel web worker ws; do
+services="duel web worker ws"
+if grep -q '^  bot:' docker-compose.yml; then services="$services bot"; fi
+for service in $services; do
   docker image inspect "yugioh-bot-$service:prev" >/dev/null || exit 1
 done
-for service in duel web worker ws; do
+for service in $services; do
   docker tag "yugioh-bot-$service:prev" "yugioh-bot-$service:latest" || exit 1
 done
 sh scripts/deployment/prepare-runtime-data.sh data
-docker compose -f docker-compose.yml up -d --no-build ws duel web worker caddy
+docker compose -f docker-compose.yml up -d --no-build $services caddy
 ```
 
-Repeat the deploy health checks for WS, worker and web. For duel images with a declared healthcheck,
+Repeat the deploy health checks for WS, worker, web and any declared bot. For duel images with a declared healthcheck,
 require `running 0 healthy`. For older duel images without one, require `running 0` and confirm that
 the private listener answers `GET /` with exactly 404 after startup:
 
@@ -395,7 +420,7 @@ docker compose -f docker-compose.yml exec -T duel node -e 'fetch("http://127.0.0
 Recheck duel is running with zero restarts after the other checks before accepting recovery.
 Image rollback does not reverse database migrations, Clerk changes,
 engine/passcode changes or new writes. For the first release after this change, the previous images
-can be VM-built images with no GHCR SHA tag; use `:prev` and the matching release backup for those (only until the first healthy deploy removes them).
+can be VM-built images with no GHCR SHA tag; use `:prev` and the matching release backup for those (until a healthy deploy records a predecessor).
 
 ### Internal signing cutover
 
@@ -782,7 +807,7 @@ Point the DNS A records for `SITE_DOMAIN` and `www.<SITE_DOMAIN>` to the VM IP.
 ssh -i ~/.ssh/hetzner_deploy root@YOUR_VM_IP
 
 apt update && apt upgrade -y
-apt install -y docker.io docker-compose-plugin git
+apt install -y docker.io docker-compose-plugin git curl ca-certificates
 ```
 
 ### Clone the Repo

@@ -19,6 +19,7 @@ Shares group `deploy-production` with [Deploy](deploy.md). It waits for a runnin
 
 Deletes versions of `yugioh-bot-{duel,web,worker,ws,bot}` in GHCR. It keeps:
 
+- all GHCR digests for the running application images
 - all digests from the last ten distinct healthy SHAs in the VM receipt, including old or untagged images reused recently
 - the newest 10 old plain-SHA versions made before 2026-10-21
 - every version with a name tag such as `production`, `production-prev` or a cache tag
@@ -26,7 +27,7 @@ Deletes versions of `yugioh-bot-{duel,web,worker,ws,bot}` in GHCR. It keeps:
 
 ## Depends on
 
-The production VM SSH secrets used by Deploy allow a pinned read of `/var/backups/yugioh-bot/confirmed.json`. Cleanup stops before deletion if it cannot read a valid receipt. Job permission `packages: write` (Actions token). The packages must be public. If a kept manifest cannot be read, the job stops and deletes nothing.
+Cleanup sends the workflow revision’s inspection helper over pinned SSH using the production VM secrets. Under the deploy lock it reads `/var/backups/yugioh-bot/confirmed.json` and inspects Docker. A busy lock, missing predecessor, unresolved cutover, different running IDs or unreadable evidence blocks deletion. The Actions token needs repository read and package write access. The packages must be public. If a kept manifest cannot be read, the job stops and deletes nothing.
 
 ## Run it by hand
 
@@ -48,6 +49,7 @@ Open the run. The log lists the deleted versions per package.
 
 | Sign | Action |
 |---|---|
+| Cleanup suspended | Inspect the latest deployment and `/var/backups/yugioh-bot/cutover-pending`. Confirm a healthy deployment or rollback before retrying. Leave the marker for Deploy to clear. |
 | 403 or 404 on a package | Package is not public or not linked to the repo. Fix in package settings. |
 | Stops on a manifest | A retained version is damaged. Do not delete by hand. Ask the owner. |
 | Rollback tag missing later | Check the VM receipt. Recorded SHAs can roll back by digest even if a tag is missing. |
