@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { authenticatePlayer } from "../stack/login-auth.mjs";
 
@@ -26,9 +27,10 @@ const relayRoute = (context: BrowserContext) => context.addInitScript(port => {
   };
 }, WS_PORT);
 
-const PHONE_COLOR = [210, 110, 20] as const;
-/** The phone's camera is a solid color with a moving block, so a feed that shows it can be told from any other. */
-const phoneCamera = (context: BrowserContext) => context.addInitScript(color => {
+type Color = readonly [number, number, number];
+const PHONE_COLOR: Color = [210, 110, 20], SECOND_PHONE_COLOR: Color = [130, 30, 160], WEBCAM_COLOR: Color = [30, 60, 200];
+/** A camera of one solid color with a moving block, so a feed that shows it can be told from any other. */
+const colorCamera = (context: BrowserContext, color: Color = PHONE_COLOR) => context.addInitScript(color => {
   navigator.mediaDevices.getUserMedia = async () => {
     const canvas = document.createElement("canvas"); canvas.width = 1280; canvas.height = 720;
     const paint = canvas.getContext("2d")!;
@@ -36,45 +38,74 @@ const phoneCamera = (context: BrowserContext) => context.addInitScript(color => 
     draw(); setInterval(draw, 50);
     return canvas.captureStream(20);
   };
-}, PHONE_COLOR.join(","));
+}, color.join(","));
 const noWebcam = (context: BrowserContext) => context.addInitScript(() => {
   navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("No camera", "NotFoundError"); };
   navigator.mediaDevices.enumerateDevices = async () => [];
 });
 
-/** The `<video>` in this element plays the phone's picture. */
-const playsPhone = (page: Page, testId: string) => page.evaluate(([id, color]) => {
+/** The `<video>` in this element plays the picture of this color (the first phone's by default). */
+const playsPhone = (page: Page, testId: string, color: Color = PHONE_COLOR) => page.evaluate(([id, color]) => {
   const video = document.querySelector<HTMLVideoElement>(`[data-testid="${id}"] video`);
   if (!video?.videoWidth) return false;
   const canvas = document.createElement("canvas"); canvas.width = 100; canvas.height = 100;
   const paint = canvas.getContext("2d")!; paint.drawImage(video, 0, 0, 100, 100);
   const [r, g, b] = paint.getImageData(5, 40, 1, 1).data;
-  return Math.abs(r! - color[0]!) + Math.abs(g! - color[1]!) + Math.abs(b! - color[2]!) < 90;
-}, [testId, PHONE_COLOR] as const);
-/** The feed plays the phone and its frames move. */
-async function showsPhone(page: Page, testId: string) {
-  await expect.poll(() => playsPhone(page, testId), { timeout: 60_000, message: `${testId} plays the phone` }).toBe(true);
+  return Math.abs(r! - color[0]) + Math.abs(g! - color[1]) + Math.abs(b! - color[2]) < 90;
+}, [testId, color] as const);
+/** The feed plays this camera and its frames move. */
+async function showsPhone(page: Page, testId: string, color: Color = PHONE_COLOR) {
+  await expect.poll(() => playsPhone(page, testId, color), { timeout: 60_000, message: `${testId} plays rgb(${color})` }).toBe(true);
   const frames = () => page.locator(`[data-testid="${testId}"] video`).evaluate(node => (node as HTMLVideoElement).getVideoPlaybackQuality().totalVideoFrames);
   const before = await frames();
   await expect.poll(frames, { timeout: 20_000 }).toBeGreaterThan(before + 5);
+}
+/** A single blank frame while the stream switches is not a confirmed stop. */
+async function losesPhone(page: Page, testId: string, color: Color = PHONE_COLOR) {
+  let absentSince = 0;
+  await expect.poll(async () => {
+    if (await playsPhone(page, testId, color)) absentSince = 0;
+    else absentSince ||= Date.now();
+    return absentSince !== 0 && Date.now() - absentSince >= 1_000;
+  }, { timeout: 60_000, intervals: [250], message: `${testId} lost rgb(${color})` }).toBe(true);
+}
+/** The stack's ws server. Stopped, it confirms no camera removal. */
+const relayProcess = () => Number(readFileSync(join(test.info().outputDir, "../../ws.pid"), "utf8"));
+/** A table of the Discord Activity: only such a table gives a website player a webcam companion link without the Activity. */
+function markDiscordTable(slug: string) {
+  const Database = createRequire(import.meta.url)("better-sqlite3");
+  const db = new Database(join(test.info().outputDir, "../../phone.sqlite"));
+  try { db.prepare("update remote_tables set discord_instance_id='e2e-instance' where slug=?").run(slug); } finally { db.close(); }
 }
 
 test("the owner's phone is the table camera: gate, duel, lost and back, rematch and lobby with no new scan, revoke, quit; others get nothing", async ({ browser }) => {
   // Set E2E_PHONE_SHOTS to a folder to keep pictures of each step.
   const shots = process.env.E2E_PHONE_SHOTS;
   const shot = async (page: Page, name: string) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
-  const desktop = { viewport: { width: 1440, height: 900 } };
-  const [owner, guest, guestNoCam, phone] = await Promise.all([
+  const desktop = { viewport: { width: 1440, height: 900 } }, handset = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, permissions: ["camera"] };
+  const [owner, guest, guestNoCam, phone, phone2, ownerPc, spectator] = await Promise.all([
     browser.newContext(desktop), browser.newContext(desktop), browser.newContext(desktop),
-    browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, permissions: ["camera"] }),
+    browser.newContext(handset), browser.newContext(handset), browser.newContext(desktop), browser.newContext(desktop),
   ]);
-  const contexts = [owner, guest, guestNoCam, phone];
+  const contexts = [owner, guest, guestNoCam, phone, phone2, ownerPc, spectator];
   try {
-    for (const [context, userId] of [[owner, 101], [guest, 102], [guestNoCam, 102]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, BASE);
+    // `ownerPc` is the owner at a computer with a webcam; `spectator` watches with WebRTC.
+    for (const [context, userId] of [[owner, 101], [ownerPc, 101], [guest, 102], [guestNoCam, 102], [spectator, 105]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, BASE);
     for (const context of contexts) { await noHmr(context); await relayRoute(context); }
-    await noWebcam(owner); await noWebcam(guestNoCam); await phoneCamera(phone);
+    await noWebcam(owner); await noWebcam(guestNoCam); await colorCamera(phone); await colorCamera(phone2, SECOND_PHONE_COLOR); await colorCamera(ownerPc, WEBCAM_COLOR);
     // The guest stands for a Discord Activity viewer: no WebRTC, so every picture reaches them over the relay.
-    await guest.addInitScript(() => { Object.assign(window, { RTCPeerConnection: null }); });
+    await guest.addInitScript(() => {
+      for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+        Object.defineProperty(window, key, { value: null, configurable: true, writable: true });
+      }
+    });
+    // Keep relay fallback from masking a broken LiveKit subscription.
+    // A hidden spectator alone cannot trigger a desktop companion's on-demand LiveKit upload.
+    let allowSpectatorRelay = false;
+    await spectator.routeWebSocket(/\/remote-video(?:\?|$)/, socket => {
+      if (allowSpectatorRelay) socket.connectToServer();
+      else void socket.close();
+    });
 
     const created = await owner.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, visibility: "public", bestOf: 1 } });
     expect(created.status(), await created.text()).toBe(201);
@@ -213,10 +244,50 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await shot(a, "9-lobby-phone-back");
     expect(codes.length, "no new code after the scan").toBe(codesAfterScan);
 
-    // Unpair while the video relay does not answer (the ws server is stopped): the removal is not confirmed, so the PC
-    // keeps the phone, also after a reload, and offers a retry.
-    const relay = Number(readFileSync(join(test.info().outputDir, "../../ws.pid"), "utf8"));
+    // A second phone replaces the first. The video server is silent, so the PC warns directly with the new code.
+    const relay = relayProcess();
     const unconfirmed = a.getByTestId("camera-off-unconfirmed"), retry = unconfirmed.getByRole("button", { name: "Try again" });
+    let replacement: string | null = null;
+    process.kill(relay, "SIGSTOP");
+    try {
+      await a.getByTestId("pair-phone").click(); // "Replace phone"
+      await expect(a.getByTestId("phone-qr")).toBeVisible({ timeout: 30_000 });
+      await expect(unconfirmed).toBeVisible({ timeout: 5_000 });
+      replacement = await a.getByTestId("phone-pair-url").getAttribute("href");
+      await shot(a, "9a-lobby-replace-unconfirmed");
+    } finally { process.kill(relay, "SIGCONT"); }
+    await retry.click({ timeout: 2000 }).catch(() => undefined);
+    await expect(unconfirmed).toHaveCount(0, { timeout: 30_000 });
+    const second = await phone2.newPage();
+    await second.goto(replacement!);
+    await second.getByTestId("phone-link-start").click({ timeout: 60_000 });
+    await showsPhone(a, "lobby-seat-cam-0", SECOND_PHONE_COLOR);
+    await showsPhone(b, "lobby-seat-cam-0", SECOND_PHONE_COLOR);
+    const out = mobile.getByText(/This phone was disconnected|Another camera took over/);
+    await expect(out).toBeVisible({ timeout: 60_000 });
+    await expect(mobile.getByTestId("phone-preview")).toHaveCount(0);
+    // The first phone reloads: it does not take the seat back.
+    await mobile.reload();
+    await expect(mobile.getByTestId("phone-camera-page")).toBeVisible();
+    await mobile.waitForTimeout(8_000);
+    await expect(mobile.getByTestId("phone-preview")).toHaveCount(0);
+    await showsPhone(a, "lobby-seat-cam-0", SECOND_PHONE_COLOR);
+    await showsPhone(b, "lobby-seat-cam-0", SECOND_PHONE_COLOR);
+    await shot(mobile, "9a2-first-phone-after-reload");
+    expect(codes.length, "one new code, from Replace phone").toBe(codesAfterScan + 1);
+
+    // Unpair while the video relay does not answer (the ws server is stopped): the removal is not confirmed, so the PC
+    // keeps the phone, also after a reload, and offers a retry. A table that the player opens then has its webcam.
+    const tableA = slug;
+    const createdB = await ownerPc.request.post("/api/remote", { data: { gameId: "ygo", seatCount: 2, visibility: "public", bestOf: 1 } });
+    expect(createdB.status(), await createdB.text()).toBe(201);
+    const tableB = (await createdB.json()).slug as string;
+    const pc = await ownerPc.newPage();
+    const ownVideo = async () => {
+      await expect(pc.getByTestId("lobby-cam-start")).toBeVisible({ timeout: 60_000 });
+      await pc.getByTestId("lobby-cam-start").click();
+      await showsPhone(pc, "lobby-seat-cam-0", WEBCAM_COLOR);
+    };
     process.kill(relay, "SIGSTOP");
     try {
       await a.getByTestId("lobby-phone-unpair").click();
@@ -226,6 +297,10 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
       await expect(unconfirmed).toBeVisible({ timeout: 60_000 });
       await expect(a.getByTestId("lobby-phone-unpair")).toBeVisible();
       await shot(a, "9b-lobby-revoke-unconfirmed");
+      await pc.goto(`/duels/remote/${tableB}`);
+      await expect(pc.getByTestId("camera-off-unconfirmed")).toContainText(`table ${tableA}`, { timeout: 60_000 });
+      await ownVideo();
+      await shot(pc, "9c-other-table-webcam");
       const again = a.waitForResponse(response => response.url().endsWith("/phone/confirm-removal"), { timeout: 30_000 });
       await retry.click();
       expect((await again).status()).toBe(503);
@@ -235,14 +310,69 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await retry.click({ timeout: 2000 }).catch(() => undefined);
     await expect(unconfirmed).toHaveCount(0, { timeout: 30_000 });
     await expect(a.getByTestId("lobby-phone-unpair")).toHaveCount(0);
-    await expect.poll(() => playsPhone(b, "lobby-seat-cam-0")).toBe(false);
-    await expect(mobile.getByText("This phone was disconnected")).toBeVisible({ timeout: 60_000 });
-    await shot(mobile, "10-phone-revoked");
+    await losesPhone(b, "lobby-seat-cam-0", SECOND_PHONE_COLOR);
+    await expect(second.getByText("This phone was disconnected")).toBeVisible({ timeout: 60_000 });
+    await shot(second, "10-phone-revoked");
+
+    // The other table: the website webcam starts, stops and starts again, for a relay player and a WebRTC spectator.
+    const guestB = await guest.newPage(), watch = await spectator.newPage();
+    expect((await guest.request.post(`/api/remote/${tableB}/seat`, { data: { seat: 1 } })).ok()).toBe(true);
+    expect((await spectator.request.post(`/api/remote/${tableB}/spectate`, { data: {} })).ok()).toBe(true);
+    await Promise.all([guestB.goto(`/duels/remote/${tableB}`), watch.goto(`/duels/remote/${tableB}`), pc.reload()]);
+    const start = pc.getByTestId("lobby-cam-start");
+    await expect(start.or(pc.getByTestId("lobby-cam-stop"))).toBeVisible();
+    if (await start.isVisible()) await start.click();
+    await showsPhone(guestB, "lobby-seat-cam-0", WEBCAM_COLOR);
+    await showsPhone(watch, "spectator-cam-0", WEBCAM_COLOR);
+    for (let round = 1; round <= 2; round++) {
+      await pc.getByTestId("lobby-cam-stop").click();
+      await losesPhone(guestB, "lobby-seat-cam-0", WEBCAM_COLOR);
+      await losesPhone(watch, "spectator-cam-0", WEBCAM_COLOR);
+      await ownVideo();
+      await showsPhone(guestB, "lobby-seat-cam-0", WEBCAM_COLOR);
+      await showsPhone(watch, "spectator-cam-0", WEBCAM_COLOR);
+    }
+    await pc.getByTestId("lobby-cam-stop").click();
+    await losesPhone(guestB, "lobby-seat-cam-0", WEBCAM_COLOR);
+    await pc.close();
+
+    // The Discord webcam companion: its link opened on the phone page goes to the computer page, and stays unused.
+    allowSpectatorRelay = true;
+    markDiscordTable(tableB);
+    const companionLink = async () => {
+      const issued = await ownerPc.request.post(`/api/remote/${tableB}/phone`, { data: { kind: "desktop" } });
+      expect(issued.status(), await issued.text()).toBe(201);
+      return `/duels/remote/${tableB}/cam#pair=${encodeURIComponent((await issued.json()).token)}`;
+    };
+    const link = await companionLink(), wrong = await phone.newPage();
+    await wrong.goto(link);
+    await expect(wrong.getByTestId("desktop-camera-page")).toBeVisible({ timeout: 60_000 });
+    await expect(wrong.getByTestId("desktop-camera-confirm")).toBeVisible();
+    await shot(wrong, "10a-desktop-link-on-phone");
+    await wrong.close();
+    // Start, Stop, and start again with a new link.
+    const companion = await ownerPc.newPage();
+    const runCompanion = async (target: string) => {
+      await companion.goto("about:blank");
+      await companion.goto(`${target}&mode=desktop`);
+      await companion.getByTestId("desktop-camera-confirm").click({ timeout: 60_000 });
+      await showsPhone(guestB, "lobby-seat-cam-0", WEBCAM_COLOR);
+      await showsPhone(watch, "spectator-cam-0", WEBCAM_COLOR);
+    };
+    await runCompanion(link);
+    await companion.getByTestId("desktop-camera-stop").click();
+    await losesPhone(guestB, "lobby-seat-cam-0", WEBCAM_COLOR);
+    await losesPhone(watch, "spectator-cam-0", WEBCAM_COLOR);
+    await runCompanion(await companionLink());
+    await expect(companion.getByTestId("earlier-camera-unconfirmed")).toHaveCount(0);
+    await companion.getByTestId("desktop-camera-stop").click();
+    await losesPhone(guestB, "lobby-seat-cam-0", WEBCAM_COLOR);
+    await Promise.all([companion.close(), guestB.close(), watch.close()]);
 
     // Quit match is final: pair again, duel, quit. The phone does not go to another table.
     // The PC goes back to Webcam and makes no code by itself; choosing Phone gives a new one.
     await expect(a.getByRole("radio", { name: "Webcam" })).toBeChecked({ timeout: 60_000 });
-    expect(codes.length, "no code made by itself").toBe(codesAfterScan);
+    expect(codes.length, "no code made by itself").toBe(codesAfterScan + 1);
     await a.getByRole("radio", { name: "Phone" }).click({ force: true });
     await expect(a.getByTestId("phone-qr")).toBeVisible();
     const again = await a.getByTestId("phone-pair-url").getAttribute("href");
@@ -252,13 +382,46 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await showsPhone(b, "lobby-seat-cam-0");
     await expect(a.getByTestId("ready")).toBeEnabled({ timeout: 60_000 });
     await a.getByTestId("ready").click();
-    await expect(b.getByTestId("ready").or(b.getByTestId("lobby-cam-start")).first()).toBeVisible();
+    await expect(b.getByTestId("lobby-cam-stop").or(b.getByTestId("lobby-cam-start"))).toBeVisible();
     if (await b.getByTestId("lobby-cam-start").isVisible()) await b.getByTestId("lobby-cam-start").click();
     await expect(b.getByTestId("ready")).toBeEnabled({ timeout: 60_000 });
     await b.getByTestId("ready").click();
     await expect(a.getByTestId("start")).toBeEnabled({ timeout: 60_000 });
+    expect((await spectator.request.post(`/api/remote/${slug}/spectate`, { data: {} })).ok()).toBe(true);
+    allowSpectatorRelay = false;
+    const viewer = await spectator.newPage();
+    await viewer.goto(`/duels/remote/${slug}`);
     await a.getByTestId("start").click();
     await showsPhone(b, "feed-0");
+    await showsPhone(viewer, "feed-0");
+
+    await a.getByTestId("log-button").click(); await a.getByTestId("drawer-tab-settings").click();
+    const cameraSwitch = a.getByTestId("camera-switch");
+    await expect(cameraSwitch).toHaveAttribute("aria-checked", "true");
+    process.kill(relay, "SIGSTOP");
+    try {
+      await cameraSwitch.click();
+      await a.waitForTimeout(1_500);
+      await expect(cameraSwitch).toHaveAttribute("aria-checked", "true");
+      await expect(unconfirmed).toBeVisible({ timeout: 30_000 });
+      await expect(cameraSwitch).toHaveAttribute("aria-checked", "true");
+      await shot(a, "10b-camera-off-unconfirmed");
+    } finally { process.kill(relay, "SIGCONT"); }
+    await retry.click({ timeout: 2000 }).catch(() => undefined);
+    await expect(unconfirmed).toHaveCount(0, { timeout: 30_000 });
+    await expect(cameraSwitch).toHaveAttribute("aria-checked", "false");
+    await shot(a, "10c-camera-off");
+    await losesPhone(b, "feed-0");
+    await losesPhone(viewer, "feed-0");
+    await expect(mobile.getByText("This phone was disconnected")).toBeVisible({ timeout: 60_000 });
+    // The phone pairs again in the same duel, with a new code.
+    const renewed = await owner.request.post(`/api/remote/${slug}/phone`, { data: {} });
+    expect(renewed.status(), await renewed.text()).toBe(201);
+    await mobile.goto("about:blank");
+    await mobile.goto(`/duels/remote/${slug}/cam#pair=${encodeURIComponent((await renewed.json()).token)}`);
+    await mobile.getByTestId("phone-link-start").click({ timeout: 60_000 });
+    await showsPhone(b, "feed-0");
+    await showsPhone(viewer, "feed-0");
     const live = await (await owner.request.get(`/api/remote/${slug}`)).json();
     const quit = await owner.request.post(`/api/remote/${slug}/actions`, { data: { baseSeq: live.lastSeq, action: { type: "player.leave", actorSeat: 0, quitMatch: true, idempotencyKey: `e2e-quit-${slug}` } } });
     expect(quit.ok(), await quit.text()).toBe(true);
