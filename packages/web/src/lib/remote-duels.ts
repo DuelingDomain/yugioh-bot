@@ -4,7 +4,7 @@ import { remoteActionSchema, remoteAssert, remoteBestOfSchema, type RemoteTable,
 import { isRemoteDuelAccount } from "@yugidraft/shared/access/remote-duel-users";
 import { isOwnerUser, phoneCameraAllowed } from "@yugidraft/shared/access/owner-access";
 import { signedTransport } from "@yugidraft/shared/internal-auth";
-import { errorResponseBody, log } from "@yugidraft/shared/observability";
+import { errorResponseBody, log, report } from "@yugidraft/shared/observability";
 import { requireWebAccess } from "./web-access";
 import { getDb } from "./db";
 import { broadcaster } from "./notify";
@@ -175,20 +175,19 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
       // The action is committed: a phone problem never turns it into an error.
       try { markPhoneReturn(askedFor, actor.userId); } catch { log("warn", "Phone follow mark skipped", { slug }); }
     }
+    // Camera cleanup (ws relay and video server) never delays the reply. The database part of a revoke is done before it.
+    const { removeQuitPhones, startCleanup } = await import("./remote/phone-server");
     // Quit match ends the camera at once, also while the others play on.
-    if (operation === "actions" && (body.action as { type?: unknown } | undefined)?.type === "player.leave") {
-      const { removeQuitPhones } = await import("./remote/phone-server");
-      await removeQuitPhones(slug, actor.userId).catch(() => log("warn", "Phone participant cleanup pending", { slug }));
-    }
+    if (operation === "actions" && (body.action as { type?: unknown } | undefined)?.type === "player.leave")
+      void removeQuitPhones(slug, actor.userId).catch(error => report(error, { tags: { operation: "phone-cleanup" } }));
     if (operation === "actions" && result.tournamentMatchId && (result.status === "ended" || (body.action as {type?:string})?.type === "undo")) {
       const linked=getDb().prepare(`select t.web_slug from tournaments t join tournament_matches tm on tm.tournament_id=t.id
         where tm.id=? and t.guild_id=?`).get(result.tournamentMatchId,actor.guildId) as {web_slug:string|null}|undefined;
       if (linked?.web_slug) void broadcaster.tournament({kind:"match-updated",slug:linked.web_slug});
     }
     // SQLite phone triggers revoke capabilities in the same transaction as leave/end.
-    // Retry durable SFU cleanup here; failures do not roll back an accepted game action.
-    const { cleanupPhones } = await import("./remote/phone-server");
-    await cleanupPhones(slug).catch(() => log("warn", "Phone participant cleanup pending", { slug }));
+    // Durable SFU cleanup starts here; failures do not roll back an accepted game action.
+    startCleanup(slug);
     // The action is committed and the reply carries the room. A board action does not wait for the ws round trip (up to 2 s when ws is slow):
     // the caller's serial queue sends the next write only after this reply, so waiting here delayed every write behind it. Other viewers get the broadcast as before.
     const publishAt=performance.now();

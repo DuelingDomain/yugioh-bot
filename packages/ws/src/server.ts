@@ -77,9 +77,10 @@ const remoteEvents = remoteAccess ? registerRemoteEventHandlers(io, {
 let videoRelay: ReturnType<typeof attachRemoteVideoRelay> | null = null;
 if (remoteAccess && remoteEvents) {
   const publishTimers = (tables: ReturnType<typeof remoteAccess.sweepMatchTime>) => {
+    // First, for every table that the sweep ended or changed: its cameras that may not publish go now, not at the next
+    // heartbeat. A failed broadcast below holds back none of them.
+    for (const table of tables) videoRelay?.recheck(table.guildId, table.slug);
     for (const table of tables) {
-      // A table that the sweep ended or changed: its cameras that may not publish go now, not at the next heartbeat.
-      videoRelay?.recheck(table.guildId, table.slug);
       remoteEvents.publish(table.slug, table.guildId);
       if (table.status === "ended" && table.endReason === "game" && table.tournamentMatchId) {
         const slug = remoteAccess.tournamentSlug(table.tournamentMatchId, table.guildId);

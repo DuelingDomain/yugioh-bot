@@ -108,12 +108,12 @@ function database() {
  */
 export function preparePhoneSchema() { database(); }
 /**
- * Before a remote write, when the startup preparation failed: try again. It never stops the write. Phone pairing stays
- * closed until this succeeds, because every phone path prepares the schema before it does anything.
+ * Before a remote write, when the startup preparation failed: try again. It never stops the write. Until it succeeds
+ * there is no phone pairing and no follow, so an older trigger has no new follow to act on.
  */
-export function retryPhoneSchema() {
-  if (schemaPrepared) return;
-  try { database(); } catch (error) { report(error, { tags: { operation: "phone-schema" } }); }
+export function retryPhoneSchema(): boolean {
+  if (schemaPrepared) return true;
+  try { database(); return true; } catch (error) { report(error, { tags: { operation: "phone-schema" } }); return false; }
 }
 export function phoneConfig() {
   remoteAssert(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET, "Phone video is not configured", 503, "LIVEKIT_UNAVAILABLE");
@@ -148,6 +148,13 @@ export async function cleanupPhones(slug:string) {
     try {await sdk.removeParticipant(room,identity,{revokeTokenTs:BigInt(Math.ceil(p.device_expires_at/1000))});}catch(e){ignoreMissing(e);}
     db.prepare("UPDATE remote_phone_pairs SET cleanup_pending=0 WHERE id=?").run(p.id);
   }));
+}
+/**
+ * For a request that only found the work (a table action, a poll, a new link): camera cleanup never delays or fails it.
+ * The relay call goes at once; pending rows are retried by the cleanup loop.
+ */
+export function startCleanup(slug: string) {
+  void cleanupPhones(slug).catch(error => report(error, { tags: { operation: "phone-cleanup" } }));
 }
 /** The tables of one rematch chain around `slug`, as far as this user's pairs touch it. Other tables are not in it. */
 function chainSlugs(db: ReturnType<typeof database>, userId: number, slug: string) {
@@ -218,7 +225,7 @@ const isDiscordTable = (slug: string) => !!database().prepare("SELECT 1 FROM rem
 /** `follow`: the link continues an older phone pair. It has no short code, ends with the follow window and keeps the first scan's 12 hours. */
 export async function issuePhone(room: RemoteRoom, userId: number, options: IssueOptions = {}) {
   const pair = insertPair(room, userId, options);
-  await cleanupPhones(room.slug);
+  startCleanup(room.slug);
   return pair;
 }
 type IssueOptions = { kind?: PairKind; deviceId?: string; allowDesktop?: boolean; follow?: { of: string; until: number; deviceExpiresAt: number } };
@@ -308,6 +315,8 @@ export type PhoneFollow = { state: "idle" } | { state: "pair"; slug: string; tok
  */
 export async function followPhonePair(slug: string, deviceToken: unknown): Promise<PhoneFollow | null> {
   const claims = typeof deviceToken === "string" ? verifyRemotePhoneToken("device", deviceToken, secret()) : null;
+  // The phone waits; it asks again.
+  if (claims && !retryPhoneSchema()) return { state: "idle" };
   const db = database(); const now = Date.now();
   const old = claims?.slug === slug ? db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND slug=?").get(claims.id, slug) as Pair | undefined : undefined;
   if (!old || JSON.stringify(claimsFor(old, old.device_expires_at)) !== JSON.stringify(claims)) { invalid(); throw new Error("unreachable"); }
@@ -335,7 +344,7 @@ export async function followPhonePair(slug: string, deviceToken: unknown): Promi
     const pair = insertPair(room, root.user_id, { follow: { of: root.id, until: target.until, deviceExpiresAt: root.device_expires_at } });
     return { state: "pair", slug: target.slug, token: pair.token };
   }).immediate();
-  if (result?.state === "pair") await cleanupPhones(result.slug);
+  if (result?.state === "pair") startCleanup(result.slug);
   return result;
 }
 /**
@@ -409,7 +418,7 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
   // No `await` after this read: a Revoke, Leave, Quit, camera choice, idle close or lost owner rule that came in wins.
   if (!phonePairMayPublish(db, p.id)) {
     db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=?").run(p.id);
-    await cleanupPhones(slug).catch(() => undefined); // Pending rows are retried by the cleanup loop.
+    startCleanup(slug);
     return invalid();
   }
   return { url:c.url, token:jwt, room:`remote-${slug}`, seat:p.seat, userId:p.user_id, guildId:p.guild_id, id:p.id, kind:p.kind ?? "phone",
@@ -456,9 +465,8 @@ export function startPhoneCleanup() {
   if(process.env.REMOTE_DUELS!=="1" || !process.env.LIVEKIT_URL)return;
   const root=globalThis as typeof globalThis & {[janitorKey]?:ReturnType<typeof setInterval>};
   if(root[janitorKey])return;
-  let running=false;
+  let listing=false;
   root[janitorKey]=setInterval(async()=>{
-    if(running)return;running=true;
     try{
       const db=database(),now=Date.now();
       db.prepare(`UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END
@@ -469,24 +477,23 @@ export function startPhoneCleanup() {
       // A user taken off the owner list loses the phone even when it asks for nothing.
       for(const {user_id} of db.prepare("SELECT user_id FROM remote_phone_pairs WHERE revoked=0 AND kind='phone' UNION SELECT user_id FROM remote_phone_modes WHERE mode='phone'").all() as {user_id:number}[])
         if(!phoneCameraAllowed(user_id))dropPhones(db,user_id);
-      // OSS 1.13 does not enforce revokeTokenTs. Rejoined revoked identities remain untrusted
-      // to subscribers and are removed again here, including server-refreshed JWTs.
-      const revoked=db.prepare("SELECT * FROM remote_phone_pairs WHERE revoked=1 AND used_at IS NOT NULL").all() as Pair[];
-      const rooms=new Map<string,Set<string>>();
-      for(const p of revoked){
-        if(!rooms.has(p.slug)){
-          try {rooms.set(p.slug,new Set((await service().listParticipants(`remote-${p.slug}`)).map(v=>v.identity)));}
-          // A room that cannot be listed is tried again at the next tick; the others and the cleanup below still run.
-          catch{rooms.set(p.slug,new Set());}
-        }
-        if(rooms.get(p.slug)!.has(phoneIdentity(p.id)))db.prepare("UPDATE remote_phone_pairs SET cleanup_pending=1 WHERE id=?").run(p.id);
-      }
       // Remembered PCs that ran out or were forgotten a day ago are gone for good.
       db.prepare("DELETE FROM remote_camera_devices WHERE expires_at<=? OR revoked_at<=?").run(now,now-24*60*60_000);
-      const slugs=db.prepare("SELECT DISTINCT slug FROM remote_phone_pairs WHERE cleanup_pending=1").all() as {slug:string}[];
-      await cleanupTables(slugs.map(row=>row.slug));
+      // The pending rows first and on every tick: a slow or failed room holds back no other table.
+      for(const {slug} of db.prepare("SELECT DISTINCT slug FROM remote_phone_pairs WHERE cleanup_pending=1").all() as {slug:string}[])startCleanup(slug);
+      if(listing)return;listing=true;
+      try{
+        // OSS 1.13 does not enforce revokeTokenTs. Rejoined revoked identities remain untrusted
+        // to subscribers and are removed again here, including server-refreshed JWTs.
+        const revoked=db.prepare("SELECT * FROM remote_phone_pairs WHERE revoked=1 AND used_at IS NOT NULL").all() as Pair[];
+        await Promise.allSettled([...new Set(revoked.map(p=>p.slug))].map(async slug=>{
+          const present=new Set((await service().listParticipants(`remote-${slug}`)).map(v=>v.identity));
+          const back=revoked.filter(p=>p.slug===slug&&present.has(phoneIdentity(p.id)));
+          for(const p of back)db.prepare("UPDATE remote_phone_pairs SET cleanup_pending=1 WHERE id=?").run(p.id);
+          if(back.length)startCleanup(slug);
+        }));
+      }finally{listing=false;}
     }catch{ /* Durable pending rows are retried at the next tick. No capabilities are logged. */ }
-    finally{running=false;}
   },15_000);
   root[janitorKey].unref();
 }
@@ -541,7 +548,7 @@ export async function rememberCameraDevice(deviceToken: unknown, label: unknown)
     const extra = (db.prepare("SELECT id FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL ORDER BY last_seen_at DESC LIMIT -1 OFFSET ?").all(p.user_id, MAX_CAMERA_DEVICES) as { id: string }[]).map(r => r.id);
     if (extra.length) { db.prepare(`UPDATE remote_camera_devices SET revoked_at=? WHERE id IN (${extra.map(() => "?").join(",")})`).run(now, ...extra); dropped = revokeDevicePairs(db, extra); }
   })();
-  await cleanupTables(dropped);
+  dropped.forEach(startCleanup); // The new credential reaches its PC also when the video server is down.
   return { credential: `${CAMERA_DEVICE_PREFIX}${id}.${key}`, id, label: name, expiresAt: now + CAMERA_DEVICE_TTL_MS };
 }
 export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
@@ -604,14 +611,15 @@ export async function claimCameraDevice(credential: unknown, liveToken?: unknown
   // 30 s grace: a camera that just used its link is still joining the room. No grace when this PC's camera is live on
   // another table: it left this one, so only the room list counts and a quick switch back gets a new link at once.
   return offerSeatCamera(db, { slug: seat.slug, userId: device.user_id, guildId: device.guild_id, now, deviceId: device.id,
-    taken: current => current.device_id !== device.id, joinGraceMs: live ? 0 : 30_000 });
+    taken: current => current.device_id !== device.id, joinGraceMs: live ? 0 : 30_000,
+    allowed: () => !!db.prepare("SELECT 1 FROM remote_camera_devices WHERE id=? AND revoked_at IS NULL AND expires_at>?").get(device.id, Date.now()) });
 }
 /**
  * The camera of one seat that wants the webcam: "connected" while a camera is there, the unused link, or a new desktop link.
- * `taken`: this pair belongs to another camera, which is never replaced.
+ * `taken`: this pair belongs to another camera, which is never replaced. `allowed`: whoever asks may still have a link.
  */
 async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: string; userId: number; guildId: string; now: number;
-  deviceId?: string; taken: (current: Pair) => boolean; joinGraceMs: number }): Promise<CameraClaim> {
+  deviceId?: string; taken: (current: Pair) => boolean; joinGraceMs: number; allowed: () => boolean }): Promise<CameraClaim> {
   const { slug, userId, guildId, now } = target;
   const currentPair = () => db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(slug, userId, now) as Pair | undefined;
   const current = currentPair();
@@ -626,8 +634,10 @@ async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: 
   }
   // Two windows with one credential get the same unused link while it is valid (the token is a pure signature of the row).
   if (current && !current.used_at && current.expires_at > now) return { state: "pair", slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
-  // The checks and the insert are one write transaction: another process can have saved No camera or ended the seat.
+  // The checks and the insert are one write transaction: another process can have saved No camera, ended the seat or
+  // forgotten this PC.
   const pair = db.transaction(() => {
+    if (!target.allowed()) return "idle" as const;
     if (currentPair()?.id !== current?.id || !wantsWebcam(db, slug, userId)) return "busy" as const;
     let room: RemoteRoom;
     try { room = createRemoteDuelService(getDb()).get(slug, guildId, userId); } catch { return "idle" as const; }
@@ -637,7 +647,7 @@ async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: 
   }).immediate();
   if (pair === "busy") return { state: "busy", slug };
   if (pair === "idle") return { state: "idle" };
-  await cleanupPhones(slug);
+  startCleanup(slug);
   return { state: "pair", slug, token: pair.token, expiresAt: pair.expiresAt };
 }
 /**
@@ -655,7 +665,8 @@ export async function followCameraPair(liveToken: unknown): Promise<CameraClaim>
   if (!wantsWebcam(db, seat.slug, p.user_id)) return { state: "busy", slug: seat.slug };
   // No join grace: this tab is live on another table, so a pair here counts only while its camera is in the room.
   return offerSeatCamera(db, { slug: seat.slug, userId: p.user_id, guildId: p.guild_id, now, deviceId: p.device_id ?? undefined,
-    taken: current => current.kind !== "desktop" || (!!current.device_id && current.device_id !== p.device_id), joinGraceMs: 0 });
+    taken: current => current.kind !== "desktop" || (!!current.device_id && current.device_id !== p.device_id), joinGraceMs: 0,
+    allowed: () => !!db.prepare("SELECT 1 FROM remote_phone_pairs WHERE id=? AND revoked=0").get(p.id) });
 }
 /** The live camera pair behind a device token (the companion holds it after it connected). */
 function livePair(deviceToken: unknown): Pair {
@@ -738,7 +749,11 @@ export async function revokeCameraDevices(userId: number, id?: string) {
   const db = database(); const now = Date.now();
   const ids = (db.prepare(`SELECT id FROM remote_camera_devices WHERE user_id=? AND revoked_at IS NULL${id ? " AND id=?" : ""}`).all(...(id ? [userId, id] : [userId])) as { id: string }[]).map(r => r.id);
   if (!ids.length) return 0;
-  db.prepare(`UPDATE remote_camera_devices SET revoked_at=? WHERE id IN (${ids.map(() => "?").join(",")})`).run(now, ...ids);
-  for (const slug of revokeDevicePairs(db, ids)) await cleanupPhones(slug);
+  let slugs: string[] = [];
+  db.transaction(() => {
+    db.prepare(`UPDATE remote_camera_devices SET revoked_at=? WHERE id IN (${ids.map(() => "?").join(",")})`).run(now, ...ids);
+    slugs = revokeDevicePairs(db, ids);
+  }).immediate();
+  await cleanupTables(slugs);
   return ids.length;
 }
