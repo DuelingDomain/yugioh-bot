@@ -4,16 +4,16 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), whileRoom: null as null | (() => Promise<unknown>) }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), whileRoom: null as null | (() => Promise<unknown>), failRoom: "" }));
 vi.mock("@/lib/session-identity", async () => (await import("./fixtures/session")).sessionFixture(state.auth));
 vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unused/bot.sqlite" }));
 vi.mock("@/lib/remote/spectator-server", () => ({ makeRoomForPlayer: async () => { const during = state.whileRoom; state.whileRoom = null; await during?.(); } }));
 vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof import("livekit-server-sdk")>(),
-  RoomServiceClient: class { async updateParticipant() {} async removeParticipant() {} async listParticipants() { return []; } } }));
+  RoomServiceClient: class { async updateParticipant(room: string) { if (room === state.failRoom) throw new Error("video server down"); } async removeParticipant() {} async listParticipants() { return []; } } }));
 
 const GUILD = "phone-guild";
 beforeEach(() => {
-  vi.resetModules(); state.auth.mockReset();
+  vi.resetModules(); state.auth.mockReset(); state.failRoom = "";
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
   seedIdentity(state.db, { guildId: GUILD, userId: 202, playerId: 2, name: "Kaiba" });
@@ -275,6 +275,26 @@ it("Quit match stops the phone at once, also while the others play on", async ()
   expect(state.db!.prepare("select revoked from remote_phone_pairs where slug=? and used_at is not null").pluck().all(slug)).toEqual([1]);
   expect((await post(slug, { device: camera.device })).status).toBe(401);
   expect(calls).toContainEqual(["/internal/remote/video-revoked", { slug, guildId: GUILD }]);
+}, 30_000);
+
+it("a video server failure at one table holds back no relay call for another", async () => {
+  signIn(101);
+  const { phone, paired } = await harness();
+  const first = await paired();
+  const second = await paired();
+  const rechecked: string[] = [];
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (new URL(url).pathname === "/internal/remote/video-revoked") rechecked.push(JSON.parse(init.body).slug);
+    return new Response(null, { status: 204 });
+  });
+  const noCamera = (slug: string) => phone.PATCH(json(`/api/remote/${slug}/phone`, "PATCH", { mode: "manual" }), ctx(slug));
+  state.failRoom = `remote-${first.slug}`;
+  await noCamera(first.slug); // Its cleanup stays pending and is tried again with the next one.
+  rechecked.length = 0;
+  await noCamera(second.slug);
+  expect(rechecked).toContain(second.slug);
+  expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=?").pluck().all(second.slug)).toEqual([0]);
 }, 30_000);
 
 it("a followed camera without a recorded consent, as another process could grant it, gets no video", async () => {
