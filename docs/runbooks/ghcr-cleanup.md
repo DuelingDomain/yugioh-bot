@@ -19,14 +19,15 @@ Shares group `deploy-production` with [Deploy](deploy.md). It waits for a runnin
 
 Deletes versions of `yugioh-bot-{duel,web,worker,ws,bot}` in GHCR. It keeps:
 
-- the newest 10 `release-<sha>` versions;
-- the newest 10 old plain-SHA versions made before 2026-10-21;
-- every version with a name tag such as `prod`, `prev` or a cache tag;
+- all GHCR digests for the running application images
+- all digests from the last ten distinct healthy SHAs in the VM receipt, including old or untagged images reused recently
+- the newest 10 old plain-SHA versions made before 2026-10-21
+- every version with a name tag such as `production`, `production-prev` or a cache tag
 - anything younger than 7 days.
 
 ## Depends on
 
-Job permission `packages: write` (Actions token). The packages must be public. If a kept manifest cannot be read, the job stops and deletes nothing.
+Cleanup sends the workflow revision’s inspection helper over pinned SSH using the production VM secrets. Under the deploy lock it reads `/var/backups/yugioh-bot/confirmed.json` and inspects Docker. A busy lock, missing predecessor, unresolved cutover, different running IDs or unreadable evidence blocks deletion. The Actions token needs repository read and package write access. The packages must be public. If a kept manifest cannot be read, the job stops and deletes nothing.
 
 ## Run it by hand
 
@@ -34,7 +35,7 @@ Job permission `packages: write` (Actions token). The packages must be public. I
 gh workflow run ghcr-cleanup.yml -R DuelingDomain/yugioh-bot
 ```
 
-Local checks: `node --test scripts/ci/ghcr-cleanup.test.mjs`.
+Local checks: `node --test scripts/ci/release-safety.test.mjs`.
 
 ## Check it worked
 
@@ -48,9 +49,10 @@ Open the run. The log lists the deleted versions per package.
 
 | Sign | Action |
 |---|---|
+| Cleanup suspended | Inspect the latest deployment and `/var/backups/yugioh-bot/cutover-pending`. Confirm a healthy deployment or rollback before retrying. Leave the marker for Deploy to clear. |
 | 403 or 404 on a package | Package is not public or not linked to the repo. Fix in package settings. |
 | Stops on a manifest | A retained version is damaged. Do not delete by hand. Ask the owner. |
-| Rollback tag missing later | The SHA was older than the 10 kept. Rebuild by deploying that SHA. |
+| Rollback tag missing later | Check the VM receipt. Recorded SHAs can roll back by digest even if a tag is missing. |
 
 Health: last scheduled run 10-18, success. The next run is due Sunday 10-25.
 
