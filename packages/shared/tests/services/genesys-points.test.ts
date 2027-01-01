@@ -413,6 +413,11 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
     const [pointed, unpointed] = [list.data[0], list.data[750]];
     const own = pointed.misc_info[0].genesys_points!;
     const art = (id: number) => ({ ...pointed.card_images[0], id });
+    // Cards that the engine does not know at the publication. The API main of Barrel Dragon is an alternate art.
+    const barrel = { ...JSON.parse(readFileSync(new URL("../fixtures/card-artworks.json", import.meta.url), "utf8"))[0], misc_info: [{}] };
+    const provisional = { ...sourceCard(101_303_084), name: "Mercurium the Living Quicksilver" };
+    const split = { ...sourceCard(30_010), card_images: [art(30_010), art(30_011)] };
+    list.data.push(barrel, provisional, split);
     // The API names the pointed card by an alternate passcode. One more card has a passcode without an image.
     list.data[0] = { ...pointed, id: 20_001, card_images: [art(20_001)] };
     list.data.push({ ...sourceCard(21_000), card_images: [art(20_000)] });
@@ -425,8 +430,8 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
 
     await serve(new Map(), () => list.data).syncGenesysPoints();
     expect(points([20_001, 20_000, 21_000])).toEqual([own, 0, 0]);
-    // A new main of the same card keeps the points.
-    await lookup(engine, list.data[0]);
+    // A new main of the same card keeps the points, also when the response does not name the listed passcode.
+    await lookup(engine, { ...pointed, card_images: [art(1)] });
     expect(points([1, 20_001])).toEqual([own, own]);
 
     // A response that names the pointed card's artwork as the passcode of another card does not move it.
@@ -450,6 +455,28 @@ describe("Genesys points snapshots", { timeout: 60_000 }, () => {
     expect(points([1, 20_001, 20_003, 751])).toEqual([own, own, 0, 0]);
     // The moved row takes the points of its new family.
     expect(db.prepare("select genesys_points as points from card_catalog where ygoprodeck_id = 20003").get()).toEqual({ points: 0 });
+
+    // The engine now knows the cards. The whole family moves to the new main; it stays one card with its points.
+    const later = new Map([...current, [81_480_460, { name: "Barrel Dragon", type: 33 }],
+      [22_984_000, { name: provisional.name, type: 33 }]]);
+    const count = () => createGenesysPointsReader(db).cardCount();
+    const cards = count();
+    await lookup(later, barrel);
+    await lookup(later, { ...provisional, id: 22_984_000, card_images: [art(22_984_000), art(101_303_084)] });
+    expect(count()).toBe(cards);
+    expect(points([81_480_460, 81_480_461, 22_984_000, 101_303_084])).toEqual([0, 0, 0, 0]);
+    await serve(later, () => list.data).syncGenesysPoints();
+
+    // A refused response does not hide the stored card.
+    const refused = await lookup(later, { ...unpointed, card_images: [art(1)] });
+    expect(refused.main.map((card) => card.name)).toEqual([unpointed.name]);
+    expect(points([1, 751])).toEqual([own, 0]);
+
+    // A family that is already split in the database does not block the list, which repairs it.
+    db.prepare("update card_artworks set card_id = 30011, is_main = 1 where artwork_id = 30011").run();
+    const whole = count();
+    await serve(later, () => list.data).syncGenesysPoints();
+    expect([count(), points([30_010, 30_011])]).toEqual([whole - 1, [0, 0]]);
   });
 
   it("changes no stored card before it accepts the first list", async () => {

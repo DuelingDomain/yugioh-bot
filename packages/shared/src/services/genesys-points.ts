@@ -119,15 +119,34 @@ export function parseGenesysPointsSnapshot(payload: unknown, options: GenesysSna
   return { ...snapshot, effectiveDate };
 }
 
+/**
+ * The cards of the active list, counted as the new list groups them: a card that is stored as two families counts
+ * once. Else one split family rejects every later list of the same size.
+ */
+function activeCardCount(db: Database.Database, listedCard: (code: number) => number | undefined): number {
+  const rows = db.prepare(`select c.ygoprodeck_id as code, coalesce(a.card_id, c.ygoprodeck_id) as family
+    from card_catalog c join genesys_points_meta m on m.id = 1 and c.genesys_revision = m.revision
+    left join card_artworks a on a.artwork_id = c.ygoprodeck_id`).all() as { code: number; family: number }[];
+  const cards = new Map<number, number>();
+  for (const { code, family } of rows) {
+    const card = listedCard(family) ?? listedCard(code);
+    // A family that the list does not name counts alone.
+    if (card !== undefined) cards.set(family, card); else if (!cards.has(family)) cards.set(family, -family);
+  }
+  return new Set(cards.values()).size;
+}
+
 /** The list must not be older than the active one, or come from a smaller card catalog. */
-function assertPublishableList(db: Database.Database, snapshot: GenesysPointsSnapshot, expectedRevision?: string): void {
+function assertPublishableList(db: Database.Database, snapshot: GenesysPointsSnapshot,
+  listedCard: (code: number) => number | undefined, expectedRevision?: string): void {
   const active = createGenesysPointsReader(db);
   const previous = active.list();
   if (previous && (snapshot.effectiveDate < previous.effectiveDate
     || (snapshot.revision !== previous.revision && snapshot.effectiveDate <= previous.effectiveDate))) {
     invalid("unverified points mapping would replace a newer list");
   }
-  const minimumCards = Math.ceil(active.cardCount() * (expectedRevision === snapshot.revision ? VERIFIED_CARD_COUNT_RATIO : 1));
+  const minimumCards = Math.ceil(activeCardCount(db, listedCard)
+    * (expectedRevision === snapshot.revision ? VERIFIED_CARD_COUNT_RATIO : 1));
   if (snapshot.cards.length < minimumCards) invalid("incomplete card list");
 }
 
@@ -177,12 +196,18 @@ export function publishGenesysPointsSnapshot(db: Database.Database, snapshot: Ge
   canonicalId: (code: number) => number;
   expectedRevision?: string;
   applyFamilies?: () => void;
+  /** The card of the list that has this code, also by engine identity. Default: the codes that the list names. */
+  listedCard?: (code: number) => number | undefined;
   /** `genesysSyncGeneration` from before the request. Publishing takes the next generation for the batches. */
   seenGeneration?: number;
 }): GenesysPointsList {
+  // Built before the transaction, which holds the write lock.
+  const named = options.listedCard ? undefined : new Map(snapshot.cards.flatMap((card) =>
+    [card.id, ...card.artworkIds].map((code) => [code, card.id] as const)));
+  const listedCard = options.listedCard ?? ((code: number) => named!.get(code));
   return db.transaction(() => {
     // Another process may have published while this request was in flight.
-    assertPublishableList(db, snapshot, options.expectedRevision);
+    assertPublishableList(db, snapshot, listedCard, options.expectedRevision);
     if (options.seenGeneration !== undefined) assertGenesysSync(db, options.seenGeneration);
     options.applyFamilies?.();
     // One query for all families: a lookup per code would keep the write lock longer.

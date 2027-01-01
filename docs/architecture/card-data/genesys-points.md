@@ -59,12 +59,18 @@ A code can be a passcode, an artwork, an engine main or a stored parent. Each ru
 about points first finds the family of the code: the engine main when the engine
 knows the code, else the engine main of its stored parent.
 
-- An ordinary card lookup (also in short batches) puts a code on a card, or moves
-  it there, only when both are one family or the list gives both the same points.
-- A family keeps its published points when it gets a new main.
-- In a sync, a stored artwork link does not join a card to a family that the list
-  gives other points.
+- An ordinary card lookup (also in short batches) does not join two cards that
+  the list has as two. Only a publication does that.
+- When the engine, or the response, shows that a new main is the same card, the
+  whole family moves to it and keeps its points. A lookup that may write nothing
+  still returns the stored card.
+- In a sync, a stored artwork link does not join two cards of the list. Stored
+  families that the list has as one card join.
 - Each passcode in the list gets points, also one without an image of its own.
+
+The publication rejects a list with fewer cards than the active one. It counts
+the active cards as the new list groups them, so a card that is stored as two
+families counts once and does not block later lists.
 
 ## Scheduling
 
