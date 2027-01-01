@@ -89,3 +89,6 @@
 :global(html[data-duelcam-theme]) :is(.resolution, .hint), :global(html[data-duelcam-theme]) .dialog .choices b { color: var(--dc-ink2); }
 :global(html[data-duelcam-theme]) :is(.scan, .primary), :global(html[data-duelcam-theme]) .dialog .primary, :global(html[data-duelcam-theme]) .pairing[data-short] > .modes > button.modeOn { color: var(--dc-on-accent); }
 :global(html[data-duelcam-theme]) .pairing .modes { border-color: var(--dc-solid-edge); }
+/* A camera removal that the server has not confirmed: one line over the lobby or the table, with the retry. */
+.unremoved { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 1000; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px); padding: 10px 14px; border-radius: 10px; border: 1px solid #a8455c; background: #2a1420; color: #f4d6dd; font-size: 14px; }
+.unremoved button { flex: none; padding: 6px 12px; border-radius: 8px; border: 1px solid #a8455c; background: transparent; color: inherit; font: inherit; cursor: pointer; }

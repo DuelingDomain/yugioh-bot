@@ -202,8 +202,20 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
     await shot(a, "9-lobby-phone-back");
     expect(codes.length, "no new code after the scan").toBe(codesAfterScan);
 
-    // Revoke ends it: the phone is no camera any more.
-    expect((await owner.request.delete(`/api/remote/${slug}/phone`)).ok()).toBe(true);
+    // Unpair ends it. First the server does the revoke but says it is not confirmed: the PC keeps the phone and offers a retry.
+    await a.route(`**/api/remote/${slug}/phone`, async route => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      await route.fetch();
+      await route.fulfill({ status: 503, json: { error: "Not confirmed", code: "PHONE_REVOKE_UNCONFIRMED" } });
+    }, { times: 1 });
+    await a.getByTestId("lobby-phone-unpair").click();
+    const unconfirmed = a.getByTestId("camera-off-unconfirmed");
+    await expect(unconfirmed).toBeVisible();
+    await a.waitForTimeout(3000); // Two roster reads later the phone is still shown as the camera.
+    await expect(a.getByTestId("lobby-phone-unpair")).toBeVisible();
+    await shot(a, "9b-lobby-revoke-unconfirmed");
+    await unconfirmed.getByRole("button", { name: "Try again" }).click();
+    await expect(unconfirmed).toHaveCount(0);
     await expect.poll(() => playsPhone(b, "lobby-seat-cam-0")).toBe(false);
     await expect(mobile.getByText("This phone was disconnected")).toBeVisible({ timeout: 60_000 });
     await shot(mobile, "10-phone-revoked");

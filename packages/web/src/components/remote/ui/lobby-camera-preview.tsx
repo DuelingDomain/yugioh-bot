@@ -668,8 +668,7 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
   async function unpair() {
     setBusy(true); setError("");
     try {
-      const response = await fetch(api, { method: "DELETE" });
-      if (!response.ok) throw new Error((await response.json()).error);
+      if (!await hub.removeCamera(() => fetch(api, { method: "DELETE" }), () => void unpair())) return;
       setPair(null); onPairChange?.(null); hub.clearPhoneScan("Phone pairing revoked"); await hub.refreshPhones(); onUnpaired();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not unpair the phone"); }
     finally { setBusy(false); }
@@ -860,15 +859,12 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
         // A code that nobody scanned still holds the seat for the phone, so it is cancelled like a paired phone. A code
         // that the panel is still making lands first, then goes with it.
         await issuing.current.catch(() => undefined);
-        const gone = await fetch(`/api/remote/${slug}/phone`, { method: "DELETE" });
-        if (!gone.ok) throw new Error("Could not leave phone mode");
+        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }), () => void choose(next))) return;
         setIssued(null);
         hub.clearPhoneScan();
-        const response = await fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) });
-        if (!response.ok) throw new Error("Could not select webcam mode");
+        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) }), () => void choose(next))) return;
       } else if (next === "manual") {
-        const response = await fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "manual" }) });
-        if (!response.ok) throw new Error("Could not select no camera");
+        if (!await hub.removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "manual" }) }), () => void choose(next))) return;
         // No camera still joins table video receive-only, so this player sees the opponents.
         if (!room.solo) await hub.receivePhone();
       }
