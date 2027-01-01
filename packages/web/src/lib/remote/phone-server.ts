@@ -13,7 +13,9 @@ import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
 import { isOwnerUser } from "@/lib/owner-access";
 
-const cleaningKey = Symbol.for("yugidraft.remote-phone-cleaning");
+const runningKey = Symbol.for("yugidraft.remote-phone-cleaning");
+/** Three relay tries of a player's own revoke fit in about 2 seconds. */
+const RELAY_TRIES = 3, RELAY_TIMEOUT_MS = 600, RELAY_RETRY_MS = 100;
 /** `phone`: the QR / code camera page. `desktop`: the browser webcam companion that the DuelCam Activity opens (2-minute link, no code). */
 export type PairKind = "phone" | "desktop";
 type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_to: string | null; consent_slug: string | null };
@@ -128,35 +130,57 @@ export const phoneIdentity = (id: string) => `remote-phone-${id}`;
 function claimsFor(p: Pair, expiresAt: number): RemotePhoneClaims {
   return { id: p.id, slug: p.slug, guildId: p.guild_id, userId: p.user_id, seat: p.seat, expiresAt };
 }
-/** The ws relay closes its cameras that may not publish any more, and drops their pictures. Its heartbeat is the fallback. */
-async function notifyVideoRevoked(slug: string, guildId: string) {
+/**
+ * The ws relay closes its cameras that may not publish any more, and drops their pictures. Its heartbeat is the fallback.
+ * True when the relay answered, or when there is none to ask.
+ */
+async function notifyVideoRevoked(slug: string, guildId: string): Promise<boolean> {
   const url = process.env.WS_INTERNAL_URL, key = process.env.WS_INTERNAL_SECRET;
-  if (!url || !key) return;
-  const result = await signedTransport({ url, secret: key, purpose: "ws-broadcast", timeoutMs: 2000 })
+  if (!url || !key) return true;
+  const result = await signedTransport({ url, secret: key, purpose: "ws-broadcast", timeoutMs: RELAY_TIMEOUT_MS })
     .post("/internal/remote/video-revoked", JSON.stringify({ slug, guildId }));
   if (!result.ok) log("warn", "Remote video relay recheck unavailable", { status: result.status });
+  return result.ok;
 }
-/** Cleanup in progress per pair id, shared by every module instance of this web process (routes and the cleanup loop). */
-const cleaning: Map<string, Promise<void>> = ((globalThis as { [cleaningKey]?: Map<string, Promise<void>> })[cleaningKey] ??= new Map());
+/** Steps in progress per pair, shared by every module instance of this web process (routes and the cleanup loop). */
+const running: Map<string, Promise<unknown>> = ((globalThis as { [runningKey]?: Map<string, Promise<unknown>> })[runningKey] ??= new Map());
+/** A second caller joins the step that runs. A finished step, failed or not, is gone, so the next caller starts anew. */
+function joined<T>(step: string, work: () => Promise<T>): Promise<T> {
+  const current = running.get(step) as Promise<T> | undefined;
+  if (current) return current;
+  const next = work().finally(() => running.delete(step));
+  running.set(step, next);
+  return next;
+}
+const relayRecheck = (p: Pair) => joined(`relay:${p.id}`, () => notifyVideoRevoked(p.slug, p.guild_id));
+const videoRemoval = (p: Pair) => joined(`video:${p.id}`, async () => {
+  const sdk=service();const room=`remote-${p.slug}`;const identity=phoneIdentity(p.id);
+  const ignoreMissing=(e:unknown)=>{if((e as {status?:number}).status!==404 && (e as {code?:string}).code!=="not_found")throw e;};
+  try {await sdk.updateParticipant(room,identity,{permission:{canPublish:false,canSubscribe:false,canPublishData:false}});}catch(e){ignoreMissing(e);}
+  // Future cutoff also covers LiveKit-refreshed tokens minted during this device session.
+  try {await sdk.removeParticipant(room,identity,{revokeTokenTs:BigInt(Math.ceil(p.device_expires_at/1000))});}catch(e){ignoreMissing(e);}
+});
+const cleanupDone = (p: Pair) => database().prepare("UPDATE remote_phone_pairs SET cleanup_pending=0 WHERE id=?").run(p.id);
 /**
- * The one cleanup of a revoked pair: the ws relay recheck, then the SFU. A second caller joins the running work instead of
- * starting another. Revocation is durable before this, and a failure leaves the row pending, so a later call tries again.
+ * The one cleanup of a revoked pair, in two steps that run and fail on their own: the ws relay recheck and the LiveKit
+ * removal. Revocation is durable before this. The row stays pending until both succeeded, so a later call tries again.
  */
-function cleanupPair(p: Pair): Promise<void> {
-  const running = cleaning.get(p.id);
-  if (running) return running;
-  const db=database();
-  const work = (async () => {
-    await notifyVideoRevoked(p.slug, p.guild_id);
-    const sdk=service();const room=`remote-${p.slug}`;const identity=phoneIdentity(p.id);
-    const ignoreMissing=(e:unknown)=>{if((e as {status?:number}).status!==404 && (e as {code?:string}).code!=="not_found")throw e;};
-    try {await sdk.updateParticipant(room,identity,{permission:{canPublish:false,canSubscribe:false,canPublishData:false}});}catch(e){ignoreMissing(e);}
-    // Future cutoff also covers LiveKit-refreshed tokens minted during this device session.
-    try {await sdk.removeParticipant(room,identity,{revokeTokenTs:BigInt(Math.ceil(p.device_expires_at/1000))});}catch(e){ignoreMissing(e);}
-    db.prepare("UPDATE remote_phone_pairs SET cleanup_pending=0 WHERE id=?").run(p.id);
-  })().finally(() => cleaning.delete(p.id));
-  cleaning.set(p.id, work);
-  return work;
+async function cleanupPair(p: Pair) {
+  const [relayed] = await Promise.all([relayRecheck(p), videoRemoval(p)]);
+  if (relayed) cleanupDone(p);
+}
+/** For a player's own revoke: true only when the relay confirmed it and LiveKit removed the camera. About 2 s for the relay. */
+async function confirmPair(p: Pair): Promise<boolean> {
+  // A running step may be an older one that fails: then a new one is made.
+  const video = videoRemoval(p).catch(() => videoRemoval(p)).then(() => true, () => false);
+  let relayed = await relayRecheck(p);
+  for (let tries = 1; !relayed && tries < RELAY_TRIES; tries++) {
+    await new Promise(resolve => setTimeout(resolve, RELAY_RETRY_MS));
+    relayed = await relayRecheck(p);
+  }
+  const removed = await video;
+  if (relayed && removed) cleanupDone(p);
+  return relayed && removed;
 }
 /** Each pair on its own: one failure holds back no other pair's relay call or cleanup. The first failure is thrown. */
 async function cleanupPairs(pairs: Pair[]) {
@@ -209,12 +233,20 @@ export function markPhoneReturn(next: string, userId: number) {
     SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=?)`)
     .run(next, userId, next);
 }
+/** The pending pairs of this seat's camera: the ones at this table, and the followed cameras that went on from them. */
+const seatPairs = (userId: number, slug: string) => database().prepare(`WITH RECURSIVE camera(id) AS (
+    SELECT id FROM remote_phone_pairs WHERE user_id=? AND slug=?
+    UNION SELECT p.id FROM remote_phone_pairs p JOIN camera c ON p.follow_of=c.id)
+  SELECT * FROM remote_phone_pairs WHERE cleanup_pending=1 AND id IN (SELECT id FROM camera)`).all(userId, slug) as Pair[];
 /**
- * Every pair of this user that is still on its way out, on any table, also one that another request revoked. A player's
- * own Revoke, camera choice, Stop or Forget answers only after their relay recheck.
+ * After a player's own Revoke, camera choice, Stop or Forget is committed. The answer depends on `mine` only, also the
+ * pairs that an earlier request revoked. Other pending pairs of the player are only started; the cleanup loop retries them.
  */
-async function cleanupUserPhones(userId: number) {
-  await cleanupPairs(database().prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1").all(userId) as Pair[]);
+async function finishRevoke(userId: number, mine: Pair[]) {
+  const pending = database().prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1").all(userId) as Pair[];
+  for (const p of pending) if (!mine.some(own => own.id === p.id)) void cleanupPair(p).catch(error => report(error, { tags: { operation: "phone-cleanup" } }));
+  const confirmed = await Promise.all(mine.map(confirmPair));
+  remoteAssert(confirmed.every(Boolean), "The camera is revoked, but the video server did not confirm it yet. Try again.", 503, "PHONE_REVOKE_UNCONFIRMED");
 }
 /** The database part of a revoke; the caller holds the transaction. `phoneOnly`: a webcam companion stays. */
 function revokeSeatPhones(db: ReturnType<typeof database>, slug: string, userId: number, phoneOnly = false) {
@@ -225,7 +257,7 @@ function revokeSeatPhones(db: ReturnType<typeof database>, slug: string, userId:
 export async function removePhones(slug:string,userId:number) {
   const db = database();
   db.transaction(() => revokeSeatPhones(db, slug, userId)).immediate();
-  await cleanupUserPhones(userId);
+  await finishRevoke(userId, seatPairs(userId, slug));
 }
 /** After a `player.leave`: a real Quit match revokes the pair now. A leave that only conceded a game keeps it. */
 export async function removeQuitPhones(slug: string, userId: number) {
@@ -455,7 +487,7 @@ export async function setCameraMode(room:RemoteRoom,userId:number,mode:unknown) 
     revokeSeatPhones(db, room.slug, userId, mode === "webcam");
     db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,?) ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode=excluded.mode").run(room.slug,userId,room.mySeat,mode);
   }).immediate();
-  await cleanupUserPhones(userId);
+  await finishRevoke(userId, seatPairs(userId, room.slug));
 }
 
 /** One unref'd maintenance loop per web process, including idle closures made by the WS process. */
@@ -679,13 +711,17 @@ function livePair(deviceToken: unknown): Pair {
  * again. Only the player starts it again (Use webcam in DuelCam, or Start camera on a remembered PC).
  */
 export async function stopCameraPair(deviceToken: unknown) {
-  const p = livePair(deviceToken); const db = database();
+  const claims = typeof deviceToken === "string" ? verifyRemotePhoneToken("device", deviceToken, secret()) : null;
+  const db = database();
+  const p = claims ? db.prepare("SELECT * FROM remote_phone_pairs WHERE id=? AND used_at IS NOT NULL").get(claims.id) as Pair | undefined : undefined;
+  if (!p || JSON.stringify(claimsFor(p, p.device_expires_at)) !== JSON.stringify(claims)) return invalid();
   remoteAssert(p.kind === "desktop", "Only the webcam companion stops this way.", 400, "CAMERA_STOP_DESKTOP_ONLY");
+  // A repeat (the first answer was lost or was an error) changes no choice: it only asks for the confirmation again.
   db.transaction(() => {
-    db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=?").run(p.id);
+    if (!db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=? AND revoked=0").run(p.id).changes) return;
     db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,'off') ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode='off'").run(p.slug, p.user_id, p.seat);
-  })();
-  await cleanupUserPhones(p.user_id);
+  }).immediate();
+  await finishRevoke(p.user_id, seatPairs(p.user_id, p.slug));
 }
 /** Start camera on a remembered PC after Stop: clears "off" on the player's Activity table, then claims as usual. */
 export async function startCameraDevice(credential: unknown): Promise<CameraClaim> {
@@ -751,7 +787,8 @@ export async function revokeCameraDevices(userId: number, id?: string) {
     db.prepare(`UPDATE remote_camera_devices SET revoked_at=? WHERE id IN (${ids.map(() => "?").join(",")})`).run(now, ...ids);
     revokeDevicePairs(db, ids);
   }).immediate();
-  // Also the camera links that were replaced a moment ago and whose cleanup is still running.
-  await cleanupUserPhones(userId);
+  // Every pair of those PCs that is still on its way out, also on a repeat or after a link that was just replaced.
+  await finishRevoke(userId, db.prepare(`SELECT * FROM remote_phone_pairs WHERE cleanup_pending=1 AND device_id IN
+    (SELECT id FROM remote_camera_devices WHERE user_id=?${id ? " AND id=?" : ""})`).all(...(id ? [userId, id] : [userId])) as Pair[]);
   return ids.length;
 }
