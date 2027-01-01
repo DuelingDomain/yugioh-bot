@@ -21,12 +21,12 @@ vi.mock("livekit-client", () => ({
 import { PhoneCamera } from "../src/lib/remote/phone-capture";
 
 const getUserMedia = vi.fn();
-let track: { contentHint: string; readyState: string; getSettings: () => object; stop: () => void };
+let track: { contentHint: string; readyState: string; getSettings: () => object; stop: () => void; clone: () => object };
 beforeEach(() => {
   media.publish.mockReset().mockResolvedValue(undefined); media.unpublish.mockReset().mockResolvedValue(undefined); media.frames = 0; media.published.clear();
   // A website viewer is in the room: the desktop companion sends its LiveKit copy only then.
   media.others.clear(); media.others.set("remote-user-2", { identity: "remote-user-2" });
-  track = { contentHint: "", readyState: "live", getSettings: () => ({ width: 1280, height: 720 }), stop: () => undefined };
+  track = { contentHint: "", readyState: "live", getSettings: () => ({ width: 1280, height: 720 }), stop: () => undefined, clone: () => ({ ...track, stop: () => undefined }) };
   getUserMedia.mockReset().mockResolvedValue({ getVideoTracks: () => [track], getTracks: () => [track] });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [] } });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ url: "ws://local", token: "t", device: "d", userId: 1, seat: 0, guildId: "g", id: "p" })));

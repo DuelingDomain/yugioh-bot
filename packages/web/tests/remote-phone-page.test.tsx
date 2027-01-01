@@ -4,15 +4,15 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const media = vi.hoisted(() => ({ options: undefined as unknown, state: "connected", events: {} as Record<string, () => void>, sending: () => undefined as void,
-  joins: undefined as undefined | (() => Promise<void>), publish: async () => undefined as void }));
+  joins: undefined as undefined | (() => Promise<void>), leaves: undefined as undefined | (() => Promise<void>), publish: async () => undefined as void, others: new Map<string, { identity: string }>() }));
 vi.mock("livekit-client", () => ({
   Room: class {
-    remoteParticipants = new Map();
+    remoteParticipants = media.others;
     constructor(options: unknown) { media.options = options; }
     get state() { return media.state; }
     on(event: string, handler: () => void) { media.events[event] = handler; return this; }
     async connect() { media.sending(); await media.joins?.(); media.state = "connected"; }
-    async disconnect() { media.state = "disconnected"; }
+    async disconnect() { await media.leaves?.(); media.state = "disconnected"; }
     localParticipant = { publishTrack: () => media.publish(), unpublishTrack: async () => undefined, getTrackPublication: () => undefined, publishData: async () => undefined };
   },
   LocalVideoTrack: class { constructor(public mediaStreamTrack: MediaStreamTrack) {} stop() { this.mediaStreamTrack.stop(); } },
@@ -24,15 +24,19 @@ vi.mock("@/lib/remote/keep-alive", () => ({ holdWebLock: () => () => undefined, 
 import { PhoneCamera } from "../src/lib/remote/phone-capture";
 import { PhoneCameraPage } from "../src/components/remote/phone/camera-page";
 
-let track: { contentHint: string; readyState: string; muted: boolean; getSettings: () => object; stop: ReturnType<typeof vi.fn> };
+let track: { contentHint: string; readyState: string; muted: boolean; getSettings: () => object; stop: ReturnType<typeof vi.fn>; clone: () => object };
+/** The copies of the camera that LiveKit sends. */
+const copies: { stop: ReturnType<typeof vi.fn> }[] = [];
 const getUserMedia = vi.fn();
 const requests: { url: string; body: Record<string, unknown> }[] = [];
 let answer: (url: string, body: Record<string, unknown>) => Response;
 const credentials = (device: string) => Response.json({ url: "ws://local", token: "t", device, userId: 1, seat: 0, guildId: "g", id: "p" });
 
 beforeEach(() => {
-  media.state = "connected"; media.sending = () => undefined; media.joins = undefined; media.publish = async () => undefined; requests.length = 0;
-  track = { contentHint: "", readyState: "live", muted: false, getSettings: () => ({ width: 1920, height: 1080 }), stop: vi.fn() };
+  media.state = "connected"; media.sending = () => undefined; media.joins = undefined; media.leaves = undefined; media.publish = async () => undefined; media.others.clear(); requests.length = 0;
+  copies.length = 0;
+  track = { contentHint: "", readyState: "live", muted: false, getSettings: () => ({ width: 1920, height: 1080 }), stop: vi.fn(),
+    clone: () => { const copy = { contentHint: "", readyState: "live", muted: false, stop: vi.fn() }; copies.push(copy); return copy; } };
   getUserMedia.mockReset().mockResolvedValue({ getVideoTracks: () => [track], getTracks: () => [track] });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [] } });
   vi.stubGlobal("WebSocket", class { constructor() { media.sending(); } close() {} send() {} });
@@ -148,30 +152,6 @@ it("starts the camera again when a lock left it muted, also when play() never en
   camera.dispose();
 });
 
-it("says nothing is sent only after the room is left and no publish can run", async () => {
-  let ended = false;
-  answer = (_url, body) => body.follow ? Response.json({ state: "idle" }) : body.device && ended ? Response.json({}, { status: 401 }) : credentials("device");
-  const camera = new PhoneCamera("mat");
-  await camera.connect("pair");
-  // A publish that is still open when the table ends, with one more queued behind it.
-  let release = () => undefined as void;
-  const publish = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
-  media.publish = publish;
-  void camera.setCamera("");
-  await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
-  media.events.ConnectionStateChanged();
-  ended = true; media.state = "disconnected"; window.dispatchEvent(new Event("online"));
-  await waitFor(() => expect(camera.getSnapshot().connection).toBe("Stopping…"));
-  await new Promise(resolve => setTimeout(resolve, 20));
-  expect(camera.getSnapshot().waiting).toBeFalsy();
-  release();
-  await waitFor(() => expect(camera.getSnapshot().waiting).toBe(true));
-  expect(media.state).toBe("disconnected");
-  await new Promise(resolve => setTimeout(resolve, 20));
-  expect(publish).toHaveBeenCalledTimes(1);
-  camera.dispose();
-});
-
 it("moves to the next table over the relay alone when LiveKit does not answer", async () => {
   vi.stubGlobal("WebSocket", class {
     readyState = 1; onopen?: () => void; onmessage?: (event: { data: string }) => void;
@@ -190,3 +170,57 @@ it("moves to the next table over the relay alone when LiveKit does not answer", 
   expect(camera.getSnapshot().stream).not.toBeNull();
   camera.dispose();
 });
+
+it("stops the camera before it says nothing is sent, when a publish hangs and the room does not confirm", async () => {
+  let ended = false;
+  answer = (_url, body) => body.follow ? Response.json({ state: "idle" }) : body.device && ended ? Response.json({}, { status: 401 }) : credentials("device");
+  const camera = new PhoneCamera("mat");
+  await camera.connect("pair");
+  const publish = vi.fn(() => new Promise<void>(() => undefined));
+  media.publish = publish;
+  void camera.setCamera("");
+  await waitFor(() => expect(publish).toHaveBeenCalled());
+  media.leaves = () => new Promise<void>(() => undefined);
+  const copy = copies.at(-1)!, stops = track.stop.mock.calls.length;
+  const claims: boolean[] = [];
+  camera.subscribe(() => { if (camera.getSnapshot().waiting) claims.push(copy.stop.mock.calls.length > 0 && track.stop.mock.calls.length > stops); });
+  ended = true; media.state = "disconnected";
+  vi.useFakeTimers(); window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(0);
+  // The outgoing copy stops at once; the room has about 2 seconds to confirm.
+  expect(copy.stop).toHaveBeenCalled();
+  expect(camera.getSnapshot().waiting).toBeFalsy();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(requests.some(request => request.body.follow)).toBe(true);
+  expect(claims.length).toBeGreaterThan(0);
+  expect(claims.every(Boolean)).toBe(true);
+  camera.dispose();
+});
+
+it("moves the desktop relay at once and stops, while a LiveKit publish hangs", async () => {
+  const auths: string[] = [];
+  vi.stubGlobal("WebSocket", class {
+    readyState = 1; onopen?: () => void; onmessage?: (event: { data: string }) => void;
+    constructor() { setTimeout(() => this.onopen?.()); }
+    send(data: unknown) { if (typeof data !== "string") return; auths.push((JSON.parse(data) as { token: string }).token); setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: "auth", ok: true }) })); }
+    close() {}
+  });
+  answer = url => credentials(url.includes("/u/") ? "device-u" : "device-t");
+  const camera = new PhoneCamera("t", { desktop: true });
+  await camera.connect("pair");
+  // A viewer joins: the publish for them never ends.
+  const publish = vi.fn(() => new Promise<void>(() => undefined));
+  media.publish = publish;
+  media.others.set("remote-user-2", { identity: "remote-user-2" });
+  media.events.ParticipantConnected();
+  await waitFor(() => expect(publish).toHaveBeenCalled());
+  const moved = camera.switchTable("u", "fresh");
+  await waitFor(() => expect(auths).toContain("device-u"), { timeout: 1000 });
+  // The copy that may still reach the old table is stopped; the webcam stays on.
+  expect(copies[0].stop).toHaveBeenCalled();
+  expect(track.stop).not.toHaveBeenCalled();
+  await expect(moved).resolves.toBe(true);
+  await camera.stop();
+  expect(track.stop).toHaveBeenCalled();
+  camera.dispose();
+}, 10_000);
