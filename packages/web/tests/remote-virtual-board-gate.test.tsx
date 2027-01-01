@@ -103,6 +103,16 @@ it("starts with no virtual board in the Activity and opens it only with the expl
   expect(screen.getByTestId("cd-field-toggle")).toHaveAttribute("aria-keyshortcuts", "W");
 });
 
+it("toggles the website grid by button and G with Tap mode and no Auto-detect controls", () => {
+  table({ activity: false });
+  act(() => publishZoneGrid({ ownSeat: 0, format: "normal", tracks: [] }));
+  const mine = within(screen.getByTestId("feed-0"));
+  fireEvent.click(screen.getByTestId("top-zones-toggle"));
+  expect(mine.getByTestId("zone-grid")).toBeInTheDocument();
+  fireEvent.keyDown(document.body, { key: "g" });
+  expect(mine.queryByTestId("zone-grid")).toBeNull();
+});
+
 it("has pile buttons on each seat in the Activity that open the pile viewer and the Deck menu", () => {
   table({ activity: true });
   const mine = within(screen.getByTestId("wc-piles-0")), theirs = within(screen.getByTestId("wc-piles-1"));
@@ -119,6 +129,9 @@ it("has pile buttons on each seat in the Activity that open the pile viewer and 
   fireEvent.click(screen.getByTestId("pile-close"));
   fireEvent.click(mine.getByRole("button", { name: /1 Deck/ }));
   expect(screen.getByTestId("deck-menu")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("deck-menu-view"));
+  expect(screen.getByTestId("pile-viewer")).toHaveAttribute("data-zone", "deck");
+  fireEvent.click(screen.getByTestId("pile-close"));
   // An opponent's Deck is private.
   const locked = theirs.getByRole("button", { name: /2 Deck/ });
   expect(locked).toHaveAttribute("aria-disabled", "true");

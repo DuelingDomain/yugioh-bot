@@ -11,8 +11,6 @@ import s from "./remote-ui.module.css";
 
 export type BarVoice = {
   state: MicState; muted: boolean; onMute: () => void; level: number; recognition: boolean;
-  /** A voice command waits for Enter. The popover opens by itself and stays open until it is answered. */ proposal: boolean;
-  /** The voice details (mic status, push to talk, what was heard, sample commands). Shown in the popover. */ details: ReactNode;
   /** Open the drawer on its Settings tab (the voice settings live there). The popover then shows only a voice command that waits for Enter. */ onOpenSettings?: () => void;
 };
 
@@ -24,12 +22,14 @@ export type BarVoice = {
  * History, Back and whose turn it is. Centre: only the ONE shared phase track (the turn player's). Right: the signals, More,
  * the mic and the violet Pass turn. Surrender and Quit match are in More, never beside OK.
  */
-export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, onSurrender, onQuit, exit, menuLabel, practice = false, activity }: {
+export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, passHot, mine, turnIn, backTo, ask, onAsk, onAskYes, onAskNo, onPass, dockRef, undo, center, voice, commands, onSurrender, onQuit, exit, menuLabel, practice = false, activity }: {
   players: Player[]; turnSeat: number; turn: number; phase: string; canAct: boolean; nextSeat: number; passHot: boolean;
   /** The turn is mine (never true on a solo test table, where one person plays every seat). */ mine: boolean; turnIn: boolean;
   /** The phase before this one in this turn (`previousYgoPhase`), or null on the first phase. */ backTo: string | null;
   /** The phase the player is about to go back to (asks first). */ ask: string | null; onAsk: (id: string) => void; onAskYes: (id: string) => void; onAskNo: () => void;
   onPass: () => void; /** The table measures this bar (--dockh on a phone). */ dockRef?: React.Ref<HTMLDivElement>; undo: ComponentProps<typeof UndoSection>; center?: ReactNode;
+  /** Pending actions (including attacks) stay visible independently of microphone access. */
+  commands?: { pending: boolean; content: ReactNode };
   /** Null when there is no mic control (a spectator, or voice is not available at this table). */ voice: BarVoice | null;
   /** Surrender and Quit match (the existing confirm flow, same gates). Each is undefined when the player may not use it. */ onSurrender?: (el: HTMLElement) => void; onQuit?: (el: HTMLElement) => void;
   /** The Command Deck names this menu ("Duel"), so it is not taken for the top bar's menu. Without it: the plain dots. */ menuLabel?: string;
@@ -43,12 +43,12 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
   // Website, phone only: Undo, Think, OK, Surrender, Quit and Back sit in this "..." panel (on wider screens the wrapper is invisible).
   // DuelCam, every width: More holds Surrender and Quit match, and the signals when the right region is too narrow for them.
   const [more, setMore] = useState(false);
-  const voiceRef = useRef<HTMLDivElement>(null), moreRef = useRef<HTMLDivElement>(null), leftRef = useRef<HTMLDivElement>(null), moreBtn = useRef<HTMLButtonElement>(null);
-  const shown = open || !!voice?.proposal;
+  const voiceRef = useRef<HTMLDivElement>(null), commandsRef = useRef<HTMLDivElement>(null), moreRef = useRef<HTMLDivElement>(null), leftRef = useRef<HTMLDivElement>(null), moreBtn = useRef<HTMLButtonElement>(null);
+  const shown = open || !!commands?.pending;
   // The popover closes on a press outside it or on Escape. A press that closes it still reaches what was pressed.
   useEffect(() => {
     if (!open) return;
-    const away = (event: PointerEvent) => { if (!voiceRef.current?.contains(event.target as Node)) setOpen(false); };
+    const away = (event: PointerEvent) => { if (!voiceRef.current?.contains(event.target as Node) && !commandsRef.current?.contains(event.target as Node)) setOpen(false); };
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); setOpen(false); } };
     document.addEventListener("pointerdown", away, true); document.addEventListener("keydown", key);
     return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", key); };
@@ -93,7 +93,6 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
           <span className={s.bvl}>{voice.state === "muted" ? "Muted" : voice.state === "listen" ? "Listening" : "Voice"}</span>
           <span className={s.meter} aria-hidden="true">{Array.from({ length: 5 }, (_, i) => <i key={i} style={{ height: voice.state === "muted" || voice.state === "off" ? 3 : Math.max(3, Math.round(voice.level * 14 * (0.45 + 0.55 * Math.sin((i + 1) * 1.7) ** 2))) }} />)}</span></button>
         : null}
-      {shown && voice.recognition ? <div className={s.vpop} role="dialog" aria-label="Voice" data-testid="voice-popover">{voice.details}</div> : null}
     </div> : null}
   </>;
   // The accent and the End Phase pulse are only for a player who may pass now; anyone else gets the quiet disabled outline.
@@ -133,6 +132,7 @@ export function BottomBar({ players, turnSeat, turn, phase, canAct, nextSeat, pa
       {voiceControl}
       {passButton}
     </>}
+    {shown && commands ? <div ref={commandsRef} className={s.vpop} role="dialog" aria-label={commands.pending ? "Confirm action" : "Voice"} data-testid="voice-popover">{commands.content}</div> : null}
     {ask ? <PhaseConfirm ask={ask} onYes={onAskYes} onNo={onAskNo} /> : null}
   </div>;
 }

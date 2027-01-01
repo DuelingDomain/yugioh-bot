@@ -41,7 +41,7 @@ export function DeckMenu({ open, anchor, deckCards, practice = false, onView, on
   // Above the pile: the Deck sits in the lower row of the field.
   const bottom = anchor && typeof window !== "undefined" ? Math.max(8, window.innerHeight - anchor.top + 8) : 8;
   return <div className={x.menu} data-layer="deck" role="group" aria-label="Deck actions" style={{ left, bottom, width }} data-testid="deck-menu">
-    {deckCards > 0 ? <button type="button" className={x.item} onClick={onView} data-testid="deck-menu-view">View Deck <small>{deckCards}</small></button> : null}
+    <button type="button" className={x.item} onClick={onView} data-testid="deck-menu-view">View Deck <small>{deckCards}</small></button>
     <button type="button" className={`${x.item} ${x.bad}`} onClick={onSurrender} data-testid="deck-menu-surrender">{practice ? "End practice" : "Surrender"}</button>
   </div>;
 }
