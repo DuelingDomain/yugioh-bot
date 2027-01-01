@@ -1,17 +1,17 @@
 "use client";
 
 import { REMOTE_TABLE_TALK } from "@/lib/remote/table-talk";
-import { inActivity, publicOrigin } from "@/lib/activity/runtime";
+import { inActivity, openOutside, publicOrigin } from "@/lib/activity/runtime";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Camera, Check, ExternalLink, Keyboard, LoaderCircle, Maximize2, Mic, MonitorUp, RefreshCw, ScanLine, Smartphone, TriangleAlert } from "lucide-react";
 import useSWR from "swr";
 import { ConnectionState } from "livekit-client";
 import type { RemoteRoom } from "@yugidraft/shared/remote";
 import type { FieldCalibration, FieldFormat } from "@yugidraft/vision";
-import { cx, SheetButton, SheetSegmented } from "@/components/duel/sheet-ui";
+import { cx, SheetButton, sheetButtonClass, SheetSegmented } from "@/components/duel/sheet-ui";
 import { ThemedSelect as SheetSelect } from "@/components/ui/themed-select";
 import ui from "@/components/duel/sheet-ui.module.css";
-import { DESKTOP_COMPANION_CAMERA_KEY, loadFieldCalibrationRecord, saveFieldCalibration } from "@/lib/remote/use-field-watcher";
+import { DESKTOP_COMPANION_CAMERA_KEY, PHONE_CAMERA_KEY, loadFieldCalibrationRecord, saveFieldCalibration } from "@/lib/remote/use-field-watcher";
 import { FieldOrientationControls } from "../field-orientation";
 import { LobbyZonesStep } from "./lobby-zones-step";
 import { LobbyZonesView } from "./lobby-zones-view";
@@ -42,7 +42,7 @@ import type { LobbySetup } from "./lobby-setup";
 import s from "./lobby-camera-preview.module.css";
 import { CameraSafetyControls, HiddenFeed, SAFETY_SEAT_ATTR, useCameraSafety } from "./camera-safety";
 import { CameraDock, DockSlot, GreenroomContext, StageHero, useGreenroom, type GreenroomSlots } from "./lobby-camera-dock";
-import { NO_CAMERA_ENABLED, PHONE_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
+import { NO_CAMERA_ENABLED, VIRTUAL_FIELD_ENABLED } from "./hidden-controls";
 import { useSetupHelp } from "./setup-help/setup-help";
 import { stageText, type LocalCamera } from "@/lib/remote/setup-help";
 import g from "./activity-greenroom.module.css";
@@ -55,10 +55,14 @@ type CheckState = "starting" | "none" | "found" | "unavailable";
 type WebcamCheck = { camera: boolean; zones: boolean; cardCheck: boolean; cardSkipped: boolean; /** Why there is no picture, for the table's setup status. */ local?: LocalCamera | null; remembered?: boolean };
 type Problem = { kind: "denied" | "none" | "busy" | "insecure" | "other"; message: string };
 
-const MODES: readonly { value: CameraMode; label: string; icon: React.ReactNode }[] = [
-  { value: "webcam", label: "Webcam", icon: <Camera size={15} strokeWidth={1.6} aria-hidden /> },
-  ...(PHONE_CAMERA_ENABLED ? [{ value: "phone" as const, label: "Phone", icon: <Smartphone size={15} strokeWidth={1.6} aria-hidden /> }] : []),
-];
+type Mode = { value: CameraMode; label: string; icon: React.ReactNode };
+const WEBCAM_MODE: Mode = { value: "webcam", label: "Webcam", icon: <Camera size={15} strokeWidth={1.6} aria-hidden /> };
+const PHONE_MODE: Mode = { value: "phone", label: "Phone", icon: <Smartphone size={15} strokeWidth={1.6} aria-hidden /> };
+/** The phone camera is offered only where the server's room answer says so; a missing answer is no. */
+const phoneAllowedOf = (room: RemoteRoom) => (room as RemoteRoom & { phoneCameraAllowed?: boolean }).phoneCameraAllowed === true;
+type PhoneCode = { code: string; token: string; expiresAt: number };
+/** A phone code lives 5 minutes. Counted on this computer's clock, so a wrong clock cannot end a new code at once. */
+const PHONE_CODE_MS = 5 * 60_000;
 /** A card stays "found" for this long after the last frame that showed one, so a steady hand does not flicker. */
 const FOUND_HOLD_MS = 1800;
 const CHECK_EVERY_MS = 650;
@@ -73,7 +77,7 @@ const nameOf = (error: unknown) => (error instanceof DOMException ? error.name :
 function problemOf(error: unknown): Problem {
   const name = nameOf(error);
   if (name === "NotAllowedError" || name === "SecurityError") return { kind: "denied", message: "The browser blocked the camera. Allow it for this site in the address bar, then try again." };
-  if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") return { kind: "none", message: PHONE_CAMERA_ENABLED ? "No camera found. Plug one in, or use your phone as the camera." : "No camera found. Plug in a webcam, then try again." };
+  if (name === "NotFoundError" || name === "OverconstrainedError" || name === "DevicesNotFoundError") return { kind: "none", message: "No camera found. Plug in a webcam, then try again." };
   if (name === "NotReadableError" || name === "AbortError") return { kind: "busy", message: "The camera is busy. Close other apps or tabs that use it, then try again." };
   if (error instanceof Error && /HTTPS|localhost/.test(error.message)) return { kind: "insecure", message: error.message };
   return { kind: "other", message: "The camera could not start. Try again." };
@@ -82,6 +86,11 @@ function problemOf(error: unknown): Problem {
 /** True when the browser already holds this permission, so asking again shows no prompt. Unsupported browsers answer false. */
 async function permissionGranted(name: "camera" | "microphone"): Promise<boolean> {
   try { return (await navigator.permissions.query({ name: name as PermissionName })).state === "granted"; } catch { return false; }
+}
+
+/** The camera page opens outside this one: a new tab on the website, Discord's link dialog in the Activity. */
+function OutsideLink({ href, children, ...rest }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) {
+  return <a {...rest} href={href} target="_blank" rel="noreferrer" onClick={event => { event.preventDefault(); openOutside(href); }}>{children}</a>;
 }
 
 function useQr(url: string) {
@@ -390,17 +399,20 @@ function WebcamPanel({ room, voiceRecognition, autoDetect, onCheck, onUsePhone, 
   }, [live, calibrating]);
 
   const problemTitle = problem ? problem.kind === "denied" ? "Camera blocked" : problem.kind === "none" ? "No camera found" : problem.kind === "busy" ? "Camera busy" : "Camera unavailable" : "";
+  // The phone is the way on when this computer has no camera or may not use it (in Discord: whenever the camera fails here).
+  const phoneHelps = !!onUsePhone && (inActivity() || problem?.kind === "none" || problem?.kind === "denied");
   if (problem) return <div className={g.fill} role="alert" data-testid="lobby-cam-problem">
     <StageHero icon={<TriangleAlert size={26} strokeWidth={1.5} />} title={problemTitle}
       actions={<>
         <SheetButton kind="primary" onClick={() => void startHere()} data-testid="lobby-cam-retry"><RefreshCw size={15} aria-hidden /> Try again</SheetButton>
-        {PHONE_CAMERA_ENABLED && inActivity() && onUsePhone ? <SheetButton kind="secondary" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={15} aria-hidden /> Use phone or browser camera</SheetButton> : null}
+        {phoneHelps ? <SheetButton kind="secondary" onClick={onUsePhone} data-testid="lobby-cam-use-phone"><Smartphone size={15} aria-hidden /> Use your phone</SheetButton> : null}
         {browser.error ? <p className={s.err} role="alert">{browser.error}</p> : null}
       </>}>
       <p>{inActivity() && problem.kind !== "busy"
-        ? PHONE_CAMERA_ENABLED
+        ? onUsePhone
           ? "Discord did not let this Activity use the camera. Use your phone, or open the camera page in your browser."
           : "Discord did not let this Activity use the camera. Open the camera page in your browser."
+        : problem.kind === "none" && onUsePhone ? "No camera found. Plug one in, or use your phone as the camera."
         : problem.message}</p>
     </StageHero>
   </div>;
@@ -532,7 +544,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone, website = false
       if (document.querySelector('[role="alertdialog"],[role="dialog"]')) return;
       const key = event.key.toLowerCase();
       if (key === "w" && !keys.current.connected) { event.preventDefault(); void keys.current.openCompanion(); }
-      else if (key === "p" && PHONE_CAMERA_ENABLED && keys.current.onUsePhone) { event.preventDefault(); keys.current.onUsePhone(); }
+      else if (key === "p" && keys.current.onUsePhone) { event.preventDefault(); keys.current.onUsePhone(); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -586,7 +598,7 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone, website = false
         <SheetButton kind={waiting || rememberedOpen ? "secondary" : "primary"} disabled={busy || room.status === "ended"} onClick={() => void openCompanion()} data-testid="activity-use-webcam">
           <ExternalLink size={15} aria-hidden /> {waiting ? "Open again" : "Use webcam"} <kbd className={s.kbd}>W</kbd>
         </SheetButton>
-        {PHONE_CAMERA_ENABLED && onUsePhone ? <SheetButton kind="secondary" disabled={busy || room.status === "ended"} onClick={onUsePhone} data-testid="activity-use-phone"><Smartphone size={15} aria-hidden /> Use phone <kbd className={s.kbd}>P</kbd></SheetButton> : null}
+        {onUsePhone ? <SheetButton kind="secondary" disabled={busy || room.status === "ended"} onClick={onUsePhone} data-testid="activity-use-phone"><Smartphone size={15} aria-hidden /> Use phone <kbd className={s.kbd}>P</kbd></SheetButton> : null}
       </>}>
       {reported ? <p>The steps above say how to fix it.</p> : waiting ? <>
         <p>The camera page opens outside Discord. Click Start camera there, and allow the camera if your browser asks.</p>
@@ -602,36 +614,39 @@ function CompanionPanel({ room, autoDetect, onCheck, onUsePhone, website = false
 }
 
 /** Phone: the pairing QR (compact) and, once paired, the phone's feed. */
-function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, onRead }: { room: RemoteRoom; /** A cached unexpired code so mode switches do not mint duplicates. */ initialPair?: { code: string; token: string; expiresAt: number } | null; onPairChange?: (next: { code: string; token: string; expiresAt: number } | null) => void; autoDetect:boolean; onUnpaired: () => void; onRead?: (found: boolean) => void }) {
+function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, onRead }: { room: RemoteRoom; /** A cached unexpired code so mode switches do not mint duplicates. */ initialPair?: PhoneCode | null; onPairChange?: (next: PhoneCode | null) => void; autoDetect:boolean; onUnpaired: () => void; onRead?: (found: boolean) => void }) {
   const hub = useVideoHub();
   const seat = room.mySeat;
-  const phone = hub.phones.find(item => item.seat === seat);
-  const [pair, setPair] = useState<{ code: string; token: string; expiresAt: number } | null>(initialPair ?? null);
+  const phone = hub.phones.find(item => item.seat === seat && item.kind !== "desktop");
+  const [pair, setPair] = useState<PhoneCode | null>(initialPair ?? null);
   useEffect(() => { if (initialPair && initialPair !== pair) setPair(initialPair); }, [initialPair, pair]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
   // Read by screen readers only when a code is made or runs out. The visible countdown is silent.
   const [codeNote, setCodeNote] = useState("");
-  const url = pair && typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam?pair=${encodeURIComponent(pair.token)}` : "";
+  const codePage = typeof location !== "undefined" ? `${publicOrigin()}/duels/remote/${room.slug}/cam` : "";
+  // The token is in the fragment, which never reaches a server log.
+  const url = pair && codePage ? `${codePage}#pair=${encodeURIComponent(pair.token)}` : "";
   const { qr, failed } = useQr(url);
   useEffect(() => { if (!pair) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [pair]);
   // A code is done once its phone pairs. A code made while a phone is paired (to replace it) stays until it is used or dropped.
   const wasPaired = useRef(!!phone?.paired);
   useEffect(() => { if (phone?.paired && !wasPaired.current) { setPair(null); onPairChange?.(null); } wasPaired.current = !!phone?.paired; }, [phone?.paired, onPairChange]);
   const api = `/api/remote/${room.slug}/phone`;
+  const asked = useRef(!!initialPair);
   const issue = useCallback(async () => {
-    setBusy(true); setError("");
+    asked.current = true; setBusy(true); setError("");
     try {
       const response = await fetch(api, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
-      setPair(data); onPairChange?.(data); setNow(Date.now()); setCodeNote("New code ready."); await hub.refreshPhones();
+      const next: PhoneCode = { code: data.code, token: data.token, expiresAt: Date.now() + PHONE_CODE_MS };
+      setPair(next); onPairChange?.(next); setNow(Date.now()); setCodeNote("New code ready."); await hub.refreshPhones();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not make a phone code"); }
     finally { setBusy(false); }
   }, [api, hub, onPairChange]);
   // Choosing Phone makes the first code at once only if no code was already supplied/cached.
-  const asked = useRef(!!initialPair);
   useEffect(() => { if (!asked.current && !phone?.paired) { asked.current = true; void issue(); } }, [issue, phone?.paired]);
   async function unpair() {
     setBusy(true); setError("");
@@ -645,11 +660,22 @@ function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, o
   const seconds = pair ? Math.max(0, Math.ceil((pair.expiresAt - now) / 1000)) : 0;
   const expired = !!pair && seconds === 0;
   useEffect(() => { if (expired) setCodeNote("Code expired. Get a new one."); }, [expired]);
+  // A code that ends while this panel is on screen is replaced by itself, one try per code. A new code revokes the seat's
+  // phone, so the roster is read first: a phone that paired in the last seconds stays.
+  const renewed = useRef("");
+  useEffect(() => {
+    if (!expired || !pair || busy || document.hidden || renewed.current === pair.token) return;
+    renewed.current = pair.token;
+    void (async () => {
+      const fresh = await hub.refreshPhones() as { phones?: { seat: number; kind?: string; paired: boolean }[] } | undefined;
+      if (!fresh?.phones?.some(item => item.seat === seat && item.kind !== "desktop" && item.paired)) await issue();
+    })().catch(() => undefined); // "New code" stays on screen.
+  }, [expired, pair, busy, now, hub, seat, issue]);
 
   if (phone?.paired && !pair) {
     const me = room.seats.find(item => item.seat === seat);
     return <div className={g.fill} data-testid="activity-phone-stage">
-      {hub.sourceFor(seat) ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={`phone:${phone.id}`} autoDetect={autoDetect&&phone.mode!=="scan"} source="Phone" onRead={onRead} />
+      {hub.sourceFor(seat) ? <SeatFeed seat={seat} name={me?.displayName ?? "You"} room={room} cameraKey={PHONE_CAMERA_KEY} autoDetect={autoDetect&&phone.mode!=="scan"} source="Phone" onRead={onRead} />
         : <StageHero icon={<LoaderCircle size={26} className={s.spin} />} title="Waiting for the phone video…"><p>Keep the camera page open on your phone.</p></StageHero>}
       <DockSlot name="live">
         <SheetButton size="sm" disabled={busy} onClick={() => void issue()} data-testid="pair-phone">Replace phone</SheetButton>
@@ -674,13 +700,13 @@ function PhonePanel({ room, initialPair, onPairChange, autoDetect, onUnpaired, o
       {phone && !pair ? <p className={ui.hint}>A phone is linked to this seat but not connected. Get a new code to pair it.</p> : null}
       <div className={s.actions}>
         <SheetButton size="sm" kind={pair && !expired ? "secondary" : "primary"} disabled={busy} onClick={() => void issue()} data-testid="pair-phone">{pair ? "New code" : "Show QR code"}</SheetButton>
-        {pair && !busy ? <a className={s.linkButton} href={url} target="_blank" rel="noreferrer" data-testid="phone-pair-url">Open camera link</a> : null}
+        {pair && !busy ? <OutsideLink className={sheetButtonClass("secondary", "sm")} href={url} data-testid="phone-pair-url">Open link</OutsideLink> : null}
         {phone?.paired ? <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => setPair(null)}>Keep current phone</SheetButton>
-          : phone ? <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void unpair()}>Cancel pairing</SheetButton> : null}
+          : phone ? <SheetButton size="sm" kind="quiet" disabled={busy} onClick={() => void unpair()}>Cancel</SheetButton> : null}
       </div>
       {error ? <p className={s.err} role="alert">{error}</p> : null}
     </div>
-    {pair ? <DockSlot name="advanced"><p className={ui.hint} data-testid="activity-browser-camera">Cannot scan the code? Open the <a href={`/duels/remote/${room.slug}/cam`} target="_blank" rel="noreferrer">phone camera page</a> and type the code. To use this computer&apos;s webcam, press Open camera link: the camera page opens in your browser, outside Discord.</p></DockSlot> : null}
+    {pair ? <DockSlot name="advanced"><p className={ui.hint} data-testid="activity-browser-camera">Cannot scan the code? Open the <OutsideLink href={codePage}>phone camera page</OutsideLink> and type the code. To use this computer&apos;s webcam, press Open link: the camera page opens in your browser, outside Discord.</p></DockSlot> : null}
   </div>;
 }
 
@@ -754,7 +780,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   };
   // Cache the active unexpired pairing code across Phone <-> Webcam <-> No camera switches so switching modes
   // does not mint a brand-new code every time. Clear it only once paired, expired, or explicitly unpaired.
-  const [issued, setIssued] = useState<{ code: string; token: string; expiresAt: number } | null>(null);
+  const [issued, setIssued] = useState<PhoneCode | null>(null);
   const [webcamCheck, setWebcamCheck] = useState<WebcamCheck>({ camera: false, zones: false, cardCheck: false, cardSkipped: false });
   // In the DuelCam Activity Discord blocks the camera, so the webcam runs in the browser companion (unless Discord ever allows it).
   // Client-only component (the Activity runtime is set before it renders), so this is known on the first render: no webcam probe in Discord.
@@ -763,8 +789,12 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
 
   // The room can change this from elsewhere (a paired phone, a revoked phone, a reload): follow it.
   // Require `item.paired` so an unpaired cached phone code never forces the switcher back to "phone" when switching away.
-  const serverMode: CameraMode = NO_CAMERA_ENABLED && hub.manual(seat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === seat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam";
-  const hidden = (!PHONE_CAMERA_ENABLED && mode === "phone") || (!NO_CAMERA_ENABLED && mode === "manual");
+  const phoneAllowed = phoneAllowedOf(room);
+  const phonePairs = hub.phones.filter(item => item.seat === seat && item.kind !== "desktop");
+  const serverMode: CameraMode = NO_CAMERA_ENABLED && hub.manual(seat) ? "manual" : phoneAllowed && phonePairs.some(item => item.paired) ? "phone" : "webcam";
+  /** A phone code of this seat is still open: the first one, or the one that replaces the paired phone. */
+  const phonePending = phonePairs.length > 0;
+  const hidden = (!phoneAllowed && mode === "phone") || (!NO_CAMERA_ENABLED && mode === "manual");
   const effectiveMode: CameraMode = hidden ? "webcam" : mode;
   useEffect(() => {
     if (hidden) onModeChange("webcam");
@@ -777,15 +807,19 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       .then(() => hub.refreshPhones()).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [staleManual, room.slug]);
-  const last = useRef(serverMode);
+  // Only a change of the room's answer moves the switcher, so choosing Phone holds while its code waits to be scanned.
+  // It starts as "webcam": a reload with a paired phone changes it on the first render.
+  const last = useRef<CameraMode>("webcam");
   useEffect(() => {
     if (last.current === serverMode) return;
     last.current = serverMode;
+    // The paired phone is being replaced: its new QR stays on screen.
+    if (serverMode === "webcam" && effectiveMode === "phone" && phonePending) return;
     if (serverMode !== effectiveMode) onModeChange(serverMode);
-  }, [serverMode, effectiveMode, onModeChange]);
+  }, [serverMode, effectiveMode, phonePending, onModeChange]);
 
   async function choose(next: CameraMode) {
-    if (next === effectiveMode || busy || (next === "phone" && !PHONE_CAMERA_ENABLED)) return;
+    if (next === effectiveMode || busy || (next === "phone" && !phoneAllowed)) return;
     setBusy(true); setError("");
     try {
       const slug = room.slug;
@@ -797,7 +831,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
         if (!hasPairedPhone && !hasValidCached) {
           const response = await fetch(`/api/remote/${slug}/phone`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
           const data = await response.json(); if (!response.ok) throw new Error(data.error ?? "Could not make a phone code");
-          setIssued(data);
+          setIssued({ code: data.code, token: data.token, expiresAt: Date.now() + PHONE_CODE_MS });
         }
       }
       if (next === "webcam") {
@@ -817,7 +851,6 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
         if (!room.solo) await hub.receivePhone();
       }
       await hub.refreshPhones();
-      last.current = next;
       onModeChange(next);
     } catch (e) { setError(e instanceof Error ? e.message : "Could not change the camera"); }
     finally { setBusy(false); }
@@ -827,7 +860,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const pairedPhone = hub.phones.find(item => item.seat === seat && item.paired);
   const detection=autoDetect?"auto" as const:"tap" as const;
   const precheck = effectiveMode === "webcam" ? { ...webcamCheck, detection }
-    : effectiveMode === "phone" && PHONE_CAMERA_ENABLED && pairedPhone && pairedPhone.mode !== "scan" ? { camera: true, zones: autoDetect&&loadFieldCalibrationRecord(seatKeyOf(room), `phone:${pairedPhone.id}`).placed, detection }
+    : effectiveMode === "phone" && phoneAllowed && pairedPhone && pairedPhone.mode !== "scan" ? { camera: true, zones: autoDetect&&loadFieldCalibrationRecord(seatKeyOf(room), PHONE_CAMERA_KEY).placed, detection }
     : { camera: false, zones: false, detection: "manual" as const };
 
   // The phone counts as on only when its video has arrived: a phone in scan mode, or one that has not sent video yet, is not a camera.
@@ -838,7 +871,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   // Without the card reader the phone check cannot run, so it is skipped the way the webcam check is.
   const [phoneSkipped, setPhoneSkipped] = useState(false);
   useEffect(() => {
-    if (effectiveMode !== "phone" || !PHONE_CAMERA_ENABLED || !phoneOn) { setPhoneSkipped(false); return; }
+    if (effectiveMode !== "phone" || !phoneOn) { setPhoneSkipped(false); return; }
     let off = false;
     void cardReaderInstalled().then(installed => { if (!off) setPhoneSkipped(!installed); });
     return () => { off = true; };
@@ -846,13 +879,13 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   const { camera: webcamOn, cardCheck: webcamRead, cardSkipped: webcamSkipped, local: webcamLocal, remembered: webcamRemembered = false } = webcamCheck;
   useEffect(() => {
     onSetup?.(effectiveMode === "webcam" ? { kind: "webcam", camera: webcamOn, local: webcamOn ? null : webcamLocal, cardCheck: webcamRead || webcamSkipped || webcamRemembered, cardSkipped: webcamSkipped && !webcamRead, remembered: webcamRemembered && !webcamRead }
-      : effectiveMode === "phone" && PHONE_CAMERA_ENABLED ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && (phoneRead || phoneSkipped), cardSkipped: phoneOn && phoneSkipped && !phoneRead }
+      : effectiveMode === "phone" ? { kind: "phone", camera: phoneOn, cardCheck: phoneOn && (phoneRead || phoneSkipped), cardSkipped: phoneOn && phoneSkipped && !phoneRead }
       : { kind: "manual", camera: true, cardCheck: true });
   }, [onSetup, effectiveMode, webcamOn, webcamLocal, webcamRead, webcamSkipped, webcamRemembered, phoneOn, phoneRead, phoneSkipped]);
 
-  const onUsePhone = PHONE_CAMERA_ENABLED ? () => void choose("phone") : undefined;
-  const modes = MODES.length > 1 ? <SheetSegmented label="Camera source" hideLabel value={effectiveMode} disabled={busy || ended}
-    choices={MODES.map(item => ({ value: item.value, label: item.label, icon: item.icon }))} onChange={value => void choose(value)} /> : null;
+  const onUsePhone = phoneAllowed ? () => void choose("phone") : undefined;
+  const modes = phoneAllowed ? <SheetSegmented label="Camera source" hideLabel value={effectiveMode} disabled={busy || ended}
+    choices={[WEBCAM_MODE, PHONE_MODE]} onChange={value => void choose(value)} /> : null;
   // Website: a webcam companion (opened from DuelCam) may still film this seat. Its picture is this player's camera, and a
   // second capture could not open the webcam. A remote picture for my own seat with a paired companion can only be that.
   const ownPair = hub.phones.find(item => item.seat === seat && item.kind === "desktop");
@@ -862,7 +895,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
   if (ownPair?.paired) hadCompanion.current = true;
   const panel = effectiveMode === "webcam" && (companion || websiteCompanion) ? <CompanionPanel room={room} website={websiteCompanion} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={onUsePhone} />
     : effectiveMode === "webcam" ? <WebcamPanel room={room} voiceRecognition={voiceRecognition} autoDetect={autoDetect} onCheck={setWebcamCheck} onUsePhone={onUsePhone} mayAutoStart={!hadCompanion.current} />
-    : effectiveMode === "phone" && PHONE_CAMERA_ENABLED ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); last.current = "webcam"; onModeChange("webcam"); }} />
+    : effectiveMode === "phone" ? <PhonePanel room={room} initialPair={issued} onPairChange={setIssued} autoDetect={autoDetect} onRead={() => setPhoneRead(true)} onUnpaired={() => { setIssued(null); onModeChange("webcam"); }} />
     : <div className={g.fill}><StageHero testId="lobby-manual-note" icon={<Keyboard size={26} strokeWidth={1.5} />} title="No field camera"
         actions={<SheetButton kind="secondary" disabled={busy || ended} onClick={() => void choose("webcam")} data-testid="activity-back-to-webcam"><Camera size={15} aria-hidden /> Use webcam</SheetButton>}>
         <p>You play by tapping and typing on the virtual field.</p></StageHero></div>;
