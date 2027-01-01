@@ -55,6 +55,12 @@ it("moves a live camera to the next table without Remember this PC, and keeps th
   await waitFor(() => expect(api.followPair.mock.calls.length).toBeGreaterThan(calls + 1));
   expect(screen.getByTestId("desktop-camera-page")).toHaveAttribute("data-state", "connected");
   expect(screen.queryByTestId("desktop-camera-note")).toBeNull();
+  // A confirmed Stop covers the earlier camera too.
+  api.followPair.mockResolvedValue({ state: "connected", slug: "solo", earlierCamera: "unconfirmed" });
+  await screen.findByTestId("earlier-camera-unconfirmed");
+  fireEvent.click(screen.getByTestId("desktop-camera-stop"));
+  await waitFor(() => expect(screen.queryByTestId("earlier-camera-unconfirmed")).toBeNull());
+  expect(screen.getByTestId("desktop-camera-page")).toHaveAttribute("data-state", "stopped");
 });
 
 it("aborts a remembered PC claim on unmount and ignores a late pair even if the request resolves", async () => {

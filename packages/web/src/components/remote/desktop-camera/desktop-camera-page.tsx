@@ -300,6 +300,8 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
     try {
       if (!token) throw new Error("Missing camera token");
       await stopPair(token);
+      // A confirmed Stop covers every camera of this seat, and no later poll would clear the warning.
+      setEarlier(old => old === slug ? "" : old);
     } catch {
       setNote("Camera stopped on this PC. Could not confirm Stop with DuelCam. Choose No camera in DuelCam to keep the seat off.");
     } finally { stopping.current = false; setWorking(false); }
