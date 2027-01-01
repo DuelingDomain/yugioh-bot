@@ -177,8 +177,6 @@ export class WsVideoPublisher {
   private token = "";
   private mode: WsVideoMode = "video";
   private video: HTMLVideoElement | null = null;
-  // Older relays send no demand to companions. Keep sending until this socket says otherwise.
-  private wanted = true;
 
   // Frame source: one pump at a time; `pumpGen` stops the old one.
   private pumpGen = 0;
@@ -268,7 +266,7 @@ export class WsVideoPublisher {
     if (this.disposed) return;
     const changed = video !== this.video;
     this.video = video; this.mode = mode;
-    if (!this.wanted || !video || mode !== "video") { this.stopPump(); return; }
+    if (!video || mode !== "video") { this.stopPump(); return; }
     if (changed || !this.stopPumpSource) { this.forceKeyframe = true; this.startPump(); }
   }
 
@@ -385,7 +383,6 @@ export class WsVideoPublisher {
         this.authed = true; this.halted = undefined; this.attempts = 0;
         // A new stream on the relay: viewers need a keyframe (and the decoder config) first.
         this.forceKeyframe = true;
-        if (!this.wanted) { this.wanted = true; this.setStream(this.video, this.mode); }
         this.options.onState?.("live");
         this.settle(true);
       }
@@ -398,14 +395,8 @@ export class WsVideoPublisher {
     const envelope = decodeRemoteVideoJson<WsVideoEnvelope>(frame.payload);
     if (!envelope || typeof envelope !== "object" || typeof envelope.topic !== "string") return;
     if (envelope.topic === REMOTE_VIDEO_CONTROL_TOPIC) {
-      const control = envelope.payload as { type?: unknown; video?: unknown } | undefined;
-      if (control?.type === "keyframe-request") this.forceKeyframe = true;
-      else if (!this.options.table && envelope.fromRole === "server" && control?.type === "demand" && typeof control.video === "boolean") {
-        this.wanted = control.video;
-        // Keep the camera and data channel live. Restarting the pump forces a fresh keyframe.
-        this.setStream(this.video, this.mode);
-        if (!this.wanted) this.closeEncoder();
-      } else try { this.options.table?.onControl(envelope.payload); } catch { /* A listener error never breaks the socket. */ }
+      if ((envelope.payload as { type?: unknown } | undefined)?.type === "keyframe-request") this.forceKeyframe = true;
+      else try { this.options.table?.onControl(envelope.payload); } catch { /* A listener error never breaks the socket. */ }
       return;
     }
     if (this.options.table) {
@@ -614,7 +605,7 @@ export class WsVideoPublisher {
           if (await this.supported(api.Encoder, encoderConfig(CODECS[i], size, tier))) { codec = CODECS[i]; chosenIndex = i; break; }
         }
       }
-      if (this.disposed || !this.wanted) return;
+      if (this.disposed) return;
       if (!codec || chosenIndex < 0) { this.toJpeg(); return; }
       this.closeEncoder();
       const chosen = codec;

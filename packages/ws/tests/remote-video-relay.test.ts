@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server as HttpServer } from "node:http";
 import { WebSocket, type RawData } from "ws";
@@ -52,11 +51,11 @@ class Client {
     const m = await this.next(r => r.kind === "frame" && (type === undefined || r.value.type === type), timeoutMs);
     return (m as Extract<Received, { kind: "frame" }>).value;
   }
-  async nextData(topic?: string, type?: string) {
+  async nextData(topic?: string) {
     for (;;) {
       const frame = await this.nextFrame(RemoteVideoType.DATA);
       const envelope = decodeRemoteVideoJson<Envelope>(frame.payload)!;
-      if ((!topic || envelope.topic === topic) && (!type || (envelope.payload as { type?: string })?.type === type)) return { frame, envelope };
+      if (!topic || envelope.topic === topic) return { frame, envelope };
     }
   }
   /** Waits a short time and returns the frames that arrived (and clears them). */
@@ -276,7 +275,7 @@ describe("remote video relay frames", () => {
     const { url } = await setup({ keyframeRequestIntervalMs: 0 });
     const pub = await publisher(url);
     const first = await viewer(url, viewerToken({ userId: 10, seat: 0 }));
-    await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC, "keyframe-request"); // The first viewer's request.
+    await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC); // The first viewer's request.
     pub.client.send(video(CONFIG, bytes(0xc0)));
     pub.client.send(video(KEY, bytes(0x01)));
     pub.client.send(video(KEY, bytes(0x02)));
@@ -294,7 +293,7 @@ describe("remote video relay frames", () => {
     expect(key).toMatchObject({ flags: KEY });
     expect([...key.payload]).toEqual([0x02]);
     // The relay asks the camera for a fresh keyframe so the late viewer goes live soon.
-    expect((await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC, "keyframe-request")).envelope.payload).toEqual({ type: "keyframe-request" });
+    expect((await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC)).envelope.payload).toEqual({ type: "keyframe-request" });
     // Deltas wait for that live keyframe.
     pub.client.send(video(0, bytes(0xd2)));
     pub.client.send(video(KEY, bytes(0x03)));
@@ -314,12 +313,9 @@ describe("remote video relay frames", () => {
     const serverSide = [...relay.wss.clients].find(ws => !before.has(ws))!;
     let buffered = 0;
     Object.defineProperty(serverSide, "bufferedAmount", { configurable: true, get: () => buffered });
-    await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC, "keyframe-request"); // The join request.
+    await pub.client.nextData(REMOTE_VIDEO_CONTROL_TOPIC); // The join request.
     const videoPayloads = async () => (await view.client.drain()).filter(f => f.type === RemoteVideoType.VIDEO).map(f => [...f.payload]);
-    const keyframeRequests = async () => (await pub.client.drain()).filter(f => {
-      const message = f.type === RemoteVideoType.DATA && decodeRemoteVideoJson<Envelope>(f.payload);
-      return message && message.topic === REMOTE_VIDEO_CONTROL_TOPIC && (message.payload as { type: string }).type === "keyframe-request";
-    }).length;
+    const keyframeRequests = async () => (await pub.client.drain()).filter(f => f.type === RemoteVideoType.DATA && decodeRemoteVideoJson<Envelope>(f.payload)?.topic === REMOTE_VIDEO_CONTROL_TOPIC).length;
 
     pub.client.send(video(KEY, bytes(0x01)));
     pub.client.send(video(0, bytes(0xd1)));
@@ -458,60 +454,4 @@ describe("remote video relay data", () => {
     pub.client.sendData({ topic: REMOTE_VIDEO_PHONE_TOPIC, payload: { type: "status", mode: "scan" } });
     expect(decodeRemoteVideoJson((await spectator.client.nextFrame(RemoteVideoType.ROSTER)).payload)).toEqual({ publishers: [{ seat: 1, userId: 11, pairId: PAIR, mode: "scan" }] });
   });
-});
-
-it("pauses companion encoding until a viewer needs its seat, then resumes with a keyframe", async () => {
-  // Load the browser implementation at test time. Web typechecks it in its own project.
-  const publisherPath = new URL("../../web/src/lib/remote/ws-video-publisher.ts", import.meta.url).href;
-  const { WsVideoPublisher } = await import(publisherPath);
-  vi.useFakeTimers();
-  const relay = attachRemoteVideoRelay(createServer(), { secret: SECRET, canRead: () => true, checkPhoneActive: () => true, canPublish: () => false });
-  // Connect the actual publisher and relay in memory, with a separate spectator.
-  function socket(send: (data: string | Uint8Array) => void) {
-    const events = new EventEmitter();
-    const ws = Object.assign(events, { readyState: WebSocket.OPEN, bufferedAmount: 0, send, terminate: () => events.emit("close") });
-    relay.wss.emit("connection", ws);
-    return ws;
-  }
-  class CameraSocket {
-    readyState = 1;
-    onmessage!: (event: { data: unknown }) => void;
-    onopen!: () => void;
-    server = socket(data => this.onmessage({ data: typeof data === "string" ? data : data.buffer }));
-    constructor() { queueMicrotask(() => this.onopen()); }
-    send(data: string) { this.server.emit("message", Buffer.from(data), false); }
-    close() { this.server.terminate(); }
-  }
-  const encode = vi.fn();
-  vi.stubGlobal("VideoEncoder", class {
-    static async isConfigSupported() { return { supported: true }; }
-    state = "configured"; encodeQueueSize = 0; encode = encode;
-    configure() {} close() {}
-  });
-  vi.stubGlobal("VideoFrame", class { close() {} });
-  vi.stubGlobal("HTMLVideoElement", class {});
-  vi.stubGlobal("HTMLCanvasElement", class {});
-  vi.stubGlobal("OffscreenCanvas", class { getContext() { return { drawImage() {} }; } });
-  const camera = new WsVideoPublisher({ url: "ws://unused", WebSocketImpl: CameraSocket });
-  try {
-    camera.start(phoneToken(), "video");
-    camera.setStream(Object.assign(new HTMLVideoElement(), { videoWidth: 1280, videoHeight: 720, readyState: 4 }), "video");
-    await vi.advanceTimersByTimeAsync(200);
-    expect(camera.connected).toBe(true);
-    expect(encode).not.toHaveBeenCalled();
-    const viewer = socket(() => {});
-    viewer.emit("message", Buffer.from(JSON.stringify({ role: "viewer", token: viewerToken({ seat: null, userId: 20 }), need: [0] })), false);
-    const need = (seats: number[]) => viewer.emit("message", Buffer.from(encodeRemoteVideoJson(RemoteVideoType.DATA, 0,
-      { topic: REMOTE_VIDEO_CONTROL_TOPIC, payload: { type: "need", seats } })), true);
-    for (let round = 0; round < 2; round++) {
-      await vi.advanceTimersByTimeAsync(200);
-      expect(encode).not.toHaveBeenCalled();
-      need([1]);
-      await vi.advanceTimersByTimeAsync(200);
-      expect(encode.mock.calls[0]?.[1]).toEqual({ keyFrame: true });
-      expect(encode.mock.calls.at(-1)?.[1]).toEqual({ keyFrame: false });
-      need([]);
-      encode.mockClear();
-    }
-  } finally { camera.dispose(); await relay.close(); vi.unstubAllGlobals(); vi.useRealTimers(); }
 });

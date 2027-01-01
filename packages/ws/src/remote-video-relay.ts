@@ -17,8 +17,8 @@ import {
  *
  * A seated player of the website holds a "table link" (role `table`): it is the in-page webcam's way to the viewers without WebRTC, and the
  * path for table data between those players and the website players (who otherwise use LiveKit). One camera is active per seat: a companion
- * or phone camera (role `publisher`) always wins over the table link, which then stands by. The relay tells each source when a viewer
- * needs its video (`demand.video`), so it encodes nothing otherwise, and tells table links which seats are relay viewers (`demand.peers`).
+ * or phone camera (role `publisher`) always wins over the table link, which then stands by. The relay tells each table link when a viewer
+ * needs its video (`demand.video`), so it encodes nothing otherwise, and which seats are relay viewers (`demand.peers`).
  *
  * Handshake: the first message must be a JSON text message within `authTimeoutMs` (default 5 s), else close 4401.
  * Tokens never go in the URL.
@@ -66,12 +66,12 @@ export type RemoteVideoRelayOptions = {
 type RateWindow = { start: number; count: number };
 type Room = { key: string; publishers: Map<number, Publisher>; tables: Map<number, TableLink>; viewers: Set<Viewer> };
 type Stream = {
-  ws: WebSocket; room: Room; seat: number; demand?: string;
+  ws: WebSocket; room: Room; seat: number;
   config?: Uint8Array; keyframe?: Uint8Array; lastKeyframeRequest: number; video: RateWindow; data: RateWindow;
 };
 type Publisher = Stream & { role: "publisher"; claims: RemotePhoneClaims; mode: "video" | "scan" };
 /** A website player's table link. `off`: its camera is off. `demand` is the last message sent to it. */
-type TableLink = Stream & { role: "table"; claims: RemoteVideoPublishClaims; mode: "video" | "off" };
+type TableLink = Stream & { role: "table"; claims: RemoteVideoPublishClaims; mode: "video" | "off"; demand?: string };
 type Source = Publisher | TableLink;
 type Viewer = {
   role: "viewer"; ws: WebSocket; room: Room; claims: RemoteConnectionTokenClaims;
@@ -181,20 +181,19 @@ export function attachRemoteVideoRelay(httpServer: HttpServer, options: RemoteVi
     const frame = dataFrame(pub.seat, { topic: REMOTE_VIDEO_PHONE_TOPIC, fromSeat: viewer.claims.seat, fromUserId: viewer.claims.userId, fromRole: "server", payload: { type: "ready" } });
     if (frame) send(pub.ws, frame);
   }
-  /** Send demand only on change. Only table links need the list of relay peers. */
+  /** Tells each table link whether a viewer needs its video now, and which seats are relay viewers (no WebRTC). Sent on a change only. */
   function updateDemand(room: Room) {
-    const viewers = [...room.viewers];
-    for (const source of [...room.tables.values(), ...room.publishers.values()]) {
-      const video = sourceOf(room, source.seat) === source && viewers.some(viewer => viewer.need.has(source.seat));
-      const peers = source.role === "publisher" ? [] : [...new Set(viewers.flatMap(viewer =>
-        viewer.claims.seat !== null && viewer.claims.userId !== source.claims.userId ? [viewer.claims.seat] : []))].sort((a, b) => a - b);
+    for (const table of room.tables.values()) {
+      const video = !room.publishers.has(table.seat) && [...room.viewers].some(viewer => viewer.need.has(table.seat));
+      const peers = [...new Set([...room.viewers].flatMap(viewer =>
+        viewer.claims.seat !== null && viewer.claims.userId !== table.claims.userId ? [viewer.claims.seat] : []))].sort((a, b) => a - b);
       const next = JSON.stringify({ video, peers });
-      if (next === source.demand) continue;
-      source.demand = next;
+      if (next === table.demand) continue;
+      table.demand = next;
       // The cached picture belongs to a stream that stopped: a later viewer must not get it.
-      if (!video) { source.config = undefined; source.keyframe = undefined; }
+      if (!video) { table.config = undefined; table.keyframe = undefined; }
       const frame = dataFrame(REMOTE_VIDEO_ROOM_SEAT, { topic: REMOTE_VIDEO_CONTROL_TOPIC, fromSeat: null, fromRole: "server", payload: { type: "demand", video, peers } });
-      if (frame) send(source.ws, frame);
+      if (frame) send(table.ws, frame);
     }
   }
   /** Closes a socket that lost its access. Its frames stop and its cached picture is gone before the close finishes. */
