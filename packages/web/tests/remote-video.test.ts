@@ -413,3 +413,29 @@ it("does not ask again for a camera whose seat was removed, in the gap or before
     expect(asked.mock.calls).toEqual([[false]]);
   } finally { vi.useRealTimers(); await video.stop(); video.dispose(); }
 });
+
+it("ignores player and spectator credentials that arrive after pagehide", async () => {
+  const { SpectatorVideo } = await import("../src/lib/remote/spectator-video");
+  const page = Object.assign(new EventTarget(), { RTCPeerConnection: class {} });
+  vi.stubGlobal("window", page);
+  vi.stubGlobal("document", new EventTarget());
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const credentials = vi.fn(async () => {
+    await wait;
+    return Response.json({ seat: 0, room: "remote-t", url: "ws://local", token: "test" });
+  });
+  vi.stubGlobal("fetch", credentials);
+  const options = { slug: "t", guildId: "g", members: [{ seat: 0, userId: 1 }] };
+  const player = new RemoteVideo({ ...options, seat: 0 });
+  const spectator = new SpectatorVideo({ ...options, relayBackup: false });
+  const joins = media.rooms.slice(-2).map(room => vi.spyOn(room, "connect"));
+  try {
+    const connecting = Promise.all([player.connect("", false), spectator.connect()]);
+    await vi.waitFor(() => expect(credentials).toHaveBeenCalledTimes(2));
+    page.dispatchEvent(new Event("pagehide"));
+    release();
+    await connecting;
+    expect(joins.map(join => join.mock.calls.length)).toEqual([0, 0]);
+  } finally { player.dispose(); spectator.dispose(); }
+});

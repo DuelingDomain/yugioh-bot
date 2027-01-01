@@ -315,14 +315,7 @@ it("ignores the departing relay's refusal during redemption but honors the new r
   expect(await move).toBe(false);
 });
 
-it("keeps the relay winner live across opposite replacement events and lets the other page restart explicitly", async () => {
-  let poll!: () => void;
-  vi.spyOn(keepAlive, "workerInterval").mockImplementation((tick, ms) => {
-    if (ms === 3000) poll = tick;
-    return () => undefined;
-  });
-  vi.spyOn(devices, "readDevice").mockReturnValue({ credential: "remembered", id: "id", label: "PC" });
-  const claim = vi.spyOn(devices, "claimDevice").mockResolvedValue({ state: "connected", slug: "t" });
+function relaySockets() {
   const sockets: { onclose(event: { code: number }): void; onmessage(event: { data: string }): void }[] = [];
   vi.stubGlobal("WebSocket", class {
     readyState = 1;
@@ -331,6 +324,18 @@ it("keeps the relay winner live across opposite replacement events and lets the 
     constructor() { sockets.push(this); }
     close() {}
   });
+  return sockets;
+}
+
+it("keeps the relay winner live across opposite replacement events and lets the other page restart explicitly", async () => {
+  let poll!: () => void;
+  vi.spyOn(keepAlive, "workerInterval").mockImplementation((tick, ms) => {
+    if (ms === 3000) poll = tick;
+    return () => undefined;
+  });
+  vi.spyOn(devices, "readDevice").mockReturnValue({ credential: "remembered", id: "id", label: "PC" });
+  const claim = vi.spyOn(devices, "claimDevice").mockResolvedValue({ state: "connected", slug: "t" });
+  const sockets = relaySockets();
   sessionStorage.setItem("remote-phone:t", "d");
   resumePage();
   await screen.findByTestId("desktop-camera-keep-open");
@@ -380,4 +385,22 @@ it("resumes the destination token on reload while its LiveKit join is pending", 
   resumePage();
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/remote/u/phone/connect", expect.objectContaining({ body: JSON.stringify({ device: "new" }) })));
   expect(location.pathname).toBe("/duels/remote/u/cam");
+});
+
+it("restarts the desktop on late relay acceptance while LiveKit is still down", async () => {
+  vi.useFakeTimers();
+  const sockets = relaySockets();
+  const camera = new PhoneCamera("t", { desktop: true });
+  try {
+    await camera.connect("pair");
+    media.events.Disconnected(2);
+    sockets[0].onclose({ code: 1006 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(camera.getSnapshot().stream).toBeNull();
+    media.connect.mockRejectedValue(new Error("LiveKit down"));
+    sockets[1].onmessage({ data: JSON.stringify({ type: "auth", ok: true }) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(camera.getSnapshot().stream).not.toBeNull();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+  } finally { camera.dispose(); }
 });

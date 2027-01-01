@@ -229,24 +229,32 @@ it("holds an unconfirmed removal only at its own table, and retries it on its ow
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); await flush(); });
   expect(video.sent[0]).toBe("POST /confirm-removal {}");
 
-  // A new link that says so warns at once; only a later successful roster read without removals takes it back.
+  // A new link that says so warns at once; only a later successful roster read without local removals takes it back.
   let companion!: ReturnType<typeof companionCamera.useCompanionCamera>;
   function Companion() { companion = companionCamera.useCompanionCamera(room); return null; }
   cleanup(); video.roster = { phones: [], modes: [] };
   let roster: () => Response = () => new Response("down", { status: 503 });
   record((url, init) => init?.method === "POST" ? Response.json({ token: "t", expiresAt: Date.now() + 60_000, earlierCamera: "unconfirmed" }) : roster());
-  render(<videoHub.VideoHubProvider room={room}><Companion /></videoHub.VideoHubProvider>);
+  const withCompanion = () => <videoHub.VideoHubProvider room={room}><Companion /></videoHub.VideoHubProvider>;
+  const page = render(withCompanion());
   await act(flush);
   expect(screen.queryByTestId("camera-off-unconfirmed")).toBeNull();
   await act(async () => { await companion.open(); await flush(); });
   const warning = () => screen.queryByTestId("camera-off-unconfirmed")?.textContent;
   expect(warning()).toContain("The camera is not confirmed off yet.");
-  const read = () => act(async () => { await video.read!().catch(() => undefined); await flush(); });
+  const read = () => act(async () => {
+    video.roster = await video.read!().catch(() => video.roster);
+    page.rerender(withCompanion());
+    await flush();
+  });
   await read();
   expect(warning()).toContain("The camera is not confirmed off yet.");
   roster = () => Response.json({ phones: [], modes: [], unremoved: [{ ...pending, slug: room.slug }] });
   await read();
   expect(warning()).toContain("The camera is not confirmed off yet.");
+  roster = () => Response.json({ phones: [], modes: [], unremoved: [{ ...pending, slug: "older-table" }] });
+  await read();
+  expect(warning()).toContain("The camera at table older-table is not confirmed off yet.");
   roster = () => Response.json({ phones: [], modes: [] });
   await read();
   expect(warning()).toBeUndefined();

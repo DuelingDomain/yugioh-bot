@@ -437,3 +437,57 @@ it("a live camera is never moved to a website table", async () => {
   state.db!.prepare("update remote_instance_members set last_seen_at=0").run();
   expect(await followCameraPair(camera.device)).toEqual({ state: "idle" });
 });
+
+it("confirms earlier pairs of the moving companion only, including moves before Remember", async () => {
+  const server = await import("../src/lib/remote/phone-server");
+  const remote = createRemoteDuelService(state.db!);
+  const room = (slug: string) => remote.get(slug, GUILD, 101);
+  const open = async (slug: string) => server.connectPhone(slug, { pair: (await server.issuePhone(room(slug), 101, { kind: "desktop" })).token });
+  const move = async (slug: string, live: string, credential?: string) => {
+    remote.seenFromActivity(slug, GUILD, 101, Date.now());
+    const offer = credential ? await server.claimCameraDevice(credential, live) : await server.followCameraPair(live);
+    if (offer.state !== "pair") throw new Error("Expected a move");
+    return (await server.connectPhone(slug, { pair: offer.token }))!;
+  };
+  const other = activityTable("other");
+  const separate = (await open(other))!;
+  const ws = relay();
+  const { forgetDevice } = await import("../src/lib/remote/camera-device-client");
+  const { POST } = await import("../app/api/remote/camera-device/route");
+  const recheck = fetch;
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => url === "/api/remote/camera-device"
+    ? POST(new Request("http://localhost" + url, init)) : recheck(url, init));
+  for (const action of ["stop", "revoke", "manual", "forget", "local-forget", "ended"]) {
+    const first = activityTable(action + "-first"), second = activityTable(action + "-second");
+    const original = (await open(first))!;
+    const pc = action === "manual" ? await server.rememberCameraDevice(original.device, "PC") : undefined;
+    const middle = action === "revoke" ? activityTable("middle") : undefined;
+    const previous = middle ? await move(middle, original.device) : original;
+    const moved = await move(second, previous.device, pc?.credential);
+    const remembered = action.endsWith("forget") ? await server.rememberCameraDevice(moved.device, "PC") : undefined;
+    // The table-end trigger can revoke the destination just before the player's own Revoke.
+    if (action === "ended") state.db!.prepare("update remote_tables set status='ended' where slug=?").run(second);
+    const remove = () => action === "stop" ? server.stopCameraPair(moved.device)
+      : action === "revoke" || action === "ended" ? server.removePhones(second, 101)
+      : action === "manual" ? server.setCameraMode(room(second), 101, "manual")
+      : action === "local-forget" ? forgetDevice(remembered!)
+      : server.revokeCameraDevices(101, remembered!.id);
+    state.failRoom = `remote-${first}`;
+    ws.answered.length = 0;
+    await expect(remove(), action).rejects.toMatchObject({ status: 503 });
+    const expected = action === "local-forget" ? [first] : middle ? [first, middle, second] : [first, second];
+    expect(ws.answered.sort()).toEqual(expected.sort());
+    await expect(server.connectPhone(first, { device: original.device })).rejects.toMatchObject({ status: 401 });
+    expect(server.unremovedPhones(101, second, 0)).toMatchObject([{ slug: second, id: original.id }]);
+    // A new camera on the first table is independent of the pending removal.
+    const replacement = (await open(first))!;
+    state.failRoom = "";
+    if (action === "local-forget") {
+      await server.confirmRemoval(101, second);
+      await expect(server.connectPhone(second, { device: moved.device })).resolves.toMatchObject({ id: moved.id });
+    } else await remove();
+    expect(server.unremovedPhones(101, second, 0)).toEqual([]);
+    await expect(server.connectPhone(first, { device: replacement.device })).resolves.toMatchObject({ id: replacement.id });
+    await expect(server.connectPhone(other, { device: separate.device })).resolves.toMatchObject({ id: separate.id });
+  }
+}, 20_000);

@@ -331,7 +331,7 @@ function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: 
         const token = current?.activePair?.token;
         if (!token) { report("Connect the camera first."); return; }
         setDevice(await rememberDevice(token)); report("This PC is remembered for 30 days. Keep this window open between tables.");
-      } else if (device) { await forgetDevice(device); setDevice(null); report("This PC is forgotten."); }
+      } else if (device) { setDevice(null); await forgetDevice(device); report("This PC is forgotten."); }
     } catch (error) { report(error instanceof Error ? error.message : "Could not change this setting"); }
     finally { setRemembering(false); }
   }

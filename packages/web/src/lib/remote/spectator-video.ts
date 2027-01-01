@@ -334,8 +334,8 @@ export class SpectatorVideo {
     try {
       const response = await fetch(`/api/remote/${encodeURIComponent(this.options.slug)}/livekit`, { method: "POST", cache: "no-store" });
       const credentials = await response.json();
+      if (this.closed || this.away) return;
       if (!response.ok) throw new Error(credentials.error ?? "Video is unavailable");
-      if (this.closed) return;
       this.resubscribe.resume();
       await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false });
       this.lanes.room.attempts = 0; this.lanes.room.error = ""; this.needsClick = false; this.sync();

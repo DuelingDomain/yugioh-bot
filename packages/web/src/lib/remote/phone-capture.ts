@@ -344,7 +344,14 @@ export class PhoneCamera {
       return;
     }
     this.working=true;this.reconnecting=true;const gen=this.sessionGeneration;
-    try{const c=await this.exchange({device:this.credentials.device});this.valid(gen);await this.room.connect(c.url,c.token,{autoSubscribe:false});this.valid(gen);if(this.state.mode === "video"){await this.startCamera();this.valid(gen);await this.publish();}}
+    try{
+      // The relay accepted this page after the duplicate handshake released the webcam.
+      // Feed it again even if the LiveKit join stalls or fails.
+      if(this.duplicate && this.state.mode==="video" && !this.camera){await this.startCamera();this.valid(gen);}
+      const c=await this.exchange({device:this.credentials.device});this.valid(gen);
+      await this.room.connect(c.url,c.token,{autoSubscribe:false});this.valid(gen);
+      if(this.state.mode==="video"){await this.startCamera();this.valid(gen);await this.publish();}
+    }
     catch(e){
       if(gen!==this.sessionGeneration || this.closed)return;
       // While the relay carries the camera, a LiveKit outage needs no action from the player; a camera problem still does.

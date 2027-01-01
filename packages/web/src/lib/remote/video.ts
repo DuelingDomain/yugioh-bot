@@ -85,7 +85,7 @@ export class RemoteVideo {
   private epoch = 0;
   private starting = false;
   private closed = false;
-  private pagehide = () => { this.resubscribe.stop(); this.closeWs(); this.closeLink(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
+  private pagehide = () => { ++this.epoch; this.resubscribe.stop(); this.closeWs(); this.closeLink(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
   private fieldTracks=new FieldTrackCache();
   /** Rescan requests between seats. Data channel only: no game action, so baseSeq never moves. */
   private rescan: RescanChannel;

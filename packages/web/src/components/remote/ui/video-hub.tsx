@@ -192,7 +192,9 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     const data = await response.json();
     rosterSeen.current = true;
     noteRosterRead(room.slug);
-    if (!data.unremoved?.length) setWarned(old => old && old.slug === room.slug && read > old.after ? null : old);
+    if (!data.unremoved?.some((p: PendingRemoval) => !p.slug || p.slug === room.slug)) {
+      setWarned(old => old && old.slug === room.slug && read > old.after ? null : old);
+    }
     return data;
   // A hidden lobby page still reads, slowly: the player may be fixing their webcam in another window.
   // In the lobby the others' setup steps ride on this poll. SWR's default 2 s dedupe would drop every other 1.5 s tick.
