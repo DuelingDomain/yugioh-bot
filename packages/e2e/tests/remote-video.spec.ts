@@ -5,12 +5,16 @@ import { startTwoPlayerTable } from "./remote-table";
 const BASE = `http://localhost:${process.env.E2E_WEB_PORT ?? 3310}`;
 const WS_PORT = process.env.E2E_WS_PORT ?? "3312";
 
+/** The per-seat feed health label and the vision pill are drawn by the classic table layout only; the Command Deck (default) has neither. */
+const classicLayout = (context: BrowserContext) => context.addInitScript(() => localStorage.setItem("dd-duelcam-ui", "classic"));
+
 test("two seated browsers exchange field video, detect stalled frames and reconnect", async ({ browser }) => {
   test.setTimeout(300_000);
   const alice = await browser.newContext(); const bob = await browser.newContext();
   try {
     for (const [context, userId] of [[alice, 101], [bob, 102]] as const) {
       await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, BASE);
+      await classicLayout(context);
       // Test the real RTP stall, without adding production-only test controls.
       await context.addInitScript(() => {
         const reset = { hold: false };
@@ -155,6 +159,7 @@ test("a peer and a spectator see each player's vision speed on that player's fee
       };
     });
     for (const [context, userId] of [[alice, 101], [bob, 102], [watcher, 105]] as const) await authenticatePlayer(context.request, { userId }, process.env.E2E_AUTH_SECRET!, BASE);
+    for (const context of [alice, bob, watcher]) await classicLayout(context);
     const slug = await startTwoPlayerTable(alice.request, bob.request, "public");
     expect((await watcher.request.post(`/api/remote/${slug}/spectate`, { data: {} })).ok()).toBe(true);
     const a = await alice.newPage(), b = await bob.newPage(), w = await watcher.newPage();
@@ -171,7 +176,8 @@ test("a peer and a spectator see each player's vision speed on that player's fee
     const chip = (page: Page) => page.locator('[data-testid="feed-col-0"] [data-testid="peer-vision"]').first();
     // The pill has one short status. The numbers are in its tooltip, which is always in the page.
     const details = (page: Page) => page.getByTestId("peer-vision-details").first();
-    await expect(chip(b)).toContainText("Watching field", { timeout: 90_000 });
+    // Auto-detect is off by default, so the pill says "Tap mode"; the reader speed stays in its tooltip.
+    await expect(chip(b)).toContainText("Tap mode", { timeout: 90_000 });
     await expect(details(b)).toContainText("GPU · 82 ms", { timeout: 90_000 });
     await expect(details(w)).toContainText("GPU · 82 ms", { timeout: 90_000 });
     await expect(details(w)).toContainText(/Alice's computer.*Last read: about 82 ms/);
@@ -261,7 +267,8 @@ test("a website webcam and clients without WebRTC see and read each other, in th
     // The HMR route first: the relay rewrite then wraps the socket class that Playwright installs.
     for (const context of contexts) { await noHmr(context); await relayRoute(context); }
     // Alice is a website player with WebRTC. Bob and the watcher stand in for Discord Activity clients without it.
-    for (const context of [bob, watcher]) await context.addInitScript(() => { Object.assign(window, { RTCPeerConnection: null }); });
+    // Null both names: the WebRTC adapter inside livekit-client restores `RTCPeerConnection` from the webkit one.
+    for (const context of [bob, watcher]) await context.addInitScript(() => { for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Object.defineProperty(window, key, { value: null, configurable: true, writable: true }); });
     await fakeCamera(alice, "aliceWeb"); await fakeCamera(bobPhone, "bobPhone"); await fakeCamera(alicePhone, "alicePhone");
     // Alice's card reader is a stand-in (this stack has no vision models): it answers Dark Magician for any point on her feed.
     await alice.addInitScript(() => { Object.assign(window, { __e2eRecognize: async () => ({ candidates: [{ cardId: 46986414, name: "Dark Magician", score: 0.95 }], tier: "sure", faceDown: false, covered: false }) }); });
@@ -279,6 +286,8 @@ test("a website webcam and clients without WebRTC see and read each other, in th
     expect((await watcher.request.post(`/api/remote/${slug}/spectate`, { data: {} })).ok()).toBe(true);
     const a = await alice.newPage(), b = await bob.newPage(), w = await watcher.newPage();
     await Promise.all([a.goto(`/duels/remote/${slug}`), b.goto(`/duels/remote/${slug}`), w.goto(`/duels/remote/${slug}`)]);
+
+    for (const page of [b, w]) expect(await page.evaluate(() => typeof window.RTCPeerConnection)).not.toBe("function");
 
     // Lobby: the website webcam reaches both clients without WebRTC, and the camera gate counts it.
     const cameraLive = async () => ((await (await bob.request.get(`/api/remote/${slug}/cameras`)).json()).live as number[]).includes(0);

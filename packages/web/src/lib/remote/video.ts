@@ -2,7 +2,7 @@ import { DesktopPhoneLink } from "./phone-desktop";
 import type { PhoneReading, PhoneScan } from "./phone-protocol";
 import {
   ConnectionState, Room, RoomEvent, Track, TrackEvent, createLocalVideoTrack, LocalVideoTrack,
-  type ConnectionQuality, type RemoteVideoTrack, type RemoteAudioTrack,
+  type ConnectionQuality, type RemoteVideoTrack, type RemoteAudioTrack, type RemoteParticipant, type RemoteTrackPublication,
 } from "livekit-client";
 import {
   participantSeat, RecognitionChannel, RescanChannel, SpectatorReadResponder, SPECTATOR_READ_TOPIC, RECOGNITION_TOPIC, PENDING_TOPIC, RESCAN_TOPIC, NO_ANSWER, type RescanResult, type RescanReply,
@@ -25,6 +25,7 @@ import { recognitionGeneration } from '@/components/remote/ui/recognition-backen
 import { PHONE_TOPIC } from "./phone-protocol";
 import { REMOTE_VIDEO_ROOM_SEAT } from "@yugidraft/shared/ws/remote-video-protocol";
 import { TableLink } from "./table-link";
+import { SubscriptionRetry } from "./subscription-retry";
 import { WsVideoViewer, isWebRtcAvailable, unwrapDataBytes, wrapDataBytes, type WsVideoData, type WsVideoViewerState } from "./ws-video-viewer";
 
 /**
@@ -84,7 +85,7 @@ export class RemoteVideo {
   private epoch = 0;
   private starting = false;
   private closed = false;
-  private pagehide = () => { this.closeWs(); this.closeLink(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
+  private pagehide = () => { this.resubscribe.stop(); this.closeWs(); this.closeLink(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
   private fieldTracks=new FieldTrackCache();
   /** Rescan requests between seats. Data channel only: no game action, so baseSeq never moves. */
   private rescan: RescanChannel;
@@ -107,6 +108,9 @@ export class RemoteVideo {
   private wsViewer?: WsVideoViewer;
   /** The website's way to the players and spectators without WebRTC, open while the LiveKit room is. */
   private link?: TableLink;
+  private resubscribe: SubscriptionRetry;
+  /** A page that comes back asks again for a camera that a retry left off while the page was hidden. */
+  private shown = () => { if (document.visibilityState === 'visible') this.sync(); };
   private wsPhoneRoom?: WsPhoneRoom;
   /** Seats with a relay camera, and the phone identity each was announced with to the phone link. */
   private wsSeats = new Map<number, string | undefined>();
@@ -130,11 +134,13 @@ export class RemoteVideo {
     };
     // beforeunload can be cancelled. Leave only when pagehide confirms the departure.
     if (typeof window !== 'undefined') window.addEventListener('pagehide', this.pagehide);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.shown);
     if (this.wsMode) this.wsPhoneRoom = new WsPhoneRoom(() => this.wsViewer);
     this.phone = new DesktopPhoneLink(this.wsPhoneRoom ? this.wsPhoneRoom as unknown as Room : this.room, { ...options, read: options.readPhone, onScan: options.onPhoneScan, changed: () => { if (this.phone.busy) this.abortSpectatorRead(); this.sync(); } });
     this.room.on(RoomEvent.ParticipantConnected, () => { this.options.onPhonePresence?.(); this.visionSent = undefined; });
     const sync = () => this.sync();
     this.room.on(RoomEvent.TrackSubscribed, track => lowPlayoutDelay(track));
+    this.resubscribe = new SubscriptionRetry(this.room, (participant, publication) => this.mayWatch(participant, publication));
     for (const event of [RoomEvent.TrackPublished, RoomEvent.TrackSubscribed, RoomEvent.TrackUnsubscribed, RoomEvent.TrackUnpublished, RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected, RoomEvent.TrackMuted, RoomEvent.TrackUnmuted,
       RoomEvent.ConnectionQualityChanged, RoomEvent.LocalTrackPublished, RoomEvent.LocalTrackUnpublished,
@@ -267,10 +273,8 @@ export class RemoteVideo {
       const camera = participant.getTrackPublication(Track.Source.Camera);
       // Never subscribe to a revoked device, unknown identity, extra camera or unsupported source.
       for (const publication of participant.trackPublications.values()) {
-        const allowed = seat !== undefined && (phoneSeat !== undefined
-          ? publication === camera && this.phone.mode(participant) !== "scan"
-          : publication.source === Track.Source.Camera);
-        if (publication.isDesired !== allowed) publication.setSubscribed(allowed);
+        const allowed = this.mayWatch(participant, publication as RemoteTrackPublication);
+        if (this.resubscribe.allows(publication as RemoteTrackPublication, allowed) && publication.isDesired !== allowed) publication.setSubscribed(allowed);
         // Every player asks for the top layer, as a spectator does: freeze, peek and Read all need the full frame. Adaptive stream is off, so a small tile never picks a lower one.
         if (allowed && !this.pinned.has(publication)) { publication.setVideoQuality(this.lobby ? CAMERA_PUBLISH.lobby.receiverLayer : CAMERA_PUBLISH.receiverLayer); if (publication.isSubscribed) this.pinned.add(publication); }
       }
@@ -282,6 +286,14 @@ export class RemoteVideo {
     for(const phone of this.phone.dataOnlyFeeds())feeds.push({...phone,phone:true,quality:local.connectionQuality,muted:false});
     this.patch({ feeds: feeds.filter(f => f.phone || !feeds.some(p => p.phone && p.seat === f.seat)) });
     this.fieldTracks.retain(new Set(this.snapshot.feeds.filter(f=>f.video&&!f.muted).map(f=>f.seat)));
+  }
+  /** The subscription policy: never a revoked device, unknown identity, extra camera, camera in scan mode or unsupported source. */
+  private mayWatch(participant: RemoteParticipant, publication: RemoteTrackPublication) {
+    const phoneSeat = this.phone.seat(participant);
+    if ((phoneSeat ?? this.seatOf(participant)) === undefined) return false;
+    return phoneSeat !== undefined
+      ? publication === participant.getTrackPublication(Track.Source.Camera) && this.phone.mode(participant) !== "scan"
+      : publication.source === Track.Source.Camera;
   }
   /** Relay feeds: one per seat camera whose owner still holds the seat in the HTTP roster. */
   private syncWs() {
@@ -436,6 +448,7 @@ export class RemoteVideo {
       if (credentials.seat !== this.options.seat || credentials.room !== `remote-${this.options.slug}`) throw new Error("Video membership changed; reload the table");
       if (this.closed || epoch !== this.epoch) return;
       this.patch({ connection: ConnectionState.Connecting });
+      this.resubscribe.resume();
       await this.room.connect(credentials.url, credentials.token, { autoSubscribe: false }).catch(error => { throw new Error(TABLE_VIDEO_DOWN_MESSAGE, { cause: error }); });
       if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
       if (capture && !await this.startCapture(deviceId, epoch)) { await this.room.disconnect(); return; }
@@ -899,6 +912,7 @@ export class RemoteVideo {
   startAudio() { return this.voice.startAudio(); }
   fail(error: unknown) { this.patch({ error: error instanceof Error ? error.message : "Video failed" }); }
   async stop() {
+    this.resubscribe.stop();
     this.phone.reset();
     this.fieldTracks.clear();
     ++this.epoch; this.channel?.close(); this.channel = undefined; this.scans.abort();
@@ -906,5 +920,5 @@ export class RemoteVideo {
     await this.stopCamera(this.camera); this.camera = undefined; this.readyTrack = undefined; await this.voice.stop(); await this.room.disconnect();
     this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false, result: undefined, captureLost: false });
   }
-  dispose() { releasePeerPreviewTransport(this.sendPreview); this.rescan.close(); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.pagehide); this.stopVisionTimer(); this.vision.clear(); this.phone.dispose(); this.closed = true; this.listeners.clear(); void this.stop(); }
+  dispose() { this.resubscribe.stop(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.shown); releasePeerPreviewTransport(this.sendPreview); this.rescan.close(); if (typeof window !== 'undefined') window.removeEventListener('pagehide', this.pagehide); this.stopVisionTimer(); this.vision.clear(); this.phone.dispose(); this.closed = true; this.listeners.clear(); void this.stop(); }
 }

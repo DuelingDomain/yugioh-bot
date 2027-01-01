@@ -18,6 +18,10 @@ import type { VideoFeed } from "./video";
  * - JPEG: every frame is a keyframe (independently decodable).
  */
 
+/**
+ * The same answer as livekit-client, so the relay and LiveKit are never both chosen or both skipped: its import above restores
+ * `RTCPeerConnection` from the webkit name when only that name is left. Keep that import a value import.
+ */
 export const isWebRtcAvailable = () => typeof window !== "undefined" && typeof window.RTCPeerConnection === "function";
 
 /** Largest canvas side. The relay limits a frame to 256 KB, so a real stream never comes near it. */
