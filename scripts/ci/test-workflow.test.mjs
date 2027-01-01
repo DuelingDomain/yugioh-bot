@@ -511,8 +511,8 @@ test('identical tree proofs still cover trusted non-engine pushes and require pr
 
 test('main Test keeps pending pushes across older reruns and only ordinary PRs cancel', () => {
   const concurrency = testWorkflow.concurrency;
-  assert.match(concurrency.group, /github.event_name == 'push' && 'main-release'/);
-  assert.match(concurrency.queue, /github.event_name == 'push' && 'max'/);
+  assert.match(concurrency.group, /github.run_attempt == '1' && 'main-release' \|\| format\('main-rerun-/);
+  assert.equal(concurrency.queue, undefined);
   assert.match(concurrency['cancel-in-progress'], /github.event_name == 'pull_request'/);
   assert.doesNotMatch(concurrency['cancel-in-progress'], /push/);
   assert.match(concurrency.group, /inputs.full_suite && format\('call-\{0\}', github.run_id\)/);

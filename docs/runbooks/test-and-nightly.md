@@ -69,7 +69,7 @@ In the 2026-10-24 audit, nightly had been red since 10-20. Legs `n2` and `n3` in
 
 ## Cost/limits
 
-Public repo runners. Nightly legs have a 240-minute limit. Main Test queues up to 100 pending gates with `queue: max`. Older reruns cannot replace pending pushes. Each confirmed Deploy attempt gets an independent Full Suite, including manual rollbacks and releases with later reporting failures. The suite yields to active releases for up to three one-minute waits, then runs even if releases continue. New pushes and skipped deployments cannot cancel it. Nightly runs independently.
+Public repo runners. Nightly legs have a 240-minute limit. Main Test finishes the running gate and keeps only the newest pending push, which contains the older ones. Reruns use their own group and cannot replace it. Each confirmed Deploy attempt gets an independent Full Suite, including manual rollbacks and releases with later reporting failures. The suite yields to active releases for up to three one-minute waits, then runs even if releases continue. New pushes and skipped deployments cannot cancel it. Nightly runs independently.
 
 ## New-card smoke
 

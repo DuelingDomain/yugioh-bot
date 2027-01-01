@@ -42,14 +42,13 @@ on:
         default: "100"
 
 concurrency:
-  # Retain every pending main gate, including when an older rerun arrives last.
-  queue: ${{ github.event_name == 'push' && 'max' || 'single' }}
-  # Use a new group for main so reruns of pre-queue workflows cannot cancel it.
+  # Finish the running main gate; only the newest pending push waits, since it holds the older ones.
+  # A rerun has its own group, so an old SHA never replaces a newer pending push.
   # Bot PR and dispatch runs for one head still share a serial group.
   group: >-
     test-${{ github.workflow }}-${{
       inputs.full_suite && format('call-{0}', github.run_id) ||
-      github.event_name == 'push' && 'main-release' ||
+      github.event_name == 'push' && (github.run_attempt == '1' && 'main-release' || format('main-rerun-{0}', github.run_id)) ||
       ((github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'chore/engine-data-update' && github.event.pull_request.head.repo.full_name == github.repository) ||
        (github.event_name == 'workflow_dispatch' && inputs.new_card_smoke && github.ref == 'refs/heads/chore/engine-data-update')) &&
       format('card-data-{0}', github.event.pull_request.head.sha || github.sha) ||

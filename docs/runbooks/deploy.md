@@ -13,7 +13,7 @@ Builds ARM64 images in Actions, pushes them to GHCR, then updates the production
 | Automatic | After a green **Test** push run on `main`. Waits up to 3600 s for idle duels. Skips a run if a newer one is queued |
 | Manual | Inputs `ref` (required), `force` (deploy during live games), `rollback` (older SHA) |
 
-Main push Test runs queue without cancelling running or pending gates. Deploy uses group `deploy-production`, queue max. [GHCR cleanup](ghcr-cleanup.md) uses the same group.
+Main push Test runs finish; only the newest pending push waits. Deploy uses group `deploy-production`, queue max. [GHCR cleanup](ghcr-cleanup.md) uses the same group.
 
 ## What it changes
 

@@ -66,7 +66,7 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    The usual non-engine checks still apply. A trusted non-engine push can reuse a successful PR proof
    for the same tree, base and changed paths. Untrusted pushes use the regular area-selected suites.
    The **Changed layers** summary records the decision. The production bundle and image artifacts
-   are always required. Main Test uses `queue: max` so older reruns cannot replace pending pushes.
+   are always required. Main Test keeps the newest pending push; reruns use their own group and cannot replace it.
    **Full Suite** runs all regular checks after Deploy completes for each SSH-confirmed SHA,
    including rollbacks and releases with reporting failures. Only results for the live SHA
    open, update or close the `ci-full-suite-red` issue.
