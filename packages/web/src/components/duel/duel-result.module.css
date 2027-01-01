@@ -797,3 +797,10 @@
     transition: none;
   }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .backdrop { background: radial-gradient(70% 62% at 50% 38%, rgb(var(--dc-p1-rgb) / .93), rgb(var(--dc-ground-rgb) / .975) 86%); }
+:global(html[data-duelcam-theme]) .seriesBlock[data-state="between"], :global(html[data-duelcam-theme]) .seriesBlock[data-state="next-live"] { background: linear-gradient(180deg, rgb(var(--dc-accent-rgb) / .11), rgb(var(--dc-accent-rgb) / .03)); }
+:global(html[data-duelcam-theme]) .btn[data-kind="primary"] { color: var(--dc-on-accent); }
+:global(html[data-duelcam-theme]) .btn[data-kind="primary"]:hover:not(:disabled) { background: var(--dc-accent-hover); }
+:global(html[data-duelcam-theme="print"]) .word[data-kind="lose"] .piece .ink { background-image: linear-gradient(180deg, #5b5f6e 0%, #3d404c 55%, #211f26 100%); }

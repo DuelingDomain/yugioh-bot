@@ -175,3 +175,12 @@ a.badge:focus-visible { outline: 2px solid var(--s-ink); outline-offset: 2px; }
 .strip .next .actions { margin: 0; }
 .strip .next .countdown, .strip .next .status { font-size: calc((13px + 1px * var(--ft, 0)) * var(--tt, 1)); }
 .strip .next .status { max-width: none; }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .sideSheet { background: linear-gradient(180deg, var(--dc-p0), var(--dc-ground) 55%); }
+:global(html[data-duelcam-theme]) .sideCol { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .tile { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .readyRow { background: rgb(var(--dc-ink-rgb) / .04); }
+:global(html[data-duelcam-theme]) .firstBtn[aria-pressed="true"] { background: rgb(var(--dc-turn-rgb) / .1); }
+:global(html[data-duelcam-theme]) .badge[data-tone="accent"] { border-color: var(--dc-accent); background: rgb(var(--dc-accent-rgb) / .12); }
+:global(html[data-duelcam-theme]) .strip { background: rgb(var(--dc-accent-rgb) / .08); }

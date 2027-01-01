@@ -81,6 +81,7 @@ import type { VoiceFinal } from "./voice/live-client";
 import { utteranceRecord, voiceCommands, type VoiceContext, type VoiceDecision, type VoiceMethod } from "@/lib/remote/voice-diagnostics";
 import { faceDownInFrame, tapMemoryFor, type TapSpot } from '@/lib/remote/tap-memory';
 import { VideoHubProvider, useVideoHub } from "./video-hub";
+import { useDuelcamThemeAccess } from "./duelcam-theme";
 import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, setReaderSwitchAllowed, forgetSavedCurrentReader, useRecognitionBackend } from "./recognition-backend";
 import { cameraPermissionGranted, cameraWanted, rememberCameraWanted, takeCameraReady } from "./camera-choice";
 import { companionCameraMode, useCompanionCamera } from "./companion-camera";
@@ -198,6 +199,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   // A layout effect: it runs before the camera's effects, so the reader does not start and then restart.
   const readerOwner = devClip || isDeveloper;
   useLayoutEffect(() => { setReaderSwitchAllowed(readerOwner); return () => setReaderSwitchAllowed(false); }, [readerOwner]);
+  useDuelcamThemeAccess(room);
   // Only when the server's answer is about my own seat: a spectator's answer says nothing about who this is.
   const notOwner = !!room && room.mySeat >= 0 && !readerOwner;
   useEffect(() => { if (notOwner) forgetSavedCurrentReader(); }, [notOwner]);

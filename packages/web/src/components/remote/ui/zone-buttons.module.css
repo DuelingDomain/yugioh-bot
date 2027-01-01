@@ -2,7 +2,7 @@
 .zones { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px; }
 .fields, .slots { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .field, .slot {
-  height: 40px; min-width: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2, var(--solid-edge)); background: rgb(255 255 255 / 0.04);
+  height: 40px; min-width: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2, var(--solid-edge)); background: rgb(var(--tint-rgb,255 255 255) / 0.04);
   color: var(--ink); font: 700 13px/1 var(--font-duel-ui), "Sofia Sans Semi Condensed", system-ui, sans-serif; white-space: nowrap; cursor: pointer;
 }
 .field { max-width: 160px; overflow: hidden; text-overflow: ellipsis; color: var(--ink2, var(--pen-ink)); }

@@ -27,6 +27,7 @@ import { Icon } from "./icons";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity, remoteNavigate } from "@/lib/activity/runtime";
 import { MatOverlayControls } from "./mat-overlay-controls";
+import { DuelcamThemePicker } from "./duelcam-theme";
 import d from "./table-drawer.module.css";
 
 /** A row with a label (and a small note) on the left and the control on the right. `keys` shows the hotkey. Search hides a row by its text (`data-row`). */
@@ -359,7 +360,7 @@ export type DrawerSettingsProps = {
 };
 
 /** The section names in the order of the page. A chip shows only for a section that is on this page. */
-const SECTION_LABELS: Record<string, string> = { camera: "Camera", board: "Board", detection: "Detection", cards: "Cards", timer: "Match timer", voice: "Voice", admin: "Admin" };
+const SECTION_LABELS: Record<string, string> = { camera: "Camera", look: "Theme", board: "Board", detection: "Detection", cards: "Cards", timer: "Match timer", voice: "Voice", admin: "Admin" };
 
 /**
  * Settings tab: every setting in one place, in sections: Camera, Board, Detection, Cards, Match timer, Voice, Admin (admins only, last).
@@ -471,6 +472,7 @@ export function SettingsTab({ room, voice, matchTimeControl, setup, board, seatC
         <Row label={<>Virtual board <span className={d.beta}>BETA</span></>} keys="W" note="Shows or hides the virtual board under both webcams. The board keeps running. Remembered for you." testId="board-row">
           <Switch on={board.on} onChange={board.onChange} label="Virtual board" testId="board-switch" /></Row>
       </Group> : null}</>}
+      <Group id="look" title="Theme"><DuelcamThemePicker /></Group>
       <DetectionSection room={room} phone={phone} onClose={onClose} grouped={grouped} />
       <Group id="cards" title="Cards">
         <Row label="Freeze while hovering a card" note="Freezes the frame when the pointer rests on a camera."><Switch on={hoverFreeze} onChange={writeHoverFreeze} label="Freeze while hovering a card" testId="hover-freeze" /></Row>

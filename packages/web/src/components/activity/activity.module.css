@@ -86,3 +86,24 @@
 .pad > footer { width: min(560px, 100%); padding-top: 16px; text-align: center; }
 /* On a phone the lobby's Invite + More row sits at the left, under the title: the menu opens to the right of it. */
 @media (max-width: 720px) { .row:not(.bar) .menu { left: 0; right: auto; } }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .kbd { border-color: rgb(var(--dc-border-rgb) / .58); color: var(--dc-ink2); background: rgb(var(--dc-shade-rgb) / .16); }
+:global(html[data-duelcam-theme]) .barBtn.barBtn[aria-expanded="true"] { border-color: var(--dc-accent); color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .menu, :global(html[data-duelcam-theme]) .away { background: var(--dc-p1); color: var(--dc-ink); border-color: var(--dc-solid-edge); }
+:global(html[data-duelcam-theme]) .item { color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .item:hover, :global(html[data-duelcam-theme]) .item:focus-visible, :global(html[data-duelcam-theme]) .legalItem:hover, :global(html[data-duelcam-theme]) .legalItem:focus-visible { background: rgb(var(--dc-accent-rgb) / .14); color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .item:disabled, :global(html[data-duelcam-theme]) .legal, :global(html[data-duelcam-theme]) .legalItem, :global(html[data-duelcam-theme]) .note, :global(html[data-duelcam-theme]) .codeLabel { color: var(--dc-ink3); }
+:global(html[data-duelcam-theme]) .item svg, :global(html[data-duelcam-theme]) .codeText { color: var(--dc-ink2); }
+:global(html[data-duelcam-theme]) .codeValue { color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .danger.danger, :global(html[data-duelcam-theme]) .danger.danger svg { color: var(--dc-loss); }
+:global(html[data-duelcam-theme]) .danger.danger:hover, :global(html[data-duelcam-theme]) .danger.danger:focus-visible { background: rgb(var(--dc-loss-rgb) / .12); }
+:global(html[data-duelcam-theme]) .sep, :global(html[data-duelcam-theme]) .duelMenu .sep { background: rgb(var(--dc-border-rgb) / .4); }
+:global(html[data-duelcam-theme]) .code input { border-color: var(--dc-solid-edge); background: var(--dc-ground); color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .duelMenu.duelMenu { background: var(--dc-p1); border-color: var(--dc-solid-edge); }
+:global(html[data-duelcam-theme]) .codeCard { border-color: rgb(var(--dc-border-rgb) / .58); background: var(--dc-p2); }
+:global(html[data-duelcam-theme]) .copyPill { border-color: var(--dc-accent); background: rgb(var(--dc-accent-rgb) / .14); color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .copyPill:hover, :global(html[data-duelcam-theme]) .copyPill:focus-visible { background: rgb(var(--dc-accent-rgb) / .24); border-color: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .copyPill[data-copied] { border-color: var(--dc-ok); background: rgb(var(--dc-ok-rgb) / .14); color: var(--dc-ok); }
+:global(html[data-duelcam-theme]) .pad { background: radial-gradient(70% 60% at 50% 35%, rgb(var(--dc-accent-rgb) / .12), transparent 72%), linear-gradient(180deg, var(--dc-p0), var(--dc-ground) 55%); }
+:global(html[data-duelcam-theme]) .card { background: var(--dc-p1); }
