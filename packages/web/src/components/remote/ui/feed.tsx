@@ -17,6 +17,7 @@ import { useVideoHub, useFieldBacks, useTapSeat, usePeerVision, type Health } fr
 import { PeerVisionChip } from "./peer-vision-chip";
 import { TapModeBanner, TapModeChip } from "./tap-mode-banner";
 import { ZoneGridOverlay, FieldDebugOverlay } from "./zone-grid";
+import { cardAnchors } from "./card-anchor";
 import { HubFeedCards } from "./feed-cards";
 import { DevClipQuick } from "./dev-clip-quick";
 import { setMarkers } from "./set-markers";
@@ -647,6 +648,21 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
     const h = box.height * CARD_H; const w = h * CARD_ASPECT;
     return { left: box.left + vp.x * box.width - w / 2, top: box.top + vp.y * box.height - h / 2, width: w, height: h };
   };
+  // Name and Set labels share the visible edge, leaving the lower edge for battle stats.
+  const edgeLabel = (quad: Pt[] | undefined, warning = false) => {
+    if (!box || !quad) return;
+    const view = viewQuad(quad), anchor = cardAnchors(view);
+    if (!anchor) return;
+    const above = anchor.top.y * box.height >= (warning ? 62 : 32);
+    const point = above ? anchor.top : anchor.bottom, b = bounds(view);
+    const x = point.x * box.width;
+    const style: CSSProperties = {
+      left: x - b.left * box.width, top: (point.y - b.top) * box.height + (above ? -6 : 10),
+      maxWidth: Math.min(240, box.width),
+      transform: `translate(clamp(${-x}px, -50%, calc(${box.width - x}px - 100%)), ${above ? "-100%" : "0px"})`,
+    };
+    return { style, warning: { ...style, marginTop: above ? -24 : 24 } };
+  };
   const shown = hover >= 0 ? hover : active;
   const spot = frozen?.cards.find(c => c.id === selected) ?? (shown >= 0 ? frozen?.cards[shown] : undefined);
   const isFrozen = !!frozen;
@@ -715,18 +731,22 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
         <span>{board.text}</span>{board.state === "reading" ? <i aria-hidden="true" /> : <button type="button" onClick={() => setBoard(null)} aria-label="Dismiss"><Icon name="x" /></button>}
       </div> : null}
       {source && !frozen ? setMarkers(backs, twin).map(back => {
-        const r=rect(0,0,back.quad),rh=typeof r.height==='number'?r.height:0,rt=typeof r.top==='number'?r.top:0;
-        const flip=box?rt+rh+30>(wrap.current?.clientHeight??0):false;
+        const r = rect(0, 0, back.quad);
         return <div key={back.ref} className={`${s.lk} ${s.show}`} style={r}>
-          <span className={s.lb} style={flip?{top:'auto',bottom:'calc(100% + 8px)'}:undefined} data-testid="set-marker">Set</span>
+          <span className={s.lb} style={edgeLabel(back.quad)?.style} data-testid="set-marker">Set</span>
         </div>;
       }) : null}
       {source && !frozen ? marks.map(mark => {
-        const r = rect(mark.x, mark.y, mark.quad); const rh = typeof r.height === "number" ? r.height : 0; const rt = typeof r.top === "number" ? r.top : 0;
-        const flip = box ? rt + rh + (mark.notInDecklist ? 62 : 30) > (wrap.current?.clientHeight ?? 0) : false;
+        const tracked = mark.ref && (zoneGrid.ownSeat === seat
+          ? zoneGrid.tracks.find(track => track.id === mark.ref)
+          : hub.trackedCards(seat).find(track => track.ref === mark.ref));
+        const quad = tracked ? [...tracked.quad] : mark.quad;
+        const r = rect(mark.x, mark.y, quad);
+        const label = edgeLabel(quad, mark.notInDecklist);
+        const flip = !label && box && typeof r.top === "number" && typeof r.height === "number" && r.top + r.height + (mark.notInDecklist ? 62 : 30) > box.top + box.height;
         return <div key={mark.id} className={`${s.lk} ${mark.notInDecklist ? s.nid : ""} ${mark.show ? s.show : ""}`} style={r} data-testid="lock">
-          <span className={s.lb} style={flip ? { top: "auto", bottom: "calc(100% + 8px)" } : undefined}>{mark.label}</span>
-          {mark.notInDecklist ? <span className={s.nidc} style={flip ? { top: "auto", bottom: "calc(100% + 32px)" } : undefined}>
+          <span className={s.lb} style={label?.style ?? (flip ? { top: "auto", bottom: "calc(100% + 8px)" } : undefined)}>{mark.label}</span>
+          {mark.notInDecklist ? <span className={s.nidc} style={label ? label.warning : flip ? { top: "auto", bottom: "calc(100% + 32px)" } : undefined}>
             <Icon name="warn" />Not in decklist{mark.canAdd ? <button type="button" onClick={() => onAdd(mark)}>Add to decklist</button> : null}
           </span> : null}
         </div>;
