@@ -4,10 +4,10 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn() }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), whileRoom: null as null | (() => Promise<unknown>) }));
 vi.mock("@/lib/session-identity", async () => (await import("./fixtures/session")).sessionFixture(state.auth));
 vi.mock("@/lib/db", () => ({ getDb: () => state.db!, resolveDbPath: () => "/unused/bot.sqlite" }));
-vi.mock("@/lib/remote/spectator-server", () => ({ makeRoomForPlayer: async () => undefined }));
+vi.mock("@/lib/remote/spectator-server", () => ({ makeRoomForPlayer: async () => { const during = state.whileRoom; state.whileRoom = null; await during?.(); } }));
 vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof import("livekit-server-sdk")>(),
   RoomServiceClient: class { async updateParticipant() {} async removeParticipant() {} async listParticipants() { return []; } } }));
 
@@ -51,7 +51,11 @@ it("the owner's phone follows its player to the next table after a match, until 
   };
   const end = (slug: string, reason = "game", at = Date.now()) =>
     state.db!.prepare("update remote_tables set status='ended',ended_at=?,end_reason=? where slug=?").run(at, reason, slug);
-  const nextTable = (slug: string) => { remote.returnToLobby(slug, GUILD, 101); return remote.get(slug, GUILD, 101).rematch!.slug!; };
+  const { POST: toLobby } = await import("../app/api/remote/[slug]/lobby/route");
+  const nextTable = async (slug: string) => {
+    expect((await toLobby(json(`/api/remote/${slug}/lobby`, "POST", {}), ctx(slug))).status).toBe(200);
+    return remote.get(slug, GUILD, 101).rematch!.slug!;
+  };
   const paired = async () => {
     const slug = table();
     const link = await (await issue(slug)).json();
@@ -89,7 +93,7 @@ it("the owner's phone follows its player to the next table after a match, until 
   end(first);
   expect((await post(first, { device })).status).toBe(401);
   expect((await post(first, { follow: device })).body).toEqual({ state: "idle" });
-  const second = nextTable(first);
+  const second = await nextTable(first);
   expect((await post(open, { follow: device })).status).toBe(401); // bound to its own table
   const offer = (await post(first, { follow: device })).body;
   expect(offer).toMatchObject({ state: "pair", slug: second });
@@ -101,7 +105,7 @@ it("the owner's phone follows its player to the next table after a match, until 
 
   // The next match end follows on from the new table.
   end(second, "forfeit");
-  const third = nextTable(second);
+  const third = await nextTable(second);
   const again = (await post(second, { follow: moved.body.device })).body;
   expect(again).toMatchObject({ state: "pair", slug: third });
 
@@ -113,7 +117,7 @@ it("the owner's phone follows its player to the next table after a match, until 
   // Another camera choice on the new table wins.
   const webcam = await paired();
   end(webcam.slug);
-  const webcamNext = nextTable(webcam.slug);
+  const webcamNext = await nextTable(webcam.slug);
   expect((await phone.PATCH(json(`/api/remote/${webcamNext}/phone`, "PATCH", { mode: "webcam" }), ctx(webcamNext))).status).toBe(200);
   expect((await post(webcam.slug, { follow: webcam.device })).status).toBe(401);
 
@@ -123,7 +127,7 @@ it("the owner's phone follows its player to the next table after a match, until 
   const leaverLink = await (await issue(leaver)).json();
   const leaverDevice = (await post(leaver, { pair: leaverLink.token })).body.device as string;
   end(leaver);
-  const leaverNext = nextTable(leaver);
+  const leaverNext = await nextTable(leaver);
   remote.leave(leaverNext, GUILD, 101);
   expect((await post(leaver, { follow: leaverDevice })).status).toBe(401);
 
@@ -141,8 +145,11 @@ it("the owner's phone follows its player to the next table after a match, until 
   remote.returnToLobby(away.slug, GUILD, 202);
   expect((await post(away.slug, { follow: away.device })).body).toEqual({ state: "idle" });
   const awayNext = remote.get(away.slug, GUILD, 101).rematch!.slug!;
-  const { POST: toLobby } = await import("../app/api/remote/[slug]/lobby/route");
-  expect((await toLobby(json(`/api/remote/${away.slug}/lobby`, "POST", {}), ctx(away.slug))).status).toBe(200);
+  // Server-made seat events (a host resizes the lobby) are not the player; their own Join lobby press is, also when seated.
+  remote.configure(awayNext, GUILD, 101, { bestOf: 3 });
+  expect((await post(away.slug, { follow: away.device })).body).toEqual({ state: "idle" });
+  const { POST: seat } = await import("../app/api/remote/[slug]/seat/route");
+  expect((await seat(json(`/api/remote/${awayNext}/seat`, "POST", {}), ctx(awayNext))).status).toBe(200);
   expect((await post(away.slug, { follow: away.device })).body).toMatchObject({ state: "pair", slug: awayNext });
 
   // Quit match: never, also when the quitter comes back to the lobby.
@@ -150,7 +157,7 @@ it("the owner's phone follows its player to the next table after a match, until 
   state.db!.prepare(`insert into remote_events(table_id,seq,idempotency_key,actor_seat,user_id,action_json,created_at)
     select id,last_seq+1,'quit',0,101,'{"type":"player.leave"}',? from remote_tables where slug=?`).run(Date.now(), quit.slug);
   end(quit.slug, "forfeit");
-  nextTable(quit.slug);
+  await nextTable(quit.slug);
   expect((await post(quit.slug, { follow: quit.device })).status).toBe(401);
 
   // A follow link is its own kind. A webcam choice after the offer stops it; Revoke on the first table stops the camera that moved.
@@ -158,7 +165,7 @@ it("the owner's phone follows its player to the next table after a match, until 
   const { isPhonePairActive } = await import("@yugidraft/shared/services");
   const chosen = await paired();
   end(chosen.slug);
-  const chosenNext = nextTable(chosen.slug);
+  const chosenNext = await nextTable(chosen.slug);
   const offered = (await post(chosen.slug, { follow: chosen.device })).body;
   expect(verifyRemotePhoneToken("pair", offered.token, "phone-follow-secret")).toBeNull();
   expect(verifyRemotePhoneToken("follow", offered.token, "phone-follow-secret")).not.toBeNull();
@@ -166,9 +173,13 @@ it("the owner's phone follows its player to the next table after a match, until 
   expect((await post(chosenNext, { pair: offered.token })).status).toBe(401);
   const root = await paired();
   end(root.slug);
-  const rootNext = nextTable(root.slug);
+  const rootNext = await nextTable(root.slug);
   const taken = (await post(rootNext, { pair: (await post(root.slug, { follow: root.device })).body.token })).body;
   const claims = verifyRemotePhoneToken("device", taken.device, "phone-follow-secret")!;
+  expect(isPhonePairActive(state.db!, claims)).toBe(true);
+  // Leaving another lobby does not touch the camera of this table.
+  const other = remote.create({ guildId: GUILD, userId: 202, displayName: "Kaiba", gameId: "ygo", seatCount: 2 }).slug;
+  remote.join(other, GUILD, 101, "Yugi"); remote.leave(other, GUILD, 101);
   expect(isPhonePairActive(state.db!, claims)).toBe(true);
   vi.stubEnv("OWNER_USER_IDS", ""); // the relay asks the owner rule too
   expect(isPhonePairActive(state.db!, claims)).toBe(false);
@@ -177,10 +188,15 @@ it("the owner's phone follows its player to the next table after a match, until 
   expect(isPhonePairActive(state.db!, claims)).toBe(false);
   expect((await post(rootNext, { device: taken.device })).status).toBe(401);
 
+  // A Revoke while the server still prepares the video room: no video token leaves.
+  const race = await paired();
+  state.whileRoom = () => phone.DELETE(json(`/api/remote/${race.slug}/phone`, "DELETE"), ctx(race.slug));
+  expect((await post(race.slug, { device: race.device })).status).toBe(401);
+
   // The owner list is checked again at every use.
   const removed = await paired();
   end(removed.slug);
-  nextTable(removed.slug);
+  await nextTable(removed.slug);
   vi.stubEnv("OWNER_USER_IDS", "");
   expect((await post(removed.slug, { follow: removed.device })).status).toBe(404);
 }, 30_000);

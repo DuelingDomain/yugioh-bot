@@ -5,7 +5,7 @@ import { phoneCameraAllowed } from "@yugidraft/shared/access/owner-access";
 import { isRemoteRecordingPossible } from "@yugidraft/shared/access/remote-record-users";
 import { recordProductEvent } from "@yugidraft/shared/analytics";
 import { createRemotePhoneToken, verifyRemotePhoneToken, REMOTE_PHONE_PAIR_TTL_MS, type RemotePhoneClaims } from "@yugidraft/shared/ws";
-import { createRemoteDuelService, remoteHasNoIdleLimit, REMOTE_NO_IDLE_LIMIT_SQL, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
+import { createRemoteDuelService, isPhonePairActive, remoteHasNoIdleLimit, REMOTE_NO_IDLE_LIMIT_SQL, REMOTE_SPECTATOR_SLOT_MS } from "@yugidraft/shared/services";
 import { remoteAssert, type RemoteRoom } from "@yugidraft/shared/remote";
 import { getDb } from "@/lib/db";
 import { makeRoomForPlayer } from "./spectator-server";
@@ -64,14 +64,17 @@ function database() {
     WHEN NEW.status='ended' AND OLD.status<>'ended' AND NEW.end_reason IN ('game','forfeit') AND NEW.solo=0 AND NEW.tournament_match_id IS NULL BEGIN
     UPDATE remote_phone_pairs SET table_ended_at=NEW.ended_at WHERE slug=NEW.slug AND kind='phone' AND (revoked=0 OR table_ended_at IS NOT NULL);
     END;
-    -- Leave (a seat of a table that still exists) and Close table end the follows. The purge of old tables does not.
-    CREATE TRIGGER IF NOT EXISTS remote_phone_follow_left AFTER DELETE ON remote_seats
-    WHEN EXISTS(SELECT 1 FROM remote_tables WHERE id=OLD.table_id) BEGIN
-    ${END_FOLLOWS} user_id=OLD.user_id;
+    -- Leave and Close table of a rematch or lobby table: no phone of that player comes to it any more. Cameras of other
+    -- tables are not touched (\`remote_phone_seat_left\` already revokes the ones bound to the left table).
+    CREATE TRIGGER IF NOT EXISTS remote_phone_follow_left AFTER DELETE ON remote_seats BEGIN
+    UPDATE remote_phone_pairs SET table_ended_at=NULL WHERE user_id=OLD.user_id AND table_ended_at IS NOT NULL AND EXISTS(
+      SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id JOIN remote_tables n ON n.slug=r.new_slug
+      WHERE o.slug=remote_phone_pairs.slug AND n.id=OLD.table_id);
     END;
     CREATE TRIGGER IF NOT EXISTS remote_phone_follow_closed AFTER UPDATE OF status ON remote_tables
     WHEN NEW.status='ended' AND NEW.end_reason='creator-left' BEGIN
-    ${END_FOLLOWS} user_id=NEW.created_by;
+    UPDATE remote_phone_pairs SET table_ended_at=NULL WHERE user_id=NEW.created_by AND table_ended_at IS NOT NULL AND EXISTS(
+      SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=NEW.slug);
     END;`);
   // "Remember this PC": a revocable credential of one user, for the Remote camera companion only (no session, no other API).
   db.exec(`CREATE TABLE IF NOT EXISTS remote_camera_devices (
@@ -114,9 +117,14 @@ function phoneRefused(db: ReturnType<typeof database>, p: Pair) {
     revoked=1 WHERE user_id=? AND kind='phone'`).run(p.user_id);
   return true;
 }
-/** The player's own "Return to lobby" press. The service stores only the first player's press, so it is kept here for the phone. */
+/**
+ * An explicit request of the player's own session (ask or accept Rematch, Return to lobby, Join lobby): their waiting phone
+ * may move now. `slug` is the ended table or the next one.
+ */
 export function markPhoneReturn(slug: string, userId: number) {
-  database().prepare("UPDATE remote_phone_pairs SET returned_at=? WHERE slug=? AND user_id=? AND table_ended_at IS NOT NULL").run(Date.now(), slug, userId);
+  database().prepare(`UPDATE remote_phone_pairs SET returned_at=? WHERE user_id=? AND table_ended_at IS NOT NULL AND (slug=? OR EXISTS(
+    SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=?))`)
+    .run(Date.now(), userId, slug, slug);
 }
 /** A revoked follow camera can be on another table than the one of the request: all of this user's go at once. */
 async function cleanupUserPhones(userId: number) {
@@ -198,14 +206,11 @@ function followTarget(db: ReturnType<typeof database>, old: Pair, now: number): 
   // Still running, or opened again by an Undo: wait. A pair that was removed during the match stays dead.
   if (table.status !== "ended") { if (old.revoked && old.table_ended_at === null) invalid(); return null; }
   if (!old.revoked || table.ended_at === null || old.table_ended_at !== table.ended_at || now - table.ended_at >= PHONE_FOLLOW_WINDOW_MS) return invalid();
-  const next = db.prepare(`SELECT n.id,n.slug,n.created_at,r.lobby,r.requested_by,r.accepted_json FROM remote_rematches r JOIN remote_tables n ON n.slug=r.new_slug
-    WHERE r.table_id=? AND n.guild_id=? AND n.status<>'ended'`).get(table.id, old.guild_id) as { id: number; slug: string; created_at: number; lobby: number; requested_by: number; accepted_json: string } | undefined;
-  if (!next) return null;
-  // The server seats everybody at the next table. The phone goes only after its own player came back: they asked for or
-  // accepted the Rematch, pressed Return to lobby, or did something at the next table themselves.
-  const back = (old.returned_at !== null && old.returned_at >= table.ended_at) || (next.lobby ? next.requested_by === old.seat : (JSON.parse(next.accepted_json) as number[]).includes(old.seat))
-    || !!db.prepare("SELECT 1 FROM remote_events WHERE table_id=? AND user_id=? AND created_at>?").get(next.id, old.user_id, next.created_at);
-  return back ? { slug: next.slug, until: table.ended_at + PHONE_FOLLOW_WINDOW_MS } : null;
+  const next = db.prepare("SELECT n.slug FROM remote_rematches r JOIN remote_tables n ON n.slug=r.new_slug WHERE r.table_id=? AND n.guild_id=? AND n.status<>'ended'")
+    .get(table.id, old.guild_id) as { slug: string } | undefined;
+  // The server seats everybody at the next table, so a seat proves nothing: only the player's own request does (`markPhoneReturn`).
+  if (!next || old.returned_at === null || old.returned_at < table.ended_at) return null;
+  return { slug: next.slug, until: table.ended_at + PHONE_FOLLOW_WINDOW_MS };
 }
 /** A follow link is checked again at every use: the older pair must still be allowed to come to this table. */
 function assertFollowPair(db: ReturnType<typeof database>, p: Pair, now = Date.now()) {
@@ -260,7 +265,7 @@ export async function followPhonePair(slug: string, deviceToken: unknown): Promi
 }
 export function phoneRoster(room: RemoteRoom) {
   const rows = database().prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND revoked=0 AND device_expires_at>?").all(room.slug,Date.now()) as Pair[];
-  return rows.filter(p => room.seats.some(s => s.seat === p.seat && s.userId === p.user_id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at, kind:p.kind ?? "phone" }));
+  return rows.filter(p => (p.kind !== "phone" || phoneCameraAllowed(p.user_id)) && room.seats.some(s => s.seat === p.seat && s.userId === p.user_id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at, kind:p.kind ?? "phone" }));
 }
 export function limitPhoneAttempts(request: Request, slug: string) {
   const db = database(); const now = Date.now();
@@ -309,7 +314,14 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     metadata:JSON.stringify({ guildId:p.guild_id,tableId:p.slug,userId:p.user_id,seat:p.seat,role:"field-phone",pairId:p.id,kind:p.kind ?? "phone" }) });
   token.addGrant({roomJoin:true,room:`remote-${slug}`,canPublish:true,canSubscribe:false,canPublishData:true,
     canPublishSources:[TrackSource.CAMERA],canUpdateOwnMetadata:false});
-  return { url:c.url, token:await token.toJwt(), room:`remote-${slug}`, seat:p.seat, userId:p.user_id, guildId:p.guild_id, id:p.id, kind:p.kind ?? "phone",
+  const jwt = await token.toJwt();
+  // No `await` after this read: a Revoke, Leave or lost owner rule that came in while this request waited wins.
+  if (!isPhonePairActive(db, claimsFor(p, p.device_expires_at))) {
+    db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=?").run(p.id);
+    await cleanupPhones(slug).catch(() => undefined); // Pending rows are retried by the cleanup loop.
+    return invalid();
+  }
+  return { url:c.url, token:jwt, room:`remote-${slug}`, seat:p.seat, userId:p.user_id, guildId:p.guild_id, id:p.id, kind:p.kind ?? "phone",
     device:createRemotePhoneToken("device",claimsFor(p,p.device_expires_at),secret()) };
 }
 
@@ -358,6 +370,8 @@ export function startPhoneCleanup() {
           SELECT 1 FROM remote_tables t JOIN remote_seats s ON s.table_id=t.id
           WHERE t.slug=remote_phone_pairs.slug AND t.status!='ended' AND (t.last_event_at>? OR ${REMOTE_NO_IDLE_LIMIT_SQL})
           AND s.user_id=remote_phone_pairs.user_id AND s.seat=remote_phone_pairs.seat))`).run(now,now,now-10*60_000);
+      // A user taken off the owner list loses the phone even when it asks for nothing.
+      for(const p of db.prepare("SELECT * FROM remote_phone_pairs WHERE revoked=0 AND kind='phone'").all() as Pair[])phoneRefused(db,p);
       // OSS 1.13 does not enforce revokeTokenTs. Rejoined revoked identities remain untrusted
       // to subscribers and are removed again here, including server-refreshed JWTs.
       const revoked=db.prepare("SELECT * FROM remote_phone_pairs WHERE revoked=1 AND used_at IS NOT NULL").all() as Pair[];
@@ -448,7 +462,8 @@ function activitySeat(db: ReturnType<typeof database>, userId: number, guildId: 
 /** A phone of this user can still follow into this table. */
 const phoneFollows = (db: ReturnType<typeof database>, slug: string, userId: number) => !!db.prepare(`SELECT 1 FROM remote_rematches r
   JOIN remote_tables o ON o.id=r.table_id JOIN remote_phone_pairs p ON p.slug=o.slug
-  WHERE r.new_slug=? AND p.user_id=? AND p.used_at IS NOT NULL AND p.table_ended_at>?`).get(slug, userId, Date.now() - PHONE_FOLLOW_WINDOW_MS);
+  WHERE r.new_slug=? AND p.user_id=? AND p.used_at IS NOT NULL AND p.table_ended_at>?
+  AND NOT EXISTS(SELECT 1 FROM remote_events e WHERE e.table_id=o.id AND e.user_id=p.user_id AND json_extract(e.action_json,'$.type')='player.leave')`).get(slug, userId, Date.now() - PHONE_FOLLOW_WINDOW_MS);
 /** Only a seat that wants the webcam (no choice yet, or Webcam): never over phone, No camera, a stopped camera or a phone on its way. */
 const wantsWebcam = (db: ReturnType<typeof database>, slug: string, userId: number) => {
   const mode = seatMode(db, slug, userId);
