@@ -164,10 +164,16 @@ export async function remoteMutation(request: Request, context: RemoteRouteConte
         timings.push(`remote-commit;dur=${(performance.now()-commitAt).toFixed(2)}`);break;
       }
     }
-    // The player asked for the next game themselves (Rematch, Return to lobby, Join lobby): a phone that waits may follow.
-    if (operation === "lobby" || operation === "seat" || (operation === "rematch" && body.answer !== "decline")) {
+    // The player asked for this next table themselves: a phone that waits may follow there. A Rematch vote counts by itself.
+    const askedFor = operation === "seat" ? slug : operation === "lobby" && "rematch" in result ? result.rematch?.slug : undefined;
+    if (askedFor) {
       const { markPhoneReturn } = await import("./remote/phone-server");
-      markPhoneReturn(slug, actor.userId);
+      markPhoneReturn(askedFor, actor.userId);
+    }
+    // Quit match ends the camera at once, also while the others play on.
+    if (operation === "actions" && (body.action as { type?: unknown } | undefined)?.type === "player.leave") {
+      const { removeQuitPhones } = await import("./remote/phone-server");
+      await removeQuitPhones(slug, actor.userId).catch(() => log("warn", "Phone participant cleanup pending", { slug }));
     }
     if (operation === "actions" && result.tournamentMatchId && (result.status === "ended" || (body.action as {type?:string})?.type === "undo")) {
       const linked=getDb().prepare(`select t.web_slug from tournaments t join tournament_matches tm on tm.tournament_id=t.id

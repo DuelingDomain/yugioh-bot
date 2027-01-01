@@ -3,7 +3,8 @@ import type { RemoteConnectionTokenClaims, RemoteVideoPublishClaims } from "../w
 import type { RemotePhoneClaims } from "../ws/remote-phone-token.js";
 import { isRemoteDuelAccount } from "../access/remote-duel-users.js";
 import { isOwnerUser, phoneCameraAllowed } from "../access/owner-access.js";
-import { createRemoteDuelService, REMOTE_SPECTATOR_SLOT_MS } from "./remote-duels.js";
+import { createRemoteDuelService, REMOTE_IDLE_CLOSE_MS, REMOTE_NO_IDLE_LIMIT_SQL, REMOTE_SPECTATOR_SLOT_MS } from "./remote-duels.js";
+import { readRemoteState } from "../remote/storage.js";
 import { resolveDraftDatabasePath } from "./draft-access.js";
 
 /** Recheck the rollout list and exact persisted user/seat identity. No seat overrides or stale grants. A spectator needs a live slot and a public table, or the owner list for a private one. */
@@ -26,18 +27,34 @@ export function canPublishRemote(db: Database.Database, claims: RemoteVideoPubli
       .get(claims.slug, claims.guildId, claims.userId, claims.seat);
   } catch { return false; }
 }
-/** The phone/webcam device token still matches a used, unrevoked pair whose owner holds the same seat at a live table. A phone also needs the owner rule. */
-export function isPhonePairActive(db: Database.Database, claims: RemotePhoneClaims, now = Date.now()): boolean {
+/** This seat left the match for good (Quit match). A conceded game is not a quit. */
+export function remoteSeatQuit(db: Database.Database, stateJson: string, seat: number): boolean {
+  return !!readRemoteState(db, stateJson).seats[seat]?.accountDeleted;
+}
+/**
+ * The one rule for "this phone or webcam pair may send video now": not revoked or expired, the account and owner lists,
+ * the same seat at a table that is not ended or idle, no Quit match, and the seat's camera choice. Every path asks it:
+ * redemption, renewal, the last look before a video token, camera reports, the roster, the SFU sweep and the relay.
+ */
+export function phonePairMayPublish(db: Database.Database, pairId: string, now = Date.now()): boolean {
   try {
-    if (!isRemoteDuelAccount(db, claims.userId)) return false;
-    const pair = db.prepare(`select p.kind as kind from remote_phone_pairs p
+    const p = db.prepare(`select p.user_id as userId, p.seat as seat, p.kind as kind, m.mode as mode, t.state_json as state from remote_phone_pairs p
       join remote_tables t on t.slug=p.slug and t.guild_id=p.guild_id
       join remote_seats s on s.table_id=t.id and s.user_id=p.user_id and s.seat=p.seat
-      where p.id=? and p.slug=? and p.guild_id=? and p.user_id=? and p.seat=? and p.used_at is not null and p.revoked=0
-      and p.device_expires_at=? and p.device_expires_at>? and t.status<>'ended'`)
-      .get(claims.id, claims.slug, claims.guildId, claims.userId, claims.seat, claims.expiresAt, now) as { kind: string } | undefined;
-    return !!pair && (pair.kind !== "phone" || phoneCameraAllowed(claims.userId));
-  } catch { return false; } // The web app creates the pair table on first use; until then no pair is active.
+      left join remote_phone_modes m on m.slug=p.slug and m.user_id=p.user_id
+      where p.id=? and p.revoked=0 and p.device_expires_at>? and t.status<>'ended' and (t.last_event_at>? or ${REMOTE_NO_IDLE_LIMIT_SQL})`)
+      .get(pairId, now, now - REMOTE_IDLE_CLOSE_MS) as { userId: number; seat: number; kind: string; mode: string | null; state: string } | undefined;
+    return !!p && isRemoteDuelAccount(db, p.userId) && (p.kind !== "phone" || phoneCameraAllowed(p.userId))
+      && (p.mode === null || p.mode === (p.kind === "phone" ? "phone" : "webcam"))
+      && !remoteSeatQuit(db, p.state, p.seat);
+  } catch { return false; } // The web app creates the pair tables on first use; until then no pair may publish.
+}
+/** The relay's check: the device token matches a used pair, and that pair may publish. */
+export function isPhonePairActive(db: Database.Database, claims: RemotePhoneClaims, now = Date.now()): boolean {
+  try {
+    return !!db.prepare("select 1 from remote_phone_pairs where id=? and slug=? and guild_id=? and user_id=? and seat=? and device_expires_at=? and used_at is not null")
+      .get(claims.id, claims.slug, claims.guildId, claims.userId, claims.seat, claims.expiresAt) && phonePairMayPublish(db, claims.id, now);
+  } catch { return false; }
 }
 /** Lazy connection: ws never creates or migrates the DB. The timer sweeps need write access. */
 export function createRemoteAccessReader(databasePath = process.env.DATABASE_PATH ?? "./data/bot.sqlite") {
