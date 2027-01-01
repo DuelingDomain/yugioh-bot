@@ -53,7 +53,7 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   expect(link.expiresAt - before).toBeGreaterThan(110_000); expect(link.expiresAt - before).toBeLessThanOrEqual(120_000 + 1000);
   const redeem = (slug: string, body: Record<string, string>) => connect(json(`/api/remote/${slug}/phone/connect`, "POST", body), ctx(slug));
   // The page first shows whose seat and which table; the preview does not use up the link.
-  expect(await (await redeem(first, { preview: link.token })).json()).toEqual({ table: first, seat: 0, name: "Yugi", kind: "desktop", trusted: false, recorded: false });
+  expect(await (await redeem(first, { preview: link.token })).json()).toEqual({ table: first, seat: 0, name: "Yugi", kind: "desktop", trusted: false, recorded: false, duelcamThemes: true });
   const joined = await redeem(first, { pair: link.token });
   expect(joined.status).toBe(200);
   const camera = await joined.json();
