@@ -57,3 +57,22 @@ it('two clicks while reconnecting apply once, and a manual action gives up after
   expect(await lost).toBeNull();
   expect(told).toEqual(['Could not reach the table. Check the connection and try again.']);
 });
+
+it('an attack answer whose reply was lost is sent again, although the refreshed table no longer has the attack', async () => {
+  vi.useFakeTimers();
+  const { createRoomMutationQueue } = await import('../src/lib/remote/room-mutations');
+  const monster = (ref: string) => ({ twin: [{ ref, zone: 'monster' }] });
+  let room = { lastSeq: 2, slug: 't', state: { seats: [monster('a'), monster('b')], attack: { id: 'x', attackerSeat: 0, attackerCardRef: 'a', targetSeat: 1, targetCardRef: 'b' } } };
+  const keys: string[] = [];
+  const post = vi.fn(async (_proposal: unknown, key?: string) => {
+    keys.push(key!);
+    room = { ...room, lastSeq: 3, state: { ...room.state, attack: undefined as never } };
+    if (keys.length === 1) { noteOutage(new TypeError('Failed to fetch')); noteWriteLost(); return null; }
+    noteReachable(); return room as never;
+  });
+  const queue = createRoomMutationQueue(() => room as never, post as never);
+  const answer = queue.action({ type: 'attack.resolve', actorSeat: 0, attackId: 'x', outcome: 'resolved' } as never);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect((await answer)?.lastSeq).toBe(3);
+  expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1);
+});

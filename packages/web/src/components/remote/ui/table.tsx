@@ -43,7 +43,7 @@ import { GuidedSetupCoach, readGuidedQuery } from "./GuidedSetupCoach";
 import { judgeMove, landingForCell, landingLabel, type Landing } from "./placement";
 import { announceManualMove, onManualZoneRequest } from "@/lib/remote/manual-moves";
 import { beginManualCorrection } from "@/lib/remote/manual-corrections";
-import { remoteActionError } from "@/lib/remote/room-mutations";
+import { fieldMonster, remoteActionError } from "@/lib/remote/room-mutations";
 import { ZoneActions } from './zone-actions';
 import { zonePlacement, zoneSet, zoneCardAction, type ZonePick } from './zone-placement';
 import { RecentDepartures } from './recent-departures';
@@ -140,6 +140,11 @@ const BEGIN_RETICLE = "begin";
 const READ_LIMIT_MS = 75_000; // a card read: longer than the 60 s wait for a paired phone in video-hub.tsx
 const fmtTime = (at: number) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
 const typing = isTypingTarget;
+
+function passAction({ solo, state, mySeat }: RemoteRoom): RemoteActionProposal {
+  const actor = solo ? state.turnSeat : mySeat;
+  return { type: "turn.end", actorSeat: solo && state.seats[actor]?.eliminated ? aliveSeats(state)[0] : actor };
+}
 
 type ReadCtx = { from?: CardSource; cardRef?: string; seat: number; x: number; y: number; quad?: { x: number; y: number }[]; at: PopAt; id: number; ref?:string; frozenFrame?:HTMLCanvasElement; copyWitnesses?:FeedHit["copyWitnesses"]; capturedAt?:number; tier?: Tier; covered?: boolean; token?: number; guesses?: Guess[]; bestMatch?: boolean; placedRef?: string; invalidatePreread?: () => void;
   /** Tap to identify: the spot of this click in the local memory. */ spot?: TapSpot;
@@ -466,7 +471,10 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     }
     const quiet=proposal.type==='side.timeout';
     if(quiet)quietError.current=true;else setOverlayError(null);
-    const updated=await ctl.action(proposal, idempotencyKey);
+    const { turn, turnSeat } = R.current.state;
+    const updated = proposal.type === "turn.end"
+      ? await ctl.action(proposal, idempotencyKey, { turn, turnSeat })
+      : await ctl.action(proposal, idempotencyKey);
     if(quiet)setTimeout(()=>{quietError.current=false;},150);
     if(updated&&warning)toast(warning,5000);
     // An activated card that takes control (card logic) asks which card it took. After the card popup closes, so the picker stays open.
@@ -574,7 +582,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const setPhase = (phase: string) => { if (live && myTurn && phase !== state.phase) void act({ type: "phase.set", actorSeat: turnActor, phase }); };
   const phaseBack = (phase: string) => { if (live && myTurn) void act(phaseBackAction(turnActor, phase)); };
   const canPass = live && turnShown >= 0 && !state.attack && (myTurn || !!state.seats[turnShown]?.eliminated);
-  const passTurn = () => { if (canPass) void act({ type: "turn.end", actorSeat: turnActor }); };
+  const passTurn = () => { if (canPass) void act(passAction(room)); };
   // Going back to an earlier phase asks first. One question serves every phase box and the Back button.
   const phaseAsk = usePhaseAsk(state.phase, state.turn, turnShown, setPhase);
   // ---- match: result, declare, side decking ----
@@ -1533,20 +1541,20 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   const attackerPick = picking ?? (selected?.seat === mySeat ? selected : null);
   const attackerCard = attackerPick ? findCard(attackerPick.seat, attackerPick.ref) : undefined;
   const directAtk = attackerCard && (attackerCard.zone === "monster" || attackerCard.zone === "extra-monster") ? info(cardCode(attackerCard))?.atk ?? undefined : undefined;
+  const attacker = attack && fieldMonster(state, attack.attackerSeat, attack.attackerCardRef);
   const battle = useMemo(() => {
-    if (!attack) return null;
-    const a = findCard(attack.attackerSeat, attack.attackerCardRef);
-    const t = attack.direct ? undefined : findCard(attack.targetSeat, attack.targetCardRef);
+    if (!attack || !attacker) return null;
+    const t = attack.direct ? undefined : fieldMonster(state, attack.targetSeat, attack.targetCardRef);
     // Only an explicitly direct declaration may use direct damage.
-    if (!attack.direct && t?.zone !== "monster" && t?.zone !== "extra-monster") return null;
-    const ai = a ? info(cardCode(a)) : undefined; const ti = t ? info(cardCode(t)) : undefined;
+    if (!attack.direct && !t) return null;
+    const ai = info(cardCode(attacker)); const ti = t ? info(cardCode(t)) : undefined;
     return battleMath({
-      attacker: { name: a ? cardName(a, ai) : `${name(attack.attackerSeat)}'s monster`, atk: ai?.atk ?? null, seat: attack.attackerSeat },
+      attacker: { name: cardName(attacker, ai), atk: ai?.atk ?? null, seat: attack.attackerSeat },
       target: t ? { name: cardName(t, ti), atk: ti?.atk ?? null, def: ti?.def ?? null, defense: t.position === "defense", seat: attack.targetSeat } : null,
       targetSeat: attack.targetSeat, lp: lpOf, seatName: name,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attack, state.seats, info]);
+  }, [attack, attacker, state.seats, info]);
   const mayResolve = !!attack && live && (solo || mySeat === attack.attackerSeat || mySeat === attack.targetSeat);
   const resolveActor = attack ? (solo ? attack.attackerSeat : mySeat) : mySeat;
   const destroy = async (seat: number, ref: string | undefined) => {
@@ -1571,9 +1579,11 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     return act({ type: "attack.resolve", actorSeat: resolveActor, attackId: attack.id, outcome: "cancelled" });
   };
   const retarget = async () => {
-    if (!attack || resolveActor !== attack.attackerSeat || !(await cancelAttack())) return;
+    if (!attack || !attacker || resolveActor !== attack.attackerSeat) return;
+    const cancelled = await cancelAttack();
+    if (!cancelled || !fieldMonster(cancelled.state, attack.attackerSeat, attacker.ref)) return;
     layers.close();
-    setPicking({ seat: attack.attackerSeat, ref: attack.attackerCardRef });
+    setPicking({ seat: attack.attackerSeat, ref: attacker.ref });
     toast(pickHint(attack.attackerSeat), 4200);
   };
 
@@ -1755,7 +1765,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
       case "turn":
         // The attack chip comes first: a spoken pass must not replace it.
         if (current.attack) { set("Resolve the attack first", true); break; }
-        set("Needs a confirm"); propose("Pass the turn", practice ? `Your turn ${current.turn + 1} starts` : `${name(current.turnSeat)} to ${name(nextSeat)}`, "Pass turn", () => { if (voiceAction) voiceAction({ type: "turn.end", actorSeat: me }); else passTurn(); }, requestId); break;
+        set("Needs a confirm"); propose("Pass the turn", practice ? `Your turn ${current.turn + 1} starts` : `${name(current.turnSeat)} to ${name(nextSeat)}`, "Pass turn", () => { if (voiceAction) voiceAction(passAction(now)); else passTurn(); }, requestId); break;
       case "lp": set("Needs a confirm"); propose(`${name(intent.seat)} ${sg(intent.delta)} LP`, `${lpOf(intent.seat)} to ${Math.max(0, lpOf(intent.seat) + intent.delta)}`, "Apply", () => { if (voiceAction) voiceAction({ type: "lp.change", actorSeat: now.mySeat, seat: intent.seat, delta: intent.delta, reason: "Voice adjustment" }); else void changeLp(intent.seat, intent.delta, "Voice adjustment"); }, requestId); break;
       case "attack": {
         const best = intent.resolution.candidates[0]; if (!best) { set("No attacker found", true); break; }
@@ -1937,6 +1947,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   // ---- attack proposal (shared) and the voice proposal share the dock chip ----
   const attackChip: Pending | null = !attack || !mayResolve ? null : battle
     ? { id: -1, title: battle.title, sub: battle.sub, confirmLabel: battle.result === "Resolve by hand" ? "Mark resolved" : `Confirm · ${battle.result}`, run: () => void confirmAttack() }
+    : !attacker ? { id: -1, title: "Attacker is gone", sub: "Cancel this attack.", confirmLabel: null, run: () => {} }
     : { id: -1, title: "Attack target is gone", sub: `${name(attack.attackerSeat)} can choose a new target.`,
         confirmLabel: resolveActor === attack.attackerSeat ? "Retarget" : null, run: () => void retarget() };
   const chip = attackChip ?? (live ? proposal : null);
