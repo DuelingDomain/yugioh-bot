@@ -17,7 +17,7 @@ const UNDO_MS=5000;
 
 /**
  * Effect notices for the player: the search choice, the next-Set context, the announcement lines and the notes.
- * They sit in the "Card notices" panel of the seat (the notify dock), so nothing floats over the camera.
+ * These are optional, including the skippable hand search. They stay in History.
  */
 export function EffectControls({room,act,docks,onOpen}:{room:RemoteRoom;act:Act;docks:Record<number,HTMLElement|null>;onOpen:(id:string)=>void}) {
   const [skipped,setSkipped]=useState<Skipped>(()=>loadSkipped(room.slug));

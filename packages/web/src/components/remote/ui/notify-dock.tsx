@@ -6,8 +6,44 @@ import { Icon } from "./icons";
 import s from "./remote-ui.module.css";
 
 type Offset = { dx: number; dy: number };
-/** The status chip asks the dock of a seat to open: `detail.seat`. */
-export const NOTIFY_OPEN_EVENT = "dd-remote-notify-open";
+/** The portals stay mounted in History, including while the drawer is closed.
+ * Only an unanswered decision supplies a prompt. Never copy actions out of their owner. */
+type Summary = { count: number; waiting: number; prompt?: string; action?: string };
+export function useNoticeHistory() {
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [summary, setSummary] = useState<Summary>({ count: 0, waiting: 0 });
+  useLayoutEffect(() => {
+    if (!slot) return;
+    const read = () => {
+      let count = 0, waiting = 0;
+      let first: HTMLElement | undefined;
+      for (const node of slot.children) {
+        if (!(node instanceof HTMLElement)) continue;
+        const size = node.classList.contains(s.toastsDocked) ? node.childElementCount : Number(node.dataset.noticeSize ?? 1);
+        count += size;
+        if (node.dataset.noticePrompt) {
+          first ??= node;
+          waiting += size;
+        }
+      }
+      setSummary({ count, waiting, prompt: first?.dataset.noticePrompt, action: first?.dataset.noticeAction });
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(slot, { childList: true, subtree: true, attributeFilter: ["data-notice-prompt", "data-notice-action", "data-notice-size"] });
+    return () => observer.disconnect();
+  }, [slot]);
+  return { slot, setSlot, ...summary };
+}
+
+export function NoticePrompt({ summary, onOpen }: { summary: Summary; onOpen: () => void }) {
+  if (!summary.prompt) return null;
+  return <div className={s.noticePrompt} role="status" data-testid="notice-prompt">
+    <span className={s.ndCount}>{summary.waiting}</span>
+    <span title={summary.prompt}>{summary.prompt}</span>
+    <button type="button" className={`${s.btn} ${s.sm}`} data-layer-opener onClick={onOpen}>{summary.action ?? "Review"}</button>
+  </div>;
+}
 /** With less room than this, a card choice shrinks and its text scrolls. */
 const TIGHT_ROOM = 250;
 // One saved offset per anchor: an offset from the top of the seat means nothing from its bottom. The CSS names the anchor in --dock-anchor.
@@ -37,12 +73,7 @@ const readOffset = (seat: number, anchor: string): Offset => {
   return { dx: 0, dy: 0 };
 };
 
-/**
- * The notification stack of one seat: recognition prompts, notices and toasts for that player sit here, floating above the seat layout.
- * It is out of flow on every path (appear, update, hide, reset), so it cannot move the camera or the field.
- * A header (shown only while something is waiting) holds the drag handle, a minimize button that leaves a small chip with a count, and a reset.
- * Content is portaled into `data-notify-slot`; the position is kept per device.
- */
+/** The movable reader for an explicit tap or search. Passive notices never open it. */
 export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSlot: (seat: number, node: HTMLElement | null) => void; /** Changes when the seat layout changes, so the stack is placed again. */ view: string; /** The seat's life points. A phone shows them in the header: the fixed panel can sit over the LP in the page. */ lp?: number; /** Whose LP the header shows. */ who?: string }) {
   const root = useRef<HTMLDivElement>(null); const slot = useRef<HTMLDivElement | null>(null);
   const [count, setCount] = useState(0); const [open, setOpen] = useState(true); const [offset, setOffset] = useState<Offset>({ dx: 0, dy: 0 });
@@ -52,17 +83,17 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
   const wanted = useRef<Offset>({ dx: 0, dy: 0 }); const shown = useRef(offset); shown.current = offset; const anchor = useRef<string | null>(null); const shownCount = useRef(0);
   useEffect(() => {
     const node = slot.current; if (!node) return;
-    const read = () => Array.from(node.children).reduce((sum, child) => sum + (child.getAttribute("data-testid") === "toasts" ? child.childElementCount : child.textContent ? 1 : 0), 0);
-    shownCount.current = read(); setCount(shownCount.current);
-    // Applied before the next paint: the header never shows for a frame with an empty stack.
-    // A new notice opens a minimized stack: nothing that waits for the player stays hidden.
-    const observer = new MutationObserver(() => { const next = read(); if (next === shownCount.current) return; const more = next > shownCount.current; shownCount.current = next; flushSync(() => { setCount(next); if (more) setOpen(true); }); }); observer.observe(node, { childList: true, subtree: true, characterData: true });
+    const read = () => {
+      const next = node.childElementCount;
+      if (next > shownCount.current) setOpen(true);
+      shownCount.current = next;
+      setCount(next);
+    };
+    read();
+    const observer = new MutationObserver(() => flushSync(read));
+    observer.observe(node, { childList: true });
     return () => observer.disconnect();
   }, []);
-  useEffect(() => {
-    const onOpen = (event: Event) => { if ((event as CustomEvent<{ seat?: number }>).detail?.seat === seat) setOpen(true); };
-    window.addEventListener(NOTIFY_OPEN_EVENT, onOpen); return () => window.removeEventListener(NOTIFY_OPEN_EVENT, onOpen);
-  }, [seat]);
   const save = (next: Offset) => { wanted.current = next; setOffset(next); const node = root.current; try { localStorage.setItem(KEY(seat, node ? anchorOf(node) : "top"), JSON.stringify(next)); } catch { /* no storage */ } };
   // Keep the whole stack inside the seat panel.
   const clamp = (next: Offset, base: Offset): Offset => {
@@ -177,7 +208,7 @@ export function NotifyDock({ seat, onSlot, view, lp, who }: { seat: number; onSl
     {count > 0 ? <div className={s.ndHead} onDoubleClick={reset}>
       <button type="button" className={s.ndGrip} aria-label="Move notifications. Drag, or use the arrow keys. Double click to reset." title="Drag to move. Double click to reset." onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onKeyDown={key}>
         <Icon name="grip" /></button>
-      <b className={s.ndTitle}>Card notices</b>
+      <b className={s.ndTitle}>Card reader</b>
       <span className={s.ndCount} data-testid={`notify-count-${seat}`}>{count}</span>
       {lp === undefined ? null : <span className={s.ndLp} data-testid={`notify-lp-${seat}`} aria-label={`${who ? `${who}, ` : ""}life points ${lp}`}>{who ? <i>{who}</i> : null}LP <b>{lp.toLocaleString("en-US")}</b></span>}
       <button type="button" className={s.ndBtn} onClick={reset} aria-label="Reset notification position" title="Reset position">Reset</button>

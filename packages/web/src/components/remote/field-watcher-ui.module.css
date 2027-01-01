@@ -100,3 +100,7 @@ button.chip{cursor:pointer;font-family:inherit}
 .backdrop[data-activity]{background:rgb(var(--ground-rgb)/.84);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
 .backdrop[data-activity] .calibration{border:1px solid rgb(var(--border-rgb)/.22);background:linear-gradient(180deg,var(--p2),var(--p0));box-shadow:0 24px 70px rgb(0 0 0/.72)}
 .backdrop[data-activity] .corner{background:var(--accent-hi);color:#fff}
+
+/* Separate the copy and each action even when the drawer is narrow. */
+.notice.docked,.notice.docked>span:not([data-notice-line]){display:flex;align-items:center;flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
+.notice.docked button{margin:0}

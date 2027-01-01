@@ -24,6 +24,7 @@ export type DrawerExtra = { key: string; name: string; health: Health; tag?: str
 export type TableDrawerProps = {
   open: boolean; tab: DrawerTab; onTab: (tab: DrawerTab) => void; onClose: () => void;
   /** Show the Admin tab. */ admin: boolean;
+  notices?: ReactNode;
   log: {
     turns: LogTurn[]; color: (seat: number) => string;
     /** Open the card inspector on a card (hover shows it, a click pins it). */
@@ -164,7 +165,7 @@ function DrawerUndo({ label, enabled, reason, onUndo }: TableDrawerProps["log"][
  * From 1100 px it pushes the table (the `data-drawer` flag on the app), below that it covers it, and on a phone it is a full sheet.
  * Only the open tab is mounted, so a control never exists twice.
  */
-export function TableDrawer({ open, tab, onTab, onClose, admin, log, info, settings, adminPanel, sticky = true }: TableDrawerProps) {
+export function TableDrawer({ open, tab, onTab, onClose, admin, notices, log, info, settings, adminPanel, sticky = true }: TableDrawerProps) {
   const tabs = admin ? [...TABS, { id: "admin" as const, label: "Admin" }] : TABS;
   const shown = tab === "admin" && !admin ? "log" : tab;
   useEffect(() => { if (tab === "admin" && !admin) onTab("log"); }, [tab, admin, onTab]);
@@ -174,7 +175,9 @@ export function TableDrawer({ open, tab, onTab, onClose, admin, log, info, setti
       {tabs.map(item => <button type="button" key={item.id} role="tab" id={`drawer-tab-${item.id}`} aria-selected={shown === item.id} aria-controls="drawer-panel" data-testid={`drawer-tab-${item.id}`} onClick={() => onTab(item.id)}>{item.label}</button>)}
       <button type="button" className={`${s.ibtn} ${s.tabx}`} aria-label="Close drawer" data-testid="drawer-close" onClick={onClose}><Icon name="x" /></button>
     </div>
-    <div className={s.db} id="drawer-panel" role="tabpanel" aria-labelledby={`drawer-tab-${shown}`}>{open ? <Fragment key={shown}>{body}</Fragment> : null}</div>
+    <div className={s.db} id="drawer-panel" role="tabpanel" aria-labelledby={`drawer-tab-${shown}`}>
+      <div hidden={!open || shown !== "log"}>{notices}</div>
+      {open ? <Fragment key={shown}>{body}</Fragment> : null}</div>
     {shown === "log" ? <div className={d.foot}>
       <DrawerUndo {...log.undo} />
       <span>Newest first. Cards show their art.</span>
