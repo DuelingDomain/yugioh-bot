@@ -981,7 +981,8 @@
 /* One row when it fits, else two: the stage follows the measured height. */
 .topHud { flex-wrap:wrap; gap:8px; align-items:stretch; justify-content:space-between; }
 .topHud > :last-child { margin-left:auto; }
-.hudActions { position:relative; display:flex; align-items:center; gap:inherit; }
+.hudActions, .themeActions { display:flex; align-items:center; gap:inherit; }
+.hudActions { position:relative; }
 /* 3 and 4 players: the top bar stays on one row on a 1280 to 1440 px frame. Each camera tile shows its player's name. */
 @container command-deck (min-width:1151px) and (max-width:1440px) {
   .cdRoot:has(.stage:is([data-cd-layout="3-way"], [data-cd-layout="4-way"])) .topHud :is(.lpName, .hudBtn kbd) { display:none; }
@@ -1073,5 +1074,9 @@ span.lpPill[data-turn="true"]:hover { border-color: var(--cd-gold-hairline); }
 .viewerNote button { flex: none; }
 @media (max-width: 639px) { .hudCount { display: none; } }
 @media (max-width: 639px) { .viewerNote { margin-top: 44px; } }
-/* A narrow phone: the left cluster takes a second row (the duel clock beside a match timer that is off) and does not run off the screen. */
-@media (max-width: 639px) { .cdRoot .topHud > :first-child { flex-wrap: wrap; justify-content: center; row-gap: 4px; max-width: 100%; } }
+/* Both groups wrap on a narrow phone so the last actions remain reachable. */
+@media (max-width: 639px) {
+  .cdRoot .topHud > .hudCluster { flex-wrap: wrap; justify-content: center; row-gap: 4px; max-width: 100%; }
+  /* Anchor the action menus to the HUD when their triggers wrap onto a shorter row. */
+  .hudActions, .moreActions { position: static; }
+}

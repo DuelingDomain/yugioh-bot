@@ -1,5 +1,6 @@
 "use client";
 
+import { DuelcamThemesButton } from "./duelcam-themes-button";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Lightbulb, LayoutGrid, ScanEye, SlidersHorizontal, Sun, X } from "lucide-react";
@@ -82,6 +83,7 @@ export function CameraDock({ modes, call, detection, device, onSlots }: { modes:
     <DockPopover label="Mat tips" icon={<Lightbulb size={16} strokeWidth={1.6} aria-hidden />} testId="activity-mat-tips" open={pop === "tips"} onOpen={() => setPop("tips")} onClose={close}>
       <ul className={g.tips}>{MAT_TIPS.map(tip => <li key={tip.text}>{tip.icon}<span>{tip.text}</span></li>)}</ul>
     </DockPopover>
+    <DuelcamThemesButton className={g.dockButton} />
     <DockPopover label="Settings" icon={<SlidersHorizontal size={16} strokeWidth={1.6} aria-hidden />} testId="activity-advanced" open={pop === "advanced"} onOpen={() => setPop("advanced")} onClose={close}>
       <div className={g.advanced}>
         {detection}

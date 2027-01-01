@@ -1,0 +1,100 @@
+.dialog {
+  padding: 0;
+  margin: auto;
+  width: min(520px, calc(100vw - 24px));
+  max-height: min(84dvh, 640px);
+  border: 1px solid var(--line2, rgb(255 255 255 / 0.16));
+  border-radius: 14px;
+  background: var(--p1);
+  color: var(--ink, #f2f5fb);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.55);
+  overflow: hidden;
+  font-family: var(--font-duel-ui), "Sofia Sans Semi Condensed", system-ui, sans-serif;
+}
+
+.dialog::backdrop {
+  background: rgb(6 9 16 / 0.68);
+  backdrop-filter: blur(4px);
+}
+
+.panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  max-height: inherit;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--line2, rgb(255 255 255 / 0.12));
+}
+
+.title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--ink, #f2f5fb);
+}
+
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line2, rgb(255 255 255 / 0.14));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink2, #cbd3e0);
+  cursor: pointer;
+}
+
+.close:hover {
+  border-color: var(--pen, var(--accent-hi, #7da2ff));
+  color: var(--ink, #f2f5fb);
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--accent-hi, #7da2ff);
+  outline-offset: 2px;
+}
+
+.body {
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px 16px;
+  text-align: left;
+  white-space: normal;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 520px) {
+  .dialog {
+    width: calc(100vw - 16px);
+    max-height: 88dvh;
+    border-radius: 12px;
+  }
+
+  .header {
+    padding: 12px 14px 10px;
+  }
+
+  .body {
+    gap: 12px;
+    padding: 12px 14px 14px;
+  }
+}
+
+/* Six palettes fit two balanced rows above the ten playmat swatches. */
+@media (min-width: 440px) {
+  .body [role="radiogroup"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
