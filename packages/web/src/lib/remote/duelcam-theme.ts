@@ -25,8 +25,8 @@ const isThemeId = (value: unknown): value is DuelcamThemeId => DUELCAM_THEMES.so
  * What a room answer says about the owner: true (owner), false (the server says no) or null (it cannot tell: the
  * viewer has no seat, so the server sends no owner flag for an owner either).
  */
-export function duelcamOwnerAnswer(room: { devClip?: boolean; isDeveloper?: boolean; mySeat?: number; spectator?: boolean }): boolean | null {
-  if (room.devClip === true || room.isDeveloper === true) return true;
+export function duelcamOwnerAnswer(room: { devClip?: boolean; isDeveloper?: boolean; skinOwner?: boolean; mySeat?: number; spectator?: boolean }): boolean | null {
+  if (room.devClip === true || room.isDeveloper === true || room.skinOwner === true) return true;
   return room.mySeat !== undefined && room.mySeat >= 0 && !room.spectator ? false : null;
 }
 
