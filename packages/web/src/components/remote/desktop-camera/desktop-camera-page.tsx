@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
-import { PhoneCamera, initialPhoneState } from "@/lib/remote/phone-capture";
+import { PhoneCamera, initialPhoneState, desktopPair, clearDesktopPair } from "@/lib/remote/phone-capture";
+import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
 import { claimDevice, followPair, forgetDevice, previewLink, readCameraId, readDevice, rememberDevice, saveCameraId, startDevice, stopPair, type LinkPreview, type StoredDevice } from "@/lib/remote/camera-device-client";
 import { holdWebLock, workerInterval } from "@/lib/remote/keep-alive";
 import { ThemedSelect } from "@/components/ui/themed-select";
@@ -13,7 +14,7 @@ import s from "./desktop-camera.module.css";
 /** What the page shows. The first five follow the camera; the rest are page modes. */
 export type DesktopStage = "connecting" | "connected" | "busy" | "denied" | "none" | "expired" | "waiting" | "stopped" | "elsewhere" | "confirm" | "linkerror";
 type Mode = "camera" | "waiting" | "expired" | "stopped" | "elsewhere" | "confirm" | "linkerror";
-const CHANNEL = "dd-desktop-camera";
+const CAMERA_LOCK = "dd-desktop-camera";
 const noop = () => () => undefined;
 
 const TEXT: Record<DesktopStage, { title: string; body: string }> = {
@@ -40,17 +41,32 @@ const typing = (target: EventTarget | null) => target instanceof HTMLElement && 
  * DuelCam table and starts the camera there with no click. A live camera moves with the player to another table, remembered or
  * not, and the webcam keeps running while it moves.
  */
-export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
+export function DesktopCameraPage({ slug }: { slug: string }) {
+  // A cached document keeps its React tree. Remount the session so every poll, report and Start uses a fresh controller.
+  const [visit, setVisit] = useState({ id: 0, slug, pair: "" });
+  const restore = useCallback((slug: string, pair: string) => setVisit(old => ({ id: old.id + 1, slug, pair })), []);
+  return <DesktopCameraSession key={visit.id} firstSlug={visit.slug} pendingPair={visit.pair} restore={restore} />;
+}
+
+function DesktopCameraSession({ firstSlug, pendingPair, restore }: { firstSlug: string; pendingPair: string; restore(slug: string, pair: string): void }) {
   const [slug, setSlug] = useState(firstSlug);
-  // The table the camera is on now, set before React renders it; `moving` is a table change under way.
+  // The table the camera is on now, set before React renders it.
   const slugRef = useRef(firstSlug);
-  const moving = useRef<Promise<void> | null>(null);
+  const linkRef = useRef(pendingPair);
+  // The fragment is stripped before preview. Keep the unused link in this tab through a reload, only until Start.
+  const previewKey = `dd-cam-preview:${firstSlug}`;
+  const keepLink = useCallback((pair: string) => {
+    linkRef.current = pair;
+    try { if (pair) sessionStorage.setItem(previewKey, pair); else sessionStorage.removeItem(previewKey); } catch { /* memory only */ }
+  }, [previewKey]);
   const [camera, setCamera] = useState<PhoneCamera | null>(null);
+  const page = useRef<AbortSignal | null>(null);
   const cameraRef = useRef<PhoneCamera | null>(null);
   const [mode, setMode] = useState<Mode>("camera");
   const [device, setDevice] = useState<StoredDevice | null>(null);
   const [note, setNote] = useState("");
   const [working, setWorking] = useState(false);
+  const [remembering, setRemembering] = useState(false);
   // A camera link waits for one click unless this browser remembers the same player: whose seat, which table.
   const [confirm, setConfirm] = useState<{ preview: LinkPreview | null; token: string } | null>(null);
   const video = useRef<HTMLVideoElement>(null);
@@ -67,68 +83,94 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     if (location.pathname !== `/duels/remote/${next}/cam`) history.replaceState(null, "", `/duels/remote/${next}/cam`);
   }, []);
   const open = useCallback((next: string, pair?: string) => {
+    if (!page.current || page.current.aborted || stopping.current) return;
+    keepLink("");
     cameraRef.current?.dispose();
     const cam = new PhoneCamera(next, { desktop: true, deviceId: readCameraId() });
     cameraRef.current = cam; setCamera(cam); setMode("camera"); showTable(next);
     void cam.connect(pair);
-  }, [showTable]);
+  }, [showTable, keepLink]);
   // Moves the live camera without a webcam restart. A move that did not happen leaves the camera; the next poll tries again.
   const hop = useCallback(async (next: string, pair: string) => {
     const cam = cameraRef.current;
-    if (!cam) { open(next, pair); return; }
-    try { if (await cam.switchTable(next, pair) && cameraRef.current === cam) showTable(next); }
+    if (!cam) return;
+    try { await cam.switchTable(next, pair, () => showTable(next)); }
     catch { if (cameraRef.current === cam) open(next, pair); }
   }, [open, showTable]);
   // The camera link waiting for its Start click (kept for Try again when the preview could not be read).
-  const linkRef = useRef("");
+  useEffect(() => {
+    const signal = page.current;
+    if (mode !== "confirm" || !signal || signal.aborted) return;
+    const release = applyCameraTheme(confirm?.preview?.duelcamThemes);
+    if (!release) return;
+    signal.addEventListener("abort", release, { once: true });
+    return () => { signal.removeEventListener("abort", release); if (!signal.aborted) release(); };
+  }, [mode, confirm]);
+  const previewRequest = useRef(0);
   const readLink = useCallback((pair: string) => {
-    void previewLink(firstSlug, pair).then(preview => {
+    const signal = page.current;
+    if (!signal || signal.aborted) return;
+    const request = ++previewRequest.current;
+    void previewLink(firstSlug, pair, signal).then(preview => {
+      if (signal.aborted || request !== previewRequest.current) return;
       if (preview.trusted) open(firstSlug, pair); else { setConfirm({ preview, token: pair }); setMode("confirm"); }
     }, error => {
-      if ((error as { status?: number }).status === 401) setMode(readDevice() ? "waiting" : "expired");
+      if (signal.aborted || request !== previewRequest.current) return;
+      const status = (error as { status?: number }).status;
+      if (status === 401 || status === 404) { keepLink(""); setMode(readDevice() ? "waiting" : "expired"); }
       else setMode("linkerror");
     });
-  }, [firstSlug, open]);
+  }, [firstSlug, open, keepLink]);
   const close = useCallback(() => { rememberAfter.current = false; cameraRef.current?.dispose(); cameraRef.current = null; setCamera(null); }, []);
 
   // Start once. The token is in the fragment, so it never reached a server log; it leaves the address bar at once.
   // The timer makes React's development double mount start only one session (a pair link works one time).
   useEffect(() => {
+    const controller = new AbortController();
+    page.current = controller.signal;
     document.title = "Camera · DuelCam";
     const stored = readDevice(); setDevice(stored);
     const start = () => {
-      const pair = new URLSearchParams(location.hash.slice(1)).get("pair") ?? undefined;
+      let pair = new URLSearchParams(location.hash.slice(1)).get("pair") ?? linkRef.current;
       if (location.hash) history.replaceState(null, "", location.pathname);
-      let resume = false, stopped = false;
+      const resume = desktopPair(firstSlug);
+      let stopped = false;
       try {
+        sessionStorage.setItem(`dd-cam-mode:${firstSlug}`, "desktop");
         // A new link is a new request from DuelCam; without one, a Stop on this tab holds (also after a reload).
         if (pair) sessionStorage.removeItem(`dd-cam-stopped:${firstSlug}`);
         stopped = sessionStorage.getItem(`dd-cam-stopped:${firstSlug}`) === "1";
-        resume = !stopped && !!sessionStorage.getItem(`remote-phone:${firstSlug}`);
+        if (!stopped && !pair) pair = sessionStorage.getItem(previewKey) ?? "";
       } catch { /* none */ }
-      if (pair) { linkRef.current = pair; readLink(pair); }
+      if (pair) { keepLink(pair); readLink(pair); }
       else if (stopped) setMode("stopped");
-      else if (resume) open(firstSlug);
+      else if (resume?.replaced) { showTable(resume.slug); setMode("elsewhere"); }
+      else if (resume) open(resume.slug);
       else setMode(stored ? "waiting" : "expired");
     };
     // Only a page the person sees starts: a prerendered or background tab would use up the one-time link.
-    const shown = () => document.visibilityState === "visible" && !(document as Document & { prerendering?: boolean }).prerendering;
+    const shown = () => !document.hidden && document.visibilityState === "visible" && !(document as Document & { prerendering?: boolean }).prerendering;
     const onShow = () => { if (shown()) { detach(); start(); } };
     const detach = () => { document.removeEventListener("visibilitychange", onShow); document.removeEventListener("prerenderingchange", onShow); };
     const timer = setTimeout(() => { if (shown()) start(); else { document.addEventListener("visibilitychange", onShow); document.addEventListener("prerenderingchange", onShow); } }, 0);
-    return () => { clearTimeout(timer); detach(); cameraRef.current?.dispose(); cameraRef.current = null; };
-  }, [firstSlug, open, readLink]);
+    const leave = () => {
+      controller.abort();
+      clearTimeout(timer); detach();
+      slugRef.current = cameraRef.current?.activePair?.slug ?? slugRef.current;
+      cameraRef.current?.dispose(); cameraRef.current = null;
+    };
+    // A covered or minimized page keeps its camera: the person duels in Discord in front of it. Only leaving the page ends it.
+    const show = (event: PageTransitionEvent) => { if (event.persisted) restore(slugRef.current, linkRef.current); };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", show);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", show);
+      leave();
+    };
+  }, [firstSlug, open, readLink, restore, keepLink, previewKey, showTable]);
 
-  // One companion per browser: a newer window takes over, an idle older one steps back.
   const modeRef = useRef(mode); modeRef.current = mode;
-  useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") return;
-    const channel = new BroadcastChannel(CHANNEL);
-    channel.onmessage = event => { if (event.data === "hello" && (modeRef.current === "waiting" || modeRef.current === "expired")) setMode("elsewhere"); };
-    channel.postMessage("hello");
-    return () => channel.close();
-  }, []);
-
   useEffect(() => { const el = video.current; if (!el) return; el.srcObject = state.stream; if (state.stream) void el.play().catch(() => undefined); return () => { el.srcObject = null; }; }, [state.stream]);
   useEffect(() => { if (state.deviceId) saveCameraId(state.deviceId); }, [state.deviceId]);
 
@@ -138,56 +180,67 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   useEffect(() => {
     if (!ended) return;
     close();
+    if (state.replaced) { setMode("elsewhere"); return; }
     if (device) { setMode("waiting"); setNote("The last table ended. The camera is off."); } else setMode("expired");
-  }, [ended, device, close]);
+  }, [ended, state.replaced, device, close]);
 
-  // Remembered PC: ask for the seated table. Worker ticks keep the poll on time while Discord covers this window.
-  const asking = useRef(false);
+  // Remembered PC: ask for the seated table while this page is active.
   useEffect(() => {
-    if (mode !== "waiting" || !device) return;
+    const signal = page.current;
+    if ((mode !== "waiting" && mode !== "elsewhere") || !device || !signal) return;
+    let over = false, asking = false;
     const ask = () => {
-      if (asking.current) return; asking.current = true;
-      void claimDevice(device).then(claim => {
-        if (modeRef.current !== "waiting") return;
+      if (over || signal.aborted || asking) return; asking = true;
+      // A live relay may be rejoining LiveKit and temporarily absent from the server's room list.
+      void (async () => {
+        const locks = await navigator.locks?.query?.().catch(() => undefined);
+        if (over || signal.aborted || locks?.held?.some(lock => lock.name === CAMERA_LOCK)) return;
+        const claim = await claimDevice(device, undefined, signal);
+        if (over || signal.aborted || modeRef.current !== mode) return;
         if (claim.state === "pair") open(claim.slug, claim.token);
         else if (claim.state === "busy") setNote("Your seat uses no webcam now (phone, No camera, or the camera was stopped in DuelCam).");
         else if (claim.state === "connected") setNote("Your camera runs in another window.");
-      }).catch(error => {
+      })().catch(error => {
+        if (over || signal.aborted) return;
         if ((error as { status?: number }).status === 401) { setDevice(null); setMode("expired"); setNote("This PC is not remembered any more."); }
-      }).finally(() => { asking.current = false; });
+      }).finally(() => { asking = false; });
     };
     ask();
-    return workerInterval(ask, 3000);
+    const stop = workerInterval(ask, 3000);
+    return () => { over = true; stop(); };
   }, [mode, device, open]);
 
   // Keep-alive while the camera is live: a Web Lock stops tab freezing; a worker tick restarts a camera that stopped.
+  useEffect(() => camera ? holdWebLock(CAMERA_LOCK) : undefined, [camera]);
   const live = mode === "camera" && paired && !!state.stream;
   const streamRef = useRef(state.stream); streamRef.current = state.stream;
   useEffect(() => {
     if (!live) return;
-    const release = holdWebLock("dd-desktop-camera");
     const stop = workerInterval(() => {
       const track = streamRef.current?.getVideoTracks()[0];
       if (track?.readyState === "ended") void cameraRef.current?.setCamera(cameraRef.current.getSnapshot().deviceId);
     }, 5000);
-    return () => { stop(); release(); };
+    return stop;
   }, [live]);
 
+  const asking = useRef(false);
   // A live camera follows the player to another table (a solo demo, the next voice table). A remembered PC asks with its
   // credential; otherwise the live camera's own device token asks, and nothing is stored.
   useEffect(() => {
-    if (!live) return;
+    const signal = page.current;
+    if (!live || !signal) return;
     let over = false;
     const ask = () => {
-      if (asking.current || stopping.current) return;
-      let token = ""; try { token = sessionStorage.getItem(`remote-phone:${slug}`) ?? ""; } catch { /* none */ }
+      if (over || signal.aborted || asking.current || stopping.current) return;
+      const token = cameraRef.current?.activePair?.token;
       if (!token) return;
       asking.current = true;
       // `asking` holds until the move ends: a poll with the old token during a move would replace the new link.
-      void (device ? claimDevice(device, token) : followPair(token)).then(claim => {
-        if (over || stopping.current || claim.state !== "pair" || claim.slug === slug) return;
-        return moving.current = hop(claim.slug, claim.token).finally(() => { moving.current = null; });
+      void (device ? claimDevice(device, token, signal) : followPair(token, signal)).then(claim => {
+        if (over || signal.aborted || stopping.current || claim.state !== "pair" || claim.slug === slug) return;
+        return hop(claim.slug, claim.token);
       }).catch(error => {
+        if (over || signal.aborted) return;
         if (device && (error as { status?: number }).status === 401) { setDevice(null); setNote("This PC is not remembered any more."); }
       }).finally(() => { asking.current = false; });
     };
@@ -213,7 +266,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     // An unused camera link proves the seat before Start; after that only the device token does (the link is used up).
     if (confirm) return confirm.token;
     if (mode === "linkerror") return linkRef.current;
-    try { return sessionStorage.getItem(`remote-phone:${slugRef.current}`) ?? ""; } catch { return ""; }
+    return desktopPair(slugRef.current)?.token ?? "";
   };
   useCompanionReport(slug, tableCam, tableToken);
 
@@ -223,41 +276,52 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
   }, [paired, open, slug]);
   // Stop holds: the server drops the pair and stores "off" for the seat, and this tab remembers it over a reload.
   const stopCamera = useCallback(async () => {
+    if (stopping.current || !cameraRef.current) return;
     stopping.current = true; setWorking(true); setNote("");
+    const active = cameraRef.current.activePair;
+    const slug = active?.slug ?? slugRef.current;
+    close(); setMode("stopped");
+    if (slug !== slugRef.current) showTable(slug);
+    let token = active?.token;
     try {
-      // A table change under way ends first, so Stop reaches the table the camera is on.
-      if (moving.current) await moving.current;
-      const slug = slugRef.current;
-      let token = ""; try { token = sessionStorage.getItem(`remote-phone:${slug}`) ?? ""; } catch { /* none */ }
-      // The server must store the Stop first; otherwise the camera stays on and the error shows (press Stop again).
-      if (token) { try { await stopPair(token); } catch (error) { setNote(error instanceof Error ? `Could not stop the camera: ${error.message}` : "Could not stop the camera. Try again."); return; } }
-      try { sessionStorage.setItem(`dd-cam-stopped:${slug}`, "1"); sessionStorage.removeItem(`remote-phone:${slug}`); } catch { /* none */ }
-      close(); setMode("stopped");
+      sessionStorage.setItem(`dd-cam-stopped:${slug}`, "1");
+      token ??= desktopPair(slug)?.token;
+      clearDesktopPair(slug);
+    } catch { /* The live camera also holds the token. */ }
+    try {
+      if (!token) throw new Error("Missing camera token");
+      await stopPair(token);
+    } catch {
+      setNote("Camera stopped on this PC. Could not confirm Stop with DuelCam. Choose No camera in DuelCam to keep the seat off.");
     } finally { stopping.current = false; setWorking(false); }
-  }, [close]);
+  }, [close, showTable]);
   // Start again: only a remembered PC can (its credential asks for a new link); otherwise Use webcam in DuelCam.
   const startCamera = useCallback(async () => {
-    if (!device) return;
+    const signal = page.current;
+    if (!device || !signal || signal.aborted || working) return;
     setWorking(true); setNote("");
     try {
-      const claim = await startDevice(device);
+      const claim = await startDevice(device, signal);
+      if (signal.aborted) return;
       try { sessionStorage.removeItem(`dd-cam-stopped:${slug}`); } catch { /* none */ }
       if (claim.state === "pair") open(claim.slug, claim.token);
       else { setMode("waiting"); if (claim.state === "idle") setNote("Take a seat in DuelCam: the camera starts here by itself."); }
-    } catch (error) { setNote(error instanceof Error ? error.message : "Could not start the camera"); }
+    } catch (error) { if (!signal.aborted) setNote(error instanceof Error ? error.message : "Could not start the camera"); }
     finally { setWorking(false); }
-  }, [device, slug, open]);
+  }, [device, slug, open, working]);
   const confirmStart = useCallback(() => { if (!confirm) return; const token = confirm.token; rememberAfter.current = wantRemember; setConfirm(null); open(slug, token); }, [confirm, open, slug, wantRemember]);
   async function toggleRemember(on: boolean) {
-    setWorking(true); setNote("");
+    const current = cameraRef.current;
+    const report = (message: string) => { if (cameraRef.current === current) setNote(message); };
+    setRemembering(true); setNote("");
     try {
       if (on) {
-        let token = ""; try { token = sessionStorage.getItem(`remote-phone:${slug}`) ?? ""; } catch { /* none */ }
-        if (!token) { setNote("Connect the camera first."); return; }
-        setDevice(await rememberDevice(token)); setNote("This PC is remembered for 30 days. Keep this window open between tables.");
-      } else if (device) { await forgetDevice(device); setDevice(null); setNote("This PC is forgotten."); }
-    } catch (error) { setNote(error instanceof Error ? error.message : "Could not change this setting"); }
-    finally { setWorking(false); }
+        const token = current?.activePair?.token;
+        if (!token) { report("Connect the camera first."); return; }
+        setDevice(await rememberDevice(token)); report("This PC is remembered for 30 days. Keep this window open between tables.");
+      } else if (device) { await forgetDevice(device); setDevice(null); report("This PC is forgotten."); }
+    } catch (error) { report(error instanceof Error ? error.message : "Could not change this setting"); }
+    finally { setRemembering(false); }
   }
 
   // The opt-in from the Start screen: the camera is connected now, so remember this PC.
@@ -265,20 +329,22 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     if (!live || !rememberAfter.current) return;
     rememberAfter.current = false;
     void toggleRemember(true);
-    // toggleRemember reads the current slug; this runs once, when the camera goes live.
+    // toggleRemember reads the current camera; this runs once, when the camera goes live.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live]);
 
+  const canStop = mode === "camera" && !!camera?.activePair;
   // Hotkeys: S stops or starts the camera, R tries again.
   const retryLink = useCallback(() => { setMode("camera"); readLink(linkRef.current); }, [readLink]);
   const keys = useRef({ stage, stopCamera, startCamera, retry, failed, confirmStart, retryLink }); keys.current = { stage, stopCamera, startCamera, retry, failed, confirmStart, retryLink };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || typing(event.target)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
       const { stage: now, stopCamera: stop, startCamera: start, retry: again } = keys.current;
       const key = event.key.toLowerCase();
-      if (key === "s" && now === "connected") { event.preventDefault(); void stop(); }
-      else if (key === "s" && now === "stopped") { event.preventDefault(); void start(); }
+      if (key === "s" && cameraRef.current?.activePair) { event.preventDefault(); void stop(); return; }
+      if (typing(event.target)) return;
+      if (key === "s" && now === "stopped") { event.preventDefault(); void start(); }
       else if (key === "r" && now === "linkerror") { event.preventDefault(); keys.current.retryLink(); }
       else if (key === "enter" && now === "confirm") { event.preventDefault(); keys.current.confirmStart(); }
       else if (key === "r" && (now === "busy" || now === "denied" || now === "none" || keys.current.failed)) { event.preventDefault(); again(); }
@@ -287,7 +353,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // The tab says when the camera is on, also when Discord covers the window.
+  // The tab says when the camera is on.
   useEffect(() => { document.title = stage === "connected" ? "● Camera on · DuelCam" : "Camera · DuelCam"; }, [stage]);
   const text = stage === "stopped" && device ? { ...TEXT.stopped, body: "DuelCam does not show your camera now. Press Start camera to show it again." } : TEXT[stage];
   const showPreview = mode === "camera";
@@ -317,7 +383,8 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
 
       <div className={s.actions}>
         {problem || failed ? <button type="button" className={s.primary} onClick={retry} data-testid="desktop-camera-retry">Try again <kbd>R</kbd></button> : null}
-        {stage === "connected" ? <button type="button" className={s.secondary} disabled={working} onClick={() => void stopCamera()} data-testid="desktop-camera-stop">Stop camera <kbd>S</kbd></button> : null}
+        {canStop ? <button type="button" className={s.secondary} onClick={() => void stopCamera()} data-testid="desktop-camera-stop">Stop camera <kbd>S</kbd></button> : null}
+        {stage === "elsewhere" ? <button type="button" className={s.primary} onClick={() => open(slug)} data-testid="desktop-camera-start">Start camera</button> : null}
         {stage === "stopped" && device ? <button type="button" className={s.primary} disabled={working} onClick={() => void startCamera()} data-testid="desktop-camera-start">Start camera <kbd>S</kbd></button> : null}
         {stage === "linkerror" ? <button type="button" className={s.primary} onClick={retryLink} data-testid="desktop-camera-link-retry">Try again <kbd>R</kbd></button> : null}
         {stage === "confirm" && confirm ? <button type="button" className={s.primary} onClick={confirmStart} data-testid="desktop-camera-confirm">
@@ -325,7 +392,7 @@ export function DesktopCameraPage({ slug: firstSlug }: { slug: string }) {
       </div>
 
       {stage === "confirm" || stage === "connected" || stage === "waiting" || stage === "stopped" || (stage === "expired" && device) ? <label className={s.remember}>
-        <input type="checkbox" checked={stage === "confirm" ? wantRemember : !!device} disabled={working}
+        <input type="checkbox" checked={stage === "confirm" ? wantRemember : !!device} disabled={working || remembering}
           onChange={event => { if (stage === "confirm") setWantRemember(event.target.checked); else void toggleRemember(event.target.checked); }} data-testid="desktop-camera-remember" />
         <span><b>Remember this PC</b><small>Next time, keep this window open: your camera starts by itself when you sit at a DuelCam table. You can forget this PC here or in DuelCam.</small></span>
       </label> : null}

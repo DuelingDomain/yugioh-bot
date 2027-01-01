@@ -3,6 +3,8 @@ import { TerminalTokenError, WsVideoPublisher, type WsVideoEnvelope, type WsVide
 
 /** `/video-publish` answers that a new request cannot change: signed out, no access, not seated, no table or an ended table. */
 const TERMINAL_HTTP = new Set([401, 403, 404, 409]);
+/** The waits before the next tries of a camera announcement that was not sent. */
+const ANNOUNCE_RETRY_MS = [500, 2_000, 5_000];
 
 export type TableLinkOptions = {
   slug: string;
@@ -34,6 +36,8 @@ export class TableLink {
   private live = false;
   private needed = false;
   private sentOn = false;
+  private announceTries = 0;
+  private announceTimer?: ReturnType<typeof setTimeout>;
   private seats = new Set<number>();
   private disposed = false;
 
@@ -42,7 +46,7 @@ export class TableLink {
       WebSocketImpl: options.WebSocketImpl,
       onState: state => {
         this.live = state === "live";
-        if (this.live) this.sentOn = false;
+        if (this.live) { this.sentOn = false; this.announceTries = 0; }
         // A dropped link knows no viewer: the relay says again after the next connect.
         else this.demand(false, []);
         this.apply();
@@ -79,6 +83,7 @@ export class TableLink {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    clearTimeout(this.announceTimer);
     this.live = false; this.track = undefined;
     this.feed(undefined);
     this.publisher.dispose();
@@ -101,11 +106,24 @@ export class TableLink {
   private apply() {
     if (this.disposed) return;
     const track = this.track?.readyState === "live" ? this.track : undefined;
-    if (this.live && this.sentOn !== !!track) {
-      this.sentOn = !!track;
-      this.publisher.sendData(REMOTE_VIDEO_CONTROL_TOPIC, { type: "camera", on: !!track });
-    }
+    if (this.live && this.sentOn !== !!track) this.announce(!!track);
+    // Nothing left to announce (for example the camera is off again): the next announcement starts with a full budget.
+    else this.settleAnnounce();
     this.feed(this.live && this.needed ? track : undefined);
+  }
+
+  /** Tells the relay that the webcam is on or off. Marked as sent only when it was sent; a failed send is tried a few times. */
+  private announce(on: boolean) {
+    if (this.publisher.sendData(REMOTE_VIDEO_CONTROL_TOPIC, { type: "camera", on })) {
+      this.sentOn = on;
+      this.settleAnnounce();
+    } else if (!this.announceTimer && this.announceTries < ANNOUNCE_RETRY_MS.length) {
+      this.announceTimer = setTimeout(() => { this.announceTimer = undefined; this.apply(); }, ANNOUNCE_RETRY_MS[this.announceTries++]);
+    }
+  }
+
+  private settleAnnounce() {
+    clearTimeout(this.announceTimer); this.announceTimer = undefined; this.announceTries = 0;
   }
 
   /** The encoder reads the track through an element of its own (it takes a clone where the browser can). */

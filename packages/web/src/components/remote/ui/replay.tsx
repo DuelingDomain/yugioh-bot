@@ -5,6 +5,7 @@ import useSWR from "swr";
 import type { RemoteReplay, RemoteState } from "@yugidraft/shared/remote";
 import { sheetButtonClass, SheetButton } from "@/components/duel/sheet-ui";
 import { duelFontClasses } from "@/components/duel/fonts";
+import { useDuelcamThemeAccess } from "./duelcam-theme";
 import { remoteApi } from "./api";
 import { cardArt, useCardInfo } from "./catalog";
 import { remoteFormatName } from "./create";
@@ -53,7 +54,15 @@ function SeatMat({ state, seat, name, extraZones }: { state: RemoteState; seat: 
 
 /** An ended Remote table as steps. The board is rebuilt in the browser from the first board and the change of each event. */
 export function RemoteReplayScreen({ slug }: { slug: string }) {
-  const { data, error } = useSWR<RemoteReplay>(`remote:replay:${slug}`, () => remoteApi<RemoteReplay>(`/${slug}/replay`), { revalidateOnFocus: false });
+  const [ownerSlug, setOwnerSlug] = useState<string>();
+  const { data, error, mutate } = useSWR(`remote:replay:${slug}`, () => remoteApi<RemoteReplay & { skinOwner: boolean }>(`/${slug}/replay`), {
+    revalidateOnFocus: false, revalidateOnMount: false,
+    onSuccess: replay => setOwnerSlug(replay.skinOwner === true ? slug : undefined),
+    onError: () => setOwnerSlug(undefined),
+  });
+  // Force this mount's own request even when the previous replay is still loading.
+  useEffect(() => { void mutate(); }, [mutate]);
+  useDuelcamThemeAccess(ownerSlug === slug && !error);
   return <div className={`${duelFontClasses} ${deckSheetPage}`}><div className={s.wrap}>
     {error ? <p role="alert" className={s.state}>{(error as Error).message || "Could not load this replay."}</p>
       : !data ? <p className={s.state} role="status">Loading the replay…</p> : <Player replay={data} />}

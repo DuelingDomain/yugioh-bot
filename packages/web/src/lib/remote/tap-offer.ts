@@ -5,6 +5,8 @@ import type { RemoteDetectionDefault } from '@yugidraft/shared/remote';
 export type TapChoice='switch'|'keep';
 export type TapReason='slow'|'player';
 const key=(name: 'offer'|'reason', player?:number)=>`dd-remote-tap-${name}:v1:${player??'local'}`;
+// Sustained detector slowness belongs to this browser, independently of each table's mode.
+const slowDeviceKey='dd-remote-slow-device:v1';
 const unsaved=new Map<string,string|null>();
 function read(key:string) {
   if(unsaved.has(key))return unsaved.get(key);
@@ -35,30 +37,38 @@ export function autoDetectOptedIn(player?:number) {
   return choice!=='switch';
 }
 export function saveTapChoice(choice:TapChoice,player?:number,reason:TapReason='player') {
+  if(choice==='keep')write(slowDeviceKey,null);
+  else if(reason==='slow')write(slowDeviceKey,'1');
   write(key('offer',player),choice);
   write(key('reason',player),choice==='switch'?(reason==='slow'?'slow-v2':reason):null);
 }
 const tableKey=(duelKey:string,player?:number)=>`dd-remote-table-detection:v1:${duelKey}:${player??'local'}`;
 const fixedMode=(start?:RemoteDetectionDefault)=>start==='auto'||start==='tap';
 
+function tableChoice(duelKey:string,player?:number) {
+  try{return sessionStorage.getItem(tableKey(duelKey,player));}catch{return null;}
+}
 export function tableAutoDetect(start?:RemoteDetectionDefault,player?:number,duelKey?:string) {
-  if(!fixedMode(start))return autoDetectOptedIn(player);
-  if(duelKey){
-    try {
-      const choice=sessionStorage.getItem(tableKey(duelKey,player));
-      if(choice==='keep'||choice==='switch')return choice==='keep';
-    }catch{/* Use the table starting mode when storage is unavailable. */}
-  }
-  return start==='auto';
+  if(!fixedMode(start))return autoDetectOptedIn(player)&&!slowFallbackActive(player);
+  const choice=duelKey&&tableChoice(duelKey,player);
+  if(choice==='keep'||choice==='switch'||choice==='slow-v2')return choice==='keep';
+  return start==='auto'&&!slowFallbackActive(player);
 }
 export function saveTableTapChoice(choice:TapChoice,player?:number,reason?:TapReason,start?:RemoteDetectionDefault,duelKey?:string) {
   if(!fixedMode(start))saveTapChoice(choice,player,reason);
   else if(duelKey){
-    try {sessionStorage.setItem(tableKey(duelKey,player),choice);}catch{/* The in-memory switch still works. */}
+    if(choice==='switch'&&reason==='slow')write(slowDeviceKey,'1');
+    try {sessionStorage.setItem(tableKey(duelKey,player),choice==='switch'&&reason==='slow'?'slow-v2':choice);}catch{/* The in-memory switch still works. */}
   }
 }
-export const slowFallbackActive=(player?:number)=>read(key('reason',player))==='slow-v2';
-export function readTapReason(player?:number):TapReason|null {
+export function slowFallbackActive(player?:number,start?:RemoteDetectionDefault,duelKey?:string) {
+  const choice=fixedMode(start)&&duelKey?tableChoice(duelKey,player):null;
+  if(choice==='keep')return false;
+  return choice==='slow-v2'||read(slowDeviceKey)==='1'||read(key('reason',player))==='slow-v2';
+}
+export function readTapReason(player?:number,start?:RemoteDetectionDefault,duelKey?:string):TapReason|null {
+  if(slowFallbackActive(player,start,duelKey))return 'slow';
+  if(fixedMode(start))return duelKey&&tableChoice(duelKey,player)==='switch'?'player':null;
   if(read(key('offer',player))!=='switch')return null;
   const reason=read(key('reason',player));
   return reason==='slow-v2'||reason==='slow'?'slow':reason==='player'?reason:null;

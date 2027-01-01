@@ -275,14 +275,14 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
   const showGridControls = you ? zoneGrid.ownSeat === seat : !opponentTap;
   const localRead = you && zoneGrid.ownSeat === seat ? zoneGrid.localRead : undefined;
   const [reads, setReads] = useState<LocalRead[]>([]);
-  const prereadEnabled = !!prereadScope && health.label !== "Camera muted" && (!!localRead || tapOwn && !zoneGrid.clickOnly);
+  const prereadEnabled = !!prereadScope && health.label !== "Camera muted" && !zoneGrid.clickOnly && (!!localRead || tapOwn);
   const fieldTwin = useRef(twin); fieldTwin.current = twin;
   const { peek, trackedAt, tapMode, cameraId } = hub;
   useEffect(() => {
     const element = video.current;
     if (!prereadEnabled || !source || !element) return;
     const feed = watchTapFeed({
-      video: element, capture: grab, format: zoneGrid.format,
+      video: element, capture: grab, format: zoneGrid.format, onSlowTap: zoneGrid.onSlowTap,
       calibration: zoneGrid.ownSeat === seat ? zoneGrid.calibration : undefined,
       local: localRead ? { seat, onReads: setReads, onSlow: localRead.onSlow } : undefined,
       field: !localRead && prereadScope ? {
@@ -301,7 +301,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
     });
     preread.current = feed;
     return () => { preread.current = null; feed.stop(); if (localRead) setReads([]); };
-  }, [prereadEnabled, localRead, prereadScope, prereadMemoryScope, source, grab, seat, zoneGrid.format, zoneGrid.ownSeat, zoneGrid.calibration, peek, trackedAt, tapMode, cameraId]);
+  }, [prereadEnabled, localRead, zoneGrid.onSlowTap, prereadScope, prereadMemoryScope, source, grab, seat, zoneGrid.format, zoneGrid.ownSeat, zoneGrid.calibration, peek, trackedAt, tapMode, cameraId]);
   // Only the zone watcher needs a continuous full-resolution frame buffer.
   // Local reads take a single capture when a settled front is ready.
   const bufferOwn = you && !tapOwn && zoneGrid.ownSeat === seat && !!zoneGrid.placed;
@@ -790,5 +790,5 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
     </div> : null}
     <div className={s.sr} aria-live="polite" role="status">{say}</div>
     {extra}
-  </div>{!you && safetyControls && safetyRow ? <CameraSafetyControls seat={seat} name={name} /> : null}{you && source && tapBanner ? <TapModeBanner playerId={playerId} /> : null}{below}</div>;
+  </div>{!you && safetyControls && safetyRow ? <CameraSafetyControls seat={seat} name={name} /> : null}{you && source && tapBanner ? <TapModeBanner tapReason={zoneGrid.tapReason} /> : null}{below}</div>;
 }
