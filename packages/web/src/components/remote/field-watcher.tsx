@@ -244,6 +244,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   const heldTimers=useRef(new Map<string,ReturnType<typeof setInterval>>()),departureTimers=useRef(new Map<string,ReturnType<typeof setTimeout>>());
   /** Keep a dismissed or resolved reveal quiet until the pile top changes or the camera sees it again. */
   const promptedPileTops=useRef(new Map<PileCell,string>());
+  const waitingReveals=useRef(new Map<PileCell,()=>void>());
+  useEffect(()=>()=>waitingReveals.current.clear(),[room.slug,seat,source,room.state.match.games.length]);
   useEffect(()=>()=>promptedPileTops.current.clear(),[room.slug,seat]);
   /** Monsters out of view during the departure wait (track id): an Extra Deck summon in that window takes them as materials. */
   const pileWrites=useRef(new Map<string,number>());
@@ -263,6 +265,14 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   useEffect(()=>{rowKept.current.clear();setRowPrompts([]);},[room.slug,seat]);
   useEffect(()=>setRecovery(null),[room.slug,seat]);
   const setDeparture=(value:Departure|null)=>{departureRef.current=value;setDepartureState(value);};
+  // Recheck the latest sighting from each waiting pile against the current board.
+  useEffect(()=>{
+    for(const [zone,check] of waitingReveals.current){
+      if(departureRef.current?.zone==='pending')break;
+      waitingReveals.current.delete(zone);
+      check();
+    }
+  },[departure]);
   function askDeparture(card: TwinCard, observedAt=performance.now(), track?:FieldTrack, arrived?:PileArrival, tentative=false, removal?:FieldEvent) {
     if(!publicField(card.zone)||undoKept.current.has(card.ref)||card.token||card.ownerSeat!==undefined)return;
     const proof=!!arrived||!!removal?.uncoveredRef||removal?.reason==='empty'||track?.emptyProofAt!==undefined||
@@ -859,10 +869,12 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     const key=`pile-reveal:${zone}`;
     const retryUntil=performance.now()+PILE_EXIT_MS;
     clearTimeout(departureTimers.current.get(key));
+    waitingReveals.current.delete(zone);
     const check=()=>{
       departureTimers.current.delete(key);
       const snap=watch.getSnapshot?.();
-      if(!live()||!snap||!pileVisible(snap,zone,track.firstSeen)||fannedPile(snap,zone)||departureRef.current)return;
+      if(!live()||!snap||!pileVisible(snap,zone,track.firstSeen)||fannedPile(snap,zone))return;
+      if(departureRef.current?.zone==='pending'){waitingReveals.current.set(zone,check);return;}
       const twins=current.current.room.state.seats[seat].twin;
       const top=twins.filter(c=>c.zone===pile).at(-1);
       if(!top||promptedPileTops.current.get(zone)===top.ref)return;
@@ -885,7 +897,6 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       const name=missing.name??cardInfo(cardCode(missing))?.name??'Card';
       promptedPileTops.current.set(zone,top.ref);
       setDeparture({ref:missing.ref,name,zone:'pending',pile});
-      setUndoId('');setNotice('');
     };
     departureTimers.current.set(key,setTimeout(check,PILE_REVEAL_WAIT_MS));
   }
@@ -1846,9 +1857,9 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     for(const card of twins){
       if(card.zone!=='departing'||fieldDepartures.items.has(card.ref))continue;
       const now=performance.now(),elapsed=Math.max(0,serverNow()-(card.departedFrom?.at??serverNow()));
-      if(parks()){
+      if(parks()&&!card.departedFrom?.needsChoice){
         // No countdown and no default pile: a recent one waits for a sighting, the rest stay on "Left the field" (or leave the board, see retireParked).
-        if(!card.departedFrom?.needsChoice&&elapsed<ACTIVITY_PARKED_WATCH_MS)fieldDepartures.add(card,now-elapsed,null,undefined,true);
+        if(elapsed<ACTIVITY_PARKED_WATCH_MS)fieldDepartures.add(card,now-elapsed,null,undefined,true);
         continue;
       }
       fieldDepartures.add(card,now-elapsed,card.departedFrom?.needsChoice||!knownDepartureName(card)?null:Math.max(0,5000-elapsed),
@@ -1958,7 +1969,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
       enabledRef.current=false;heldEvents.current.clear();releasingHeld.current.clear();setCalibrating(false);setShiftHint(false);setPrompts([]);setHeldPicks([]);
       setDifferentCard(null);keptDifferentCards.current.clear();
 
-      if(departureRef.current?.zone==='pending'){setDeparture(null);setNotice('');}
+      if(departureRef.current?.zone==='pending')setDeparture(null);
     }
     watch.setEnabled(on,slow?'slow':'player');
   },[watch.setEnabled,watch.enabled,seat,setSyncHold,zonesOn,watch.placed]);
@@ -2179,7 +2190,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
     }
     const value=departureRef.current;if(!value)return;
     const card=room.state.seats[seat].twin.find(c=>c.ref===value.ref);
-    if(!card||(value.zone==='pending'&&(value.pile?!pileDepartureStillMissing(value,card):!fieldDepartureMissing(value)))||(!destinations.some(d=>d.zone===card.zone)&&value.zone!=='pending')){setDeparture(null);setNotice('');}
+    if(!card||(value.zone==='pending'&&(value.pile?!pileDepartureStillMissing(value,card):!fieldDepartureMissing(value)))||(!destinations.some(d=>d.zone===card.zone)&&value.zone!=='pending')){setDeparture(null);if(value.zone!=='pending')setNotice('');}
     else if(!(value.zone==='pending'&&value.pile)&&destinations.some(d=>d.zone===card.zone)&&(card.zone!==value.zone||card.zone==='banished'&&(card.faceUp===false)!==!!value.down))setDeparture({...value,zone:card.zone,down:card.zone==='banished'&&card.faceUp===false});
   },[room.state,room.events,room.lastSeq,seat,watch.snapshot]);
   // Stack visibility only affects the Deck/Extra display. The public pile lists
@@ -2955,8 +2966,8 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   useEffect(()=>{
     if(!notice)return;
     const key=`${notice}\u0000${undoId}`;if(noticeKey.current!==key){noticeKey.current=key;noticeLeft.current=undoId?UNDO_NOTICE_MS:NOTICE_MS;}
-    if(noticeHeld||departure?.zone==='pending')return;
-    const started=Date.now(),timer=setTimeout(()=>{noticeLeft.current=-1;setNotice('');setDeparture(null);setUndoId('');},noticeLeft.current);
+    if(noticeHeld)return;
+    const started=Date.now(),timer=setTimeout(()=>{noticeLeft.current=-1;setNotice('');if(departureRef.current?.zone!=='pending')setDeparture(null);setUndoId('');},noticeLeft.current);
     return()=>{clearTimeout(timer);if(noticeLeft.current>=0)noticeLeft.current=Math.max(1500,noticeLeft.current-(Date.now()-started));};
   },[notice,undoId,noticeHeld,departure]);
   useEffect(()=>{if(!kept.length||noticeHeld)return;const timer=setInterval(()=>setKept(list=>list.map(item=>({...item,left:item.left-500})).filter(item=>item.left>0)),500);return()=>clearInterval(timer);},[kept.length,noticeHeld]);
@@ -3091,10 +3102,10 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   })).join('');
   /** Undo from a notice: the one on screen, or an older one kept in the stack. It ends with the card changes of that notice only. */
   const undoNotice=(id:string)=>{const isCurrent=id===undoId;void queueHuman('undo',async act=>{
-    clipAction('undo',{actionId:id});const departed=isCurrent?departureRef.current?.ref:undefined,link=undoChain.current.get(id),chain=link?.ids??[];undoChain.current.delete(id);
+    clipAction('undo',{actionId:id});const departed=isCurrent&&departure?.zone!=='pending'?departure?.ref:undefined,link=undoChain.current.get(id),chain=link?.ids??[];undoChain.current.delete(id);
     try{
       let updated=await act({type:'undo',actorSeat:seat,targetActionId:id});for(const next of chain)if(updated)updated=await act({type:'undo',actorSeat:seat,targetActionId:next})??updated;
-      if(updated){settledUndo.current.add(id);if(link?.rebind){bindings.current.set(link.rebind.trackId,link.rebind.ref);watch.confirm(watch.getTrack(link.rebind.trackId)?link.rebind.trackId:link.rebind.adoptedRef,undefined,link.rebind.ref,false);readerRemovals.current.delete(link.rebind.ref);}if(departed&&updated.state.seats[seat].twin.some(card=>card.ref===departed&&publicField(card.zone)))watch.dismiss(departed);if(isCurrent){setDeparture(null);setNotice('Automatic field change undone');setUndoId('');}else setKept(list=>list.map(item=>item.key===id?{...item,text:'Automatic field change undone',undoId:'',left:2500}:item));}
+      if(updated){settledUndo.current.add(id);if(link?.rebind){bindings.current.set(link.rebind.trackId,link.rebind.ref);watch.confirm(watch.getTrack(link.rebind.trackId)?link.rebind.trackId:link.rebind.adoptedRef,undefined,link.rebind.ref,false);readerRemovals.current.delete(link.rebind.ref);}if(departed&&updated.state.seats[seat].twin.some(card=>card.ref===departed&&publicField(card.zone)))watch.dismiss(departed);if(isCurrent){if(departed&&departureRef.current===departure)setDeparture(null);setNotice('Automatic field change undone');setUndoId('');}else setKept(list=>list.map(item=>item.key===id?{...item,text:'Automatic field change undone',undoId:'',left:2500}:item));}
     }catch(error){
       // An older notice that cannot be undone any more says why in its own place, and does not replace the notice on top or ask for a retry.
       if(isCurrent||!(error instanceof RemoteDuelError))throw error;
@@ -3103,10 +3114,15 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
   });};
   /** The Undo button shows while the table still holds that action as undoable; a newer action elsewhere does not take it away. */
   const undoOk=(id:string)=>{const history=room.state.undoHistory;return history?history.some(entry=>entry.actionId===id&&!entry.undone&&!entry.reason):room.state.undo?.actionId===id;};
+  // An unanswered pile reveal has no action to undo. Keep the current action on its own History row.
+  const askingPile=departure?.zone==='pending';
+  const noticeUndo=undoId&&undoOk(undoId)?<button type="button" onClick={()=>undoNotice(undoId)}>Undo</button>:null;
+  const departureRows=!autoPiles?[]:fieldDepartures.rows.filter(row=>!activityUi||row.quiet||row.error||
+    st.seats[seat].twin.some(c=>c.ref===row.ref&&c.zone==='departing'&&c.departedFrom?.needsChoice));
   return <>
     <style>{readingStyles}</style>
     {/* The Activity also has its own Left the field list. */}
-    <FieldDepartureList queue={!autoPiles?{...fieldDepartures,rows:[]}:activityUi?{...fieldDepartures,rows:fieldDepartures.rows.filter(row=>row.quiet||row.error)}:fieldDepartures} dock={dock} compactOnPhone={compactDepartures} defaultChoice={item=>{
+    <FieldDepartureList queue={{...fieldDepartures,rows:departureRows}} dock={dock} compactOnPhone={compactDepartures} defaultChoice={item=>{
       const card=st.seats[seat].twin.find(card=>card.ref===item.ref);
       if(!card||!live(item.tapDefault?'tap':'auto')||departureNeedsChoice(card))return;
       const seen=!item.tapDefault?departurePileEvidence(item,card):undefined;
@@ -3155,6 +3171,7 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         });
       }}
       noticeTestId={departure?'field-departure-toast':undefined} onNoticeHold={setNoticeHeld} kept={[
+        ...(askingPile&&notice?[{key:'current',node:<>{notice}{noticeUndo}</>}]:[]),
         ...(shiftHint?[{key:"shift",node:<span data-testid="zone-shift-hint"><span>Zones look shifted.</span><button type="button" onClick={()=>{setShiftHint(false);onCloseNotices?.();setCalibrating(true);}}>Recalibrate</button><button type="button" onClick={()=>setShiftHint(false)}>Dismiss</button></span>}]:[]),
         ...(frameHint?[{key:"frame",node:frameHint}]:[]),
         ...kept.filter(item=>!item.undoId||undoOk(item.undoId)).map(item=>({key:item.key,node:<>{item.text}{item.undoId?<button type="button" onClick={()=>undoNotice(item.undoId)}>Undo</button>:null}</>})),
@@ -3193,12 +3210,11 @@ export function AutoFieldWatcher({room,transaction,diagnosticsAllowed=false,dock
         {heldPick.options.map(o=><button type="button" key={o.cardId} disabled={pending} data-testid="held-pick-card" onClick={()=>{const pick=heldPick;finishHeldPick();void queueHuman('held-pick',act=>commitHeld(act,o.cardId,o.name,`${pick.id}-pick`,performance.now(),`${pick.id}-pick`));}}>{o.name}</button>)}
         <button type="button" data-testid="held-pick-none" data-notice-dismiss="" onClick={finishHeldPick}>Not an activation</button></span>}]:[]),
       ]}
-      noticePrompt={departure?.zone==='pending'?`Where did ${departure.name} go?`:undefined}
-      notice={notice||departure?.zone==='pending'?<>
-        {departure?.zone==='pending'?<span data-notice-line>{departure.name} left the {departure.pile==='graveyard'?'Graveyard':'banished pile'} · choose destination</span>:departure?<span data-notice-line>{notice}</span>:notice}
+      noticePrompt={askingPile?`Where did ${departure.name} go?`:undefined}
+      notice={notice||askingPile?<>
+        {askingPile?<span data-notice-line>{departure.name} left the {departure.pile==='graveyard'?'Graveyard':'banished pile'} · choose destination</span>:departure?<span data-notice-line>{notice}</span>:notice}
         {departure?<span data-leave-tags>{departure.zone!=='pending'?` → ${fieldLeaveLabel(departure.zone,!departure.down)}`:null} {attachTargets.map(t=><button type="button" key={`attach-${t.ref}`} disabled={pending} onClick={()=>attachTo(t)}>Attach to {t.name}</button>)}{(departure.pile?handFirst:destinations).map(d=><button type="button" key={d.title} disabled={pending||(departure.zone==='pending'&&d.zone===departure.pile)||d.zone===departure.zone&&(d.zone!=='banished'||('down' in d)===!!departure.down)} onClick={()=>redirect(d.zone,'down' in d)}>{d.title}</button>)}</span>:null}
-        {departure?.zone==='pending'?<button type="button" data-notice-dismiss="Still here" disabled={pending} onClick={()=>setDeparture(null)}>Still here</button>:null}
-        {undoId&&undoOk(undoId)?<button type="button" onClick={()=>undoNotice(undoId)}>Undo</button>:null}</>:undefined}/>
+        {askingPile?<button type="button" data-notice-dismiss="Still here" disabled={pending} onClick={()=>setDeparture(null)}>Still here</button>:noticeUndo}</>:undefined}/>
     {(watch.enabled||activityUi)&&calibrating?<FieldCalibrationControl activity={activityUi} rotated={rotated} defaultSide={defaultSideFor(phone&&phone.kind!=='desktop'?'phone':'webcam')} video={video} initialCalibration={watch.calibration} placed={watch.placed} format={room.format?.id??room.state.deckChecks.format.id} detectCalibrationCards={async frame=>{const result=await detectCards(await createImageBitmap(frame));if(result.status!=='ready')throw new Error(result.note);return result.cards;}} onSave={grid=>{setShiftHint(false);updateCalibration(grid,true);setCalibrating(false);}} onCancel={()=>{if(watch.calibrationNeeded&&!watch.calibration?.orientation)setDetection(false);setCalibrating(false);}}/>:null}
   </>;
 }

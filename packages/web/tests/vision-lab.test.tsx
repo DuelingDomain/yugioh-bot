@@ -1083,6 +1083,37 @@ it.each(['unread outline','recent pile touch'] as const)('waits for %s before pr
  }finally{fixture.dispose();clock.mockRestore();vi.useRealTimers();}
 });
 
+it.each(['Still here','Hand'])('keeps Undo with its placement and asks the next pile after %s',async answer=>{
+ const members=cards.slice(1).map((card,i)=>({ref:`pile-${i}`,zone:i<2?'graveyard':'banished',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
+ const fixture=await typedWatcherFixture(cards[1],'GY',members);
+ const dock=document.createElement('div');document.body.append(dock);
+ let now=performance.now();
+ vi.useFakeTimers();
+ const clock=vi.spyOn(performance,'now').mockImplementation(()=>now);
+ const read=(track:typeof fixture.track)=>fixture.emit({track:{...track},result:{...result,tier:'sure',candidates:[{cardId:track.cardId,score:.99}]}});
+ try{
+  state.fieldWatch.dock=dock;fixture.refresh();
+  Object.assign(fixture.track,{firstSeen:now,lastSeen:now,restSince:now});
+  await read(fixture.track);
+  await read(fixture.addTrack({id:'other',zone:'BANISHED',cardId:cards[3].cardId}));
+  await act(async()=>{now+=1100;await vi.advanceTimersByTimeAsync(1100);});
+  const first=screen.getByTestId('field-departure-toast');
+  expect(first).toHaveTextContent(cards[2].name);
+  await read(fixture.addTrack({id:'placement',zone:'M2',cardId:cards[0].cardId,firstSeen:now,lastSeen:now,restSince:now}));
+  fixture.refresh();
+  expect(within(first).queryByRole('button',{name:'Undo'})).toBeNull();
+  const undo=within(dock).getByRole('button',{name:'Undo'});
+  expect(undo.parentElement).toHaveTextContent(cards[0].name);
+  await act(async()=>{fireEvent.click(undo);});
+  expect(fixture.room().state.seats[0].twin).toEqual(members);
+  expect(first).toHaveTextContent(cards[2].name);
+  await act(async()=>{fireEvent.click(within(first).getByRole('button',{name:answer}));});
+  const second=screen.getByTestId('field-departure-toast');
+  expect(second).toHaveTextContent(cards[4].name);
+  expect(within(second).queryByRole('button',{name:'Undo'})).toBeNull();
+ }finally{dock.remove();fixture.dispose();clock.mockRestore();vi.useRealTimers();}
+});
+
 it('keeps a dismissed pile departure quiet across new sightings until the top returns',async()=>{
  const members=cards.slice(1,3).map((card,i)=>({ref:`pile-${i}`,zone:'graveyard',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
  const fixture=await typedWatcherFixture(cards[1],'GY',members);
@@ -2802,6 +2833,25 @@ describe('DuelCam Activity field clearing',()=>{
    expect(row.getByRole('button',{name:'Undo'})).toBeInTheDocument();
    fireEvent.click(row.getByRole('button',{name:'Hand'}));
    expect(onAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'twin.move',cardRef:man.ref,zone:'hand',faceUp:false,fieldDeparture:true}));
+  });
+ });
+ it('asks the compact destination question after Undo restores a parked Activity card',async()=>{
+  await activityFixture(async fixture=>{
+   const dock=document.createElement('div');document.body.append(dock);
+   try{
+    state.fieldWatch.dock=dock;
+    await act(async()=>{
+     await fixture.action({type:'twin.move',actorSeat:0,seat:0,cardRef:man.ref,fieldDeparture:true,source:'auto',zone:'departing'});
+     await fixture.action({type:'twin.move',actorSeat:0,seat:0,cardRef:man.ref,fieldDeparture:true,confirmed:true,zone:'graveyard'});
+     await fixture.action({type:'undo',actorSeat:0,targetActionId:fixture.room().events.at(-1).id});
+     fixture.refresh();
+    });
+    const question=`${man.name} left — choose where it went`;
+    const row=within(dock).getByRole('group',{name:question});
+    expect(row).toHaveAttribute('data-notice-prompt',question);
+    await act(async()=>{fireEvent.click(within(row).getByRole('button',{name:'Hand'}));});
+    expect(zoneOf(fixture,man.ref)).toBe('hand');
+   }finally{dock.remove();}
   });
  });
  it('moves a lifted card to the GY when the camera sees it arrive there',async()=>{

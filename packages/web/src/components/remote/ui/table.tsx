@@ -358,9 +358,9 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     return () => clearTimeout(timer);
   }, [overlayError]);
   useEffect(() => { setOverlayError(null); }, [match.phase, match.games.length]);
-  useEffect(() => { if (hub.error) fail(hub.error); }, [hub.error, fail]);
-  // A failed "Turn camera on" in DuelCam (companion link) shows as a toast too; the button title alone is not seen on touch.
-  useEffect(() => { if (companion.error) fail(companion.error); }, [companion.error, fail]);
+  // A background video error must not replace the reason "Turn camera on" failed.
+  const cameraError = companion.error || hub.error;
+  useEffect(() => { if (cameraError) fail(cameraError); }, [cameraError, fail]);
   // One calm notice while the server is out of reach (a restart): writes retry by themselves, so nothing else is shown.
   useEffect(() => {
     if (ctl.reconnecting) fail("Reconnecting…");
@@ -2646,6 +2646,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   </span> : undefined;
   const leaveActions = inActivity && room.status !== "ended" ? { practice, onSurrender: canSurrender ? (el: HTMLElement) => openLeave("game", el) : undefined, onQuit: canQuit ? (el: HTMLElement) => openLeave("match", el) : undefined } : undefined;
   const showNotices = (from?: HTMLElement) => {
+    if (tokens.confirming) return;
     const alreadyOpen = layers.layer === "log";
     openDrawer("log", from);
     if (alreadyOpen) requestAnimationFrame(() => notices.slot?.querySelector<HTMLElement>("[data-notice-prompt] button:enabled")?.focus({ preventScroll: true }));
@@ -2744,7 +2745,7 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
   </>;
   return <FeedCardsProvider seats={state.seats} info={info} ownerName={name} marks={chainMarks} tapSpot={(seat, ref) => tapMemory(seat)?.spotOf(ref)} proxyLayouts={state.proxyLayouts} proxy={proxyActions}><div ref={appRef} className={`${duelFontClasses} ${s.app}`} data-drawer={layers.layer === "log" ? drawerTab : layers.layer === "insp" ? "insp" : undefined} data-mode={mode} data-handui={handUiOpen ? "1" : undefined} data-wc={webcamOnly ? "1" : undefined} data-testid="remote-table" data-activity={classicActivityUi ? "" : undefined} data-command-deck={commandDeckUi ? "" : undefined} data-open-layer={layers.layer ?? undefined} data-status={room.status} data-open-chain-link={respondTo?.event.id} {...cardMenu}>
     <a className={s.skip} href="#stage">Skip to the table</a>
-    <NoticePrompt summary={notices} onOpen={showNotices} failure={failure?.text} />
+    <NoticePrompt summary={tokens.confirming ? { ...notices, prompt: undefined } : notices} onOpen={showNotices} failure={failure?.text} />
     {commandDeckMode ? <CommandDeckShell
       classicTop={classicTopNode}
       departureSlot={departureSlot}
