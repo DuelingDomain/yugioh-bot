@@ -12,6 +12,7 @@ import {
   MAT_OVERLAY_OPACITY_KEY,
   MAT_OVERLAY_SKIN_KEY,
   MAT_OVERLAY_SKINS,
+  matOverlayOwnerOf,
   normalizeMatOverlaySkin,
   resetMatOverlayPrefsForTest,
   setMatOverlayOpacity,
@@ -82,6 +83,13 @@ describe("mat overlay skins", () => {
   });
 
   it("lets only the owner choose a locked skin, and drops to the default when the owner flag goes", () => {
+    // The room answer names the owner: seated, developer or watching. A refused read ends it.
+    for (const room of [{ devClip: true }, { isDeveloper: true }, { skinOwner: true }]) {
+      expect(matOverlayOwnerOf(room, false)).toBe(true);
+      expect(matOverlayOwnerOf(room, true)).toBe(false);
+    }
+    expect(matOverlayOwnerOf({ isDeveloper: false }, false)).toBe(false);
+
     const hook = renderHook(useMatOverlaySkin);
     act(() => setMatOverlayOwner(true));
     for (const { id } of MAT_OVERLAY_SKINS) {

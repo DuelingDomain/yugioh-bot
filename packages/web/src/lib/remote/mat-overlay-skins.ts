@@ -149,6 +149,14 @@ export function setMatOverlayOwner(allowed: boolean): void {
   for (const listener of ownerListeners) listener();
 }
 
+/**
+ * The owner rule for the locked skins, from the room answer. `refused`: the last read of the table failed for good
+ * (signed out, or another account now), so the room still on screen says nothing about who looks at it.
+ */
+export function matOverlayOwnerOf(room: { devClip?: boolean; isDeveloper?: boolean; skinOwner?: boolean } | null | undefined, refused: boolean): boolean {
+  return !refused && !!room && (room.devClip === true || room.isDeveloper === true || room.skinOwner === true);
+}
+
 export function useMatOverlayOwner(): boolean {
   return useSyncExternalStore(subscribeOwner, () => owner, () => false);
 }

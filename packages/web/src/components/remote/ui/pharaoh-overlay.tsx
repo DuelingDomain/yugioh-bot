@@ -17,13 +17,19 @@ export interface PharaohCell { cell: { zone: string; label: string; w: number; h
 type RewardSkinId = Exclude<MatOverlaySkinId, "solid-vision" | "shadow-tablet" | "millennium-filigree">;
 
 /** A quad (top-left, top-right, bottom-right, bottom-left in its own frame) and its size in design units. */
-interface Frame { q: readonly Pt[]; w: number; h: number }
+interface Frame { q: readonly Pt[]; w: number; h: number; /** True perspective over the quad, as the zones are projected. */ plane?: (u: number, v: number) => Pt }
 type Map2 = (x: number, y: number) => Pt;
 
 const ZONE_W = 160, ZONE_H = 228, MAT_W = 1472, MAT_H = 880;
 const lerp = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 /** Bilinear point of a quad at design units (px, py); outside points extrapolate along the same edges. */
-const bilinear = (f: Frame, px: number, py: number): Pt => { const u = px / f.w, v = py / f.h; return lerp(lerp(f.q[0], f.q[1], u), lerp(f.q[3], f.q[2], u), v); };
+const bilinear = (f: Frame, px: number, py: number): Pt => { const u = px / f.w, v = py / f.h; return f.plane ? f.plane(u, v) : lerp(lerp(f.q[0], f.q[1], u), lerp(f.q[3], f.q[2], u), v); };
+/** Unit square to quad with perspective (Heckbert): the same projection that places the zones through the calibration. */
+function perspective([a, b, c, d]: readonly Pt[]): (u: number, v: number) => Pt {
+  const sx = a.x - b.x + c.x - d.x, sy = a.y - b.y + c.y - d.y, x1 = b.x - c.x, x2 = d.x - c.x, y1 = b.y - c.y, y2 = d.y - c.y;
+  const det = x1 * y2 - x2 * y1, g = det ? (sx * y2 - x2 * sy) / det : 0, h = det ? (x1 * sy - sx * y1) / det : 0;
+  return (u, v) => { const w = g * u + h * v + 1; return { x: ((b.x - a.x + g * b.x) * u + (d.x - a.x + h * d.x) * v + a.x) / w, y: ((b.y - a.y + g * b.y) * u + (d.y - a.y + h * d.y) * v + a.y) / w }; };
+}
 
 /** Local shape coordinates → design units of a frame: origin (ox, oy), mirror (sx, sy), size k. */
 const local = (f: Frame, ox: number, oy: number, sx = 1, sy = 1, k = 1): Map2 => (x, y) => bilinear(f, ox + sx * k * x, oy + sy * k * y);
@@ -408,16 +414,19 @@ export function RewardSkinThumb({ skin, className }: { skin: RewardSkinId; class
 const GAP_X = 0.06, GAP_Y = 0.05;
 /** Where the design's 880-high mat starts and ends against the three zone rows. */
 const MAT_TOP = -0.061, MAT_BOTTOM = 1.065;
-const inset = (f: Frame, ix: number, iy: number): Frame => ({ q: [bilinear(f, ix, iy), bilinear(f, f.w - ix, iy), bilinear(f, f.w - ix, f.h - iy), bilinear(f, ix, f.h - iy)], w: f.w - 2 * ix, h: f.h - 2 * iy });
+const inset = (f: Frame, ix: number, iy: number): Frame => {
+  const q = [bilinear(f, ix, iy), bilinear(f, f.w - ix, iy), bilinear(f, f.w - ix, f.h - iy), bilinear(f, ix, f.h - iy)];
+  return { q, w: f.w - 2 * ix, h: f.h - 2 * iy, plane: perspective(q) };
+};
 
 const kindOf = (zone: string): ZoneArt["kind"] => zone.startsWith("EMZ") ? "emz" : zone === "BANISHED" ? "ban" : ["GY", "DECK", "EXTRA"].includes(zone) ? "pile" : "zone";
 /** A quad with four finite points; anything else draws nothing, so no path ever holds NaN. */
 const validQuad = (q: readonly Pt[]) => q.length === 4 && q.every(p => Number.isFinite(p?.x) && Number.isFinite(p?.y));
-/** The label sits just inside the zone edge that is on top in the picture, clear of the card centre. `down` is its depth from that edge. */
-function labelPoint(corners: readonly Pt[], down = .12): Pt {
+/** The label sits just inside the zone edge that is on top in the picture, clear of the card centre. */
+function labelPoint(corners: readonly Pt[]): Pt {
   const f: Frame = { q: corners, w: 1, h: 1 };
   const topEdge = bilinear(f, .5, 0).y <= bilinear(f, .5, 1).y;
-  return bilinear(f, .5, topEdge ? down : 1 - down);
+  return bilinear(f, .5, topEdge ? .12 : .88);
 }
 const inView = (p: Pt) => p.x > .01 && p.x < .99 && p.y > .01 && p.y < .99;
 
@@ -459,20 +468,22 @@ export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, glow, 
     const scaleX = ref?.w ? ZONE_W / (ref.w - 2 * gapX) : 1, scaleY = ref?.h ? ZONE_H / (ref.h - 2 * gapY) : 1;
     let mat: Frame | undefined;
     if (matCorners?.length === 4 && validQuad(matCorners)) {
-      const plane: Frame = { q: matCorners, w: 1, h: 1 };
-      mat = { q: art.spaced ? [bilinear(plane, 0, MAT_TOP), bilinear(plane, 1, MAT_TOP), bilinear(plane, 1, MAT_BOTTOM), bilinear(plane, 0, MAT_BOTTOM)] : matCorners, w: MAT_W, h: MAT_H };
+      let q = matCorners;
+      if (art.spaced) {
+        const grid: Frame = { q: matCorners, w: 1, h: 1, plane: perspective(matCorners) };
+        q = [bilinear(grid, 0, MAT_TOP), bilinear(grid, 1, MAT_TOP), bilinear(grid, 1, MAT_BOTTOM), bilinear(grid, 0, MAT_BOTTOM)];
+      }
+      mat = { q, w: MAT_W, h: MAT_H, ...(art.spaced ? { plane: perspective(q) } : {}) };
     }
     const n = (v: number) => Math.round(v * units * 1e4) / 1e4;
     const zones = projected.map(({ cell, corners }) => {
       if (corners.length !== 4 || !validQuad(corners)) return null;
-      const inner = art.spaced ? inset({ q: corners, w: cell.w, h: cell.h }, gapX, gapY) : { q: corners, w: cell.w, h: cell.h };
-      const f: Frame = { q: inner.q, w: inner.w * scaleX, h: inner.h * scaleY };
+      const inner: Frame = art.spaced ? inset({ q: corners, w: cell.w, h: cell.h, plane: perspective(corners) }, gapX, gapY) : { q: corners, w: cell.w, h: cell.h };
+      const f: Frame = { ...inner, w: inner.w * scaleX, h: inner.h * scaleY };
       const kind = kindOf(cell.zone);
       const points = corners.map(p => `${n(p.x)},${n(p.y)}`).join(" ");
-      const label = labelPoint(corners);
-      // A spaced skin's corner art is deeper, so an empty zone carries its name further in; a card pushes it back to the edge.
-      const emptyLabel = art.spaced ? labelPoint(inner.q, kind === "ban" ? .32 : .25) : label;
-      return { zone: cell.zone, label: cell.label, kind, points, labelAt: label, emptyLabelAt: emptyLabel, art: f.w > 0 && f.h > 0 ? art.zone({ frame: f, units, kind, cx: f.w / 2, cy: f.h / 2 }) : null };
+      // At the edge in every skin: a zone with no tracked card may still hold a real one.
+      return { zone: cell.zone, label: cell.label, kind, points, labelAt: labelPoint(corners), art: f.w > 0 && f.h > 0 ? art.zone({ frame: f, units, kind, cx: f.w / 2, cy: f.h / 2 }) : null };
     }).filter(z => z !== null);
     return { zones, mat: mat ? art.mat(mat, units) : null };
   }, [projected, matCorners, skin, units]);
@@ -490,8 +501,7 @@ export function PharaohOverlaySvg({ projected, matCorners, skin, opacity, glow, 
       })}
     </svg>
     {labels ? <div className={css.labels} style={{ ...frame, ...vars }} data-skin={skin} data-reward={isRewardSkin(skin) || undefined} data-guess={guess || undefined} aria-hidden="true">
-      {geometry.zones.map(({ zone, label, labelAt, emptyLabelAt }) => {
-        const p = occupied?.has(zone) ? labelAt : emptyLabelAt;
+      {geometry.zones.map(({ zone, label, labelAt: p }) => {
         if (!inView(p)) return null;
         return <span key={zone} className={css.label} style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }} data-zone-label={zone}
           data-glow={glow?.[zone] ? true : undefined} data-open={openZones?.includes(zone) || undefined} data-occupied={occupied?.has(zone) || undefined}>

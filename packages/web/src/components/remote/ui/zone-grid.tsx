@@ -13,7 +13,7 @@ import { useRecognitionBackend } from "./recognition-backend";
 import { useSendHealth } from "@/lib/remote/send-health-store";
 import { useActivityTableSlot } from "@/lib/activity/table-slot";
 import { inActivity } from "@/lib/activity/runtime";
-import { useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
+import { DEFAULT_MAT_OVERLAY_SKIN, useMatOverlayOpacity, useMatOverlaySkin } from "@/lib/remote/mat-overlay-skins";
 import { PharaohOverlaySvg } from "./pharaoh-overlay";
 import type { FieldCalibration, FieldFormat, FieldTrack } from "@yugidraft/vision";
 import s from "./remote-ui.module.css";
@@ -56,9 +56,11 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
   const projected = useMemo(() => byAreaDesc(cells).map(cell => ({ cell, ...projectCell(cell, viewShown) })), [cells, viewShown]);
   const matCorners = useMemo(() => matCornersOf(viewShown), [viewShown]);
   const tracks = own ? grid.tracks : [];
-  // DuelCam Activity: the skinned playmat overlay. The website keeps its plain grid.
   const activity = (!!useActivityTableSlot() || inActivity()) && !spectator;
   const skin = useMatOverlaySkin(), overlayOpacity = useMatOverlayOpacity();
+  // The skinned playmat overlay: always in the DuelCam Activity. The website and spectators keep the plain grid
+  // unless the viewer chose another style (only the owner can).
+  const skinned = activity || skin !== DEFAULT_MAT_OVERLAY_SKIN;
   const occupied = useMemo(() => new Set(tracks.map(track => track.zone)), [tracks]);
   const hintSlot = useContext(StageHintSlot);
   // The setup prompt of this camera moves to the stage until the zones are set, so nothing covers a small picture.
@@ -73,11 +75,14 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
     const now = Date.now(); const lit: string[] = [];
     for (const track of tracks) { if (seen.current.get(track.id) !== track.zone) lit.push(track.zone); seen.current.set(track.id, track.zone); }
     const ids = new Set(tracks.map(track => track.id)); for (const id of [...seen.current.keys()]) if (!ids.has(id)) seen.current.delete(id);
-    if (!lit.length) return;
-    setGlow(old => ({ ...old, ...Object.fromEntries(lit.map(zone => [zone, now])) }));
-    const timer = setTimeout(() => setGlow(old => Object.fromEntries(Object.entries(old).filter(([, at]) => Date.now() - at < GLOW_MS))), GLOW_MS + 50);
-    return () => clearTimeout(timer);
+    if (lit.length) setGlow(old => ({ ...old, ...Object.fromEntries(lit.map(zone => [zone, now])) }));
   }, [tracks]);
+  // The expiry follows the lit zones, not the tracks: a later track update must not cancel it.
+  useEffect(() => {
+    const lit = Object.values(glow); if (!lit.length) return;
+    const timer = setTimeout(() => setGlow(old => Object.fromEntries(Object.entries(old).filter(([, at]) => Date.now() - at < GLOW_MS))), Math.max(0, Math.min(...lit) + GLOW_MS - Date.now()) + 50);
+    return () => clearTimeout(timer);
+  }, [glow]);
 
   const hints = useMemo(() => !calibrated ? [] : tracks.flatMap(track => {
     const pair = straddledZones(track.quad, calibration!, cells); if (!pair) return [];
@@ -93,10 +98,10 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
   // Another seat draws its grid only when its owner shared a calibration: a guessed grid would show zones that are not on their mat.
   const drawn = own ? visible : visible && !!calibration;
   if (!drawn) return <>{stagePrompt}{hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}</>;
-  if (activity) return <>
+  if (skinned) return <>
     {stagePrompt}
     <PharaohOverlaySvg projected={projected} matCorners={matCorners} skin={skin} opacity={overlayOpacity}
-      glow={glow} occupied={occupied} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
+      glow={glow} occupied={own ? occupied : undefined} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
       svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
     {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}
   </>;
