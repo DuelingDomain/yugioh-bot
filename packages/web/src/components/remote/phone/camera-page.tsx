@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { PhoneCamera, forgetPhonePass, initialPhoneState } from "@/lib/remote/phone-capture";
+import { PhoneCameraSession, forgetPhonePass, initialSessionState } from "@/lib/remote/phone-camera-session";
 import { PHONE_ZONES, type PhoneZone } from "@/lib/remote/phone-protocol";
 import { applyCameraTheme } from "@/lib/remote/duelcam-theme";
 import { previewLink, type LinkPreview } from "@/lib/remote/camera-device-client";
@@ -43,13 +43,13 @@ function Notice({ recorded }: { recorded?: boolean }) {
 }
 
 export function PhoneCameraPage({ slug }: { slug: string }) {
-  const [camera, setCamera] = useState<PhoneCamera | null>(null);
+  const [camera, setCamera] = useState<PhoneCameraSession | null>(null);
   const [code, setCode] = useState("");
   const [zone, setZone] = useState<PhoneZone>("M1");
   const [torch, setTorch] = useState(false);
   const [locked, setLocked] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
-  const state = useSyncExternalStore(camera?.subscribe ?? (() => () => undefined), camera?.getSnapshot ?? (() => initialPhoneState), () => initialPhoneState);
+  const state = useSyncExternalStore(camera?.subscribe ?? (() => () => undefined), camera?.getSnapshot ?? (() => initialSessionState), () => initialSessionState);
   // "link": the page opened with a camera link and connects by itself; the code form shows only when that fails.
   // "confirm": a camera link waits for one Start click that names the seat owner and the table, so nobody streams to a stranger's seat by accident.
   // "linkerror": the link could not be read (network, server); Try again reads it again.
@@ -78,7 +78,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   useEffect(() => {
     setHandheld(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)));
     const token = pairFromUrl(); linkToken.current = token;
-    const cam = new PhoneCamera(slug); setCamera(cam);
+    const cam = new PhoneCameraSession(slug); setCamera(cam);
     // Connect by itself only on a page the person sees: a prerendered or background page would use up the one-time link.
     // A phone link always waits for the Start click, also in a browser that remembers this player.
     const start = () => { if (token) readLink(token); else if (sessionStorage.getItem(`remote-phone:${slug}`)) void cam.connect(); };
@@ -114,7 +114,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   const linkFailed = linkPairing && !!state.error && !state.busy;
   const waiting = !!state.waiting;
   const problem = !waiting && !state.busy && !state.stream && (state.problem === "denied" || state.problem === "busy" || state.problem === "none") ? state.problem : "";
-  const session = !problem && (waiting || !!state.stream || paired);
+  const session = !state.tap && !problem && (waiting || !!state.stream || paired);
   const live = paired && !!state.stream;
 
   const retry = () => {
@@ -161,6 +161,13 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
       <span className={s.seat}>Table {table}</span>
     </header>
 
+    {state.tap ? <section className={s.card} data-testid="phone-tap">
+      <h2 role="alert">Tap to start the camera</h2>
+      <p>Your phone did not start the video by itself. Low Power Mode can cause this.</p>
+      <button className={s.primary} data-testid="phone-tap-start" onClick={() => camera?.playVideo()}>Start camera</button>
+      {stopButton}
+    </section> : null}
+
     {problem ? <section className={s.card} data-testid="phone-problem">
       <h2 role="alert">{PROBLEMS[problem].title}</h2>
       <p>{problem === "denied" ? blockedHelp(navigator.userAgent, navigator.maxTouchPoints > 1) : PROBLEMS[problem].body}</p>
@@ -169,7 +176,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
       {state.active ? stopButton : null}
     </section> : null}
 
-    {!problem && !session ? <section className={s.card}>
+    {!state.tap && !problem && !session ? <section className={s.card}>
       {linkPairing && !linkFailed ? <p role="status" data-testid="phone-link-pairing">Connecting with your camera link…</p> : null}
       {state.asking ? <p role="status">Tap Allow so the camera can start.</p> : null}
       {linkFailed ? <>
