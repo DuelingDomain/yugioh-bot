@@ -10,7 +10,13 @@ export function cardAnchors(quad: readonly Pt[]) {
     const a = quad[i], b = quad[i + 1], c = quad[(i + 2) % 4], d = quad[(i + 3) % 4];
     return (Math.abs(a.y - b.y) + Math.abs(c.y - d.y)) / (Math.abs(a.x - b.x) + Math.abs(c.x - d.x));
   };
-  const i = slope(0) <= slope(1) ? 0 : 1;
+  // Near 45 degrees both pairs fit: take the shorter pair, so the corner order of one frame cannot move the label.
+  const length = (i: number) => {
+    const a = quad[i], b = quad[i + 1], c = quad[(i + 2) % 4], d = quad[(i + 3) % 4];
+    return Math.hypot(a.x - b.x, a.y - b.y) + Math.hypot(c.x - d.x, c.y - d.y);
+  };
+  const s0 = slope(0), s1 = slope(1), close = Math.min(s0, s1) > .8 * Math.max(s0, s1);
+  const i = (close ? length(0) <= length(1) : s0 <= s1) ? 0 : 1;
   const first: [Pt, Pt] = [quad[i], quad[i + 1]];
   const opposite: [Pt, Pt] = [quad[(i + 2) % 4], quad[(i + 3) % 4]];
   const [upper, lower] = between(...first).y < between(...opposite).y ? [first, opposite] : [opposite, first];

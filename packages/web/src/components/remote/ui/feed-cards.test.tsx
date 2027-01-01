@@ -100,3 +100,9 @@ it("anchors the activation badge and glow to the same detected outline", () => {
   expect(mark.querySelector("polygon")?.getAttribute("points")).toBe(quad.map(p => `${p.x},${p.y}`).join(" "));
   expect(parseFloat(mark.querySelector("span")!.style.top)).toBeCloseTo(44);
 });
+
+it("keeps one edge near 45 degrees whatever corner the detector starts at", () => {
+  const quad = [{ x: .3, y: .5 }, { x: .5, y: .302 }, { x: .8, y: .6 }, { x: .6, y: .8 }];
+  const turned = [1, 2, 3, 0].map(i => quad[i]);
+  expect(cardAnchors(turned)?.bottom).toEqual(cardAnchors(quad)?.bottom);
+});

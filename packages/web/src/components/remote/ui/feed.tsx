@@ -657,7 +657,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
     const point = above ? anchor.top : anchor.bottom, b = bounds(view);
     const x = point.x * box.width;
     const style: CSSProperties = {
-      left: x - b.left * box.width, top: (point.y - b.top) * box.height + (above ? -6 : 10),
+      left: x - b.left * box.width, top: (above ? point.y * box.height - 6 : Math.min(point.y * box.height + 10, box.height - (warning ? 62 : 32))) - b.top * box.height,
       maxWidth: Math.min(240, box.width),
       transform: `translate(clamp(${-x}px, -50%, calc(${box.width - x}px - 100%)), ${above ? "-100%" : "0px"})`,
     };
