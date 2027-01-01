@@ -51,7 +51,7 @@ function RememberedPcsRow({ compact = false }: { compact?: boolean }) {
   if (!devices.length) return null;
   const forget = async () => {
     setBusy(true);
-    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }))) { clearDevice(); setDevices([]); } }
+    try { if (await hub.removeCamera(() => fetch("/api/remote/camera-devices", { method: "DELETE" }), false)) { clearDevice(); setDevices([]); } }
     catch { /* The row stays: the PC is still remembered. */ }
     finally { setBusy(false); }
   };
@@ -192,21 +192,23 @@ function CameraRows({ room, setup }: { room: RemoteRoom; setup: CameraMenuSetup 
   const hasCamera = grid.ownSeat !== null && !!hub.sourceFor(grid.ownSeat);
   const pair = hub.phones.find(item => item.seat === room.mySeat && item.kind !== "desktop"), phone = !!pair;
   const phoneNow = pair ? phoneStatus(hub, room.mySeat, pair) : null;
+  // A paired phone sends video whatever this page does, so the switch is on, and off removes the phone.
+  const phoneSends = !!pair?.paired, phoneNote = phoneNow === "Camera stopped" ? "Your phone camera stopped. Off disconnects it." : "Your phone sends the table video. Off disconnects the phone.";
   const choose = (hub.cameraOn || hub.captureLost) && hub.devices.length > 1, side = !!grid.setCalibration && hasCamera;
   const inActivity = !!useActivityTableSlot();
   // DuelCam Activity: the switch opens or stops the browser companion; the in-frame camera is blocked by Discord.
   const [companion] = useState(companionCameraMode);
   const browser = useCompanionCamera(room);
   if (companion) return <>
-    <Row label="Camera" note={browser.live ? "Your browser sends the table video. Keep its window open." : browser.pair ? (browser.pair.paired ? "Camera lost. Turn it on to open the camera page again." : "Waiting for your browser…") : "Off. Turn it on: the camera page opens in your browser."}>
-      <Switch on={!!browser.pair} disabled={browser.busy} label="Camera" testId="camera-switch" onChange={on => void (on ? browser.open() : browser.stop())} />
+    <Row label="Camera" note={phoneSends ? phoneNote : browser.live ? "Your browser sends the table video. Keep its window open." : browser.pair ? (browser.pair.paired ? "Camera lost. Turn it on to open the camera page again." : "Waiting for your browser…") : "Off. Turn it on: the camera page opens in your browser."}>
+      <Switch on={phoneSends || !!browser.pair} disabled={browser.busy} label="Camera" testId="camera-switch" onChange={on => { if (on) void browser.open(); else if (phoneSends) setup.onCameraOff(); else void browser.stop(); }} />
     </Row>
     {side && grid.setCalibration ? <Row label="Playmat direction" stack><FieldOrientationSettings compact calibration={grid.calibration ?? grid.preview} defaultSide={grid.defaultSide} onChange={grid.setCalibration} /></Row> : null}
     <RememberedPcsRow />
   </>;
   return <>
-    <Row label="Camera" note={hub.starting ? "Starting the camera..." : phoneNow === "Camera stopped" ? "Your phone camera stopped." : hub.cameraOn ? (phone ? "Your phone sends the table video." : "On. Opponents see your table.") : "Off. Turn it on to show your table."}>
-      <Switch on={hub.cameraOn} disabled={hub.starting} label="Camera" testId="camera-switch"
+    <Row label="Camera" note={hub.starting ? "Starting the camera..." : phoneSends ? phoneNote : phoneNow === "Camera stopped" ? "Your phone camera stopped." : hub.cameraOn ? (phone ? "Your phone sends the table video." : "On. Opponents see your table.") : "Off. Turn it on to show your table."}>
+      <Switch on={phoneSends || hub.cameraOn} disabled={hub.starting} label="Camera" testId="camera-switch"
         onChange={on => { if (on) void (hub.manual(room.mySeat) ? hub.useWebcam() : hub.enableCamera()); else setup.onCameraOff(); }} />
     </Row>
     {choose ? <Row label="Which camera"><ThemedSelect variant="menu" label="Which camera" hideLabel testId="camera-choice" value={hub.cameraId}

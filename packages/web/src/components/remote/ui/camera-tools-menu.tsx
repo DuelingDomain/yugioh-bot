@@ -32,6 +32,7 @@ const Group = ({ label, children }: { label: string; children: React.ReactNode }
 function MyCameraGroup({ setup, close }: { setup: CameraMenuSetup; close: () => void }) {
   const hub = useVideoHub(), grid = useZoneGrid();
   const phone = hub.phones.some(item => item.seat === setup.room.mySeat && item.kind !== "desktop");
+  const phoneSends = hub.phones.some(item => item.seat === setup.room.mySeat && item.kind !== "desktop" && item.paired);
   const { rotation, room } = setup;
   const browser = phone && hub.cameraOn ? undefined : setup.companion;
   const mine = grid.ownSeat === room.mySeat || room.mySeat >= 0;
@@ -42,8 +43,8 @@ function MyCameraGroup({ setup, close }: { setup: CameraMenuSetup; close: () => 
       {browser?.pair || browser?.opened ? "Open camera again" : "Turn camera on"}
     </Row> : null}
     {!browser && hub.sendFailed ? <Row icon="refresh" data-testid="retry-video" onClick={() => { hub.retryVideo(); }}>Retry video</Row> : null}
-    {(browser ? browser.pair : hub.cameraOn) ? <Row icon="camoff" disabled={browser?.busy} data-testid="camera-off"
-      onClick={() => { close(); if (browser) void browser.stop(); else setup.onCameraOff(); }}>{phone ? "Leave table video" : "Camera off"}</Row> : null}
+    {phoneSends || (browser ? browser.pair : hub.cameraOn) ? <Row icon="camoff" disabled={!phoneSends && browser?.busy} data-testid="camera-off"
+      onClick={() => { close(); if (browser && !phoneSends) void browser.stop(); else setup.onCameraOff(); }}>{phone ? "Disconnect phone" : "Camera off"}</Row> : null}
     {rotation ? <Row icon="turn" aria-pressed={rotation.rotated} data-testid="camera-rotate" onClick={() => { close(); rotation.toggle(); }}>Rotate 180°</Row> : null}
   </Group>;
 }

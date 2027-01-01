@@ -98,9 +98,10 @@ type Hub = {
   phonePicked(): void;
   /**
    * Sends a request that removes a camera of my seat. False: the server could not confirm it; the camera stays on screen
-   * and a message offers a retry. Every other failure throws.
+   * and a message offers a retry. Every other failure throws. It reads the roster once, so the caller must not read it
+   * again; `read: false` is for a caller that reads it later, or never (an unconfirmed removal is still read).
    */
-  removeCamera(send: () => Promise<Response>): Promise<boolean>;
+  removeCamera(send: () => Promise<Response>, read?: boolean): Promise<boolean>;
   enableCamera(pick?: number): Promise<void>;
   /** Leave manual or phone mode and start this device's webcam. */
   useWebcam(): Promise<void>;
@@ -130,6 +131,8 @@ type Hub = {
 };
 const emptyBacks:FieldBack[]=[];
 const noop = async () => undefined;
+/** A camera removal the server has not confirmed. `slug`: the table it belongs to. */
+type PendingRemoval = PhoneMember & { slug?: string };
 /** One budget for the decklist check and the feed owner's closed read together, counted from the start of the local read. A later caller deadline (a cold reader waits up to 20 s) only shortens it. */
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
@@ -168,7 +171,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const phoneUser = phoneCameraAllowed(room);
   const rosterSeen = useRef(false);
   // The only read of this key: SWR sends a retry to one registration, and one without a fetcher would lose it.
-  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[];help?:SetupView[];phoneBack?:string;unremoved?:PhoneMember[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
+  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[];help?:SetupView[];phoneBack?:string;unremoved?:PendingRemoval[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
     // A server, gateway or timeout failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
     if (response.status >= 500 || response.status === 429 || (response.status === 408 && rosterSeen.current)) throw new Error(`Camera roster unavailable (${response.status})`);
@@ -188,29 +191,33 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     ...(phoneUser ? {onErrorRetry:(_error,_key,_config,revalidate,options)=>{setTimeout(()=>void revalidate(options),HIDDEN_ROSTER_MS);}} : {})});
   const rosterReady = roster.data !== undefined || (!phoneUser && !!roster.error);
   // A removal is not shown before the server confirmed it: my seat's camera stays while the request runs (`held`), and after
-  // that while the server still lists it as not confirmed (`unremoved`, which a reload reads again).
+  // that while the server still lists it as not confirmed (`unremoved`, which a reload reads again). A removal of another
+  // table is only reported: it is not a camera here.
   const [held, setHeld] = useState<{ slug: string; phones: PhoneMember[] } | null>(null);
   const inFlight = held?.slug === room.slug ? held.phones : null;
   const phones = useMemo(() => {
     const read = roster.data?.phones ?? [];
-    const kept = inFlight ?? roster.data?.unremoved;
+    const kept = inFlight ?? roster.data?.unremoved?.filter(p => !p.slug || p.slug === room.slug);
     return kept?.length && !read.some(p => p.seat === room.mySeat) ? [...read, ...kept] : read;
-  }, [roster.data, inFlight, room.mySeat]);
-  const unconfirmed = !inFlight && !!roster.data?.unremoved?.length;
+  }, [roster.data, inFlight, room.mySeat, room.slug]);
+  const pending = inFlight ? undefined : roster.data?.unremoved;
+  const unconfirmed = !!pending?.length;
+  const elsewhere = pending?.every(p => p.slug && p.slug !== room.slug) ? pending[0]?.slug : undefined;
   const removal = useRef({ slug: room.slug, mine: [] as PhoneMember[] });
   removal.current = { slug: room.slug, mine: phones.filter(p => p.seat === room.mySeat) };
-  const removeCamera = useCallback(async (send: () => Promise<Response>) => {
+  const removeCamera = useCallback(async (send: () => Promise<Response>, read = true) => {
     const { slug, mine } = removal.current;
     setHeld({ slug, phones: mine });
     try {
       const response = await send();
       const data = response.ok ? null : await response.json().catch(() => ({})) as { code?: string; error?: string };
       if (data && data.code !== "PHONE_REVOKE_UNCONFIRMED") throw new Error(data.error ?? "Could not remove the camera");
-      await Promise.resolve(roster.mutate()).catch(() => undefined); // The server's state first, then the hold ends.
+      if (read || data) await Promise.resolve(roster.mutate()).catch(() => undefined); // The server's state first, then the hold ends.
       return !data;
     } finally { setHeld(null); }
   }, [roster.mutate]);
-  const retryRemoval = () => void removeCamera(() => fetch(`/api/remote/${room.slug}/phone?pending=1`, { method: "DELETE" })).catch(() => undefined);
+  // Its own route: an older server refuses it, where a second DELETE would remove the camera that works now.
+  const retryRemoval = () => void removeCamera(() => fetch(`/api/remote/${room.slug}/phone/confirm-removal`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).catch(() => undefined);
   const phoneWanted = phones.some(p => p.seat === room.mySeat);
   const phonePaired = phones.some(p => p.seat === room.mySeat && p.paired);
   // In the Activity without a camera permission, the camera of a solo table comes through table video (the browser companion).
@@ -434,12 +441,11 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   const takeWebcam = useCallback(async (start = pick.current) => {
     const slug = roomRef.current.slug;
     // A paired phone is dropped first; its row would otherwise keep the table in phone mode.
-    if (phones.some(p => p.seat === roomRef.current.mySeat)) { if (!await removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }))) return; setPhoneScan(null); }
+    if (phones.some(p => p.seat === roomRef.current.mySeat)) { if (!await removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "DELETE" }), false)) return; setPhoneScan(null); }
     if (!await removeCamera(() => fetch(`/api/remote/${slug}/phone`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "webcam" }) }))) return;
-    await roster.mutate();
     if (start !== pick.current) return;
     if (solo) await startLocal(localCamera); else await openWebcam(start);
-  }, [phones, solo, startLocal, localCamera, roster.mutate, openWebcam, removeCamera]);
+  }, [phones, solo, startLocal, localCamera, openWebcam, removeCamera]);
   const useWebcam = useCallback(() => guard(() => takeWebcam()), [guard, takeWebcam]);
   const enableCamera = useCallback((start = pick.current) => guard(async () => {
     // A phone was chosen since the caller began: this callback may still know nothing about it.
@@ -448,11 +454,19 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     if (companionLost) return takeWebcam(start);
     if(phoneWanted){receiveModeRef.current="receive";await controller?.connect("",false);return;}
     if(!await removeCamera(()=>fetch(`/api/remote/${roomRef.current.slug}/phone`,{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({mode:"webcam"})})))return;
-    await roster.mutate();
     if(start!==pick.current)return;
     if(localOnly)await startLocal(localCamera);else await openWebcam(start);
-  }), [guard, companionLost, takeWebcam, localOnly, phoneWanted, startLocal, localCamera, controller,roster.mutate,openWebcam,removeCamera]);
-  const disableCamera = useCallback(() => guard(async () => { receiveModeRef.current = "stopped"; if (localOnly) await stopLocal(); else await controller?.stop(); }), [guard, localOnly, stopLocal, controller]);
+  }), [guard, companionLost, takeWebcam, localOnly, phoneWanted, startLocal, localCamera, controller,openWebcam,removeCamera]);
+  const disableCamera = useCallback(async () => {
+    // A paired phone is the camera: leaving table video here would not stop it for anyone, so it is removed like "Revoke phone".
+    if (removal.current.mine.some(p => p.kind !== "desktop")) {
+      setLocalError("");
+      try { if (await removeCamera(() => fetch(`/api/remote/${roomRef.current.slug}/phone`, { method: "DELETE" }))) setPhoneScan(null); }
+      catch (e) { setLocalError(e instanceof Error ? e.message : "Could not stop the phone camera"); }
+      return;
+    }
+    await guard(async () => { receiveModeRef.current = "stopped"; if (localOnly) await stopLocal(); else await controller?.stop(); });
+  }, [guard, localOnly, stopLocal, controller, removeCamera]);
   const selectCamera = useCallback((id: string) => guard(async () => {
     if (localOnly) await startLocal(id); else await controller?.selectCamera(id);
     // A camera picked at the table is the one the next lobby and table open.
@@ -620,7 +634,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
   }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, roster.data, cameraPick, phonePicked, localOnly, phones, phoneScan, manual, phoneMode, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock, removeCamera]);
   return <Ctx value={value}>{children}{unconfirmed ? <div className={phoneStyles.unremoved} role="alert" data-testid="camera-off-unconfirmed">
-    <span>The camera is not confirmed off yet.</span>
+    <span>{elsewhere ? `The camera at table ${elsewhere} is not confirmed off yet.` : "The camera is not confirmed off yet."}</span>
     <button type="button" onClick={retryRemoval}>Try again</button>
   </div> : null}</Ctx>;
 }
