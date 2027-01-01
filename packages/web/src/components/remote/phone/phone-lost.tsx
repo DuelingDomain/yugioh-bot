@@ -18,7 +18,8 @@ const FIRST_PICTURE_MS = 15_000;
 
 /**
  * The camera of this seat is a phone that sends no picture. Once true it stays true until a picture comes back or the
- * seat takes another camera, so a new QR code (which replaces the pair) does not take the card away.
+ * seat takes another camera, so a new QR code (which replaces the pair) does not take the card away. A new QR that
+ * nobody scans raises it too: the server drops the old phone as soon as the code is made.
  */
 function useStoppedPhone(seat: number, active: boolean): { stopped: boolean; pair?: PhoneMember } {
   const hub = useVideoHub();
@@ -29,19 +30,24 @@ function useStoppedPhone(seat: number, active: boolean): { stopped: boolean; pai
   const connected = hub.connection === ConnectionState.Connected;
   const missing = !phone ? null : !hub.sourceFor(seat) ? "none" : hub.health(seat).label === "Frozen" ? "frozen" : null;
   const waiting = useRef(new Set<string>());
+  const worked = useRef(false);
   const [lost, setLost] = useState(false);
   useEffect(() => {
+    if (pair?.paired) worked.current = true;
+    else if (!phone) worked.current = false;
     if (!pair) return;
     if (!pair.paired) waiting.current.add(pair.id);
     else if (!missing && connected) waiting.current.delete(pair.id);
-  }, [pair?.id, pair?.paired, missing, connected]); // eslint-disable-line react-hooks/exhaustive-deps
-  const due = active && connected && !!pair?.paired && missing !== null;
+  }, [phone, pair?.id, pair?.paired, missing, connected]); // eslint-disable-line react-hooks/exhaustive-deps
+  const due = active && connected && !!pair && missing !== null;
   useEffect(() => {
     if (!due) return;
-    const delay = pair && waiting.current.has(pair.id) ? FIRST_PICTURE_MS : missing === "frozen" ? 0 : STOPPED_MS;
+    // A code that replaced a working phone has already stopped its picture; a first code gets time to be scanned.
+    const first = pair!.paired ? waiting.current.has(pair!.id) : !worked.current;
+    const delay = first ? FIRST_PICTURE_MS : missing === "frozen" ? 0 : STOPPED_MS;
     const timer = setTimeout(() => setLost(true), delay);
     return () => clearTimeout(timer);
-  }, [due, missing, pair?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [due, missing, pair?.id, pair?.paired]); // eslint-disable-line react-hooks/exhaustive-deps
   const over = !active || !phone || (connected && missing === null);
   useEffect(() => { if (over) setLost(false); }, [over]);
   return { stopped: lost && !over && connected, pair };
