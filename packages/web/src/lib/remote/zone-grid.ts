@@ -65,6 +65,9 @@ export function displayCalibration(calibration: FieldCalibration | undefined, de
   return value;
 }
 
+/** The mat's own four corners (top left first, seen from its owner) in picture coordinates, for art that has a top and a left. */
+export const matCornersOf = (calibration: FieldCalibration) => [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => fieldMatPoint({ x, y }, calibration));
+
 /** Cell corners and centre in normalized picture coordinates, through the calibration's homography. */
 export function projectCell(cell: GridCell, calibration: FieldCalibration) {
   const at = (x: number, y: number) => fieldMatPoint({ x, y }, calibration);
@@ -100,7 +103,7 @@ export interface ZoneGridState {
   preview?: FieldCalibration;
   /** Auto reads this own feed locally, without attaching cards to the board. */
   localRead?: { onSlow(): void };
-  /** Keep Tap click-only without zones or after a device fallback. */
+  /** Skip background work on weak devices or after a slow-reader fallback. */
   clickOnly?: boolean;
   /** Side to guess for the own feed until the player confirms one. */
   defaultSide?: PlayerSide;

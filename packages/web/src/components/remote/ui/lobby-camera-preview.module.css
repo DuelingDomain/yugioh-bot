@@ -111,3 +111,6 @@
   background: #111827;
   cursor: pointer;
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .stopShare { background: var(--dc-p1); color: var(--dc-ink); }

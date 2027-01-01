@@ -44,9 +44,9 @@ export function RecordingNotice({ recorded }: { recorded: boolean }) {
   return recorded ? <div className={s.recStrip}><span className={s.recPill} role="status" data-testid="recording-notice">{REMOTE_RECORDING_NOTICE}</span></div> : null;
 }
 
-export function TopBar({ crumb, tournament = null, chip, startedAt = null, endedAt = null, matchTimer, adminWatchers = [], health, healthOpen, cardOpen, logOpen, logDot, settingsOpen, onHealth, onCard, onLog, onSettings, webcamOnly, onView, zones, trim = false, leave }: {
+export function TopBar({ crumb, tournament = null, chip, startedAt = null, endedAt = null, matchTimer, adminWatchers = [], health, healthOpen, cardOpen, logOpen, logDot, noticeCount, settingsOpen, onHealth, onCard, onLog, onSettings, webcamOnly, onView, zones, trim = false, leave }: {
   crumb: string; /** When the duel started, in ms. Null before it starts. */ startedAt?: number | null; endedAt?: number | null; /** A tournament table: its name and page. The logo goes there too, so a phone has the way back. */ tournament?: { name: string; href: string } | null; chip: string; /** Names of the admins who watch now. The players see them as "Admin watching". */ adminWatchers?: string[];
-  cardOpen: boolean; /** The drawer is open on its Log tab. */ logOpen: boolean; logDot: boolean; /** The drawer is open on its Settings tab. */ settingsOpen: boolean;
+  cardOpen: boolean; /** The drawer is open on its Log tab. */ logOpen: boolean; logDot: boolean; noticeCount?: number; /** The drawer is open on its Settings tab. */ settingsOpen: boolean;
   matchTimer?: ReactNode;
   /** Worst feed state in one line; the chip opens the drawer's Info tab. */ health: { q: "good" | "warn" | "bad" | "off"; text: string }; healthOpen: boolean; onHealth: (el: HTMLElement) => void;
   onCard: (el: HTMLElement) => void; onLog: (el: HTMLElement) => void; /** Opens the drawer on its Settings tab, or closes it when it is already there. */ onSettings: (el: HTMLElement) => void;
@@ -81,8 +81,8 @@ export function TopBar({ crumb, tournament = null, chip, startedAt = null, ended
     {/* Hidden for now (see hidden-controls.ts). */}
     {CARD_BUTTON_UI ? <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={cardOpen} data-layer-opener data-testid="card-button" onClick={e => onCard(e.currentTarget)}>
       <Icon name="card" /><span className={s.lbl}>Card</span></button> : null}
-    <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={logOpen} aria-label="Log" title="Log: what happened at this table" data-layer-opener data-testid="log-button" onClick={e => onLog(e.currentTarget)}>
-      <Icon name="log" /><span className={s.lbl}>Log</span><span className={`${s.nb} ${logDot ? s.on : ""}`} /></button>
+    <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={logOpen} aria-label="Log" title="Log and notices" aria-description={noticeCount ? `${noticeCount} notices` : undefined} data-layer-opener data-testid="log-button" onClick={e => onLog(e.currentTarget)}>
+      <Icon name="log" /><span className={s.lbl}>Log</span>{noticeCount ? <span className={s.noticeBadge}>{noticeCount}</span> : <span className={`${s.nb} ${logDot ? s.on : ""}`} />}</button>
     {activity ? <activity.Actions variant={leave ? "duel" : "bar"} leave={leave} /> : null}
     {/* The one Settings button: camera, voice, sound and display. The comma key opens it too. */}
     <button type="button" className={s.tb} aria-haspopup="dialog" aria-expanded={settingsOpen} aria-label="Settings" aria-keyshortcuts="," title="Settings (press ,)" data-layer-opener data-testid="settings-button" onClick={e => onSettings(e.currentTarget)}>

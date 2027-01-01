@@ -31,11 +31,7 @@ export function autoDetectOptedIn(player?:number) {
       if(!unsaved.has(playerKey))write(legacyKey,null);
     }
   }
-  // Give the old slow-device fallback one retry. New fallbacks persist across reloads.
-  if(choice==='switch'&&read(key('reason',player))==='slow'){
-    saveTapChoice('keep',player);
-    return true;
-  }
+  // The old slow-device offer also saved 'switch' for an explicit opt-out.
   return choice!=='switch';
 }
 export function saveTapChoice(choice:TapChoice,player?:number,reason:TapReason='player') {
@@ -61,6 +57,7 @@ export function saveTableTapChoice(choice:TapChoice,player?:number,reason?:TapRe
     try {sessionStorage.setItem(tableKey(duelKey,player),choice);}catch{/* The in-memory switch still works. */}
   }
 }
+export const slowFallbackActive=(player?:number)=>read(key('reason',player))==='slow-v2';
 export function readTapReason(player?:number):TapReason|null {
   if(read(key('offer',player))!=='switch')return null;
   const reason=read(key('reason',player));

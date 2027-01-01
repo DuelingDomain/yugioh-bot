@@ -24,7 +24,9 @@ export type DrawerExtra = { key: string; name: string; health: Health; tag?: str
 export type TableDrawerProps = {
   open: boolean; tab: DrawerTab; onTab: (tab: DrawerTab) => void; onClose: () => void;
   /** Show the Admin tab. */ admin: boolean;
+  notices?: ReactNode;
   log: {
+    recent?: ReactNode;
     turns: LogTurn[]; color: (seat: number) => string;
     /** Open the card inspector on a card (hover shows it, a click pins it). */
     onCard: (row: LogRow, mode: "hover" | "pin" | "leave") => void;
@@ -32,7 +34,7 @@ export type TableDrawerProps = {
     undo: { label: string; enabled: boolean; reason?: string; onUndo: () => void };
   };
   info: {
-    format: string; game: string; time: ReactNode; startingLp: number; /** Seats in turn order, with LP and the Turn / Next note. */ order: TableSeat[]; feeds: DrawerFeed[]; extras: DrawerExtra[];
+    spectatorCount?: number; format: string; game: string; time: ReactNode; startingLp: number; /** Seats in turn order, with LP and the Turn / Next note. */ order: TableSeat[]; feeds: DrawerFeed[]; extras: DrawerExtra[];
     declare?: { choices: { seat: number | null; label: string }[]; waiting: string | null; onDeclare: (winnerSeat: number | null) => void };
     /** The feedback prompt that asks players once about the training set. */ extra?: ReactNode;
   };
@@ -85,6 +87,10 @@ function LogTab({ p }: { p: TableDrawerProps["log"] }) {
   const turns = p.turns.map(turn => ({ ...turn, shown: turn.rows.filter(row => logRowShown(row, filter, showUndone)) })).filter(turn => filter === "all" || turn.shown.length);
   const first = p.turns[0]?.key;
   return <>
+    {p.recent ? <details className={d.turn}>
+      <summary><Icon name="chev" />Recent actions</summary>
+      {p.recent}
+    </details> : null}
     <div className={d.filters}>
       <div className={d.pills} role="group" aria-label="Filter the log">
         {FILTERS.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} title={item.title} onClick={() => setFilter(item.id)}>{item.label}</button>)}
@@ -110,6 +116,7 @@ function InfoTab({ p }: { p: TableDrawerProps["info"] }) {
     <div className={d.sec}><h3>Table</h3>
       <div className={d.kv}><span>Format</span><b>{p.format}</b></div>
       <div className={d.kv}><span>Game</span><b>{p.game}</b></div>
+      {p.spectatorCount !== undefined ? <div className={d.kv}><span>Spectators</span><b className={d.num}>{p.spectatorCount}</b></div> : null}
       {p.time ? <div className={d.kv}><span>Time</span><b className={d.num}>{p.time}</b></div> : null}
       <div className={d.kv}><span>Starting LP</span><b className={d.num}>{p.startingLp}</b></div>
     </div>
@@ -164,7 +171,7 @@ function DrawerUndo({ label, enabled, reason, onUndo }: TableDrawerProps["log"][
  * From 1100 px it pushes the table (the `data-drawer` flag on the app), below that it covers it, and on a phone it is a full sheet.
  * Only the open tab is mounted, so a control never exists twice.
  */
-export function TableDrawer({ open, tab, onTab, onClose, admin, log, info, settings, adminPanel, sticky = true }: TableDrawerProps) {
+export function TableDrawer({ open, tab, onTab, onClose, admin, notices, log, info, settings, adminPanel, sticky = true }: TableDrawerProps) {
   const tabs = admin ? [...TABS, { id: "admin" as const, label: "Admin" }] : TABS;
   const shown = tab === "admin" && !admin ? "log" : tab;
   useEffect(() => { if (tab === "admin" && !admin) onTab("log"); }, [tab, admin, onTab]);
@@ -174,7 +181,9 @@ export function TableDrawer({ open, tab, onTab, onClose, admin, log, info, setti
       {tabs.map(item => <button type="button" key={item.id} role="tab" id={`drawer-tab-${item.id}`} aria-selected={shown === item.id} aria-controls="drawer-panel" data-testid={`drawer-tab-${item.id}`} onClick={() => onTab(item.id)}>{item.label}</button>)}
       <button type="button" className={`${s.ibtn} ${s.tabx}`} aria-label="Close drawer" data-testid="drawer-close" onClick={onClose}><Icon name="x" /></button>
     </div>
-    <div className={s.db} id="drawer-panel" role="tabpanel" aria-labelledby={`drawer-tab-${shown}`}>{open ? <Fragment key={shown}>{body}</Fragment> : null}</div>
+    <div className={s.db} id="drawer-panel" role="tabpanel" aria-labelledby={`drawer-tab-${shown}`}>
+      <div hidden={!open || shown !== "log"}>{notices}</div>
+      {open ? <Fragment key={shown}>{body}</Fragment> : null}</div>
     {shown === "log" ? <div className={d.foot}>
       <DrawerUndo {...log.undo} />
       <span>Newest first. Cards show their art.</span>

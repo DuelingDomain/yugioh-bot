@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { balanceFiles, runVitestShard, verifyFiles } from "./test-shards.mjs";
@@ -29,6 +31,20 @@ test("rejects omitted, duplicated and unexpected report files", () => {
 });
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+test("post-deploy Full Suite still writes timing artifacts for workflow_run", t => {
+  const dir = mkdtempSync(join(tmpdir(), "suite-timings-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const workflow = parse(readFileSync(join(root, ".github/workflows/test.yml"), "utf8"));
+  const env = { ...process.env, GITHUB_EVENT_NAME: "workflow_run", GITHUB_REF: "refs/heads/main",
+    CI_FULL_SUITE: "true", RUNNER_TEMP: dir, GITHUB_OUTPUT: join(dir, "outputs") };
+  const check = workflow.jobs.changes.steps.find(step => step.id === "timings");
+  execFileSync("bash", ["-ec", check.run], { cwd: root, env, stdio: "inherit" });
+  assert.equal(readFileSync(env.GITHUB_OUTPUT, "utf8").trim(), "enabled=true");
+  execFileSync(process.execPath, ["--input-type=module", "-e",
+    'import { saveTimings } from "./scripts/ci/test-shards.mjs"; saveTimings("web", 1, { files: [] });'], { cwd: root, env, stdio: "inherit" });
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "test-timings/web-1.json"))), { files: [] });
+});
+
 test("web matrix covers the data shards and the full or PR-selected shard list", () => {
   assert.equal(WEB_FULL_SHARDS, 5);
   const { jobs } = parse(readFileSync(join(root, ".github/workflows/test.yml"), "utf8"));

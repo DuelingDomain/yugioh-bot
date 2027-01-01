@@ -21,3 +21,5 @@
 .state{display:flex;align-items:center;gap:6px;color:var(--ink);font-weight:700}
 .slot{display:grid;gap:4px}
 .slot:empty{display:none}
+:global(html[data-duelcam-theme]) .pill{border-color:var(--solid-edge,var(--dc-solid-edge))}
+:global(html[data-duelcam-theme]) .pill[data-attention]{border-color:var(--dc-accent)}

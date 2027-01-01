@@ -162,4 +162,5 @@ export type RemoteRoom = RemoteTable & { state: RemoteState; events: RemoteEvent
   voiceEnabled?: boolean; voiceDiagnosticsEnabled?: boolean;
   /** The server allows test recording of this viewer's own table camera: the table is recorded (some seated player is in REMOTE_RECORD_USERS) and the viewer is seated. Players only; the browser never reads an env for it. */ recordingEnabled?: boolean;
   /** This viewer watches: mySeat is -1 and state/events are the spectator projection. */ spectator?: boolean;
+  /** An owner-listed account that watches: it draws its chosen playmat overlay. Nothing else comes with it. */ skinOwner?: boolean;
   /** People who watch now. */ spectatorCount?: number };

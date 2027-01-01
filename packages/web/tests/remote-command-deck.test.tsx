@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { useRef, useState } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,7 +32,7 @@ import * as videoHub from "../src/components/remote/ui/video-hub";
 import { setActivityRuntime } from "../src/lib/activity/runtime";
 import { readCameraRotation } from "../src/lib/remote/duelcam-setup";
 import { SOLO_PRACTICE } from "../src/components/remote/ui/create";
-import { tapRoom } from "./tap-room-fixture";
+import { applyTap, tapRoom } from "./tap-room-fixture";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 // The virtual field is switched off for users (VIRTUAL_FIELD_ENABLED). The cases for the field code turn it on.
@@ -278,10 +278,68 @@ function renderActivityTable(room: RemoteRoom, activity = true) {
   vi.spyOn(scanReview, "PhoneScanReview").mockReturnValue(<></>);
   vi.spyOn(videoHub, "VideoHubProvider").mockImplementation(({ children }) => <>{children}</>);
   if (activity) setActivityRuntime({ publicOrigin: "https://app.example", navigate: vi.fn(), openExternal: vi.fn() });
-  return render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />);
+  return { ...render(<RemoteTableScreen slug={room.slug} hybridEnabled={false} />), action };
 }
 
 describe("Command Deck integration in RemoteTableScreen", () => {
+  it.each([0, 1])("lets attack participant %i resolve without a mic or keyboard", async mySeat => {
+    const room = makeRoom(2);
+    room.state.attack = { id: "battle", attackerSeat: 0, targetSeat: 1, direct: true };
+    const { action } = renderActivityTable({ ...room, mySeat, voiceEnabled: false }, mySeat === 1);
+    expect(screen.queryByTestId("mic")).toBeNull();
+    const prompt = within(screen.getByTestId("proposal"));
+    await act(async () => fireEvent.click(mySeat ? prompt.getByRole("button", { name: /Cancel/ }) : prompt.getByTestId("proposal-confirm")));
+    expect(action.mock.calls[0][0]).toEqual({ type: "attack.resolve", actorSeat: mySeat, attackId: "battle", outcome: mySeat ? "cancelled" : "resolved" });
+  });
+
+  it("targets a particular action in History and reserves Undo for plain Ctrl/Cmd+Z", async () => {
+    const room = applyTap(applyTap(makeRoom(2), { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster",
+      card: { ref: "one", cardId: 46986414, slot: 1, faceUp: true, position: "attack" } }),
+      { type: "lp.change", actorSeat: 0, seat: 1, delta: -100, reason: "Damage" });
+    const { action } = renderActivityTable(room);
+    for (const modifiers of [{ shiftKey: true }, { altKey: true }, { repeat: true }])
+      fireEvent.keyDown(document.body, { key: "Z", ctrlKey: true, ...modifiers });
+    expect(action).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("log-button"));
+    const drawer = within(screen.getByTestId("log-drawer"));
+    fireEvent.click(drawer.getByText("Recent actions"));
+    await act(async () => fireEvent.click(drawer.getAllByTestId("history-entry")[1]));
+    await act(async () => fireEvent.keyDown(document.body, { key: "z", metaKey: true }));
+    expect(action.mock.calls.map(([a]) => a)).toEqual(["action-1", "action-2"].map(targetActionId => ({ type: "undo", actorSeat: 0, targetActionId })));
+  });
+
+  it("dismisses Players and lets the token creator adjust counters from the field list", async () => {
+    const room = makeRoom(3);
+    room.state.seats[1].twin.push({ ref: "sheep", name: "Sheep Token", zone: "monster", slot: 2, faceUp: true, position: "defense", token: { atk: 0, def: 0, by: 0 } });
+    room.state.seats[2].eliminated = true;
+    const { action } = renderActivityTable(room);
+    expect(screen.getByTestId("lp-pill-1")).toBeEnabled();
+    expect(screen.getByTestId("lp-pill-2")).toBeDisabled();
+    const summary = screen.getByText("Players", { selector: "summary" }), menu = summary.closest("details")!;
+    fireEvent.click(summary);
+    fireEvent.pointerDown(document.body);
+    expect(menu.open).toBe(false);
+    fireEvent.click(summary);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(menu.open).toBe(false);
+    expect(summary).toHaveFocus();
+    fireEvent.click(summary);
+    fireEvent.click(within(screen.getByTestId("wc-cards-1")).getByText(/Sheep Token/));
+    expect(screen.getByTestId("counters-minus")).toBeDisabled();
+    await act(async () => fireEvent.click(screen.getByTestId("counters-plus")));
+    expect(action.mock.calls[0][0]).toEqual({ type: "twin.counters", actorSeat: 0, seat: 1, cardRef: "sheep", delta: 1 });
+  });
+
+  it("opens the browser companion from the Activity camera menu", async () => {
+    const room = makeRoom(2);
+    renderActivityTable(room);
+    const openExternal = vi.fn();
+    setActivityRuntime({ publicOrigin: "https://app.example", navigate: vi.fn(), openExternal });
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ token: "test", expiresAt: Date.now() + 1000 }));
+    await act(async () => fireEvent.click(screen.getByTestId("camera-on-menu")));
+    expect(openExternal).toHaveBeenCalledWith(expect.stringContaining("/cam#pair=test&mode=desktop"));
+  });
+
   it("renders 1v1 Focus view by default in Activity, swaps hero/PiP, persists 180° rotation, and switches to Split", () => {
     const room = makeRoom(2);
     renderActivityTable({ ...room, state: { ...room.state, phase: "battle", turnSeat: 0, turn: 2 }, events: [...room.events, { id: "think", seq: (room.events.at(-1)?.seq ?? 0) + 1, at: Date.now(), actorSeat: 1, action: { type: "chain.thinking", on: true } } as unknown as RemoteRoom["events"][number]] });
@@ -325,11 +383,13 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     fireEvent.click(screen.getByTestId("cd-layout-split"));
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", "1v1-split");
     expect(screen.queryByTestId("cd-self-pip")).toBeNull();
+    fireEvent.click(screen.getByTestId("camera-rotate"));
+    expect(readCameraRotation(1, "default")).toBe(false);
   });
 
   it.each([3, 4] as const)("shows the Command Deck for %i seats, with a name, LP and turn mark on each camera", count => {
     const room = makeRoom(count);
-    renderActivityTable({ ...room, state: { ...room.state, turnSeat: 0, turn: 2 } });
+    renderActivityTable({ ...room, spectatorCount: 3, state: { ...room.state, turnSeat: 0, turn: 2 } });
     expect(screen.getByTestId("command-deck-shell")).toBeInTheDocument();
     expect(screen.getByTestId("cd-stage")).toHaveAttribute("data-cd-layout", `${count}-way`);
     expect(screen.getAllByTestId(/^seat-\d$/)).toHaveLength(count);
@@ -345,10 +405,17 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     fireEvent.click(screen.getByTestId("cd-spotlight-1"));
     // Spotlight only moves the tiles: a feed that was mounted stays the same element.
     expect(screen.getByTestId("feed-2")).toBe(feed);
+    fireEvent.click(screen.getByTestId("health-chip"));
+    expect(screen.getByText("Spectators").parentElement).toHaveTextContent("Spectators3");
     // "You are out" lies over the cameras; it never takes a row of the camera grid.
     cleanup();
     renderActivityTable({ ...room, state: { ...room.state, seats: room.state.seats.map((seat, index) => index === room.mySeat ? { ...seat, eliminated: true } : seat) } });
     expect(screen.getByTestId("out-watching").parentElement).toBe(screen.getByTestId("cd-stage-hints"));
+    for (const pill of screen.getAllByTestId(/^lp-pill-\d$/)) expect(pill).toBeDisabled();
+    expect(screen.queryByTestId("coin-die-button")).toBeNull();
+    expect(screen.queryByTestId(/^camera-token-/)).toBeNull();
+    fireEvent.click(screen.getByTestId("bar-more"));
+    expect(screen.getByTestId("quit-button")).toBeEnabled();
   });
 
   it("renders 1-seat Solo Practice full-bleed hero without [Focus|Split]", () => {

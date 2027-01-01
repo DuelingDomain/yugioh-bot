@@ -42,9 +42,9 @@ const knownNonMonster = (info: CardInfo | undefined) => !!info?.type && !/monste
  * free zone at once. A revived card also asks its position. An activated card that takes control (card logic) opens the picker by itself.
  * A monster that equips itself asks which monster it equips.
  */
-export function useControlChange({ act, room, live, extraZones, layers, info, name, toast }: {
+export function useControlChange({ act, room, live, extraZones, layers, info, name, toast, fail = toast }: {
   act: Act; room: RemoteRoom; live: boolean; extraZones: boolean; layers: ReturnType<typeof useLayers>; info: (id: number | undefined) => CardInfo | undefined;
-  name: (seat: number) => string; toast: (text: string) => void;
+  name: (seat: number) => string; toast: (text: string) => void; fail?: (text: string) => void;
 }) {
   const { solo, mySeat, state } = room;
   const [view, setView] = useState<View | null>(null);
@@ -85,7 +85,7 @@ export function useControlChange({ act, room, live, extraZones, layers, info, na
   const take = (taker: number, fromSeat: number, card: TwinCard) => {
     const preferred = rowFor(card), preferredFree = freeZones(taker, preferred), revive = inPile(card);
     const row = preferredFree.length ? preferred : (["monster", "spell-trap", "field"] as const).find(candidate => freeZones(taker, candidate).length);
-    if (!row) { toast(fullText(taker, preferred)); return false; }
+    if (!row) { fail(fullText(taker, preferred)); return false; }
     const free = freeZones(taker, row);
     // A monster that is used as a Continuous Spell can go to either row: ask.
     if (row === preferred && !revive && (free.length === 1 || row === "spell-trap" && !isMonsterInfo(info(cardCode(card))))) moveNow(solo ? taker : mySeat, fromSeat, taker, card, row, free[0]);
@@ -97,7 +97,7 @@ export function useControlChange({ act, room, live, extraZones, layers, info, na
   const giveBack = (holder: number, card: TwinCard) => {
     const owner = card.ownerSeat; if (owner === undefined) return;
     const row = rowFor(card), free = freeZones(owner, row);
-    if (!free.length) { toast(fullText(owner, row)); return; }
+    if (!free.length) { fail(fullText(owner, row)); return; }
     if (row === "field") moveNow(solo ? holder : mySeat, holder, owner, card, row, free[0]);
     else open({ step: "place", taker: owner, from: holder, card, revive: false, give: true, row });
   };
@@ -202,7 +202,7 @@ export function useControlChange({ act, room, live, extraZones, layers, info, na
     body = <>
       <div className={t.pick} style={{ maxHeight: 240 }}>
         {candidates.map(({ card, seat }) => <button key={`${seat}:${card.ref}`} type="button" className={btn} data-testid="control-pick"
-          onClick={() => { if (!freeZones(view.seat, "monster").length) { toast(fullText(view.seat, "monster")); return; } setView({ step: "place", taker: view.seat, from: seat, card, revive, row: "monster" }); }}>{label(card, seat, seat === view.seat)}</button>)}
+          onClick={() => { if (!freeZones(view.seat, "monster").length) { fail(fullText(view.seat, "monster")); return; } setView({ step: "place", taker: view.seat, from: seat, card, revive, row: "monster" }); }}>{label(card, seat, seat === view.seat)}</button>)}
         {!candidates.length ? <p className={t.note} role="status">{revive ? "No monster in a Graveyard." : "No opponent monster on the field."} Use the card menu when the table does not show it yet.</p> : null}
       </div>
       <div className={t.row}><button type="button" className={`${s.btn} ${s.q}`} onClick={close} data-testid="control-dismiss">Not now</button></div>
@@ -238,7 +238,7 @@ export function useControlChange({ act, room, live, extraZones, layers, info, na
       close();
       // With one possible zone the card goes there at once. Otherwise the usual "click a zone" step starts.
       if (zone) { sendGiven(sent, zone.seat, zone.key, !target); return; }
-      if (target) toast(ROWS[row].includes(target.key) ? "That zone is taken now. Click another free zone." : `${card.name} goes in a ${ROW_NAME[row]}. Click one.`);
+      if (target) fail(ROWS[row].includes(target.key) ? "That zone is taken now. Click another free zone." : `${card.name} goes in a ${ROW_NAME[row]}. Click one.`);
       setGiving(sent);
     }} />;
   } else if (view?.step === "equip") {

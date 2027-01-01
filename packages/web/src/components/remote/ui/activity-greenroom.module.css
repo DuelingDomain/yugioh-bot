@@ -117,7 +117,7 @@
   appearance: none; -webkit-appearance: none; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink3); transition: transform 0.15s, background-color 0.15s; }
 .switch:checked { border-color: transparent; background: var(--accent-hi); }
-.switch:checked::after { transform: translateX(16px); background: #fff; }
+.switch:checked::after { transform: translateX(16px); background: var(--on-accent, #fff); }
 .switch:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
 .switch:disabled { opacity: 0.5; cursor: default; }
 .zones { display: grid; gap: 10px; padding: 12px; border: 1px solid rgb(var(--accent-rgb)/0.28); border-radius: 10px; background: linear-gradient(180deg, rgb(var(--accent-rgb)/0.1), rgb(var(--accent-rgb)/0.03)); }
@@ -125,7 +125,7 @@
 .zonesTitle { color: var(--ink); font-size: 14px; font-weight: 500; }
 .zonesState { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--duel-ink-2); font-size: 12px; white-space: nowrap; }
 .zones[data-saved] .zonesState { color: var(--ok); }
-.zonesGo.zonesGo { background: var(--accent-hi); border-color: transparent; color: #fff; }
+.zonesGo.zonesGo { background: var(--accent-hi); border-color: transparent; color: var(--on-accent, #fff); }
 .zonesGo.zonesGo:hover:not(:disabled) { background: var(--accent-hi); border-color: transparent; }
 .zonesGo.zonesGo:focus-visible { outline: 2px solid var(--pen-ink); outline-offset: 2px; }
 .more { border-top: 1px solid rgb(var(--border-rgb)/0.14); padding-top: 10px; }
@@ -228,3 +228,7 @@
 }
 @media (pointer: coarse) { .more > summary { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .dockButton, .deckToggle, .rulesBar, .switch, .switch::after, .more > summary::before { transition: none; } }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .tileNote { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .deckToggle { background: var(--dc-p0); }

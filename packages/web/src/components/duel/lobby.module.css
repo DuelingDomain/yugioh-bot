@@ -101,3 +101,7 @@
   .filters { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .filters .fieldFrom, .filters .fieldTo, .filters .fieldFormat, .filters .fieldText { grid-column: 1 / -1; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .row { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .kickedNotice { border-color: rgb(var(--dc-loss-rgb) / .6); }

@@ -10,6 +10,7 @@ import { zonePlacement, zoneSet } from '../src/components/remote/ui/zone-placeme
 import { ZoneCardPicker } from '../src/components/remote/ui/zone-card-picker';
 import { FieldDepartureList, fieldDepartureMove, noteFieldPileArrival, useFieldDepartures, type FieldDepartureChoice, type PendingFieldDeparture } from '../src/components/remote/ui/field-departures';
 import { RecentDepartures } from '../src/components/remote/ui/recent-departures';
+import { placePopup } from '../src/components/remote/ui/popup';
 import { FieldWatcherUI } from '../src/components/remote/field-watcher-ui';
 import { InspectorBody, type CardActions } from '../src/components/remote/ui/card-view';
 import { PileViewer } from '../src/components/remote/ui/pile-viewer';
@@ -44,10 +45,11 @@ it('defaults to Auto-detect and restores only the signed-in player’s detection
   expect(autoDetectOptedIn(4101)).toBe(false);
 });
 
-it('retries an old automatic fallback once and remembers a new slow fallback', () => {
+it('preserves an explicit Switch from the old slow-device offer and a new slow fallback', () => {
   localStorage.setItem('dd-remote-tap-offer:v1:4106', 'switch');
   localStorage.setItem('dd-remote-tap-reason:v1:4106', 'slow');
-  expect(autoDetectOptedIn(4106)).toBe(true);
+  expect(autoDetectOptedIn(4106)).toBe(false);
+  expect(readTapReason(4106)).toBe('slow');
   saveTapChoice('switch', 4106, 'slow');
   expect(autoDetectOptedIn(4106)).toBe(false);
   expect(readTapReason(4106)).toBe('slow');
@@ -102,7 +104,7 @@ const monster = (ref='paper'): TwinCard => ({ref,cardId:46986414,name:'Dark Magi
 const placementCard=(ref='paper')=>{const {zone,...card}=monster(ref);return card;};
 const observed = (overrides: Partial<CorrectionObservation> = {}): CorrectionObservation => ({id:'outline',ref:'paper',zone:'monster',slot:1,faceDown:false,position:'attack',removed:false,resting:true,...overrides});
 
-it('only Auto-detect shows the grid, and both modes open the GY from the camera', async () => {
+it('the grid that the player turned on shows in both modes, and both open the GY from the camera', async () => {
   act(() => writeGridPref(true,true));
   vi.stubGlobal('ResizeObserver',class { observe() {} disconnect() {} });
   const noop=()=>{};
@@ -124,7 +126,7 @@ it('only Auto-detect shows the grid, and both modes open the GY from the camera'
     Object.defineProperties(feed,{clientWidth:{value:100},clientHeight:{value:100}});
     Object.defineProperties(video,{videoWidth:{value:100},videoHeight:{value:100}});
     fireEvent.loadedMetadata(video);
-    expect(screen.queryByTestId('zone-grid')).toBeNull();
+    expect(screen.getByTestId('zone-grid')).toBeInTheDocument();
     expect(screen.queryByTestId('zone-grid-adjust')).toBeNull();
     await act(async()=>{publishZoneGrid({ownSeat:0,format:'normal',tracks:[]});});
     fireEvent.click(feed,{clientX:90,clientY:50});
@@ -455,31 +457,37 @@ it('keeps a fan read of an ambiguous departure on the original refs', async () =
   expect([...result.current.items.values()].map(item => [item.ref, item.arrival])).toEqual([['first', undefined], ['second', undefined]]);
 });
 
+it('keeps a card dialog below the question and error and above the phase bar', () => {
+  const anchor={top:0,left:0,bottom:90,right:80};
+  const placed=placePopup({anchor,feed:null},330,480,960,600,84);
+  expect(placed.top).toBeGreaterThanOrEqual(84);
+  expect(placed.top+480).toBeLessThan(600);
+});
+
 it('several departures remain separately correctable after the toast window, with targeted Undo', () => {
   vi.useFakeTimers();let room=tapRoom();room.state.seats[0].twin=[monster('one'),{...monster('two'),slot:2}];
   for(const ref of ['one','two'])room=applyTap(room,{type:'twin.move',actorSeat:0,seat:0,cardRef:ref,zone:'hand',source:'auto'});
-  vi.stubGlobal('innerWidth',1200);vi.stubGlobal('innerHeight',900);
-  const feed=document.createElement('div'),toolbar=document.createElement('div');
-  feed.dataset.testid='feed-box-0';toolbar.dataset.feedToolbar='';feed.append(toolbar);document.body.append(feed);
-  vi.spyOn(feed,'getBoundingClientRect').mockReturnValue(new DOMRect(100,100,450,300));
-  vi.spyOn(toolbar,'getBoundingClientRect').mockReturnValue(new DOMRect(108,344,430,50));
   const action=vi.fn();
-  try {
-   render(<RecentDepartures room={room} seat={0} onAction={action}/>);act(()=>vi.advanceTimersByTime(6000));
-   expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
-   vi.stubGlobal('innerWidth',390);fireEvent.resize(window);
-   expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
+  const view=render(<RecentDepartures room={tapRoom()} seat={0} onAction={action}/>);
+  view.rerender(<RecentDepartures room={room} seat={0} onAction={action}/>);
+  expect(screen.getByTestId('recent-departures')).toHaveAttribute('data-notice-size','2');
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.queryByText(/left — choose where it went/)).toBeNull();
+  act(()=>vi.advanceTimersByTime(12000));
   fireEvent.click(screen.getByText('Left the field (2)'));const rows=screen.getAllByRole('group',{name:/left — choose where it went/});expect(rows).toHaveLength(2);
   fireEvent.click(within(rows[1]).getByRole('button',{name:'GY'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'twin.move',cardRef:'one',zone:'graveyard',confirmed:true,cam:expect.objectContaining({by:'player'})}));
   fireEvent.click(within(rows[0]).getByRole('button',{name:'Undo'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'undo',targetActionId:'action-2'}));
-  }finally{feed.remove();}
 });
 
 it('uncertainty stays on its zone when ignored, with explicit choices and no automatic acceptance', () => {
-  vi.useFakeTimers();const host=document.createElement('div'),field=document.createElement('div');field.dataset.testid='field-0';field.innerHTML='<div data-zone="m2"></div>';document.body.append(host,field);
+  vi.useFakeTimers();const host=document.createElement('div'),field=document.createElement('div');host.innerHTML='<span data-field-watcher-status-slot></span>';field.dataset.testid='field-0';field.innerHTML='<div data-zone="m2"></div>';document.body.append(host,field);
   const choose=vi.fn(),wrong=vi.fn(),reject=vi.fn();
   try { render(<FieldWatcherUI keepUnresolved zoneSeat={0} host={host} enabled statusLabel="Watching" prompts={[{id:'outline',zone:'M2',title:'Card here?',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending={false} onChoose={choose} onDismiss={()=>{}} onWrong={wrong} onNotACard={reject}/>);
+    const status=screen.getByTestId('field-watcher-status');
+    expect(status).toHaveTextContent('1 card needs you');
     fireEvent.click(screen.getByRole('button',{name:'Later'}));expect(screen.getByTestId('field-unresolved')).toHaveTextContent('Unresolved (1)');
+    expect(status).toHaveTextContent('Watching');
+    expect(status).not.toHaveAttribute('data-attention');
     act(()=>vi.advanceTimersByTime(30000));expect(choose).not.toHaveBeenCalled();const badge=screen.getByTestId('zone-uncertainty');expect(field).toContainElement(badge);expect(badge).toHaveAttribute('aria-expanded','false');
     const open=()=>{fireEvent.click(badge);return within(screen.getByTestId('zone-uncertainty-choices'));};
     fireEvent.click(open().getByRole('button',{name:'Wrong card'}));expect(wrong).toHaveBeenCalledWith('outline');expect(screen.queryByTestId('zone-uncertainty-choices')).toBeNull();
@@ -637,6 +645,7 @@ describe('remote table Tap reads', () => {
   afterEach(() => {
     cleanup();
     listeners.clear();
+    clearZoneGrid();
     localStorage.clear();
     publishFieldScan({ seat: null, enabled: false, scanning: false, ready: false });
     vi.restoreAllMocks();
@@ -650,9 +659,12 @@ describe('remote table Tap reads', () => {
   const source = { attach: () => () => undefined };
   const setDetection = () => undefined;
   let departureClock = 0;
+  // Board-write fixtures mock the watcher, so explicitly supply its confirmed mat.
+  const publishMat = () => publishZoneGrid({ ownSeat: 0, format: "normal", tracks: [], placed: true,
+    calibration: createFieldCalibration([{x:0,y:0},{x:1,y:1}], {playerSide:"bottom",mirrored:false}) });
 
-  async function setup(tap: boolean, { weak = false, detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false, viewer = false, watcherProps, phones } :
-    { weak?: boolean; detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean; watcherProps?: { suppressTapDepartures: boolean }; phones?: ReturnType<typeof videoHub.useVideoHub>['phones'] } = {}) {
+  async function setup(tap: boolean, { weak = false, detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, twins, fieldSwap = false, unsurePreread = false, viewer = false, watcherProps, phones } :
+    { weak?: boolean; detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; twins?: TwinCard[]; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean; watcherProps?: { suppressTapDepartures: boolean }; phones?: ReturnType<typeof videoHub.useVideoHub>['phones'] } = {}) {
     vi.restoreAllMocks();
     if (weak) vi.spyOn(navigator, "hardwareConcurrency", "get").mockReturnValue(2);
     let room = tapRoom();
@@ -662,6 +674,7 @@ describe('remote table Tap reads', () => {
       saveFieldCalibration("tap-test:1:0", createFieldCalibration([{x:0,y:0},{x:1,y:1}], {playerSide:"bottom",mirrored:false}),
         phones?.length ? DESKTOP_COMPANION_CAMERA_KEY : "", {placed:true});
     }
+    if (twins) room.state.seats[0].twin = twins;
     if (previous) room = applyTap(room, previous);
     room.lastEventAt = room.startedAt = Date.now();
     if (viewer) room = { ...room, mySeat: 1 };
@@ -708,7 +721,8 @@ describe('remote table Tap reads', () => {
     }));
     const { result } = renderHookHub();
     const ownSource = { ...source, local: true };
-    const feedHub = { ...result, read, peek, cameraOn: departures, ...(phones ? { phones } : {}), sourceFor: (seat: number) => seat === 0 ? (viewer ? source : ownSource) as never : null };
+    const readBoard = vi.fn<typeof result.readBoard>();
+    const feedHub = { ...result, read, peek, readBoard, cameraOn: departures, ...(phones ? { phones } : {}), sourceFor: (seat: number) => seat === 0 ? (viewer ? source : ownSource) as never : null };
     vi.spyOn(videoHub, 'useVideoHub').mockReturnValue(feedHub);
     vi.spyOn(videoHub, 'VideoHubProvider').mockImplementation(({ children }) => <>{children}</>);
     vi.spyOn(remoteRoom, 'useRemoteRoom').mockImplementation(() => useSyncExternalStore(listener => {
@@ -738,9 +752,11 @@ describe('remote table Tap reads', () => {
     if (preread) Object.defineProperty(video, "currentTime", { get: () => frozenAt ?? performance.now() / 1000 });
     fireEvent.loadedMetadata(video);
     if (preread && !departures) await waitFor(() => expect(peek).toHaveBeenCalled(), { timeout: 2500 });
-    return { area, drawImage, post, peek, unmount: view.unmount, takePaper: () => { paper = 'mat'; }, swapPaper: () => { paper = 'replacement'; },
+    return { area, drawImage, post, peek, readBoard,
+      reconnect: () => { ctl = { ...ctl, reconnecting: true }; for (const listener of listeners) listener(); },
+      unmount: view.unmount, takePaper: () => { paper = 'mat'; }, swapPaper: () => { paper = 'replacement'; },
       returnPaper: () => { paper = 'front'; }, flipPaper: () => { paper = 'back'; }, coverWithHand: () => { paper = 'hand'; },
-      freezeVideo: () => { frozenAt = video.currentTime; }, rerender: () => { ctl = { ...ctl }; for (const listener of listeners) listener(); }, turnOffCamera: () => {
+      freezeVideo: () => { frozenAt = video.currentTime; }, resumeVideo: () => { frozenAt = undefined; }, rerender: () => { ctl = { ...ctl }; for (const listener of listeners) listener(); }, turnOffCamera: () => {
         feedHub.cameraOn = false;
         ctl = { ...ctl };
         for (const listener of listeners) listener();
@@ -748,6 +764,7 @@ describe('remote table Tap reads', () => {
   }
 
   it.each([true, false])("shows the loading popup and cached details before the board write finishes (Tap: %s)", async tap => {
+    publishMat();
     const write = Promise.withResolvers<void>();
     const { area, drawImage, post } = await setup(tap, { write: write.promise });
     performance.clearMeasures("remote-tap-to-frame");
@@ -839,6 +856,7 @@ describe('remote table Tap reads', () => {
   });
 
   it("closes an optimistic name popup when the table returns no card in the requested cell", async () => {
+    publishMat();
     const twin = { ref: "paper", cardId: card.id, name: card.name, slot: 3, faceUp: false, position: "defense" as const };
     const { area, post } = await setup(true, { previous: { type: "twin.place", actorSeat: 0, seat: 0, zone: "monster", card: twin } });
     fireEvent.click(area, { clientX: 640, clientY: 360 });
@@ -860,6 +878,7 @@ describe('remote table Tap reads', () => {
   });
 
   it("keeps background reads local, uses the cached name immediately and reports a departure within one second", async () => {
+    publishMat();
     const { area, post, takePaper, returnPaper } = await setup(true, { preread: true });
     expect(post).not.toHaveBeenCalled();
     expect(detect.mock.calls[0][0].width).toBeLessThan(1280);
@@ -912,6 +931,7 @@ describe('remote table Tap reads', () => {
   });
 
   it("reads a swapped Field Spell at the same Tap spot and sends the earlier spell to the GY", async () => {
+    publishMat();
     const { area, post, swapPaper } = await setup(true, { preread: true, fieldSwap: true });
     fireEvent.click(area, { clientX: 640, clientY: 360 });
     expect(screen.getByTestId("popover-name")).toHaveTextContent(oldField.name);
@@ -931,6 +951,7 @@ describe('remote table Tap reads', () => {
   });
 
   it.each([false, true])("asks before accepting a different Field Spell in Tap (changed appearance tracked: %s)", async preread => {
+    publishMat();
     const { area, post, swapPaper } = await setup(true, { fieldSwap: true, preread, unsurePreread: true });
     const cropQuad = quad.map(({ x, y }) => ({ x: (x * 1280 - 381) / 518, y: (y * 720 - 101) / 518 }));
     read.mockResolvedValueOnce({ reader: "vision", frames: 1, tier: "not sure", note: "", guesses: [
@@ -981,6 +1002,63 @@ describe('remote table Tap reads', () => {
     ]);
   });
 
+  it.each([false, true])("reads a frozen board without guessing positions (opponent: %s)", async viewer => {
+    const { area, post, readBoard } = await setup(false, { viewer });
+    readBoard.mockResolvedValue({ status: "ready", near: [{ index: 0, side: "near", quad, cardId: card.id, name: card.name, tier: "sure", faceDown: false, covered: false }], far: [], ms: 1 });
+    fireEvent.keyDown(area, { key: "f" });
+    fireEvent.click(await screen.findByTestId("read-board"));
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    const [action] = post.mock.calls[0];
+    expect(action).toMatchObject({ type: "cards.identified", seat: 0, cards: [{ cardId: card.id }] });
+    expect(action.cards[0]).not.toHaveProperty("zone");
+    expect(action.cards[0]).not.toHaveProperty("slot");
+  });
+
+  it("keeps an equipped monster in S4 on Read board", async () => {
+    const { area, post, readBoard } = await setup(false, { twins: [
+      monster("target"), { ...monster(), cardId: card.id, name: card.name, zone: "spell-trap", slot: 4, equippedTo: { seat: 0, ref: "target" } },
+    ] });
+    const calibration = createFieldCalibration([{x:0,y:0},{x:1,y:1}], {playerSide:"bottom",mirrored:false});
+    const cell = fieldZoneCells().find(cell => cell.zone === "S4")!;
+    const outline = quad.map(({ x, y }) => ({ x: x - .5 + cell.x + cell.w / 2, y: y - .5 + cell.y + cell.h / 2 }));
+    readBoard.mockResolvedValue({ status: "ready", near: [{ index: 0, side: "near", quad: outline, cardId: card.id, name: card.name, tier: "sure", faceDown: false, covered: false }], far: [], ms: 1 });
+    act(() => publishZoneGrid({ ownSeat: 0, format: "normal", calibration, placed: true, tracks: [] }));
+    try {
+      fireEvent.keyDown(area, { key: "f" });
+      fireEvent.click(await screen.findByTestId("read-board"));
+      await waitFor(() => expect(post).toHaveBeenCalled());
+      expect(post.mock.calls[0][0]).toMatchObject({ type: "twin.place", zone: "spell-trap", card: { ref: "paper", slot: 4 } });
+    } finally { clearZoneGrid(); }
+  });
+
+  it("uses the displayed companion frame on an Auto miss and marks a Best match", async () => {
+    const { area, post } = await setup(false, { phones: [{ id: "pc", seat: 0, userId: 1, paired: true, mode: "video", kind: "desktop" }] });
+    act(() => publishZoneGrid({ ownSeat: 0, format: "normal", tracks: [], localRead: { onSlow: vi.fn() } }));
+    try {
+      read.mockResolvedValueOnce({ reader: "vision", tier: "not sure", agreed: true, guesses: [{ cardId: card.id, name: card.name, score: .9 }] });
+      fireEvent.click(area, { clientX: 640, clientY: 360 });
+      expect(await screen.findByTestId("card-best-match")).toHaveTextContent("Best match");
+      expect(read.mock.calls[0][6].crop.frame).toBeInstanceOf(HTMLCanvasElement);
+      expect(post).not.toHaveBeenCalled();
+    } finally { clearZoneGrid(); }
+  });
+
+  it("keeps cached Tap answers and Rescan available without saved zones", async () => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    vi.advanceTimersByTime(departureClock += 20_000);
+    saveTapChoice("switch", 1);
+    const { area, peek, post } = await setup(false, { preread: true, departures: true });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(currentZoneGrid().placed).toBe(false);
+    expect(peek).toHaveBeenCalledOnce();
+    fireEvent.click(area, {clientX:640, clientY:360});
+    expect(screen.getByTestId("card-popover")).toHaveTextContent(card.name);
+    expect(read).not.toHaveBeenCalled();
+    expect(post.mock.calls.filter(([action]) => action.type !== "detection.mode")).toEqual([]);
+    act(() => { expect(tapPreread.rescanTapField(0)).toBe(true); });
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+  });
+
   it("silently switches a weak camera owner to Tap without running a background scan", async () => {
     const { peek } = await setup(false, { departures: true, preread: true, weak: true });
     await waitFor(() => expect(readTapReason(1)).toBe("slow"));
@@ -995,16 +1073,22 @@ describe('remote table Tap reads', () => {
     if (scenario === "old zones hidden") {
       saveFieldCalibration("tap-test:1:0", createFieldCalibration([{x:0,y:0},{x:.35,y:.35}], {playerSide:"bottom",mirrored:false}), "", {placed:true});
     } else writeGridPref(true, true, 1);
-    const { area, post, takePaper, peek } = await setup(false, { preread: true, departures: true });
+    const { area, post, takePaper, peek, freezeVideo, resumeVideo } = await setup(false, { preread: true, departures: true });
     const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     await advance(2000);
     expect(currentZoneGrid().calibration).toBeUndefined();
     expect(screen.queryByText(/Set up playmat zones|Move into one zone|Calibrate zones/i)).toBeNull();
     expect(screen.getByTestId("local-read-stats")).toHaveTextContent("2500/2100");
+    freezeVideo();
+    await advance(2000);
+    expect(screen.queryByTestId("local-read-stats")).toBeNull();
+    resumeVideo();
+    await advance(500);
+    expect(screen.getByTestId("local-read-stats")).toHaveTextContent("2500/2100");
     fireEvent.click(area, {clientX:640, clientY:360});
     expect(screen.getByTestId("card-popover")).toHaveTextContent(card.name);
     expect(read).not.toHaveBeenCalled();
-    await advance(6000);
+    await advance(3500);
     expect(detect).toHaveBeenCalledOnce();
     expect(peek).toHaveBeenCalledOnce();
     takePaper();
@@ -1028,6 +1112,8 @@ describe('remote table Tap reads', () => {
     await advance(20);
     takePaper();
     await advance(800);
+    expect(quietLine()).toBeNull();
+    fireEvent.click(screen.getByTestId('log-button'));
     expect(quietLine()).not.toBeNull();
     watcherProps.suppressTapDepartures = true;
     act(rerender);
@@ -1056,10 +1142,12 @@ describe('remote table Tap reads', () => {
     expect(post.mock.calls.some(([proposal]) => proposal.type === 'twin.place')).toBe(true);
     takePaper();
     await advance(800);
-    // The quiet line is a calm block in the Card notices panel, not a layer over the table.
+    expect(screen.queryByTestId('notice-prompt')).toBeNull();
+    expect(screen.queryByRole('group', {name:/left — choose where it went/})).toBeNull();
+    fireEvent.click(screen.getByTestId('log-button'));
     const quietLine = () => screen.queryByRole('group', {name:/left — choose where it went/});
     const chips = quietLine()!;
-    expect(chips.closest('[data-testid="notify-dock-0"]')).not.toBeNull();
+    expect(chips.closest('[data-notice-history]')).not.toBeNull();
     expect(chips).toHaveTextContent('left — choose where it went');
     // One quiet line: the destinations stay closed until the player opens it.
     expect(within(chips).queryByRole('button', {name:'Hand'})).toBeNull();
@@ -1123,17 +1211,64 @@ describe('remote table Tap reads', () => {
     expect(saved.state.undo?.actionId).toBe(saved.events[1].id);
   });
 
+  it("keeps a single announced decision above Settings and Info and restores Review focus", async () => {
+    const { area, rerender } = await setup(true);
+    const live = screen.getByRole("status", {name:"Card detection updates"});
+    expect(live).toBeEmptyDOMElement();
+    fireEvent.click(screen.getByTestId("log-button"));
+    fireEvent.click(screen.getByTestId("drawer-tab-settings"));
+    const dismiss = vi.fn();
+    vi.mocked(watcher.AutoFieldWatcher).mockImplementation(({dock}) => <FieldWatcherUI host={area} enabled
+      statusLabel="Watching"
+      prompts={[]} pending={false} onChoose={()=>{}} onDismiss={()=>{}} dock={dock}
+      decisions={[{key:"token",prompt:"Token in M2",node:<button data-notice-dismiss="" onClick={dismiss}>Dismiss</button>}]}/>);
+    act(rerender);
+    const line = await screen.findByTestId("notice-prompt");
+    expect(live).toContainElement(line);
+    expect(live).toHaveTextContent("Token in M2");
+    expect(screen.getAllByRole("status", {name:"Card detection updates"})).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("drawer-tab-info"));
+    expect(line).toBeVisible();
+    const review = within(line).getByRole("button",{name:"Review"});
+    review.focus();
+    fireEvent.click(review);
+    expect(screen.getByTestId("log-drawer")).toHaveAttribute("data-tab","log");
+    const close = screen.getByTestId("drawer-close");
+    close.focus();
+    fireEvent.click(close);
+    await waitFor(()=>expect(review).toHaveFocus());
+    fireEvent.click(within(line).getByRole("button",{name:"Dismiss"}));
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
+  it("shows connection loss once over an open drawer and clears it after five seconds", async () => {
+    const { reconnect, rerender } = await setup(true);
+    fireEvent.click(screen.getByTestId("log-button"));
+    vi.useFakeTimers();
+    act(reconnect);
+    expect(screen.getByTestId("notice-failure")).toHaveTextContent("Reconnecting");
+    act(()=>vi.advanceTimersByTime(4900));
+    act(rerender);
+    expect(screen.getByTestId("notice-failure")).toBeVisible();
+    act(()=>vi.advanceTimersByTime(100));
+    expect(screen.queryByTestId("notice-failure")).toBeNull();
+    expect(screen.getByTestId("log-drawer")).toHaveAttribute("aria-hidden","false");
+  });
+
   it("reports the cause of a failed identify transaction", async () => {
+    publishMat();
     const { area, post } = await setup(true);
     const cause = new Error("Table write failed");
     post.mockRejectedValueOnce(cause);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fireEvent.click(area, { clientX: 640, clientY: 360 });
-    await screen.findByText("The table did not accept this card. Nothing was placed.");
+    expect(await screen.findByTestId("notice-failure")).toHaveTextContent("The table did not accept this card. Nothing was placed.");
+    expect(screen.getByTestId("popover-name")).toBeVisible();
     expect(warn).toHaveBeenCalledWith(expect.any(String), cause);
   });
 
   it.each([true, false])("keeps the agreed match on the appropriate read path (Tap: %s)", async tap => {
+    publishMat();
     const { area, post } = await setup(tap);
     read.mockResolvedValue({ reader: "vision", frames: 2, tier: "not sure", agreed: true, note: "",
       guesses: [{ cardId: card.id, name: card.name, score: .98 }] });
@@ -1209,6 +1344,7 @@ describe('remote table Tap reads', () => {
   });
 
   it.runIf(Boolean(process.env.REMOTE_TAP_BENCHMARK))("measures live webcam clicks in jsdom", async () => {
+    publishMat();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
     const paths = ["auto", "tap", "cached"] as const;
     const results = Object.fromEntries(paths.map(path => [path, { frame: [] as number[], name: [] as number[], details: [] as number[] }])) as

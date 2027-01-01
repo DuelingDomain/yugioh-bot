@@ -86,3 +86,7 @@
   .revealCard { animation: none; }
   .chip::before { animation: none; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .root { --o-rule: rgb(var(--dc-border-rgb) / .58); --o-rule-lo: rgb(var(--dc-border-rgb) / .32); --o-gold: var(--dc-turn); --o-pen: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .move, :global(html[data-duelcam-theme]) .order { background: var(--dc-p1); }

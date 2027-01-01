@@ -134,8 +134,8 @@ export function watchTapFeed(options: {
     if (!local) return;
     const reads: LocalRead[] = [];
     for (const track of named) {
-      if (!frame || !track.identity) { named.delete(track); continue; }
-      if (tracker?.hit(fieldCenter(track.card), frame) === track) reads.push({ ...track.identity, quad: track.card.quad });
+      if (!track.identity) { named.delete(track); continue; }
+      if (frame && tracker?.hit(fieldCenter(track.card), frame) === track) reads.push({ ...track.identity, quad: track.card.quad });
     }
     const key = JSON.stringify(reads);
     if (published !== key) { published = key; local.onReads(reads); }
@@ -150,7 +150,7 @@ export function watchTapFeed(options: {
     const size = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : "";
     if (size !== scope) {
       scope = size;
-      publish();
+      named.clear(); publish();
       tracker = size ? createTapPreread(calibration, options.format) : undefined;
       analyze.reset(); observed.clear();
       lastVideoTime = -1;
@@ -322,7 +322,7 @@ export function watchTapFeed(options: {
   /** Tap Rescan: a fresh tracker, no cached frame, and no wait before the next detection job. */
   function rescan() {
     rescanWaiting = true;
-    publish();
+    named.clear(); publish();
     syncFrameSize();
     tracker = scope ? createTapPreread(calibration, options.format) : undefined;
     analyze.reset();
@@ -332,7 +332,7 @@ export function watchTapFeed(options: {
   }
   const visibility = () => {
     if (!document.hidden) return;
-    publish();
+    named.clear(); publish();
     tracker = scope ? createTapPreread(calibration, options.format) : undefined;
     analyze.reset();
     lastSample = -Infinity;

@@ -493,11 +493,10 @@ describe('field watcher presentation',()=>{
       fireEvent.click(within(prompt).getByRole('button',{name:'Dark Magician'}));expect(choose).toHaveBeenCalledWith('first','46986414');
       fireEvent.click(within(prompt).getByRole('button',{name:'Dismiss'}));expect(dismiss).toHaveBeenCalledWith('first');
       view.rerender(ui(false));expect(screen.queryByRole('button',{name:/playmat zones|calibrate/i})).toBeNull();
-      // The Command Deck has no slot under the camera: the pill goes to the stage and says that Auto-detect is off.
+      // The top-right switch already shows the off state.
       const deck=document.createElement('div');deck.setAttribute('data-cd-watcher-status','');document.body.append(deck);
       host.querySelector('[data-field-watcher-status-slot]')!.remove();view.rerender(ui(false));
-      expect(deck).toContainElement(screen.getByTestId('field-watcher-status'));
-      expect(screen.getByTestId('field-watcher-status')).toHaveTextContent('Auto-detect off');
+      expect(screen.queryByTestId('field-watcher-status')).toBeNull();
       view.unmount();deck.remove();
     }finally{host.remove();}
   });
@@ -634,7 +633,8 @@ vi.mock('../src/lib/remote/use-field-watcher',async importOriginal=>{
   if(!state.fieldWatch)return original.useFieldWatcher(options);
   const fixture=state.fieldWatch;fixture.onEvent=options.onEvent;
   react.useEffect(()=>{void options.create().then(config=>{fixture.config=config;fixture.ready=true;});},[]);
-  return {...fixture.watch,tracking:fixture.watch.enabled,zonesReady:true,getTracks:()=>fixture.watch.snapshot.tracks};
+  const zonesReady=fixture.zonesOn===undefined||fixture.zonesOn&&fixture.watch.placed;
+  return {...fixture.watch,tracking:fixture.watch.enabled&&zonesReady,zonesReady,getTracks:()=>fixture.watch.snapshot.tracks};
  }};
 });
 
@@ -756,10 +756,49 @@ async function typedWatcherFixture(entry:{cardId:string;passcode:number;name:str
   room={...room,lastSeq:seq,state:next,events:[...room.events,{id:key,seq,actorSeat:proposal.actorSeat,userId:null,at:0,action}]};if(fixture.refreshAfterPosts)flushSync(()=>view.rerender(watcher()));return room;});
  fixture.watch.getSnapshot=()=>fixture.watch.snapshot;
  const queue=createRoomMutationQueue(()=>room,post),host=document.createElement('div');host.dataset.testid='feed-box-0';host.innerHTML='<span data-field-watcher-status-slot></span><div data-feed-toolbar><span data-field-watcher-controls></span></div>';document.body.append(host);
- const watcher=()=> <AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed} reviewingPile={reviewingPile}/>;
+ const watcher=()=> <AutoFieldWatcher dock={fixture.dock} room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed} reviewingPile={reviewingPile}/>;
  let view=render(watcher());await waitFor(()=>expect(fixture.ready).toBe(true));
  return {reviewingPile,addTrack(values:any){const added=Object.assign(Object.create(Object.getPrototypeOf(track),Object.getOwnPropertyDescriptors(track)),values),tracks=fixture.watch.snapshot.tracks;tracks.push(added);fixture.watch.getTrack=(id:string)=>tracks.find((t:any)=>t.id===id);confirm.mockImplementation((id:string,cardId?:string,ref?:string)=>Object.assign(tracks.find((t:any)=>t.id===id)??track,{id:ref??id,cardId,state:'identified'}));view.rerender(watcher());return added;},refreshAfterPosts(){fixture.refreshAfterPosts=true;},refresh(){view.rerender(watcher());},setTwins(twins:any[]){room={...room,lastSeq:room.lastSeq+1,state:{...room.state,seats:room.state.seats.map((seat:any,i:number)=>i===0?{...seat,twin:twins}:seat)}};view.rerender(watcher());},async restart(){view.unmount();fixture.ready=false;view=render(watcher());await waitFor(()=>expect(fixture.ready).toBe(true));},switchCamera(){source={local:true};view.rerender(watcher());},action:queue.action,known:()=>fixture.config.getKnownCards(),track,post,confirm,room:()=>room,async emit(event:any={}){await act(async()=>fixture.onEvent({type,track:{...track},source:'auto',...(bindRef?{bindRef}:{}),result:{...result,candidates:[{cardId:entry.cardId,score:.99}]},...event}));},dispose(){cleanup();host.remove();state.fieldWatch=null;}};
 }
+
+it('keeps uncertain held cards in order while History is hidden',async()=>{
+ const fixture=await typedWatcherFixture(cards[0],'M2');
+ const dock=document.createElement('div');dock.hidden=true;document.body.append(dock);
+ try{
+  state.fieldWatch.dock=dock;fixture.refresh();
+  vi.useFakeTimers();
+  for(const card of cards.slice(0,2))act(()=>state.fieldWatch.config.onHeldUnsure({id:card.cardId,lifted:true,candidates:[{cardId:card.cardId}]}));
+  await act(()=>vi.advanceTimersByTimeAsync(15000));
+  dock.hidden=false;
+  expect(screen.getByTestId('held-pick-card')).toHaveTextContent(cards[0].name);
+  fireEvent.click(screen.getByTestId('held-pick-none'));
+  expect(screen.getByTestId('held-pick-card')).toHaveTextContent(cards[1].name);
+  fireEvent.click(screen.getByTestId('held-pick-none'));
+  expect(screen.queryByTestId('held-pick')).toBeNull();
+ }finally{vi.useRealTimers();dock.remove();fixture.dispose();}
+});
+
+it('only offers a restored sync hold with saved zones and the overlay on',async()=>{
+ const key='dd-remote-sync-hold:typed-zone:0';
+ sessionStorage.setItem(key,'1');
+ const fixture=await typedWatcherFixture(cards[0],'M2');
+ try{
+  for(const [zonesOn,placed] of [[true,false],[true,true],[false,true]]){
+   state.fieldWatch.zonesOn=zonesOn;
+   Object.assign(state.fieldWatch.watch,{placed,calibrationNeeded:!placed});
+   fixture.refresh();
+   const status=screen.getByTestId('field-watcher-status');
+   if(zonesOn&&placed){
+    expect(status).toHaveTextContent('sync board');
+    expect(screen.getByRole('button',{name:'Sync board to camera'})).toBeEnabled();
+   }else{
+    expect(status).not.toHaveTextContent(/sync board/i);
+    expect(status).not.toHaveAttribute('data-attention');
+    expect(screen.queryByTestId('sync-board-hold')).toBeNull();
+   }
+  }
+ }finally{sessionStorage.removeItem(key);fixture.dispose();}
+});
 
 async function chooseHand(fixture:Awaited<ReturnType<typeof typedWatcherFixture>>,ref:string){
  const calls=fixture.post.mock.calls.length;
@@ -1058,8 +1097,11 @@ it('keeps a dismissed pile departure quiet across new sightings until the top re
   await read(fixture.track);
   await advance(1100);
   expect(screen.getByTestId('field-departure-toast')).toBeInTheDocument();
-  await advance(5000);
+  await advance(15000);
+  const before=fixture.post.mock.calls.length;
+  fireEvent.click(within(screen.getByTestId('field-departure-toast')).getByRole('button',{name:'Still here'}));
   expect(screen.queryByTestId('field-departure-toast')).toBeNull();
+  expect(fixture.post).toHaveBeenCalledTimes(before);
 
   fixture.track.visible=false;
   const lower=fixture.addTrack(sighting('lower-again',cards[1].cardId));
@@ -1228,7 +1270,7 @@ describe('a field update that did not save',()=>{
   }finally{vi.useRealTimers();noteReachable();fixture.dispose();}
  });
 });
-it.each(['Undo','Retry field update'])('shows the %s notice ahead of a proxy clash',async notice=>{
+it.each(['Undo','Retry field update'])('keeps %s available alongside an actionable proxy clash',async notice=>{
  const proxy={ref:'given',cardId:cards[0].passcode,name:cards[0].name,ownerSeat:1,zone:'monster',slot:4,faceUp:true,position:'attack'} as const;
  const fixture=await typedWatcherFixture(cards[0],'M2',[proxy],'placed',undefined,async()=>{if(notice==='Retry field update')return false;});
  try{
@@ -1243,8 +1285,12 @@ it.each(['Undo','Retry field update'])('shows the %s notice ahead of a proxy cla
   const clashing=fixture.addTrack({id:'clashing',zone:'M4'});
   await fixture.emit({track:{...clashing}});
   expect(screen.getByRole('button',{name:notice})).toBeInTheDocument();
+  const clash=screen.getByTestId('proxy-clash');
+  expect(clash.parentElement).toHaveAttribute('data-notice-prompt',expect.stringContaining('Proxy'));
+  expect(screen.getByTestId('field-watcher-status')).toHaveTextContent(notice==='Undo'?'1 card needs you':'2 cards need you');
+  fireEvent.click(within(clash).getByRole('button',{name:'Leave it (marker)'}));
   expect(screen.queryByTestId('proxy-clash')).toBeNull();
-  expect(screen.getByTestId('field-watcher-status')).toHaveTextContent('1 card needs you');
+  expect(screen.getByRole('button',{name:notice})).toBeEnabled();
  }finally{fixture.dispose();}
 });
 

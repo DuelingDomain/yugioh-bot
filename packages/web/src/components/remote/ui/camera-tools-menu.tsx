@@ -12,6 +12,8 @@ import { useTapRescanState, useTapRescanAvailable } from "./tap-preread";
 import type { ScanAdvice } from "@/lib/remote/scan-advice";
 import { feedTool } from "./feed";
 import { Icon } from "./icons";
+import type { FeedRotation } from "@/lib/remote/feed-rotation";
+import type { useCompanionCamera } from "./companion-camera";
 import { useVideoHub } from "./video-hub";
 import { Row } from "./zone-actions";
 import s from "./remote-ui.module.css";
@@ -19,6 +21,8 @@ import s from "./remote-ui.module.css";
 /** What my own camera needs from the table: the room (my seat and the recording flag), the admin gate and the camera-off action. Used by the camera menu and the Settings drawer. */
 export type CameraMenuSetup = {
   room: RemoteRoom; isAdmin: boolean; /** The admin has the training-set collection on: field diagnostics are being saved. */ collecting: boolean;
+  rotation?: FeedRotation;
+  companion?: ReturnType<typeof useCompanionCamera>;
   onFeedbackPref: (pref: FeedbackPreference) => void; onCameraOff: () => void;
 };
 
@@ -27,12 +31,20 @@ const Group = ({ label, children }: { label: string; children: React.ReactNode }
 /** My camera in the menu: turn it on or off, and retry a failed video. Which camera, my side of the image and the rest are in the Settings drawer. */
 function MyCameraGroup({ setup, close }: { setup: CameraMenuSetup; close: () => void }) {
   const hub = useVideoHub(), grid = useZoneGrid();
-  const phone = hub.phones.some(item => item.seat === setup.room.mySeat);
-  const mine = grid.ownSeat === setup.room.mySeat || setup.room.mySeat >= 0;
+  const phone = hub.phones.some(item => item.seat === setup.room.mySeat && item.kind !== "desktop");
+  const { rotation, room } = setup;
+  const browser = phone && hub.cameraOn ? undefined : setup.companion;
+  const mine = grid.ownSeat === room.mySeat || room.mySeat >= 0;
+  const busy = browser ? browser.busy : hub.starting;
   return <Group label="Camera">
-    {!hub.cameraOn && mine ? <Row icon="cam" primary disabled={hub.starting} data-testid="camera-on-menu" sub={hub.starting ? "Starting the camera..." : undefined} onClick={() => { close(); void (hub.manual(setup.room.mySeat) ? hub.useWebcam() : hub.enableCamera()); }}>Turn camera on</Row> : null}
-    {hub.sendFailed ? <Row icon="refresh" data-testid="retry-video" onClick={() => { hub.retryVideo(); }}>Retry video</Row> : null}
-    {hub.cameraOn ? <Row icon="camoff" data-testid="camera-off" onClick={() => { close(); setup.onCameraOff(); }}>{phone ? "Leave table video" : "Camera off"}</Row> : null}
+    {mine && !(browser ? browser.live : hub.cameraOn) ? <Row icon="cam" primary disabled={busy} data-testid="camera-on-menu" sub={busy ? "Starting the camera..." : undefined}
+      onClick={() => { close(); void (browser ? browser.open() : hub.manual(room.mySeat) ? hub.useWebcam() : hub.enableCamera()); }}>
+      {browser?.pair || browser?.opened ? "Open camera again" : "Turn camera on"}
+    </Row> : null}
+    {!browser && hub.sendFailed ? <Row icon="refresh" data-testid="retry-video" onClick={() => { hub.retryVideo(); }}>Retry video</Row> : null}
+    {(browser ? browser.pair : hub.cameraOn) ? <Row icon="camoff" disabled={browser?.busy} data-testid="camera-off"
+      onClick={() => { close(); if (browser) void browser.stop(); else setup.onCameraOff(); }}>{phone ? "Leave table video" : "Camera off"}</Row> : null}
+    {rotation ? <Row icon="turn" aria-pressed={rotation.rotated} data-testid="camera-rotate" onClick={() => { close(); rotation.toggle(); }}>Rotate 180°</Row> : null}
   </Group>;
 }
 
