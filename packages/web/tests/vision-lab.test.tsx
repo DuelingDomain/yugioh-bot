@@ -437,7 +437,7 @@ describe('field calibration modal',()=>{
     const detect=vi.fn(async(frame:HTMLCanvasElement)=>{expect([frame.width,frame.height]).toEqual([1280,720]);return markers;});
     const capture=vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,fixture');
     function Guided({seat='guided-seat',device='camera-a'}:{seat?:string;device?:string}){
-      const watch=useFieldWatcher({owner:true,active:true,seatKey:seat,deviceKey:device,create,onEvent:()=>{}}),[open,setOpen]=React.useState(false);
+      const watch=useFieldWatcher({overlay:'lab',owner:true,active:true,seatKey:seat,deviceKey:device,create,onEvent:()=>{}}),[open,setOpen]=React.useState(false);
       return <><button onClick={()=>setOpen(true)}>Recalibrate</button><output data-testid="saved-grid">{JSON.stringify(watch.calibration)}</output>{watch.calibrationNeeded||open?<FieldCalibrationControl video={video} initialCalibration={watch.calibration} detectCalibrationCards={detect} onSave={grid=>{watch.setCalibration(grid);setOpen(false);}} onCancel={()=>{if(!watch.calibration)watch.setEnabled(false);setOpen(false);}}/>:null}</>;
     }
     try{
@@ -477,14 +477,13 @@ describe('field watcher presentation',()=>{
   it('uses feed toolbar slots and shows one announced body prompt with a readable zone',async()=>{
     const {FieldWatcherUI}=await import('../src/components/remote/field-watcher-ui');
     const host=document.createElement('div');host.innerHTML='<span data-field-watcher-status-slot></span><div data-feed-toolbar><span data-field-watcher-controls></span></div>';document.body.append(host);
-    const choose=vi.fn(),dismiss=vi.fn(),enable=vi.fn(),calibrate=vi.fn();
+    const choose=vi.fn(),dismiss=vi.fn();
     const prompts=[{id:'first',zone:'M2',candidates:[{id:'46986414',label:'Dark Magician'}]},{id:'second',zone:'S4',candidates:[{id:'83764718',label:'Monster Reborn'}]},{id:'third',zone:'EMZ1',candidates:[]}];
     try{
-      const ui=(enabled:boolean)=><FieldWatcherUI host={host} enabled={enabled} statusLabel={enabled?"Watching field":"Tap to identify"} calibrated={false} calibrationDisabled={false} onEnabledChange={enable} onCalibrate={calibrate} prompts={enabled?prompts:[]} pending={false} onChoose={choose} onDismiss={dismiss}/>;
+      const ui=(enabled:boolean)=><FieldWatcherUI host={host} enabled={enabled} statusLabel={enabled?"Watching field":"Tap to identify"} prompts={enabled?prompts:[]} pending={false} onChoose={choose} onDismiss={dismiss}/>;
       const view=render(ui(true));
-      expect(screen.getByTestId('detection-advanced')).not.toHaveAttribute('open');
-      fireEvent.click(within(screen.getByTestId('detection-advanced')).getByText('Advanced'));
-      expect(host.querySelector('[data-field-watcher-controls]')).toContainElement(screen.getByRole('checkbox',{name:'Auto-detect cards'}));
+      expect(host.querySelector('[data-field-watcher-controls]')).toBeEmptyDOMElement();
+      expect(screen.queryByText(/Set up playmat zones|Recalibrate/)).toBeNull();
       expect(host.querySelector('[data-field-watcher-status-slot]')).toContainElement(screen.getByTestId('field-watcher-status'));
       expect(screen.getAllByTestId('field-watcher-prompt')).toHaveLength(1);
       const prompt=screen.getByTestId('field-watcher-prompt');expect(host).not.toContainElement(prompt);
@@ -493,8 +492,6 @@ describe('field watcher presentation',()=>{
       expect(screen.queryByRole('button',{name:'Monster Reborn'})).toBeNull();
       fireEvent.click(within(prompt).getByRole('button',{name:'Dark Magician'}));expect(choose).toHaveBeenCalledWith('first','46986414');
       fireEvent.click(within(prompt).getByRole('button',{name:'Dismiss'}));expect(dismiss).toHaveBeenCalledWith('first');
-      fireEvent.click(screen.getByRole('checkbox',{name:'Auto-detect cards'}));expect(enable).toHaveBeenCalledWith(false);
-      fireEvent.click(screen.getByRole('button',{name:'Set up playmat zones'}));expect(calibrate).toHaveBeenCalledOnce();
       view.rerender(ui(false));expect(screen.queryByRole('button',{name:/playmat zones|calibrate/i})).toBeNull();
       // The Command Deck has no slot under the camera: the pill goes to the stage and says that Auto-detect is off.
       const deck=document.createElement('div');deck.setAttribute('data-cd-watcher-status','');document.body.append(deck);
@@ -508,8 +505,8 @@ describe('field watcher presentation',()=>{
     const {FieldWatcherUI}=await import('../src/components/remote/field-watcher-ui');
     const host=document.createElement('div');host.innerHTML='<span data-field-watcher-status-slot></span><div data-feed-toolbar><span data-field-watcher-controls></span></div>';document.body.append(host);
     try{
-      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" calibrated calibrationDisabled onEnabledChange={()=>{}} onCalibrate={()=>{}} prompts={[{id:'first',zone:'GY',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending onChoose={()=>{}} onDismiss={()=>{}}/>);
-      expect(screen.getByRole('button',{name:'Recalibrate'})).toBeDisabled();
+      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" prompts={[{id:'first',zone:'GY',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending onChoose={()=>{}} onDismiss={()=>{}}/>);
+      expect(screen.queryByRole('button',{name:'Recalibrate'})).toBeNull();
       const prompt=screen.getByTestId('field-watcher-prompt');expect(prompt).toHaveAttribute('aria-busy','true');
       for(const button of within(prompt).getAllByRole('button'))expect(button).toBeDisabled();
     }finally{host.remove();}
@@ -523,7 +520,7 @@ describe('field watcher presentation',()=>{
       return {...bounds,x:bounds.left,y:bounds.top,right:bounds.left+bounds.width,bottom:bounds.top+bounds.height,toJSON:()=>({})};
     });
     try{
-      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" calibrated calibrationDisabled={false} onEnabledChange={()=>{}} onCalibrate={()=>{}} prompts={[{id:'bottom',zone:'S5',quad:[{x:.8,y:.7},{x:.9,y:.7},{x:.9,y:.99},{x:.8,y:.99}],candidates:cards.map(card=>({id:card.cardId,label:card.name}))}]} pending={false} onChoose={()=>{}} onDismiss={()=>{}}/>);
+      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" prompts={[{id:'bottom',zone:'S5',quad:[{x:.8,y:.7},{x:.9,y:.7},{x:.9,y:.99},{x:.8,y:.99}],candidates:cards.map(card=>({id:card.cardId,label:card.name}))}]} pending={false} onChoose={()=>{}} onDismiss={()=>{}}/>);
       const prompt=screen.getByTestId('field-watcher-prompt'),top=Number.parseFloat(prompt.style.top),left=Number.parseFloat(prompt.style.left);
       expect(host).not.toContainElement(prompt);expect(top).toBeGreaterThanOrEqual(8);expect(top+330).toBeLessThanOrEqual(392);
       expect(left).toBeGreaterThanOrEqual(8);expect(left+300).toBeLessThanOrEqual(632);
@@ -538,7 +535,7 @@ describe('field watcher presentation',()=>{
       return {...bounds,x:bounds.left,y:bounds.top,right:bounds.left+bounds.width,bottom:bounds.top+bounds.height,toJSON:()=>({})};
     });
     try{
-      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" calibrated calibrationDisabled={false} onEnabledChange={()=>{}} onCalibrate={()=>{}} prompts={[]} pending={false} onChoose={()=>{}} onDismiss={()=>{}} noticeTestId="departure-ui" notice={<>Card left the field <button type="button">GY</button><button type="button">Undo</button></>}/>);
+      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" prompts={[]} pending={false} onChoose={()=>{}} onDismiss={()=>{}} noticeTestId="departure-ui" notice={<>Card left the field <button type="button">GY</button><button type="button">Undo</button></>}/>);
       const notice=screen.getByTestId('departure-ui');expect(host).not.toContainElement(notice);
       expect(Number.parseFloat(notice.style.top)+72).toBeLessThanOrEqual(292);
       expect(within(notice).getByRole('button',{name:'Undo'})).toBeEnabled();
@@ -596,11 +593,11 @@ it('automatic zone proposals draw defense cards in the existing main, spell and 
     view.unmount();
   }
 });
-it('the watcher starts only for the active camera owner after an explicit opt-in',async()=>{
+it('the watcher starts only for the active camera owner with Auto-detect on',async()=>{
   localStorage.clear();localStorage.setItem('dd-field-watcher:v1:test-seat',JSON.stringify({calibration:{version:1,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'bottom',mirrored:false}}}));const create=vi.fn(async()=>null),onEvent=vi.fn();
-  const hook=renderHook(({owner})=>useFieldWatcher({owner,active:true,playerId:101,seatKey:'test-seat',sourceKey:'camera',create,onEvent}),{initialProps:{owner:false}});
-  expect(hook.result.current.enabled).toBe(false);
-  act(()=>hook.result.current.setEnabled(true));expect(create).not.toHaveBeenCalled();
+  const hook=renderHook(({owner})=>useFieldWatcher({overlay:'lab',owner,active:true,playerId:101,seatKey:'test-seat',sourceKey:'camera',create,onEvent}),{initialProps:{owner:false}});
+  expect(hook.result.current.enabled).toBe(true);
+  expect(create).not.toHaveBeenCalled();
   hook.rerender({owner:true});await waitFor(()=>expect(create).toHaveBeenCalledOnce());
   act(()=>hook.result.current.setEnabled(false));
   hook.unmount();const again=renderHook(()=>useFieldWatcher({owner:true,active:true,playerId:101,seatKey:'test-seat',create,onEvent}));await act(async()=>undefined);
@@ -609,19 +606,19 @@ it('the watcher starts only for the active camera owner after an explicit opt-in
 it('restores detection across tables and seats for the same player',async()=>{
   const {stateMode,ownDetectionMode}=await import('../src/lib/remote/tournament-detection');
   const options={owner:false,active:true,playerId:101,seatKey:'t-seat',create:vi.fn(async()=>null),onEvent:vi.fn()};
-  const hook=renderHook(()=>useFieldWatcher(options));expect(hook.result.current.enabled).toBe(false);
-  act(()=>hook.result.current.setEnabled(true));
+  const hook=renderHook(()=>useFieldWatcher(options));expect(hook.result.current.enabled).toBe(true);
+  act(()=>hook.result.current.setEnabled(false));
   hook.unmount();
   const next=renderHook(()=>useFieldWatcher({...options,duelKey:'new-table',seatKey:'different-seat'}));
-  expect(next.result.current.enabled).toBe(true);next.unmount();
+  expect(next.result.current.enabled).toBe(false);next.unmount();
   const other=renderHook(()=>useFieldWatcher({...options,playerId:102}));
-  expect(other.result.current.enabled).toBe(false);other.unmount();
+  expect(other.result.current.enabled).toBe(true);other.unmount();
   expect([stateMode({detection:{0:{mode:'tap',at:1}}},0),stateMode({detection:{}},1),stateMode({},0)]).toEqual(['tap',undefined,undefined]);
   expect([ownDetectionMode({ownsSource:true,cameraOn:true,enabled:true}),ownDetectionMode({ownsSource:true,cameraOn:true,enabled:false}),ownDetectionMode({ownsSource:true,cameraOn:false,enabled:true}),ownDetectionMode({ownsSource:false,cameraOn:true,enabled:true})]).toEqual(['auto','tap','manual','manual']);localStorage.clear();
 });
 it('the watcher hook discards resource setup that resolves after unmount',async()=>{
   localStorage.clear();localStorage.setItem('dd-remote-tap-offer:v1:local','keep');localStorage.setItem('dd-field-watcher:v1:late-seat',JSON.stringify({calibration:{version:1,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'bottom',mirrored:false}}}));const ready=deferred<null>(),create=vi.fn(()=>ready.promise);
-  const hook=renderHook(()=>useFieldWatcher({owner:true,active:true,seatKey:'late-seat',create,onEvent:vi.fn()}));await waitFor(()=>expect(create).toHaveBeenCalledOnce());
+  const hook=renderHook(()=>useFieldWatcher({overlay:'lab',owner:true,active:true,seatKey:'late-seat',create,onEvent:vi.fn()}));await waitFor(()=>expect(create).toHaveBeenCalledOnce());
   hook.unmount();await act(async()=>{ready.resolve(null);await ready.promise;});localStorage.clear();
 });
 
@@ -637,7 +634,7 @@ vi.mock('../src/lib/remote/use-field-watcher',async importOriginal=>{
   if(!state.fieldWatch)return original.useFieldWatcher(options);
   const fixture=state.fieldWatch;fixture.onEvent=options.onEvent;
   react.useEffect(()=>{void options.create().then(config=>{fixture.config=config;fixture.ready=true;});},[]);
-  return {...fixture.watch,getTracks:()=>fixture.watch.snapshot.tracks};
+  return {...fixture.watch,tracking:fixture.watch.enabled,zonesReady:true,getTracks:()=>fixture.watch.snapshot.tracks};
  }};
 });
 
@@ -1454,6 +1451,16 @@ async function readRestart(known:()=>any[],outlines:DetectedQuad[],winner:(card:
  const events:any[]=[];reader.subscribe(event=>events.push(event));try{for(let i=0;i<12;i++){at+=333;await reader.tick();}return {events,recognize};}finally{reader.dispose();}
 }
 describe('typed watcher zone projection',()=>{
+ it('places a plain monster seen in S4 directly in M4 without asking',async()=>{
+  const fixture=await typedWatcherFixture(cards[0],'S4');
+  try{
+   await fixture.emit();
+   await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());
+   expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({zone:'monster',slot:4})]);
+   expect(fixture.known()[0].zone).toBe('S4');
+   expect(screen.queryByTestId('monster-in-st')).toBeNull();
+  }finally{fixture.dispose();}
+ });
  it.each([false,true])('requires confirmation of a Field Spell replacement unless the old cell was seen empty (empty: %s)',async empty=>{
   const old={ref:'confirmed-field',cardId:76375913,name:'Perfect Toon World',zone:'field',faceUp:true,position:'attack',identityConfirmed:{seat:0,zone:'field'}};
   const fixture=await typedWatcherFixture(zoneEntries[1],'FIELD',[old]);

@@ -24,7 +24,7 @@ it("keeps one player's whole setup and gives nothing to another player", () => {
   expect(setup.cameras["cam-a"].rotated180).toBe(true);
   expect(setup.cameras["cam-a"].zones[0].aspect).toBeCloseTo(16 / 9);
   expect(readDuelcamSetup(7)).toBe(setup);
-  expect(readDuelcamSetup(8)).toMatchObject({ camera: null, cameras: {}, autoDetect: false, duelcamSetupCompleted: false });
+  expect(readDuelcamSetup(8)).toMatchObject({ camera: null, cameras: {}, autoDetect: true, duelcamSetupCompleted: false });
 });
 
 it("brings the zones back at another table and server, one set per picture shape", () => {

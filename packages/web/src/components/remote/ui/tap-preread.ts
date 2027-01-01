@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { TwinCard } from "@yugidraft/shared/remote";
 import { createFieldAnalyzer, createTapPreread, fieldCenter, hitTestQuad, tapFieldPresence, type DetectedQuad, type FieldCalibration, type FieldFormat } from "@yugidraft/vision";
+import { createSlowWatch } from "@/lib/remote/tap-offer";
 import { visionPaceFactor } from "@/lib/remote/send-health-store";
 import { loadCards, warmCardArt } from "./catalog";
 import { detectCards, readerBusy, runUntilAbort, type PeekAnswer, type ReadCard } from "./recognizer";
@@ -25,6 +26,7 @@ export function onTapFieldDeparture(listener: (event: Observation) => void) {
 
 type CardOrigin = Pick<TwinCard, "ref" | "zone" | "slot" | "faceUp">;
 type Identity = { cardId: number; name: string };
+export type LocalRead = Identity & { quad: Pt[] };
 type Capture = (quad: Pt[]) => ((card: CardOrigin) => void) | undefined;
 const captures = new Map<string, Capture>();
 const scopeKey = (scope: string, seat: number) => `${scope}:${seat}`;
@@ -99,11 +101,18 @@ export function watchTapFeed(options: {
   capture(): HTMLCanvasElement | null;
   format: FieldFormat;
   calibration?: FieldCalibration;
+  /** Position-free Auto. Exposes only live reads and never binds to a twin. */
+  local?: { seat: number; onReads(reads: LocalRead[]): void; onSlow(): void };
   field?: { scope: string; seat: number; current(ref: string): CardOrigin | undefined; recover(point: Pt, identity: Identity): CardOrigin | undefined };
   tracked(point: Pt): boolean;
   peek(frame: HTMLCanvasElement, card: ReadCard, signal: AbortSignal): Promise<PeekAnswer>;
 }) {
-  const { video, field } = options;
+  const { video, local } = options;
+  const field = local ? undefined : options.field;
+  const seat = local?.seat ?? field?.seat;
+  const calibration = local ? undefined : options.calibration;
+  const slow = createSlowWatch();
+  let passes = 0;
   const key = field && scopeKey(field.scope, field.seat);
   const stop = new AbortController();
   const analyze = createFieldAnalyzer();
@@ -116,6 +125,22 @@ export function watchTapFeed(options: {
   let rescanWaiting = false;
   const feed: Feed = { nextAt: 0, tick };
 
+  // The tracker owns identity and freshness. Keep references only to successful
+  // reads and verify them with the same live pixel check used for a click.
+  type Track = NonNullable<ReturnType<NonNullable<typeof tracker>["next"]>>;
+  const named = new Set<Track>();
+  let published = "";
+  function publish(frame?: NonNullable<typeof lastFrame>) {
+    if (!local) return;
+    const reads: LocalRead[] = [];
+    for (const track of named) {
+      if (!frame || !track.identity) { named.delete(track); continue; }
+      if (tracker?.hit(fieldCenter(track.card), frame) === track) reads.push({ ...track.identity, quad: track.card.quad });
+    }
+    const key = JSON.stringify(reads);
+    if (published !== key) { published = key; local.onReads(reads); }
+  }
+
   function deferRetry(timedOut?: boolean) {
     if (timedOut) retryAfterTimeout = performance.now() + TIMEOUT_RETRY_MS;
     else retryAt = performance.now() + RETRY_MS;
@@ -125,7 +150,8 @@ export function watchTapFeed(options: {
     const size = video.videoWidth && video.videoHeight ? `${video.videoWidth}x${video.videoHeight}` : "";
     if (size !== scope) {
       scope = size;
-      tracker = size ? createTapPreread(options.calibration, options.format) : undefined;
+      publish();
+      tracker = size ? createTapPreread(calibration, options.format) : undefined;
       analyze.reset(); observed.clear();
       lastVideoTime = -1;
       lastSample = -Infinity;
@@ -232,9 +258,13 @@ export function watchTapFeed(options: {
     const current = tracker;
     if (!current) return;
     const pixels = sampleNewFrame(at);
-    if (!pixels) return;
+    if (!pixels) {
+      if (at - lastSample > 1000 && named.size) publish();
+      return;
+    }
     observe(pixels, at);
     const scan = current.sample(pixels, at);
+    if (named.size) publish(pixels);
     const next = current.next(card => options.tracked(fieldCenter(card)));
     if (!observed.size && (next || scan || (pixels.scene?.sinceMark ?? 0) > 2)) feed.nextAt = at + ACTIVE_SAMPLE_MS * pace;
     if ((!next && !scan) || jobRunning || readerBusy() || at < Math.max(nextJobAt, retryAt, retryAfterTimeout)) return;
@@ -257,6 +287,7 @@ export function watchTapFeed(options: {
           ? { cardId: peek.cardId, name: peek.name ?? `Card ${peek.cardId}` } : undefined;
         current.finish(next, identity);
         if (identity) {
+          if (local) { named.add(next); publish(latest); }
           void loadCards([identity.cardId], { preload: true });
           warmCardArt([identity.cardId], ["full"]);
         }
@@ -267,13 +298,23 @@ export function watchTapFeed(options: {
       } else {
         const bitmap = await createImageBitmap(canvas);
         if (signal.aborted || document.hidden || readerBusy()) { bitmap.close(); return; }
+        const started = performance.now();
         const found = await detectCards(bitmap, { shadowPass: false }, signal);
         signal.throwIfAborted();
         syncFrameSize();
         if (document.hidden || current !== tracker) return;
+        if (local) {
+          const ended = performance.now();
+          slow.see(ended, { samples: ++passes, detectorMs: ended - started });
+          if (slow.slow(ended)) { local.onSlow(); return; }
+        }
         if (found.status !== "ready") { deferRetry(found.timedOut); return; }
         pixels.scene?.mark();
         current.sample(pixels, at, found.cards);
+        // A new outline set drops tracks that disappeared, even if their old
+        // pixels happen to match again later.
+        for (const track of named) if (!found.cards.some(card => card === track.card)) named.delete(track);
+        publish(pixels);
       }
     }).catch(() => { retryAt = performance.now() + RETRY_MS; }).finally(() => { jobRunning = false; if (scanPass) { rescanWaiting = false; endRescan(); } });
   }
@@ -281,8 +322,9 @@ export function watchTapFeed(options: {
   /** Tap Rescan: a fresh tracker, no cached frame, and no wait before the next detection job. */
   function rescan() {
     rescanWaiting = true;
+    publish();
     syncFrameSize();
-    tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
+    tracker = scope ? createTapPreread(calibration, options.format) : undefined;
     analyze.reset();
     lastVideoTime = -1; lastSample = -Infinity; lastFrame = undefined;
     retryAt = -Infinity; retryAfterTimeout = -Infinity; nextJobAt = -Infinity;
@@ -290,7 +332,8 @@ export function watchTapFeed(options: {
   }
   const visibility = () => {
     if (!document.hidden) return;
-    tracker = scope ? createTapPreread(options.calibration, options.format) : undefined;
+    publish();
+    tracker = scope ? createTapPreread(calibration, options.format) : undefined;
     analyze.reset();
     lastSample = -Infinity;
     lastFrame = undefined;
@@ -298,7 +341,7 @@ export function watchTapFeed(options: {
   };
   document.addEventListener("visibilitychange", visibility);
   if (key) captures.set(key, capture);
-  if (field) { rescanners.set(field.seat, rescan); notifyRescan(); }
+  if (seat !== undefined) { rescanners.set(seat, rescan); notifyRescan(); }
   feeds.add(feed);
   schedule();
 
@@ -312,7 +355,7 @@ export function watchTapFeed(options: {
       const track = tracker.hit(point, pixels);
       if (track?.identity) {
         const current = tracker;
-        return { card: track.card, identity: track.identity, invalidate: () => current.finish(track) };
+        return { card: track.card, identity: track.identity, invalidate: () => { current.finish(track); if (current === tracker) publish(pixels); } };
       }
       const bindings = [...observed.values()];
       const bound = bindings[hitTestQuad(bindings.map(entry => entry.card), point)];
@@ -326,7 +369,7 @@ export function watchTapFeed(options: {
     stop() {
       stop.abort();
       if (key && captures.get(key) === capture) captures.delete(key);
-      if (field && rescanners.get(field.seat) === rescan) { rescanners.delete(field.seat); notifyRescan(); }
+      if (seat !== undefined && rescanners.get(seat) === rescan) { rescanners.delete(seat); notifyRescan(); }
       feeds.delete(feed);
       if (!feeds.size) nextJobAt = -Infinity;
       schedule();

@@ -1,13 +1,10 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { turnCalibration, turnPoint } from "@/lib/remote/feed-rotation";
 import { useFieldProfile, percentile, PROFILE_SEGMENTS } from "@/lib/remote/field-profile";
-import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, straddledZones, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
+import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper } from "@/lib/remote/zone-grid";
 import { cameraRates, trafficLine, type CameraRate, type CameraTraffic } from "@/lib/remote/video-stats";
-import { FieldOrientationSelect } from "../field-orientation";
-import { StageHintSlot } from "./command-deck/stage-hint-slot";
 import { useVideoHub } from "./video-hub";
 import { useRecognitionBackend } from "./recognition-backend";
 import { useSendHealth } from "@/lib/remote/send-health-store";
@@ -25,11 +22,10 @@ const inView = (p: { x: number; y: number }) => p.x > .01 && p.x < .99 && p.y > 
 /**
  * A skeleton playmat over one camera feed: thin outlines and small zone labels, drawn through the saved calibration.
  * It sits on the video's own box, so it follows every resize and every swap of the video with the field.
- * Shown by default (`visible`), also while auto-detect waits for my zones (a default grid). Off stays off.
+ * Until placement, the preview is only a drawing.
  * Another seat draws only the grid its owner shared.
- * With the grid off, only the "Move into one zone" hint stays: it helps recognition.
  */
-export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onControlsEnter, spectator, openZones }: { seat: number; box: Box | null; visible?:boolean; rotated?:boolean; onControlsEnter?:()=>void;
+export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, spectator, openZones }: { seat: number; box: Box | null; visible?:boolean; rotated?:boolean;
   /** Zones that take the next click (placing a token or a given card): they are marked on the grid. */ openZones?: readonly string[];
   /** A spectator has no video hub: it passes its own read of the shared calibration and the table format, and the grid fills the camera box. Geometry only. */
   spectator?: { format: FieldFormat; read: () => FieldCalibration | undefined } }) {
@@ -43,7 +39,7 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
     const refresh=()=>{const next=readCalibration?.(seat);setRemoteCalibration(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);};
     refresh();const timer=setInterval(refresh,500);return()=>clearInterval(timer);
   },[own,seat,readCalibration]);
-  const calibration = own ? grid.calibration : remoteCalibration;
+  const calibration = own ? grid.calibration ?? grid.preview : remoteCalibration;
   // Own feed: the shared rule (zones placed on the mat). Others: any grid the owner shares.
   const calibrated = own ? !!grid.placed : !!calibration;
   const gridFormat = spectator?.format ?? grid.format;
@@ -59,13 +55,6 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
   const activity = (!!useActivityTableSlot() || inActivity()) && !spectator;
   const skin = useMatOverlaySkin(), overlayOpacity = useMatOverlayOpacity();
   const occupied = useMemo(() => new Set(tracks.map(track => track.zone)), [tracks]);
-  const hintSlot = useContext(StageHintSlot);
-  // The setup prompt of this camera moves to the stage until the zones are set, so nothing covers a small picture.
-  const stagePrompt = hintSlot && own && visible && !calibration?.orientation && grid.setCalibration ? createPortal(<div className={s.zgstage} data-testid="stage-zone-prompt">
-    {activity ? null : <FieldOrientationSelect calibration={calibration} defaultSide={defaultSide} onChange={grid.setCalibration} />}
-    {grid.calibrate ? <button type="button" className={s.fzbtn} onClick={grid.calibrate}>Set up playmat zones</button> : null}
-  </div>, hintSlot) : null;
-
   // The zone where a card was just detected glows for a moment.
   const seen = useRef(new Map<string, string>()); const [glow, setGlow] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -78,26 +67,12 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
     return () => clearTimeout(timer);
   }, [tracks]);
 
-  const hints = useMemo(() => !calibrated ? [] : tracks.flatMap(track => {
-    const pair = straddledZones(track.quad, calibration!, cells); if (!pair) return [];
-    const quad = rotated ? track.quad.map(turnPoint) : track.quad;
-    const x = quad.reduce((sum, p) => sum + p.x, 0) / 4, top = Math.min(...quad.map(p => p.y));
-    return [{ id: track.id, pair, x, y: top }];
-  }).slice(0, 3), [tracks, calibrated, calibration, cells, rotated]);
-
-  if (!box && !spectator) return stagePrompt;
+  if (!visible || (!box && !spectator) || (!own && !calibration)) return null;
   const frame: CSSProperties = spectator ? { left: 0, top: 0, width: "100%", height: "100%" } : { left: box!.left, top: box!.top, width: box!.width, height: box!.height };
-  const straddle = hints.map(hint => <span key={hint.id} className={s.zghint} style={{ left: `${Math.min(88, Math.max(12, hint.x * 100))}%`, top: `${Math.max(4, hint.y * 100 - 3)}%` }}
-    data-testid="zone-straddle" title={`Across ${hint.pair[0]} and ${hint.pair[1]}`}>Move into one zone</span>);
-  // Another seat draws its grid only when its owner shared a calibration: a guessed grid would show zones that are not on their mat.
-  const drawn = own ? visible : visible && !!calibration;
-  if (!drawn) return <>{stagePrompt}{hints.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}</>;
   if (activity) return <>
-    {stagePrompt}
     <PharaohOverlaySvg projected={projected} matCorners={viewShown.corners} skin={skin} opacity={overlayOpacity}
       glow={glow} occupied={occupied} openZones={openZones} guess={!calibrated} frame={frame} className={s.zgrid}
       svgProps={{ "data-testid": "zone-grid", "data-calibrated": calibrated, "data-seat": seat }} />
-    {straddle.length ? <div className={s.zglabels} style={frame} aria-hidden="true">{straddle}</div> : null}
   </>;
   return <>
     <svg className={s.zgrid} style={frame} viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true" data-testid="zone-grid" data-calibrated={calibrated} data-seat={seat}>
@@ -107,14 +82,8 @@ export function ZoneGridOverlay({ seat, box, visible=true, rotated=false, onCont
     <div className={s.zglabels} style={frame} aria-hidden="true">
       {projected.filter(({ center }) => inView(center)).map(({ cell, center }) =>
         <span key={cell.zone} style={{ left: `${center.x * 100}%`, top: `${center.y * 100}%` }} data-glow={!!glow[cell.zone]} data-open={openZones?.includes(cell.zone) || undefined}>{cell.label}</span>)}
-      {straddle}
 
     </div>
-    {stagePrompt}
-    {own&&box&&grid.setCalibration&&!hintSlot?<div className={s.zgcontrols} style={{left:box.left+5,top:box.top+33,padding:3,maxWidth:Math.max(0,box.width-10)}}>
-      <FieldOrientationSelect calibration={calibration} defaultSide={defaultSide} onChange={grid.setCalibration} onPointerEnter={onControlsEnter}/>
-      {/* Calibrate zones lives in the bar under the feed, one button for both states. */}
-    </div>:null}
   </>;
 }
 

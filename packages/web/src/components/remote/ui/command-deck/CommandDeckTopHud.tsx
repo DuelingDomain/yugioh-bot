@@ -46,6 +46,7 @@ export type CommandDeckTopHudProps = {
   onLog: (el: HTMLElement) => void;
   settingsOpen: boolean;
   onSettings?: (el: HTMLElement) => void;
+  detection?: { autoDetect: boolean; set(on: boolean): void };
   zones?: { on: boolean; onToggle: () => void; testId?: string };
   give?: { active: boolean; onGive: () => void };
   /** 1v1 Virtual Field toggle (W); absent in practice and multi-seat tables. */
@@ -148,6 +149,7 @@ export function CommandDeckTopHud({
   onLog,
   settingsOpen,
   onSettings,
+  detection,
   zones,
   give,
   field,
@@ -267,6 +269,16 @@ export function CommandDeckTopHud({
           >
             <Icon name="swap" />
             <span className={cd.actionLabel}>Give Card</span>
+          </button>
+        ) : null}
+
+        {detection && !viewer ? (
+          <button type="button" className={cd.hudBtn} aria-label="Auto-detect" aria-pressed={detection.autoDetect}
+            data-testid="cd-auto-detect" title={detection.autoDetect ? "Reading face-up cards on your camera. Turn off to tap instead." : "Turn on automatic card reading for your camera."}
+            onClick={() => detection.set(!detection.autoDetect)}>
+            <Icon name="scan" />
+            <span className={cd.actionLabel}>Auto-detect</span>
+            <span>{detection.autoDetect ? "On" : "Off"}</span>
           </button>
         ) : null}
 

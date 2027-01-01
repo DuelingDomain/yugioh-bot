@@ -24,6 +24,7 @@ import { Feed } from '../src/components/remote/ui/feed';
 import * as videoHub from '../src/components/remote/ui/video-hub';
 import { publishOwnMat, setAutoPiles } from '../src/lib/remote/auto-piles';
 import { clearZoneGrid, currentZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference,writeGridPref } from '../src/lib/remote/zone-grid';
+import { saveFieldCalibration, DESKTOP_COMPANION_CAMERA_KEY } from '../src/lib/remote/use-field-watcher';
 import { createFieldCalibration, fieldZoneCells } from '@yugidraft/vision';
 import { useTokens } from '../src/components/remote/ui/token-ui';
 import { useLayers } from '../src/components/remote/ui/use-layers';
@@ -34,13 +35,22 @@ import { autoDetectOptedIn, readTapReason, saveTableTapChoice, saveTapChoice, ta
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }));
 
-it('defaults to Tap and restores only the signed-in player’s detection choice', () => {
-  expect(autoDetectOptedIn(4101)).toBe(false);
+it('defaults to Auto-detect and restores only the signed-in player’s detection choice', () => {
+  expect(autoDetectOptedIn(4101)).toBe(true);
   saveTapChoice('keep', 4101);
   expect(autoDetectOptedIn(4101)).toBe(true);
-  expect(autoDetectOptedIn(4102)).toBe(false);
+  expect(autoDetectOptedIn(4102)).toBe(true);
   saveTapChoice('switch', 4101);
   expect(autoDetectOptedIn(4101)).toBe(false);
+});
+
+it('retries an old automatic fallback once and remembers a new slow fallback', () => {
+  localStorage.setItem('dd-remote-tap-offer:v1:4106', 'switch');
+  localStorage.setItem('dd-remote-tap-reason:v1:4106', 'slow');
+  expect(autoDetectOptedIn(4106)).toBe(true);
+  saveTapChoice('switch', 4106, 'slow');
+  expect(autoDetectOptedIn(4106)).toBe(false);
+  expect(readTapReason(4106)).toBe('slow');
 });
 
 it('keeps detection changes at a tournament table out of the personal preference', () => {
@@ -64,7 +74,7 @@ it.each([null, 'switch'] as const)('migrates the global detection choice once wi
     expect(autoDetectOptedIn(4103)).toBe(saved === null);
     expect(localStorage.getItem(player)).toBe(saved ?? 'keep');
     expect(localStorage.getItem(legacy)).toBeNull();
-    expect(autoDetectOptedIn(4104)).toBe(false);
+    expect(autoDetectOptedIn(4104)).toBe(true);
   } finally {
     localStorage.removeItem(legacy);
     localStorage.removeItem(player);
@@ -468,7 +478,7 @@ it('several departures remain separately correctable after the toast window, wit
 it('uncertainty stays on its zone when ignored, with explicit choices and no automatic acceptance', () => {
   vi.useFakeTimers();const host=document.createElement('div'),field=document.createElement('div');field.dataset.testid='field-0';field.innerHTML='<div data-zone="m2"></div>';document.body.append(host,field);
   const choose=vi.fn(),wrong=vi.fn(),reject=vi.fn();
-  try { render(<FieldWatcherUI keepUnresolved zoneSeat={0} host={host} enabled onEnabledChange={()=>{}} statusLabel="Watching" calibrated calibrationDisabled={false} onCalibrate={()=>{}} prompts={[{id:'outline',zone:'M2',title:'Card here?',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending={false} onChoose={choose} onDismiss={()=>{}} onWrong={wrong} onNotACard={reject}/>);
+  try { render(<FieldWatcherUI keepUnresolved zoneSeat={0} host={host} enabled statusLabel="Watching" prompts={[{id:'outline',zone:'M2',title:'Card here?',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending={false} onChoose={choose} onDismiss={()=>{}} onWrong={wrong} onNotACard={reject}/>);
     fireEvent.click(screen.getByRole('button',{name:'Later'}));expect(screen.getByTestId('field-unresolved')).toHaveTextContent('Unresolved (1)');
     act(()=>vi.advanceTimersByTime(30000));expect(choose).not.toHaveBeenCalled();const badge=screen.getByTestId('zone-uncertainty');expect(field).toContainElement(badge);expect(badge).toHaveAttribute('aria-expanded','false');
     const open=()=>{fireEvent.click(badge);return within(screen.getByTestId('zone-uncertainty-choices'));};
@@ -627,6 +637,7 @@ describe('remote table Tap reads', () => {
   afterEach(() => {
     cleanup();
     listeners.clear();
+    localStorage.clear();
     publishFieldScan({ seat: null, enabled: false, scanning: false, ready: false });
     vi.restoreAllMocks();
   });
@@ -640,10 +651,17 @@ describe('remote table Tap reads', () => {
   const setDetection = () => undefined;
   let departureClock = 0;
 
-  async function setup(tap: boolean, { detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false, viewer = false, watcherProps, phones } :
-    { detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean; watcherProps?: { suppressTapDepartures: boolean }; phones?: ReturnType<typeof videoHub.useVideoHub>['phones'] } = {}) {
+  async function setup(tap: boolean, { weak = false, detector = 0, reader = 0, write = 0, preread = false, departures = false, previous, fieldSwap = false, unsurePreread = false, viewer = false, watcherProps, phones } :
+    { weak?: boolean; detector?: number; reader?: number; write?: number | Promise<void>; preread?: boolean; departures?: boolean; previous?: RemoteActionProposal; fieldSwap?: boolean; unsurePreread?: boolean; viewer?: boolean; watcherProps?: { suppressTapDepartures: boolean }; phones?: ReturnType<typeof videoHub.useVideoHub>['phones'] } = {}) {
     vi.restoreAllMocks();
+    if (weak) vi.spyOn(navigator, "hardwareConcurrency", "get").mockReturnValue(2);
     let room = tapRoom();
+    if (departures && tap) {
+      saveTapChoice("switch", 1);
+      writeGridPref(true, true, 1);
+      saveFieldCalibration("tap-test:1:0", createFieldCalibration([{x:0,y:0},{x:1,y:1}], {playerSide:"bottom",mirrored:false}),
+        phones?.length ? DESKTOP_COMPANION_CAMERA_KEY : "", {placed:true});
+    }
     if (previous) room = applyTap(room, previous);
     room.lastEventAt = room.startedAt = Date.now();
     if (viewer) room = { ...room, mySeat: 1 };
@@ -961,6 +979,38 @@ describe('remote table Tap reads', () => {
       expect.objectContaining({ ref: first.state.seats[0].twin[0].ref, cardId: oldField.id, zone: "graveyard" }),
       expect.objectContaining({ cardId: newField.id, zone: "field" }),
     ]);
+  });
+
+  it("silently switches a weak camera owner to Tap without running a background scan", async () => {
+    const { peek } = await setup(false, { departures: true, preread: true, weak: true });
+    await waitFor(() => expect(readTapReason(1)).toBe("slow"));
+    expect(autoDetectOptedIn(1)).toBe(false);
+    expect(screen.queryByTestId("tap-identify-offer")).toBeNull();
+    expect(peek).not.toHaveBeenCalled();
+  });
+
+  it.each(["old zones hidden", "overlay without zones"])("reads and labels locally without board writes (%s)", async scenario => {
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout","performance"]});
+    vi.advanceTimersByTime(departureClock += 20_000);
+    if (scenario === "old zones hidden") {
+      saveFieldCalibration("tap-test:1:0", createFieldCalibration([{x:0,y:0},{x:.35,y:.35}], {playerSide:"bottom",mirrored:false}), "", {placed:true});
+    } else writeGridPref(true, true, 1);
+    const { area, post, takePaper, peek } = await setup(false, { preread: true, departures: true });
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await advance(2000);
+    expect(currentZoneGrid().calibration).toBeUndefined();
+    expect(screen.queryByText(/Set up playmat zones|Move into one zone|Calibrate zones/i)).toBeNull();
+    expect(screen.getByTestId("local-read-stats")).toHaveTextContent("2500/2100");
+    fireEvent.click(area, {clientX:640, clientY:360});
+    expect(screen.getByTestId("card-popover")).toHaveTextContent(card.name);
+    expect(read).not.toHaveBeenCalled();
+    await advance(6000);
+    expect(detect).toHaveBeenCalledOnce();
+    expect(peek).toHaveBeenCalledOnce();
+    takePaper();
+    await advance(1000);
+    expect(screen.queryByTestId("local-read-stats")).toBeNull();
+    expect(post.mock.calls.map(([action]) => action.type).filter(type => type !== "detection.mode")).toEqual([]);
   });
 
   it('drops and blocks quiet Tap departure lines while suppressed (virtual board off), and a desktop webcam faces me', async () => {

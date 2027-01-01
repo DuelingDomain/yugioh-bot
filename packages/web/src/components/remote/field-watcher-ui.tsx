@@ -18,8 +18,8 @@ export type FieldWatcherPrompt={
 export type FieldWatcherUIProps={
   changes?: readonly string[];onChanged?(zone:string):void;
   zoneSeat?:number;keepUnresolved?:boolean;onWrong?(promptId:string):void;onNotACard?(promptId:string):void;
-  host:HTMLElement|null;enabled:boolean;onEnabledChange(enabled:boolean):void;
-  statusLabel:string;statusTitle?:string;/** Something waits for the player: the chip is drawn loud, and with `onStatusAction` it is a button (open the notices, or resume). */attention?:boolean;onStatusAction?():void;statusExtra?:ReactNode;calibrated:boolean;calibrationDisabled:boolean;onCalibrate():void;
+  host:HTMLElement|null;enabled:boolean;
+  statusLabel:string;statusTitle?:string;/** Something waits for the player: the chip is drawn loud, and with `onStatusAction` it is a button (open the notices, or resume). */attention?:boolean;onStatusAction?():void;statusExtra?:ReactNode;
   prompts:readonly FieldWatcherPrompt[];pending:boolean;onChoose(promptId:string,cardId:string):void;onDismiss(promptId:string):void;
   pileDeck?:readonly number[];onPileChoose?(promptId:string,card:{cardId:number;name:string}):void;onPileOpen?(zone:PublicPile):void;
   notice?:ReactNode;noticeTestId?:string;
@@ -87,23 +87,23 @@ function ZonePrompt({prompt,first,zone,pending,onChoose,onWrong,onNotACard}:{pro
 const healthTone=(label:string):HealthTone=>/calibrate|choose your side|cpu guard|shape changed|scan field/i.test(label)?'warning':/camera off|reader off|tap to identify|auto-detect off|paused|preparing/i.test(label)?'off':'good';
 /** The words on the pill. "CPU guard" is a detail for the tooltip, and a long note with nothing to click keeps its first part. Something that waits for the player shows in full. */
 const pillLabel=(label:string,attention:boolean)=>attention||/^Paused/.test(label)?label:label.split(' · ')[0];
-const actionHint=(label:string)=>label.startsWith('Auto-detect paused')?'sync the board and resume':label.endsWith('Scan field')?'scan the field now':/set up zones|calibrate zones/i.test(label)?'set up playmat zones':'open the card notices';
+const actionHint=(label:string)=>label.startsWith('Auto-detect paused')?'sync the board and resume':label.endsWith('Scan field')?'scan the field now':'open the card notices';
 
 /** The one status pill of my own camera. Watcher, detector and card reader details are in its tooltip; `extra` (the REC notice) stays beside it. */
-function WatcherStatus({label,title,uncalibrated,attention,onAction,extra}:{label:string;title?:string;uncalibrated:boolean;attention:boolean;onAction?():void;extra?:ReactNode}) {
+function WatcherStatus({label,title,attention,onAction,extra}:{label:string;title?:string;attention:boolean;onAction?():void;extra?:ReactNode}) {
   const [slot,setSlot]=useState<HTMLElement|null>(null),[readerWarn,setReaderWarn]=useState(false);
   const context=useMemo(()=>({slot,onWarn:setReaderWarn}),[slot]);
   const tone=healthTone(label);
   return <div className={table.statusRow}>
     <HealthPill label={pillLabel(label,attention)} tone={tone==='good'&&readerWarn?'warning':tone} attention={attention} onAction={attention?onAction:undefined} live testId="field-watcher-status" tipTestId="field-watcher-details" slotRef={setSlot} details={<>
       {attention&&onAction?<p>Click to {actionHint(label)}.</p>:null}
-      <p>{label}</p>{title?<p>{title}</p>:null}{uncalibrated?<p>Calibrate zones for exact columns</p>:null}
+      <p>{label}</p>{title?<p>{title}</p>:null}
     </>}/>
     {extra?<HealthDetailContext.Provider value={context}><span className={table.statusExtra}>{extra}</span></HealthDetailContext.Provider>:null}
   </div>;
 }
 /** Feed watcher presentation, independent of recognition and table actions. */
-export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusTitle,statusExtra,attention,onStatusAction,calibrated,calibrationDisabled,onCalibrate,prompts,pending,onChoose,onDismiss,pileDeck=[],onPileChoose,onPileOpen,notice,noticeTestId,kept=[],onNoticeHold,dock,zoneSeat,keepUnresolved=false,onWrong,onNotACard,changes=[],onChanged}:FieldWatcherUIProps) {
+export function FieldWatcherUI({host,enabled,statusLabel,statusTitle,statusExtra,attention,onStatusAction,prompts,pending,onChoose,onDismiss,pileDeck=[],onPileChoose,onPileOpen,notice,noticeTestId,kept=[],onNoticeHold,dock,zoneSeat,keepUnresolved=false,onWrong,onNotACard,changes=[],onChanged}:FieldWatcherUIProps) {
   const [collapsed,setCollapsed]=useState<ReadonlySet<string>>(new Set());
   const visible=enabled?prompts:prompts.filter(p=>p.pile);
   const prompt=visible.find(p=>!collapsed.has(promptKey(p))),description=useId();
@@ -144,7 +144,6 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[host,dock,prompt?.id,anchorKey,hasNotice]);
   if(!host||typeof document==='undefined')return null;
-  const controls=host.querySelector('[data-field-watcher-controls]');
   // The Command Deck has no tag row under the camera: its status pill goes to a slot on the stage, clear of the small self-view.
   const deckStatus=document.querySelector('[data-cd-watcher-status]'),status=host.querySelector('[data-field-watcher-status-slot]')??deckStatus;
   return <>
@@ -161,14 +160,7 @@ export function FieldWatcherUI({host,enabled,onEnabledChange,statusLabel,statusT
       const first=p.candidates.find(c=>!c.disabled);
       return createPortal(<ZonePrompt prompt={p} first={first} zone={zoneName(p.zone)} pending={pending} onChoose={onChoose} onWrong={onWrong} onNotACard={onNotACard??onDismiss}/>,cell,p.id);
     }):null}
-    {controls?createPortal(<div className={s.controls} onClick={stop} onPointerDown={stop} onKeyDown={keepControlKey}>
-      <details data-testid="detection-advanced"><summary className={table.fzbtn}>Advanced</summary>
-        <label className={`${table.fzbtn} ${s.toggle}`}><input type="checkbox" checked={enabled} onChange={event=>onEnabledChange(event.target.checked)}/>Auto-detect cards</label>
-      </details>
-      {enabled && !calibrated ? <button type="button" className={s.chip} data-attention="" data-testid="calibrate-zones-callout" disabled={calibrationDisabled} onClick={onCalibrate} title="Place your playmat zones once so Auto-detect can read your field">Set up playmat zones</button>
-        : enabled ? <button type="button" className={table.fzbtn} disabled={calibrationDisabled} onClick={onCalibrate}>Recalibrate</button> : null}
-    </div>,controls):null}
-    {status?createPortal(<WatcherStatus label={status===deckStatus&&!enabled&&!attention?'Auto-detect off · tap to read':statusLabel} title={statusTitle} uncalibrated={enabled&&!calibrated} attention={!!attention} onAction={onStatusAction} extra={statusExtra}/>,status):null}
+    {status?createPortal(<WatcherStatus label={status===deckStatus&&!enabled&&!attention?'Auto-detect off · tap to read':statusLabel} title={statusTitle} attention={!!attention} onAction={onStatusAction} extra={statusExtra}/>,status):null}
     {createPortal(<div className={`${duelFontClasses} ${s.theme} ${s.announcement}`} role="status" aria-label="Card detection updates" aria-atomic="true">{prompt?`New card needs a choice in ${zoneName(prompt.zone)}. ${prompts.length>1?`${prompts.length-1} more waiting.`:''}`:''}</div>,document.body)}
     {prompt?createPortal(<div ref={bubble} className={`${duelFontClasses} ${s.theme} ${s.prompt} ${dock?s.docked:''}`} style={dock?undefined:promptStyle} role="group" tabIndex={prompt.pile?0:undefined} aria-label={prompt.title??'New card?'} aria-describedby={description} aria-busy={pending} data-testid="field-watcher-prompt" onClick={stop} onPointerDown={stop} onKeyDown={event=>{event.stopPropagation();if(event.key==='Enter'&&prompt.pile&&event.target===event.currentTarget&&!pending){event.preventDefault();event.currentTarget.querySelector<HTMLButtonElement>('[aria-keyshortcuts="Enter"]')?.click();}if(event.key==='Escape'&&!pending&&!prompt.presence){event.preventDefault();ignore(prompt.id);}}}>
       <header><strong>{prompt.title??'New card?'}</strong>{visible.length>1?<span className={s.queue}>+{visible.length-1} more</span>:null}</header>

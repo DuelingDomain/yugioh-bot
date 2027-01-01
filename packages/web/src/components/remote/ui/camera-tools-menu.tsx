@@ -73,15 +73,16 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
   const need = scan && scan.ready && !scan.scanning ? advice.reason : null;
   const tapOwn = useTapToIdentify(seat) && you;
   const tapState = useTapRescanState();
-  const tapBusy = tapOwn && tapState === "scanning", tapFeed = useTapRescanAvailable(seat);
-  const canScan = tapOwn ? tapFeed && !tapBusy : !!scan && scan.ready && !scan.scanning && !!scan.scan;
+  const localScan = tapOwn || (you && grid.ownSeat === seat && !!grid.localRead);
+  const tapBusy = localScan && tapState === "scanning", tapFeed = useTapRescanAvailable(seat);
+  const canScan = localScan ? tapFeed && !tapBusy : !!scan && scan.ready && !scan.scanning && !!scan.scan;
   const rescanBusy = tapBusy || !!scan?.scanning;
-  const rescanLabel = rescanBusy ? "Rescanning…" : tapOwn && tapState === "ready" ? "Ready" : "Rescan";
+  const rescanLabel = rescanBusy ? "Rescanning…" : localScan && tapState === "ready" ? "Ready" : "Rescan";
   const who = you ? "my" : `${name}'s`;
   const seatLive = !!hub.sourceFor(seat);
   const activityUi = !!useActivityTableSlot() || inActivity();
   // On the Command Deck my camera tools sit in the closed "Players" panel, so the answer to S and Shift+R also shows on the stage.
-  const deckSlot = you && (rescanBusy || (tapOwn && tapState === "ready")) && typeof document !== "undefined" ? document.querySelector("[data-cd-watcher-status]") : null;
+  const deckSlot = you && (rescanBusy || (localScan && tapState === "ready")) && typeof document !== "undefined" ? document.querySelector("[data-cd-watcher-status]") : null;
   return <>
     {deckSlot ? createPortal(<span role="status" data-cd-rescan="" data-testid="cd-rescan-state">{rescanLabel}</span>, deckSlot) : null}
     <div className={s.toolsBar}>
@@ -96,10 +97,10 @@ export function CameraToolsMenu({ seat, name, you, scan, advice, warn, onToken, 
     <div id={id} ref={panel} popover="auto" role="menu" aria-label={`Camera tools for ${name}`} className={s.toolsMenu} onToggle={event => { setOpen(event.newState === "open"); if (event.newState === "open") place(); }}>
       {setup ? <MyCameraGroup setup={setup} close={close} /> : null}
       <Group label="Cards">
-        {scan ? <Row icon="scan" hint={scan.ready ? "S" : undefined} aria-disabled={scan.scanning || !scan.ready} aria-keyshortcuts="S Shift+R" data-testid="field-scan" data-need={need ? "" : undefined} data-scan-ms={advice.last?.totalMs} data-scan-sweep-ms={advice.last?.sweepMs}
+        {scan && !localScan ? <Row icon="scan" hint={scan.ready ? "S" : undefined} aria-disabled={scan.scanning || !scan.ready} aria-keyshortcuts="S Shift+R" data-testid="field-scan" data-need={need ? "" : undefined} data-scan-ms={advice.last?.totalMs} data-scan-sweep-ms={advice.last?.sweepMs}
           sub={scan.scanning ? "Scanning…" : scan.ready ? (need ?? "Use when a card is not read.") : "Turn the camera on to scan the field."}
           onClick={() => { if (scan.ready && !scan.scanning) { scan.scan?.(); close(); } }}>{scan.scanning ? "Scanning field…" : "Scan field now"}</Row> : null}
-        {!scan && tapOwn ? <Row icon="scan" hint="S" aria-disabled={!canScan} aria-keyshortcuts="S Shift+R" data-testid="field-scan" sub={tapBusy ? "Rescanning…" : tapFeed ? "Forgets what was read and reads the mat again." : "Needs the camera on and the duel live."}
+        {localScan ? <Row icon="scan" hint="S" aria-disabled={!canScan} aria-keyshortcuts="S Shift+R" data-testid="field-scan" sub={tapBusy ? "Rescanning…" : tapFeed ? "Forgets what was read and reads the mat again." : "Needs the camera on and the duel live."}
           onClick={() => { if (canScan) { rescanField(seat); close(); } }}>{tapBusy ? "Rescanning…" : "Rescan field"}</Row> : null}
         {you ? <Row icon="card" hint="R" aria-keyshortcuts="R" disabled={!seatLive} data-testid={`camera-read-${seat}`} sub={seatLive ? "Freezes the picture, then reads every card" : "Turn the camera on to read the board."} onClick={() => { close(); feedTool(seat, "read"); }}>Read board</Row> : null}
         <Row icon="snow" hint="F" aria-keyshortcuts="F" disabled={!seatLive} data-testid={`camera-freeze-${seat}`} sub={seatLive ? undefined : "Turn the camera on to freeze the picture."} onClick={() => { close(); feedTool(seat, "freeze"); }}>Freeze picture</Row>
