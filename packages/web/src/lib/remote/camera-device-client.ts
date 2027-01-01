@@ -1,3 +1,4 @@
+import { applyCameraTheme } from "./duelcam-theme";
 /**
  * Browser side of "Remember this PC" for the DuelCam webcam companion. The credential is for the Remote camera only:
  * it can ask for a camera link to the owner's seated Activity table and forget itself. It never signs anybody in.
@@ -63,5 +64,6 @@ export async function previewLink(slug: string, token: string): Promise<LinkPrev
     body: JSON.stringify(device ? { preview: token, credential: device.credential } : { preview: token }) });
   const value = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) throw Object.assign(new Error(typeof value.error === "string" ? value.error : "Could not read the camera link"), { status: response.status });
+  applyCameraTheme(value.duelcamThemes);
   return value as LinkPreview;
 }

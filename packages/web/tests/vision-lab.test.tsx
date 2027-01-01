@@ -437,7 +437,7 @@ describe('field calibration modal',()=>{
     const detect=vi.fn(async(frame:HTMLCanvasElement)=>{expect([frame.width,frame.height]).toEqual([1280,720]);return markers;});
     const capture=vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,fixture');
     function Guided({seat='guided-seat',device='camera-a'}:{seat?:string;device?:string}){
-      const watch=useFieldWatcher({owner:true,active:true,seatKey:seat,deviceKey:device,create,onEvent:()=>{}}),[open,setOpen]=React.useState(false);
+      const watch=useFieldWatcher({overlay:'lab',owner:true,active:true,seatKey:seat,deviceKey:device,create,onEvent:()=>{}}),[open,setOpen]=React.useState(false);
       return <><button onClick={()=>setOpen(true)}>Recalibrate</button><output data-testid="saved-grid">{JSON.stringify(watch.calibration)}</output>{watch.calibrationNeeded||open?<FieldCalibrationControl video={video} initialCalibration={watch.calibration} detectCalibrationCards={detect} onSave={grid=>{watch.setCalibration(grid);setOpen(false);}} onCancel={()=>{if(!watch.calibration)watch.setEnabled(false);setOpen(false);}}/>:null}</>;
     }
     try{
@@ -477,14 +477,13 @@ describe('field watcher presentation',()=>{
   it('uses feed toolbar slots and shows one announced body prompt with a readable zone',async()=>{
     const {FieldWatcherUI}=await import('../src/components/remote/field-watcher-ui');
     const host=document.createElement('div');host.innerHTML='<span data-field-watcher-status-slot></span><div data-feed-toolbar><span data-field-watcher-controls></span></div>';document.body.append(host);
-    const choose=vi.fn(),dismiss=vi.fn(),enable=vi.fn(),calibrate=vi.fn();
+    const choose=vi.fn(),dismiss=vi.fn();
     const prompts=[{id:'first',zone:'M2',candidates:[{id:'46986414',label:'Dark Magician'}]},{id:'second',zone:'S4',candidates:[{id:'83764718',label:'Monster Reborn'}]},{id:'third',zone:'EMZ1',candidates:[]}];
     try{
-      const ui=(enabled:boolean)=><FieldWatcherUI host={host} enabled={enabled} statusLabel={enabled?"Watching field":"Tap to identify"} calibrated={false} calibrationDisabled={false} onEnabledChange={enable} onCalibrate={calibrate} prompts={enabled?prompts:[]} pending={false} onChoose={choose} onDismiss={dismiss}/>;
+      const ui=(enabled:boolean)=><FieldWatcherUI host={host} enabled={enabled} statusLabel={enabled?"Watching field":"Tap to identify"} prompts={enabled?prompts:[]} pending={false} onChoose={choose} onDismiss={dismiss}/>;
       const view=render(ui(true));
-      expect(screen.getByTestId('detection-advanced')).not.toHaveAttribute('open');
-      fireEvent.click(within(screen.getByTestId('detection-advanced')).getByText('Advanced'));
-      expect(host.querySelector('[data-field-watcher-controls]')).toContainElement(screen.getByRole('checkbox',{name:'Auto-detect cards'}));
+      expect(host.querySelector('[data-field-watcher-controls]')).toBeEmptyDOMElement();
+      expect(screen.queryByText(/Set up playmat zones|Recalibrate/)).toBeNull();
       expect(host.querySelector('[data-field-watcher-status-slot]')).toContainElement(screen.getByTestId('field-watcher-status'));
       expect(screen.getAllByTestId('field-watcher-prompt')).toHaveLength(1);
       const prompt=screen.getByTestId('field-watcher-prompt');expect(host).not.toContainElement(prompt);
@@ -493,14 +492,11 @@ describe('field watcher presentation',()=>{
       expect(screen.queryByRole('button',{name:'Monster Reborn'})).toBeNull();
       fireEvent.click(within(prompt).getByRole('button',{name:'Dark Magician'}));expect(choose).toHaveBeenCalledWith('first','46986414');
       fireEvent.click(within(prompt).getByRole('button',{name:'Dismiss'}));expect(dismiss).toHaveBeenCalledWith('first');
-      fireEvent.click(screen.getByRole('checkbox',{name:'Auto-detect cards'}));expect(enable).toHaveBeenCalledWith(false);
-      fireEvent.click(screen.getByRole('button',{name:'Set up playmat zones'}));expect(calibrate).toHaveBeenCalledOnce();
       view.rerender(ui(false));expect(screen.queryByRole('button',{name:/playmat zones|calibrate/i})).toBeNull();
-      // The Command Deck has no slot under the camera: the pill goes to the stage and says that Auto-detect is off.
+      // The top-right switch already shows the off state.
       const deck=document.createElement('div');deck.setAttribute('data-cd-watcher-status','');document.body.append(deck);
       host.querySelector('[data-field-watcher-status-slot]')!.remove();view.rerender(ui(false));
-      expect(deck).toContainElement(screen.getByTestId('field-watcher-status'));
-      expect(screen.getByTestId('field-watcher-status')).toHaveTextContent('Auto-detect off');
+      expect(screen.queryByTestId('field-watcher-status')).toBeNull();
       view.unmount();deck.remove();
     }finally{host.remove();}
   });
@@ -508,8 +504,8 @@ describe('field watcher presentation',()=>{
     const {FieldWatcherUI}=await import('../src/components/remote/field-watcher-ui');
     const host=document.createElement('div');host.innerHTML='<span data-field-watcher-status-slot></span><div data-feed-toolbar><span data-field-watcher-controls></span></div>';document.body.append(host);
     try{
-      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" calibrated calibrationDisabled onEnabledChange={()=>{}} onCalibrate={()=>{}} prompts={[{id:'first',zone:'GY',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending onChoose={()=>{}} onDismiss={()=>{}}/>);
-      expect(screen.getByRole('button',{name:'Recalibrate'})).toBeDisabled();
+      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" prompts={[{id:'first',zone:'GY',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending onChoose={()=>{}} onDismiss={()=>{}}/>);
+      expect(screen.queryByRole('button',{name:'Recalibrate'})).toBeNull();
       const prompt=screen.getByTestId('field-watcher-prompt');expect(prompt).toHaveAttribute('aria-busy','true');
       for(const button of within(prompt).getAllByRole('button'))expect(button).toBeDisabled();
     }finally{host.remove();}
@@ -523,7 +519,7 @@ describe('field watcher presentation',()=>{
       return {...bounds,x:bounds.left,y:bounds.top,right:bounds.left+bounds.width,bottom:bounds.top+bounds.height,toJSON:()=>({})};
     });
     try{
-      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" calibrated calibrationDisabled={false} onEnabledChange={()=>{}} onCalibrate={()=>{}} prompts={[{id:'bottom',zone:'S5',quad:[{x:.8,y:.7},{x:.9,y:.7},{x:.9,y:.99},{x:.8,y:.99}],candidates:cards.map(card=>({id:card.cardId,label:card.name}))}]} pending={false} onChoose={()=>{}} onDismiss={()=>{}}/>);
+      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" prompts={[{id:'bottom',zone:'S5',quad:[{x:.8,y:.7},{x:.9,y:.7},{x:.9,y:.99},{x:.8,y:.99}],candidates:cards.map(card=>({id:card.cardId,label:card.name}))}]} pending={false} onChoose={()=>{}} onDismiss={()=>{}}/>);
       const prompt=screen.getByTestId('field-watcher-prompt'),top=Number.parseFloat(prompt.style.top),left=Number.parseFloat(prompt.style.left);
       expect(host).not.toContainElement(prompt);expect(top).toBeGreaterThanOrEqual(8);expect(top+330).toBeLessThanOrEqual(392);
       expect(left).toBeGreaterThanOrEqual(8);expect(left+300).toBeLessThanOrEqual(632);
@@ -538,7 +534,7 @@ describe('field watcher presentation',()=>{
       return {...bounds,x:bounds.left,y:bounds.top,right:bounds.left+bounds.width,bottom:bounds.top+bounds.height,toJSON:()=>({})};
     });
     try{
-      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" calibrated calibrationDisabled={false} onEnabledChange={()=>{}} onCalibrate={()=>{}} prompts={[]} pending={false} onChoose={()=>{}} onDismiss={()=>{}} noticeTestId="departure-ui" notice={<>Card left the field <button type="button">GY</button><button type="button">Undo</button></>}/>);
+      render(<FieldWatcherUI host={host} enabled statusLabel="Watching field" prompts={[]} pending={false} onChoose={()=>{}} onDismiss={()=>{}} noticeTestId="departure-ui" notice={<>Card left the field <button type="button">GY</button><button type="button">Undo</button></>}/>);
       const notice=screen.getByTestId('departure-ui');expect(host).not.toContainElement(notice);
       expect(Number.parseFloat(notice.style.top)+72).toBeLessThanOrEqual(292);
       expect(within(notice).getByRole('button',{name:'Undo'})).toBeEnabled();
@@ -596,11 +592,11 @@ it('automatic zone proposals draw defense cards in the existing main, spell and 
     view.unmount();
   }
 });
-it('the watcher starts only for the active camera owner after an explicit opt-in',async()=>{
+it('the watcher starts only for the active camera owner with Auto-detect on',async()=>{
   localStorage.clear();localStorage.setItem('dd-field-watcher:v1:test-seat',JSON.stringify({calibration:{version:1,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'bottom',mirrored:false}}}));const create=vi.fn(async()=>null),onEvent=vi.fn();
-  const hook=renderHook(({owner})=>useFieldWatcher({owner,active:true,playerId:101,seatKey:'test-seat',sourceKey:'camera',create,onEvent}),{initialProps:{owner:false}});
-  expect(hook.result.current.enabled).toBe(false);
-  act(()=>hook.result.current.setEnabled(true));expect(create).not.toHaveBeenCalled();
+  const hook=renderHook(({owner})=>useFieldWatcher({overlay:'lab',owner,active:true,playerId:101,seatKey:'test-seat',sourceKey:'camera',create,onEvent}),{initialProps:{owner:false}});
+  expect(hook.result.current.enabled).toBe(true);
+  expect(create).not.toHaveBeenCalled();
   hook.rerender({owner:true});await waitFor(()=>expect(create).toHaveBeenCalledOnce());
   act(()=>hook.result.current.setEnabled(false));
   hook.unmount();const again=renderHook(()=>useFieldWatcher({owner:true,active:true,playerId:101,seatKey:'test-seat',create,onEvent}));await act(async()=>undefined);
@@ -609,19 +605,19 @@ it('the watcher starts only for the active camera owner after an explicit opt-in
 it('restores detection across tables and seats for the same player',async()=>{
   const {stateMode,ownDetectionMode}=await import('../src/lib/remote/tournament-detection');
   const options={owner:false,active:true,playerId:101,seatKey:'t-seat',create:vi.fn(async()=>null),onEvent:vi.fn()};
-  const hook=renderHook(()=>useFieldWatcher(options));expect(hook.result.current.enabled).toBe(false);
-  act(()=>hook.result.current.setEnabled(true));
+  const hook=renderHook(()=>useFieldWatcher(options));expect(hook.result.current.enabled).toBe(true);
+  act(()=>hook.result.current.setEnabled(false));
   hook.unmount();
   const next=renderHook(()=>useFieldWatcher({...options,duelKey:'new-table',seatKey:'different-seat'}));
-  expect(next.result.current.enabled).toBe(true);next.unmount();
+  expect(next.result.current.enabled).toBe(false);next.unmount();
   const other=renderHook(()=>useFieldWatcher({...options,playerId:102}));
-  expect(other.result.current.enabled).toBe(false);other.unmount();
+  expect(other.result.current.enabled).toBe(true);other.unmount();
   expect([stateMode({detection:{0:{mode:'tap',at:1}}},0),stateMode({detection:{}},1),stateMode({},0)]).toEqual(['tap',undefined,undefined]);
   expect([ownDetectionMode({ownsSource:true,cameraOn:true,enabled:true}),ownDetectionMode({ownsSource:true,cameraOn:true,enabled:false}),ownDetectionMode({ownsSource:true,cameraOn:false,enabled:true}),ownDetectionMode({ownsSource:false,cameraOn:true,enabled:true})]).toEqual(['auto','tap','manual','manual']);localStorage.clear();
 });
 it('the watcher hook discards resource setup that resolves after unmount',async()=>{
   localStorage.clear();localStorage.setItem('dd-remote-tap-offer:v1:local','keep');localStorage.setItem('dd-field-watcher:v1:late-seat',JSON.stringify({calibration:{version:1,corners:[{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:0,y:1}],orientation:{playerSide:'bottom',mirrored:false}}}));const ready=deferred<null>(),create=vi.fn(()=>ready.promise);
-  const hook=renderHook(()=>useFieldWatcher({owner:true,active:true,seatKey:'late-seat',create,onEvent:vi.fn()}));await waitFor(()=>expect(create).toHaveBeenCalledOnce());
+  const hook=renderHook(()=>useFieldWatcher({overlay:'lab',owner:true,active:true,seatKey:'late-seat',create,onEvent:vi.fn()}));await waitFor(()=>expect(create).toHaveBeenCalledOnce());
   hook.unmount();await act(async()=>{ready.resolve(null);await ready.promise;});localStorage.clear();
 });
 
@@ -637,7 +633,8 @@ vi.mock('../src/lib/remote/use-field-watcher',async importOriginal=>{
   if(!state.fieldWatch)return original.useFieldWatcher(options);
   const fixture=state.fieldWatch;fixture.onEvent=options.onEvent;
   react.useEffect(()=>{void options.create().then(config=>{fixture.config=config;fixture.ready=true;});},[]);
-  return {...fixture.watch,getTracks:()=>fixture.watch.snapshot.tracks};
+  const zonesReady=fixture.zonesOn===undefined||fixture.zonesOn&&fixture.watch.placed;
+  return {...fixture.watch,tracking:fixture.watch.enabled&&zonesReady,zonesReady,getTracks:()=>fixture.watch.snapshot.tracks};
  }};
 });
 
@@ -759,10 +756,49 @@ async function typedWatcherFixture(entry:{cardId:string;passcode:number;name:str
   room={...room,lastSeq:seq,state:next,events:[...room.events,{id:key,seq,actorSeat:proposal.actorSeat,userId:null,at:0,action}]};if(fixture.refreshAfterPosts)flushSync(()=>view.rerender(watcher()));return room;});
  fixture.watch.getSnapshot=()=>fixture.watch.snapshot;
  const queue=createRoomMutationQueue(()=>room,post),host=document.createElement('div');host.dataset.testid='feed-box-0';host.innerHTML='<span data-field-watcher-status-slot></span><div data-feed-toolbar><span data-field-watcher-controls></span></div>';document.body.append(host);
- const watcher=()=> <AutoFieldWatcher room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed} reviewingPile={reviewingPile}/>;
+ const watcher=()=> <AutoFieldWatcher dock={fixture.dock} room={room} transaction={queue.transaction} diagnosticsAllowed={diagnosticsAllowed} reviewingPile={reviewingPile}/>;
  let view=render(watcher());await waitFor(()=>expect(fixture.ready).toBe(true));
  return {reviewingPile,addTrack(values:any){const added=Object.assign(Object.create(Object.getPrototypeOf(track),Object.getOwnPropertyDescriptors(track)),values),tracks=fixture.watch.snapshot.tracks;tracks.push(added);fixture.watch.getTrack=(id:string)=>tracks.find((t:any)=>t.id===id);confirm.mockImplementation((id:string,cardId?:string,ref?:string)=>Object.assign(tracks.find((t:any)=>t.id===id)??track,{id:ref??id,cardId,state:'identified'}));view.rerender(watcher());return added;},refreshAfterPosts(){fixture.refreshAfterPosts=true;},refresh(){view.rerender(watcher());},setTwins(twins:any[]){room={...room,lastSeq:room.lastSeq+1,state:{...room.state,seats:room.state.seats.map((seat:any,i:number)=>i===0?{...seat,twin:twins}:seat)}};view.rerender(watcher());},async restart(){view.unmount();fixture.ready=false;view=render(watcher());await waitFor(()=>expect(fixture.ready).toBe(true));},switchCamera(){source={local:true};view.rerender(watcher());},action:queue.action,known:()=>fixture.config.getKnownCards(),track,post,confirm,room:()=>room,async emit(event:any={}){await act(async()=>fixture.onEvent({type,track:{...track},source:'auto',...(bindRef?{bindRef}:{}),result:{...result,candidates:[{cardId:entry.cardId,score:.99}]},...event}));},dispose(){cleanup();host.remove();state.fieldWatch=null;}};
 }
+
+it('keeps uncertain held cards in order while History is hidden',async()=>{
+ const fixture=await typedWatcherFixture(cards[0],'M2');
+ const dock=document.createElement('div');dock.hidden=true;document.body.append(dock);
+ try{
+  state.fieldWatch.dock=dock;fixture.refresh();
+  vi.useFakeTimers();
+  for(const card of cards.slice(0,2))act(()=>state.fieldWatch.config.onHeldUnsure({id:card.cardId,lifted:true,candidates:[{cardId:card.cardId}]}));
+  await act(()=>vi.advanceTimersByTimeAsync(15000));
+  dock.hidden=false;
+  expect(screen.getByTestId('held-pick-card')).toHaveTextContent(cards[0].name);
+  fireEvent.click(screen.getByTestId('held-pick-none'));
+  expect(screen.getByTestId('held-pick-card')).toHaveTextContent(cards[1].name);
+  fireEvent.click(screen.getByTestId('held-pick-none'));
+  expect(screen.queryByTestId('held-pick')).toBeNull();
+ }finally{vi.useRealTimers();dock.remove();fixture.dispose();}
+});
+
+it('only offers a restored sync hold with saved zones and the overlay on',async()=>{
+ const key='dd-remote-sync-hold:typed-zone:0';
+ sessionStorage.setItem(key,'1');
+ const fixture=await typedWatcherFixture(cards[0],'M2');
+ try{
+  for(const [zonesOn,placed] of [[true,false],[true,true],[false,true]]){
+   state.fieldWatch.zonesOn=zonesOn;
+   Object.assign(state.fieldWatch.watch,{placed,calibrationNeeded:!placed});
+   fixture.refresh();
+   const status=screen.getByTestId('field-watcher-status');
+   if(zonesOn&&placed){
+    expect(status).toHaveTextContent('sync board');
+    expect(screen.getByRole('button',{name:'Sync board to camera'})).toBeEnabled();
+   }else{
+    expect(status).not.toHaveTextContent(/sync board/i);
+    expect(status).not.toHaveAttribute('data-attention');
+    expect(screen.queryByTestId('sync-board-hold')).toBeNull();
+   }
+  }
+ }finally{sessionStorage.removeItem(key);fixture.dispose();}
+});
 
 async function chooseHand(fixture:Awaited<ReturnType<typeof typedWatcherFixture>>,ref:string){
  const calls=fixture.post.mock.calls.length;
@@ -1044,6 +1080,37 @@ it.each(['unread outline','recent pile touch'] as const)('waits for %s before pr
  }finally{fixture.dispose();clock.mockRestore();vi.useRealTimers();}
 });
 
+it.each(['Still here','Hand'])('keeps Undo with its placement and asks the next pile after %s',async answer=>{
+ const members=cards.slice(1).map((card,i)=>({ref:`pile-${i}`,zone:i<2?'graveyard':'banished',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
+ const fixture=await typedWatcherFixture(cards[1],'GY',members);
+ const dock=document.createElement('div');document.body.append(dock);
+ let now=performance.now();
+ vi.useFakeTimers();
+ const clock=vi.spyOn(performance,'now').mockImplementation(()=>now);
+ const read=(track:typeof fixture.track)=>fixture.emit({track:{...track},result:{...result,tier:'sure',candidates:[{cardId:track.cardId,score:.99}]}});
+ try{
+  state.fieldWatch.dock=dock;fixture.refresh();
+  Object.assign(fixture.track,{firstSeen:now,lastSeen:now,restSince:now});
+  await read(fixture.track);
+  await read(fixture.addTrack({id:'other',zone:'BANISHED',cardId:cards[3].cardId}));
+  await act(async()=>{now+=1100;await vi.advanceTimersByTimeAsync(1100);});
+  const first=screen.getByTestId('field-departure-toast');
+  expect(first).toHaveTextContent(cards[2].name);
+  await read(fixture.addTrack({id:'placement',zone:'M2',cardId:cards[0].cardId,firstSeen:now,lastSeen:now,restSince:now}));
+  fixture.refresh();
+  expect(within(first).queryByRole('button',{name:'Undo'})).toBeNull();
+  const undo=within(dock).getByRole('button',{name:'Undo'});
+  expect(undo.parentElement).toHaveTextContent(cards[0].name);
+  await act(async()=>{fireEvent.click(undo);});
+  expect(fixture.room().state.seats[0].twin).toEqual(members);
+  expect(first).toHaveTextContent(cards[2].name);
+  await act(async()=>{fireEvent.click(within(first).getByRole('button',{name:answer}));});
+  const second=screen.getByTestId('field-departure-toast');
+  expect(second).toHaveTextContent(cards[4].name);
+  expect(within(second).queryByRole('button',{name:'Undo'})).toBeNull();
+ }finally{dock.remove();fixture.dispose();clock.mockRestore();vi.useRealTimers();}
+});
+
 it('keeps a dismissed pile departure quiet across new sightings until the top returns',async()=>{
  const members=cards.slice(1,3).map((card,i)=>({ref:`pile-${i}`,zone:'graveyard',cardId:card.passcode,name:card.name,faceUp:true,position:'attack'}));
  const fixture=await typedWatcherFixture(cards[1],'GY',members);
@@ -1061,8 +1128,11 @@ it('keeps a dismissed pile departure quiet across new sightings until the top re
   await read(fixture.track);
   await advance(1100);
   expect(screen.getByTestId('field-departure-toast')).toBeInTheDocument();
-  await advance(5000);
+  await advance(15000);
+  const before=fixture.post.mock.calls.length;
+  fireEvent.click(within(screen.getByTestId('field-departure-toast')).getByRole('button',{name:'Still here'}));
   expect(screen.queryByTestId('field-departure-toast')).toBeNull();
+  expect(fixture.post).toHaveBeenCalledTimes(before);
 
   fixture.track.visible=false;
   const lower=fixture.addTrack(sighting('lower-again',cards[1].cardId));
@@ -1231,7 +1301,7 @@ describe('a field update that did not save',()=>{
   }finally{vi.useRealTimers();noteReachable();fixture.dispose();}
  });
 });
-it.each(['Undo','Retry field update'])('shows the %s notice ahead of a proxy clash',async notice=>{
+it.each(['Undo','Retry field update'])('keeps %s available alongside an actionable proxy clash',async notice=>{
  const proxy={ref:'given',cardId:cards[0].passcode,name:cards[0].name,ownerSeat:1,zone:'monster',slot:4,faceUp:true,position:'attack'} as const;
  const fixture=await typedWatcherFixture(cards[0],'M2',[proxy],'placed',undefined,async()=>{if(notice==='Retry field update')return false;});
  try{
@@ -1246,8 +1316,12 @@ it.each(['Undo','Retry field update'])('shows the %s notice ahead of a proxy cla
   const clashing=fixture.addTrack({id:'clashing',zone:'M4'});
   await fixture.emit({track:{...clashing}});
   expect(screen.getByRole('button',{name:notice})).toBeInTheDocument();
+  const clash=screen.getByTestId('proxy-clash');
+  expect(clash.parentElement).toHaveAttribute('data-notice-prompt',expect.stringContaining('Proxy'));
+  expect(screen.getByTestId('field-watcher-status')).toHaveTextContent(notice==='Undo'?'1 card needs you':'2 cards need you');
+  fireEvent.click(within(clash).getByRole('button',{name:'Leave it (marker)'}));
   expect(screen.queryByTestId('proxy-clash')).toBeNull();
-  expect(screen.getByTestId('field-watcher-status')).toHaveTextContent('1 card needs you');
+  expect(screen.getByRole('button',{name:notice})).toBeEnabled();
  }finally{fixture.dispose();}
 });
 
@@ -1454,6 +1528,16 @@ async function readRestart(known:()=>any[],outlines:DetectedQuad[],winner:(card:
  const events:any[]=[];reader.subscribe(event=>events.push(event));try{for(let i=0;i<12;i++){at+=333;await reader.tick();}return {events,recognize};}finally{reader.dispose();}
 }
 describe('typed watcher zone projection',()=>{
+ it('places a plain monster seen in S4 directly in M4 without asking',async()=>{
+  const fixture=await typedWatcherFixture(cards[0],'S4');
+  try{
+   await fixture.emit();
+   await waitFor(()=>expect(fixture.confirm).toHaveBeenCalledOnce());
+   expect(fixture.room().state.seats[0].twin).toEqual([expect.objectContaining({zone:'monster',slot:4})]);
+   expect(fixture.known()[0].zone).toBe('S4');
+   expect(screen.queryByTestId('monster-in-st')).toBeNull();
+  }finally{fixture.dispose();}
+ });
  it.each([false,true])('requires confirmation of a Field Spell replacement unless the old cell was seen empty (empty: %s)',async empty=>{
   const old={ref:'confirmed-field',cardId:76375913,name:'Perfect Toon World',zone:'field',faceUp:true,position:'attack',identityConfirmed:{seat:0,zone:'field'}};
   const fixture=await typedWatcherFixture(zoneEntries[1],'FIELD',[old]);
@@ -2756,6 +2840,25 @@ describe('DuelCam Activity field clearing',()=>{
    expect(row.getByRole('button',{name:'Undo'})).toBeInTheDocument();
    fireEvent.click(row.getByRole('button',{name:'Hand'}));
    expect(onAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({type:'twin.move',cardRef:man.ref,zone:'hand',faceUp:false,fieldDeparture:true}));
+  });
+ });
+ it('asks the compact destination question after Undo restores a parked Activity card',async()=>{
+  await activityFixture(async fixture=>{
+   const dock=document.createElement('div');document.body.append(dock);
+   try{
+    state.fieldWatch.dock=dock;
+    await act(async()=>{
+     await fixture.action({type:'twin.move',actorSeat:0,seat:0,cardRef:man.ref,fieldDeparture:true,source:'auto',zone:'departing'});
+     await fixture.action({type:'twin.move',actorSeat:0,seat:0,cardRef:man.ref,fieldDeparture:true,confirmed:true,zone:'graveyard'});
+     await fixture.action({type:'undo',actorSeat:0,targetActionId:fixture.room().events.at(-1).id});
+     fixture.refresh();
+    });
+    const question=`${man.name} left — choose where it went`;
+    const row=within(dock).getByRole('group',{name:question});
+    expect(row).toHaveAttribute('data-notice-prompt',question);
+    await act(async()=>{fireEvent.click(within(row).getByRole('button',{name:'Hand'}));});
+    expect(zoneOf(fixture,man.ref)).toBe('hand');
+   }finally{dock.remove();}
   });
  });
  it('moves a lifted card to the GY when the camera sees it arrive there',async()=>{

@@ -90,29 +90,23 @@ it("gives the DuelCam duel one shared phase track in the dock and a trimmed top 
   expect(screen.queryByTestId("field-1")).toBeNull();
 });
 
-it("keeps the DuelCam virtual field hidden while Auto-detect still toggles my zone overlay", () => {
+it("keeps the DuelCam virtual field hidden and never turns my zone overlay on by itself", () => {
   duel({ activity: true, source: true });
   const detect = (enabled: boolean) => act(() => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection: vi.fn() }));
-  act(() => writeGridPref(true, true, 1));
   const seat = screen.getByTestId("seat-1");
   expect(seat).toHaveAttribute("data-wc");
+  // Auto-detect never turns the overlay on or off: only the player does.
   detect(true);
-  expect(readGridPref(true, 1)).toBe(true);
+  expect(readGridPref(true, 1)).toBe(false);
   expect(seat).toHaveAttribute("data-wc");
-  // A camera or phone change hides the detection for a moment: the overlay is not touched.
+  // A camera or phone change hides the detection for a moment.
   act(() => publishFieldScan({ seat: null, enabled: false, loaded: false, scanning: false, ready: false }));
   detect(true);
   expect(seat).toHaveAttribute("data-wc");
   expect(screen.queryByTestId("view-toggle-1")).toBeNull();
-  // Auto-detect off: the overlay goes back to on, as it was before Auto-detect.
+  act(() => writeGridPref(true, true, 1));
   detect(false);
   expect(readGridPref(true, 1)).toBe(true);
-  // With the overlay off before Auto-detect: on turns it on, off turns it off again.
-  act(() => writeGridPref(true, false, 1));
-  detect(true);
-  expect(readGridPref(true, 1)).toBe(true);
-  detect(false);
-  expect(readGridPref(true, 1)).toBe(false);
 });
 
 it("toggles my playmat zones from the Top HUD in Tap mode, with G too", () => {
@@ -122,15 +116,15 @@ it("toggles my playmat zones from the Top HUD in Tap mode, with G too", () => {
   act(() => publishZoneGrid({ ownSeat: 0, format: "normal", calibration, placed: true, tracks: [], calibrate: vi.fn(), setCalibration: vi.fn() }));
   const zones = screen.getByTestId("cd-zones-toggle");
   expect(screen.getByTestId("cd-top-hud")).toContainElement(zones);
-  expect(zones).toHaveAttribute("aria-pressed", "true");
-  expect(zones).toHaveAttribute("title", "Hide the zone overlay on your camera (G)");
-  expect(zones).toHaveTextContent("Zones");
-  fireEvent.click(zones);
   expect(zones).toHaveAttribute("aria-pressed", "false");
   expect(zones).toHaveAttribute("title", "Show the zone overlay on your camera (G)");
-  expect(readGridPref(true, 1)).toBe(false);
-  fireEvent.keyDown(document.body, { key: "g" });
+  expect(zones).toHaveTextContent("Zones");
+  fireEvent.click(zones);
   expect(zones).toHaveAttribute("aria-pressed", "true");
+  expect(zones).toHaveAttribute("title", "Hide the zone overlay on your camera (G)");
+  expect(readGridPref(true, 1)).toBe(true);
+  fireEvent.keyDown(document.body, { key: "g" });
+  expect(zones).toHaveAttribute("aria-pressed", "false");
   // Plain words and no gold on the DuelCam top bar switches.
   const bar = zones.closest("header")!;
   expect(bar.textContent).not.toMatch(/workaround|bypass|unlock/i);
@@ -155,11 +149,28 @@ it("shows no hand strip in DuelCam while nothing is revealed", () => {
   expect(screen.queryByText("None")).toBeNull();
 });
 
-it("keeps mat switches and camera safety in the Players menu outside the cameras", () => {
+it("syncs the website HUD and Settings without enabling the zone overlay", () => {
+  duel({ activity: false, source: true });
+  const setDetection = (enabled: boolean) => publishFieldScan({ seat: 0, enabled, loaded: true, scanning: false, ready: true, setDetection });
+  act(() => setDetection(true));
+  const auto = screen.getByTestId("cd-auto-detect");
+  expect(auto).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(auto);
+  fireEvent.click(screen.getByTestId("settings-button"));
+  const settings = screen.getByTestId("card-detection");
+  expect(settings).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(settings);
+  expect(auto).toHaveAttribute("aria-pressed", "true");
+  expect(readGridPref(true, 1)).toBe(false);
+  expect(screen.queryByTestId("zone-grid-adjust")).toBeNull();
+});
+
+it("keeps one Auto-detect switch in the HUD and camera safety in Players", () => {
   duel({ activity: true, source: true });
   const mine = document.querySelector<HTMLElement>("[data-cd-seat-actions]")!;
   expect(screen.getByTestId("seat-0").querySelector("header")).toBeNull();
-  const auto = within(mine).getByTestId("seat-auto-detect");
+  const auto = within(screen.getByTestId("cd-top-hud")).getByTestId("cd-auto-detect");
+  expect(screen.queryByTestId("seat-auto-detect")).toBeNull();
   expect(auto).toHaveAttribute("aria-pressed", "false");
   expect(within(mine).getByTestId("seat-gpu-cpu")).toBeInTheDocument();
   expect(within(mine).getByTestId("seat-settings")).toBeInTheDocument();
@@ -258,6 +269,7 @@ it("keeps the DuelCam duel More menu short: table code with Copy, Open on Duelin
 });
 
 it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overlay HUD, without the seat header switches", () => {
+  writeGridPref(true, true, 1);
   duel({ activity: true, source: true });
   fireEvent.click(screen.getByTestId("settings-button"));
   const cards = screen.getByTestId("settings-cards");
@@ -271,8 +283,8 @@ it("groups the DuelCam 1v1 Settings into Camera Source, Playmat Setup and Overla
   expect(within(screen.getByTestId("settings-card-playmat")).getByTestId("zone-grid-adjust")).toHaveTextContent("Set up zones");
   expect(within(cards).getByTestId("settings-card-overlay")).toHaveTextContent("Overlay HUD");
   expect(within(screen.getByTestId("settings-card-overlay")).getByTestId("mat-overlay-opacity")).toBeInTheDocument();
-  // Auto-detect, Board, Zones and the camera switch are one click away in my seat header: not here again.
-  for (const id of ["camera-switch", "board-switch", "board-row", "card-detection", "zone-grid-toggle", "zone-grid-row", "settings-search"]) expect(screen.queryByTestId(id)).toBeNull();
+  expect(screen.getByTestId("card-detection")).toHaveAttribute("aria-checked", "false");
+  for (const id of ["camera-switch", "board-switch", "board-row", "zone-grid-toggle", "zone-grid-row", "settings-search"]) expect(screen.queryByTestId(id)).toBeNull();
   expect(cards.textContent).not.toMatch(/workaround|bypass|unlock|scrape/i);
   const css = readFileSync(join(__dirname, "../src/components/remote/ui/table-drawer.module.css"), "utf8");
   for (const rule of css.split("\n").filter(line => /\.(bento|bentoBtn|linkBtn)\b/.test(line))) expect(rule).not.toMatch(/gold|#e8b94f|232 185 79/i);

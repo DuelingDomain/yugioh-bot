@@ -23,14 +23,14 @@
 .tile:disabled,.tile[aria-disabled=true]{opacity:.5;cursor:default}
 .lab{min-width:0;max-width:100%;overflow-wrap:anywhere}
 .wide{grid-column:span 2}
-.primary{background:var(--pen-deep);border-color:var(--pen);color:#fff;font-size:calc(14*var(--u))}
-.primary svg{color:#fff}
+.primary{background:var(--pen-deep);border-color:var(--pen);color:var(--on-accent,#fff);font-size:calc(14*var(--u))}
+.primary svg{color:var(--on-accent,#fff)}
 .primary:hover:not(:disabled){background:var(--accent)}
 .danger svg{color:var(--loss)}
 .danger:hover:not(:disabled){border-color:var(--loss)}
 .slot{display:block;min-height:64px;visibility:hidden}
 .kbd{position:absolute;top:4px;right:4px;min-width:16px;padding:1px 4px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;color:var(--ink3);font:700 10px/1.2 var(--font-duel-ui),system-ui,sans-serif;text-align:center}
-.primary .kbd{background:rgb(0 0 0/.25);border-color:rgb(255 255 255/.4);color:#fff}
+.primary .kbd{background:rgb(0 0 0/.25);border-color:rgb(255 255 255/.4);color:var(--on-accent,#fff)}
 
 .cnt{flex-direction:row;justify-content:space-between;gap:8px;padding:8px 8px 8px 16px;cursor:default;font-size:calc(14*var(--u))}
 .cnt .lab{flex:1;text-align:left;overflow-wrap:normal;white-space:nowrap}
@@ -118,3 +118,6 @@
 :global([data-activity]) .tip{display:none}
 @media(pointer:coarse){:global([data-activity]) .tool{width:40px;height:40px}}
 @media(max-width:900px){:global([data-activity]) .head{padding-right:84px}}
+/* DuelCam colour themes: --pen-deep is a deep fill, so its text and icons are white; the hover fill is the accent. */
+:global(html[data-duelcam-theme]) .primary, :global(html[data-duelcam-theme]) .primary svg, :global(html[data-duelcam-theme]) .primary .kbd { color: #fff; }
+:global(html[data-duelcam-theme]) .primary:hover:not(:disabled), :global(html[data-duelcam-theme]) .primary:hover:not(:disabled) svg, :global(html[data-duelcam-theme]) .primary:hover:not(:disabled) .kbd { color: var(--dc-on-accent); }

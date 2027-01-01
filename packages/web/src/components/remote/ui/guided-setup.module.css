@@ -224,7 +224,7 @@
 .btnPrimary {
   border-color: var(--accent-hi);
   background: linear-gradient(180deg, var(--accent-hi) 0%, var(--accent-hi) 100%);
-  color: #ffffff;
+  color: var(--on-accent, #ffffff);
   box-shadow: 0 6px 18px rgb(var(--accent-rgb)/0.38);
 }
 

@@ -184,7 +184,7 @@ export function createRecognizer(config: RecognizerConfig = {}): Recognizer {
   }
   function fallbackReader(lane:Lane) {
     selectedReader='current';
-    readerNote='Hybrid reader stopped responding. Using the current reader. Switch readers to retry.';
+    readerNote='Hybrid reader stopped responding. Using the current reader. Reload the page to try again.';
     reset(lane);lane.status=undefined;
     failAll(lane,new HybridWorkerFailed(readerNote));
     backendStatus={backend:backendStatus?.backend??'wasm',activeReader:'current',models:[],readerNote};

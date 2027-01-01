@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
 import { DesktopCameraPage } from "./desktop-camera-page";
+import { rememberCameraTheme } from "@/lib/remote/duelcam-theme";
+import "@/components/remote/ui/duelcam-themes.css";
 
 /**
  * `/duels/remote/<slug>/cam` serves two pages. `#…&mode=desktop` (the DuelCam webcam companion link; the fragment never
@@ -9,6 +11,7 @@ import { DesktopCameraPage } from "./desktop-camera-page";
 export function CamSwitch({ slug, phone }: { slug: string; phone: ReactNode }) {
   const [mode, setMode] = useState<"phone" | "desktop" | null>(null);
   useEffect(() => {
+    rememberCameraTheme();
     let desktop = new URLSearchParams(location.hash.slice(1)).get("mode") === "desktop";
     // A phone link (?pair=) always opens the phone page, also in a tab that showed the desktop page before.
     const phoneLink = new URLSearchParams(location.search).has("pair");

@@ -152,3 +152,6 @@
   .option[data-active="true"] { outline: 2px solid Highlight; }
   .option[aria-selected="true"] .check { color: Highlight; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .scope { --ts-panel: var(--dc-p1); --ts-panel-2: var(--dc-p2); --ts-panel-3: var(--dc-p3); --ts-ink: var(--dc-ink); --ts-ink-2: var(--dc-ink2); --ts-ink-3: var(--dc-ink3); --ts-rule: rgb(var(--dc-border-rgb) / .58); --ts-rule-hi: var(--dc-solid-edge); --ts-rule-lo: rgb(var(--dc-border-rgb) / .32); --ts-pen: var(--dc-accent); --ts-pen-ink: var(--dc-accent); --ts-pen-soft: rgb(var(--dc-accent-rgb) / .16); --ts-gold: var(--dc-turn); --ts-gold-ink: var(--dc-turn); --ts-gold-soft: rgb(var(--dc-turn-rgb) / .12); }
