@@ -4,7 +4,7 @@ import { migrate } from "@yugidraft/shared/db";
 import { createRemoteDuelService } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
-const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], failRoom: "", duringList: null as null | (() => void), removals: 0, source: "clerk" as "clerk" | "discord_activity" }));
+const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), participants: [] as string[], failRoom: "", duringList: null as null | (() => void), removals: 0, slowRemoval: 0, source: "clerk" as "clerk" | "discord_activity" }));
 vi.mock("@/lib/session-identity", async () => {
   const { sessionFixture } = await import("./fixtures/session"); const base = sessionFixture(state.auth);
   return { resolveSessionIdentity: async () => {
@@ -19,13 +19,13 @@ vi.mock("livekit-server-sdk", async original => ({ ...await original<typeof impo
   RoomServiceClient: class {
     // "*first": the room that asks first is the one whose video server calls fail.
     async updateParticipant(room: string) { if (state.failRoom === "*first") state.failRoom = room; if (room === state.failRoom) throw new Error("video server down"); }
-    async removeParticipant() { state.removals++; }
+    async removeParticipant() { state.removals++; await new Promise(resolve => setTimeout(resolve, state.slowRemoval)); }
     async listParticipants() { state.duringList?.(); return state.participants.map(identity => ({ identity })); }
   } }));
 
 const GUILD = "cam-guild";
 beforeEach(() => {
-  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.failRoom = ""; state.duringList = null; state.removals = 0; state.source = "clerk";
+  vi.resetModules(); state.auth.mockReset(); state.participants = []; state.failRoom = ""; state.duringList = null; state.removals = 0; state.slowRemoval = 0; state.source = "clerk";
   state.db = new Database(":memory:"); migrate(state.db);
   seedIdentity(state.db, { guildId: GUILD, userId: 101, playerId: 1, name: "Yugi" });
   for (const [key, value] of Object.entries({ DISCORD_GUILD_ID: GUILD, OWNER_USER_IDS: "101", REMOTE_DUELS: "1", REMOTE_DUELS_USERS: "*", DISCORD_ACTIVITY_ENABLED: "1",
@@ -168,6 +168,56 @@ it("forgetting a PC waits for the relay recheck of a camera link that was replac
   // One cleanup for the one pair: Forget joined the work that was running.
   expect(asked).toEqual([pc.slug]);
   expect(state.removals).toBe(1);
+}, 20_000);
+
+/** The ws relay as the web app sees it: `down` answers 503, and every other answer is recorded. */
+function relay() {
+  const ws = { down: 0, answered: [] as string[] };
+  vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
+  vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
+    if (new URL(url).pathname !== "/internal/remote/video-revoked") return new Response(null, { status: 204 });
+    if (ws.down > 0) { ws.down--; return new Response("down", { status: 503 }); }
+    ws.answered.push(JSON.parse(init.body).slug);
+    return new Response(null, { status: 204 });
+  });
+  return ws;
+}
+
+it("Revoke answers success only after the relay confirmed it, also when an earlier recheck failed", async () => {
+  const phone = await import("../app/api/remote/[slug]/phone/route");
+  const pc = await rememberedPc();
+  const revoke = () => phone.DELETE(json(`/api/remote/${pc.slug}/phone`, "DELETE"), ctx(pc.slug));
+  const ws = relay();
+  state.slowRemoval = 150; ws.down = 1; // The replaced camera: its recheck fails while LiveKit still works on it.
+  await pc.replace();
+  expect((await revoke()).status).toBe(200);
+  expect(ws.answered).toContain(pc.slug);
+
+  // A relay that stays down gives an honest error, and the next Revoke confirms it.
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  ws.down = 99; ws.answered.length = 0;
+  const failed = await revoke();
+  expect(failed.status).toBe(503);
+  expect((await failed.json()).code).toBe("PHONE_REVOKE_UNCONFIRMED");
+  ws.down = 0;
+  expect((await revoke()).status).toBe(200);
+  expect(ws.answered).toContain(pc.slug);
+}, 20_000);
+
+it("Stop does not depend on another table's cleanup, and a repeat succeeds", async () => {
+  const phone = await import("../app/api/remote/[slug]/phone/route");
+  const { POST: device } = await import("../app/api/remote/camera-device/route");
+  const pc = await rememberedPc();
+  relay();
+  state.failRoom = `remote-${pc.slug}`; // The video server fails for the old table: its cleanup stays pending.
+  expect((await phone.DELETE(json(`/api/remote/${pc.slug}/phone`, "DELETE"), ctx(pc.slug))).status).toBe(503);
+  const second = activityTable("instance-2");
+  const link = await (await phone.POST(json(`/api/remote/${second}/phone`, "POST", { kind: "desktop" }), ctx(second))).json();
+  const camera = await pc.redeem(second, link.token);
+  const stop = () => device(json("/api/remote/camera-device", "POST", { action: "stop", device: camera.device }));
+  expect((await stop()).status).toBe(200);
+  expect((await stop()).status).toBe(200);
+  expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=? and used_at is not null").pluck().all(pc.slug)).toEqual([1]);
 }, 20_000);
 
 it("a PC that is forgotten while its claim runs gets no link", async () => {
