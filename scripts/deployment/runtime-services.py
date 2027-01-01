@@ -13,6 +13,7 @@ import time
 LABEL = "dev.duelingdomain.runtime"
 REQUIRED = ("duel", "web", "worker", "ws")
 REGISTRY = "ghcr.io/duelingdomain/yugioh-bot-"
+MAX_UNVERIFIED_OLDER = 2
 CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 
 
@@ -181,30 +182,81 @@ def prunable_history():
     return releases
 
 
-def can_prune():
-    # Local RepoDigests may outlive the corresponding GHCR manifests. Check
-    # each distinct rollback reference again, including after a skipped prune.
-    releases = prunable_history()
-    references = {REGISTRY + service + "@" + digest for release in releases[1:]
-                  for service, digest in release["digests"].items()}
-    deadline = time.monotonic() + 90
-    for ref in sorted(references):
-        for attempt in range(3):
-            if attempt:
-                time.sleep(1)
+def manifest_error(ref, deadline):
+    for attempt in range(3):
+        remaining = deadline - time.monotonic()
+        if attempt and remaining > 1:
+            time.sleep(1)
             remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                sys.exit("Cleanup suspended: GHCR verification timed out at " + ref)
-            try:
-                raw = subprocess.check_output(["docker", "manifest", "inspect", ref],
-                                              stdin=subprocess.DEVNULL, timeout=min(10, remaining))
-                manifest = json.loads(raw)
-                if isinstance(manifest, dict) and manifest.get("schemaVersion") == 2:
-                    break
-            except (OSError, subprocess.SubprocessError, ValueError):
+        if remaining <= 0:
+            return "GHCR verification timed out at " + ref
+        try:
+            raw = subprocess.check_output(["docker", "manifest", "inspect", ref],
+                                          stdin=subprocess.DEVNULL, timeout=min(10, remaining))
+            manifest = json.loads(raw)
+            if isinstance(manifest, dict) and manifest.get("schemaVersion") == 2:
+                return None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+    return "cannot verify predecessor manifest in GHCR: " + ref
+
+
+def recovery_set(releases):
+    # Each backup belongs to the checkout BEFORE its deploy. Retries may
+    # have saved the same checkout several times. Keep one copy per SHA.
+    wanted = {r["commit"]: r["ids"] for r in releases}
+    keep = {"prev", "recovery-" + releases[0]["attempt"]}
+    for ids in wanted.values():
+        keep.update(ids.values())
+    root = Path(os.environ["DEPLOY_RECEIPT"]).parent
+    for path in sorted(root.glob("pr2-????????-??????Z"), reverse=True):
+        checkout = path / "checkout-commit"
+        if path.is_symlink() or not checkout.is_file():
+            continue
+        commit = checkout.read_text().strip()
+        if commit not in wanted or not any(path.glob("online/*.sqlite")):
+            continue
+        # A retry can save a mix of images from a failed cutover.
+        inventory = path / "images.jsonl"
+        if inventory.is_file():
+            images = {i["service"]: i["imageId"] for i in map(json.loads, inventory.read_text().splitlines())}
+            if not wanted[commit].items() <= images.items():
                 continue
-        else:
-            sys.exit("Cleanup suspended: cannot verify predecessor manifest in GHCR: " + ref)
+        keep.add(path.name)
+        tag = path / "recovery-tag"
+        if tag.is_file():
+            keep.add(tag.read_text().strip())
+        del wanted[commit]
+    return keep
+
+
+def can_prune(keep_path=None):
+    releases = prunable_history()
+    deadline = time.monotonic() + 90
+    checked = {}
+    unverified = []
+    previous_error = None
+    for index, release in enumerate(releases[1:], 1):
+        for service, digest in release["digests"].items():
+            ref = REGISTRY + service + "@" + digest
+            if ref not in checked:
+                checked[ref] = manifest_error(ref, deadline)
+            if checked[ref]:
+                if index == 1:
+                    previous_error = checked[ref]
+                else:
+                    print("WARNING: " + checked[ref], file=sys.stderr)
+                    unverified.append(release)
+                break
+
+    # Publish a complete local plan even when production-prev cannot be updated.
+    if keep_path:
+        protected = releases[:2] + unverified[:MAX_UNVERIFIED_OLDER]
+        temp = keep_path.with_suffix(".tmp")
+        temp.write_text(" ".join(sorted(recovery_set(protected))))
+        temp.replace(keep_path)
+    if previous_error:
+        sys.exit("Keeping manual recovery: " + previous_error)
 
 
 def cleanup_snapshot():
@@ -346,7 +398,7 @@ if __name__ == "__main__":
     elif mode == "cleanup":
         cleanup_snapshot()
     elif mode == "can-prune":
-        can_prune()
+        can_prune(Path(sys.argv[2]) if len(sys.argv) > 2 else None)
     elif mode == "prepare":
         prepare()
     elif mode in ("plan", "confirm"):

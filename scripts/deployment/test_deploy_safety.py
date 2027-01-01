@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 
@@ -395,41 +396,75 @@ sys.exit("insufficient free space")
         block = remote[start:remote.index("cleanup\n", start)]
         runtime = self.runtime()
         pending = self.root / "cutover-pending"
-        self.command("docker", """[ "$1 $2" = "manifest inspect" ] || exit 2
-echo "$3" >> manifests
-case "$3" in *worker@*) [ "$MISSING" != yes ] || exit 1 ;; esac
-echo '{"schemaVersion":2}'
+        self.command("docker", """case "$1 $2" in
+  "manifest inspect")
+    echo "$3" >> manifests
+    case "$3" in *worker@"$MISSING") exit 1 ;; esac
+    echo '{"schemaVersion":2}' ;;
+  "image ls")
+    case "$*" in
+      *--digests*) awk -v repo="$7@" 'index($1,repo)==1' images ;;
+      *) awk -v repo="$5:" 'index($1,repo)==1 {print $1}' images ;;
+    esac ;;
+  "image inspect") awk -v ref="$5" '$1==ref {print $2}' images ;;
+  "image rm") sed -i "\\|^$3 |d" images ;;
+  "image prune") ;;
+  *) exit 2 ;;
+esac
 """)
-        for n, missing in [(1, "no"), (2, "yes"), (2, "no")]:
+        images = self.root / "images"
+        manifests = self.root / "manifests"
+        base = datetime.now(timezone.utc) - timedelta(minutes=1)
+        repo = runtime.REGISTRY + "worker"
+        copies = {}
+        for n in range(1, 15):
+            attempt = f"{n}.1"
             with patch.dict(os.environ, DEPLOY_RECEIPT=self.env["DEPLOY_RECEIPT"],
-                            DEPLOY_COMMIT=f"{n:040x}", DEPLOY_ATTEMPT=f"{n}.1", SENTRY_RELEASE="a"*40):
+                            DEPLOY_COMMIT=f"{n:040x}", DEPLOY_ATTEMPT=attempt, SENTRY_RELEASE="a"*40):
                 runtime.confirm({s: f"sha256:{n:064x}" for s in runtime.REQUIRED},
                                 {s: f"id-{n}" for s in runtime.REQUIRED}, "production")
+            # Deploy n pins the checkout and database of n-1.
+            release = self.root / (base + timedelta(seconds=n)).strftime("pr2-%Y%m%d-%H%M%SZ")
+            copies[n] = release / "online" / "bot.sqlite"
+            copies[n].parent.mkdir(parents=True)
+            copies[n].touch()
+            (release / "checkout-commit").write_text(f"{n-1:040x}")
+            (release / "recovery-tag").write_text("recovery-" + attempt)
+            (release / "images.jsonl").write_text("\n".join(
+                json.dumps(dict(service=s, imageId=f"id-{n-1}")) for s in runtime.REQUIRED))
+            with images.open("a") as out:
+                print(f"yugioh-bot-worker:recovery-{attempt} id-{n-1}", file=out)
+                print(f"{repo}:{n:040x} id-{n}", file=out)
+                print(f"{repo}@sha256:{n:064x} id-{n}", file=out)
             pending.touch()
-            self.command("prune", 'echo "$*" >> "$TEST_LOG"')
-            backup = self.root / "prune.py"
-            backup.write_text('import sys\nwith open("commands.log", "a") as log: print(sys.argv[1], file=log)')
+            manifests.write_text("")
+            verified = self.root / "prune-verified"
+            verified.unlink(missing_ok=True)
             result = subprocess.run(["sh", "-ec", block], cwd=self.root, text=True, capture_output=True,
-                env=dict(self.env, pending=str(pending), transfer=str(self.root), MISSING=missing,
+                env=dict(self.env, pending=str(pending), transfer=str(self.root), MISSING=f"sha256:{1:064x}",
                          DEPLOY_RUNTIME_SERVICES=str(self.saved / "runtime-services.py"),
-                         DEPLOY_IMAGES=str(self.bin / "prune"), DEPLOY_BACKUP=str(backup)))
+                         DEPLOY_IMAGES=str(self.saved / "production-images.sh"), DUELING_BACKUP_DIR=str(self.root)))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(pending.exists())
+            self.assertEqual(verified.exists(), n > 2)
             if n == 1:
                 self.assertIn("manual recovery", result.stderr)
-                self.assertFalse(self.log.exists())
-            elif missing == "yes":
-                self.assertIn("ghcr.io/duelingdomain/yugioh-bot-worker@", result.stderr)
-                self.assertIn("manual recovery", result.stderr)
-                self.assertFalse(self.log.exists())
-                self.assertFalse((self.root / "prune-verified").exists())
-                self.assertEqual((self.root / "manifests").read_text().count("worker@"), 3)
-                (self.root / "manifests").unlink()
-            else:
-                self.assertEqual(self.log.read_text().splitlines(), ["drop-prev", "--prune-releases"])
-                self.assertTrue((self.root / "prune-verified").exists())
-                self.assertCountEqual((self.root / "manifests").read_text().splitlines(),
-                                      [runtime.REGISTRY + s + f"@sha256:{1:064x}" for s in runtime.REQUIRED])
+                self.assertTrue(copies[1].exists())
+                continue
+            checks = manifests.read_text().splitlines()
+            self.assertTrue(checks[0].endswith(f"@sha256:{n-1:064x}"))
+            if n > 2:
+                self.assertCountEqual(checks[:4], [runtime.REGISTRY + s + f"@sha256:{n-1:064x}" for s in runtime.REQUIRED])
+            if n <= 10:
+                self.assertIn(repo + "@", result.stderr)
+                self.assertEqual(checks.count(f"{repo}@sha256:{1:064x}"), 3)
+            retained = {n, 2} if n <= 10 else {n}
+            self.assertEqual({i for i, path in copies.items() if path.exists()}, retained)
+            refs = {line.split()[0] for line in images.read_text().splitlines()}
+            expected = {f"yugioh-bot-worker:recovery-{i}.1" for i in retained}
+            for i in {n} | {j - 1 for j in retained}:
+                expected.update([f"{repo}:{i:040x}", f"{repo}@sha256:{i:064x}"])
+            self.assertEqual(refs, expected)
 
     def test_registry_check_retries_and_fails_closed_on_timeout_or_invalid_output(self):
         runtime = self.runtime()

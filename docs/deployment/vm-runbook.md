@@ -305,19 +305,17 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    by the compiled host). Set `DUEL_BUNDLE_SRC_ON_START=/opt/duel-engine` only for a deliberate fresh-volume
    installation with drained duels; normal production starts should leave it unset. Container restarts
    do not replace, re-download or recompile the bundle.
-   After confirmation, the VM checks each distinct predecessor digest in the receipt against GHCR
-   with `docker manifest inspect` before local pruning. Each reference gets up to three attempts
-   of ten seconds each within a shared 90-second budget. A missing manifest, timeout or other
-   verification failure leaves the healthy deploy in place, skips GHCR tag updates and keeps
-   all local recovery tags, `:prev` images and release backups. Daily expiry still applies.
-   With a verified predecessor the VM runs `production-images.sh drop-prev`. It removes local
-   `:prev` and deployment recovery tags, removes old GHCR SHA tags and digest
-   references that no longer match `:latest`, and prunes dangling images (no force; running images and
-   caddy/livekit are never touched). It then runs `dueling-backup --prune-releases` (the copy staged from the workflow revision, so an old rollback checkout cannot ignore the flag), which deletes the DB copies
-   (`online`, `drained`, `*.sqlite*`) of every `pr2-*` release except the newest; their small metadata stays and
-   the daily run removes whole directories after 14 days. The count limit applies only in this post-deploy mode;
-   the daily timer keeps the 14-day rule alone, so two failed deploys in a row keep both pre-migration copies. Both steps only warn on failure.
-   A successful retry can prune the original pre-migration copies. After pruning, use GHCR rollback (`rollback=true`).
+   After confirmation, the VM checks predecessors newest first with `docker manifest inspect`.
+   Each distinct reference gets up to three attempts of ten seconds each within a shared 90-second
+   budget. A missing manifest or timeout leaves the healthy deploy in place. GHCR tag updates
+   require verification of the immediate predecessor.
+   Local cleanup keeps the running release, its immediate predecessor and up to two more
+   predecessors that could not be verified, newest first. Each recovery tag and database copy
+   belongs to the checkout **before** its deploy. The newest backup and its recovery tags stay
+   available even after a retry. `production-images.sh drop-prev` keeps `:prev` and protected
+   images while removing superseded recovery tags, SHA tags and digest references without force.
+   The staged `dueling-backup --prune-releases` removes superseded database copies.
+   Both steps only warn on failure. Daily expiry still applies to all copies.
    These deploys create no VM build cache. The owner removed the old cache on 2026-10-13.
 6. Caddy serves `https://<SITE_DOMAIN>` and 308-redirects `www.<SITE_DOMAIN>`
    and every plain-HTTP host (including old IP links), preserving path and query.
@@ -1100,7 +1098,7 @@ backup while containers are stopped leaves the sidecars usable by the applicatio
 
 After a successful backup, the server keeps up to **1** automatic `bot-YYYYmmdd-HHMMSSZ.sqlite` files by UTC filename and deletes older ones with their sidecars. `DUELING_BACKUP_KEEP` (default 1) changes that count and must be an integer >= 1; set it in a systemd service drop-in on the VM. A separate **14-day age cap** (applied from 13 days, because the timer runs once a day) removes expired automatic files even when fewer than the configured count exist: missed timers and manual runs make count-only retention insufficient. At least the newest automatic snapshot is retained. A successful run creates a fresh snapshot before pruning, so that safeguard does not retain an expired snapshot during normal operation. Completion lines include `kept` and `total_bytes` for retained automatic SQLite files, excluding sidecars and manual files.
 
-The same daily service then prunes release directories in its backup root, without requiring another deployment. Only exact `pr2-YYYYmmdd-HHMMSSZ` directory names with valid UTC timestamps qualify; age and newest-release selection use the name, not filesystem mtime. After a healthy deploy with verified pruning only the **newest** release keeps its database copies (`DUELING_RELEASE_KEEP`, default 1, integer >= 1, used only by `--prune-releases`). The daily run does not apply that count: a release's database copies expire after **14 days** (removed by the first daily run after they turn 13 days old, so none outlives 14 days), including entire `online/` and `drained/` trees and any `*.sqlite*` entries elsewhere within the release. `DUELING_RELEASE_KEEP_DAYS` can shorten this database window to an integer from 1 to 14; invalid values warn and fall back to 14 days. Whole release directories older than 14 days are deleted except the newest release overall. That newest release keeps its small `checkout-commit`, `deploy-commit`, `images.jsonl`, image digest files and `runtime.env` metadata for code-only rollback, but its database copies still expire. `runtime.env` contains secrets and remains protected; do not publish or print it. Database rollback further than 14 days is not possible from release directories.
+The same daily service then prunes release directories in its backup root, without requiring another deployment. Only exact `pr2-YYYYmmdd-HHMMSSZ` directory names with valid UTC timestamps qualify; age and newest-release selection use the name, not filesystem mtime. After a healthy deploy, pruning keeps the newest release backups (`DUELING_RELEASE_KEEP`, default 1, integer >= 1, used only by `--prune-releases`) plus the protected recovery sets above. The daily run does not apply that count: a release's database copies expire after **14 days** (removed by the first daily run after they turn 13 days old, so none outlives 14 days), including entire `online/` and `drained/` trees and any `*.sqlite*` entries elsewhere within the release. `DUELING_RELEASE_KEEP_DAYS` can shorten this database window to an integer from 1 to 14; invalid values warn and fall back to 14 days. Whole release directories older than 14 days are deleted except the newest release overall. That newest release keeps its small `checkout-commit`, `deploy-commit`, `images.jsonl`, image digest files and `runtime.env` metadata for code-only rollback, but its database copies still expire. `runtime.env` contains secrets and remains protected; do not publish or print it. Database rollback further than 14 days is not possible from release directories.
 
 Pruning resolves paths inside the backup root and refuses symlinks. Release-pruning failures emit `WARNING: dueling-backup: release pruning:` in the service journal without failing the verified daily backup, and pruning continues with other safe releases. Review these warnings and correct the affected paths or permissions so expired copies do not persist. If free space is short, release pruning runs before the space check fails, and it also runs when the daily prune fails. Expiry is evaluated on each daily run, including catch-up after downtime; an inactive timer or failed backup delays cleanup. The deploy workflow's `online/` and `drained/` invocations use their own backup destinations and do not prune the parent backup root.
 

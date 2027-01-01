@@ -76,6 +76,7 @@ def prune_releases(enforce_count=False):
         warn_release_pruning(RELEASE_KEEP_ENV + " must be an integer from 1 to 14; using 14 days")
         keep_days = MAX_BACKUP_DAYS
 
+    protected = set(os.environ.get("DEPLOY_KEEP", "").split())
     keep_count = None
     if enforce_count:
         try:
@@ -108,8 +109,8 @@ def prune_releases(enforce_count=False):
     database_cutoff = now - max(timedelta(days=keep_days) - RUN_INTERVAL, RUN_INTERVAL)
     directory_cutoff = now - timedelta(days=MAX_BACKUP_DAYS) + RUN_INTERVAL
     for index, (stamp, path) in enumerate(releases):
-        # With the count limit on, only the newest releases keep DB copies; the day limit always applies.
-        if (keep_count is None or index < keep_count) and stamp >= database_cutoff:
+        # Protected recovery sets bypass the deploy count, never daily expiry.
+        if (keep_count is None or index < keep_count or path.name in protected) and stamp >= database_cutoff:
             continue
         try:
             paths = release_tree(path, root)
@@ -284,7 +285,7 @@ def create_backup():
 
 def main():
     if sys.argv[1:] == ["--prune-releases"]:
-        # Deploy calls this after a healthy cutover: strip DB copies of all but the newest release.
+        # Deploy calls this after a healthy cutover.
         try:
             prune_releases(enforce_count=True)
             return 0

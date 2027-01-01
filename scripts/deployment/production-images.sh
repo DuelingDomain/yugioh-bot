@@ -178,14 +178,16 @@ case "$operation" in
     done
     ;;
   prune|drop-prev)
-    # drop-prev runs only after every health check passed. Untag :prev first, so the loops below
-    # also remove the old SHA tags and digest references. A tag still used by a running
-    # container is refused by Docker (no force); that only warns. Later rollbacks pull from GHCR.
+    # The confirmed deploy supplies exact recovery tag suffixes and full image IDs.
+    protected() {
+      case " ${DEPLOY_KEEP:-} " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+    }
     if [ "$operation" = drop-prev ]; then
       for service in $services; do
         local_tags=$(docker image ls --format '{{.Repository}}:{{.Tag}}' "yugioh-bot-$service")
         for tag in $local_tags; do
           if printf '%s\n' "$tag" | grep -Eq "^yugioh-bot-$service:(prev|recovery-[1-9][0-9]*[.][1-9][0-9]*)$"; then
+            protected "${tag##*:}" && continue
             docker image rm "$tag" || echo "Warning: could not remove $tag" >&2
           fi
         done
@@ -201,7 +203,7 @@ case "$operation" in
             tag=${reference##*:}
             if printf '%s' "$tag" | grep -Eq '^[0-9a-f]{40}$'; then
               image_id=$(docker image inspect --format '{{.Id}}' "$reference")
-              if [ "$image_id" = "$latest_id" ] || [ "$image_id" = "$previous_id" ]; then continue; fi
+              if [ "$image_id" = "$latest_id" ] || [ "$image_id" = "$previous_id" ] || protected "$image_id"; then continue; fi
               # No force. Local safety tags remain intact.
               docker image rm "$reference" || echo "Warning: could not remove $reference" >&2
             fi
@@ -214,7 +216,7 @@ case "$operation" in
       printf '%s\n' "$digest_references" | while read -r reference image_id; do
         case "$reference" in
           "$repository"@sha256:*)
-            if [ "$image_id" = "$latest_id" ] || [ "$image_id" = "$previous_id" ]; then continue; fi
+            if [ "$image_id" = "$latest_id" ] || [ "$image_id" = "$previous_id" ] || protected "$image_id"; then continue; fi
             # Remove only this repository's digest reference, without force.
             docker image rm "$reference" || echo "Warning: could not remove $reference" >&2
             ;;

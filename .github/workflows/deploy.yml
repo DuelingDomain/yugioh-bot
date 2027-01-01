@@ -863,13 +863,16 @@ jobs:
              printf '%s\n' "$DEPLOY_COMMIT" > data/production-image-commit.tmp &&
                mv data/production-image-commit.tmp data/production-image-commit
              # Preserve the manual recovery set until automatic rollback has a predecessor.
-             if rm -f "$pending" && python3 "$DEPLOY_RUNTIME_SERVICES" can-prune; then
+             if rm -f "$pending" && python3 "$DEPLOY_RUNTIME_SERVICES" can-prune "$transfer/keep-local"; then
                touch "$transfer/prune-verified"
-               sh "$DEPLOY_IMAGES" drop-prev || echo "WARNING: could not remove previous images" >&2
+             else
+               echo "WARNING: skipping GHCR tag updates. Keeping manual recovery." >&2
+             fi
+             if [ -s "$transfer/keep-local" ] && DEPLOY_KEEP=$(cat "$transfer/keep-local"); then
+               export DEPLOY_KEEP
+               sh "$DEPLOY_IMAGES" drop-prev || echo "WARNING: could not remove superseded images" >&2
                python3 "$DEPLOY_BACKUP" --prune-releases \
                  || echo "WARNING: could not prune old release DB copies" >&2
-             else
-               echo "WARNING: keeping :prev, recovery tags and release backups for manual recovery. Skipping GHCR tag updates." >&2
              fi
              cleanup
              trap - EXIT
