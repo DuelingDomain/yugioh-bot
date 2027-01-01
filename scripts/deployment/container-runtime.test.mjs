@@ -21,11 +21,22 @@ function fixture(t) {
   const chown = join(bin, "chown");
   writeFileSync(chown, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_LOG"\nif [ "${TEST_CHOWN_FAIL:-0}" = 1 ]; then echo "chown: fixture ownership failure" >&2; exit 1; fi\n');
   chmodSync(chown, 0o755);
+  // The helper now uses physical find traversal and only chowns mismatched owners.
+  // Record the real traversal on hosts where the test user already has uid 1000.
+  const find = join(bin, "find");
+  writeFileSync(find, '#!/bin/sh\nprintf "find %s\\n" "$*" >> "$TEST_LOG"\nexec /usr/bin/find "$@"\n');
+  chmodSync(find, 0o755);
   return { dir, data, log, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_LOG: log } };
 }
 
 function ownershipCalls(f, entries = []) {
-  return [`-h 1000:1000 ${f.data}`, ...entries.map(entry => `-h -R -P 1000:1000 ${join(f.data, entry)}`)];
+  return [`-h 1000:1000 ${f.data}`, ...entries.map(entry =>
+    `find ${join(f.data, entry)} ( ! -user 1000 -o ! -group 1000 ) -exec chown -h 1000:1000 {} +`)];
+}
+
+function traversal(f) {
+  return readFileSync(f.log, "utf8").trim().split("\n").filter(line =>
+    line.startsWith("find ") || line === `-h 1000:1000 ${f.data}`);
 }
 
 test("production runtime targets use node, including the inherited bundled duel target", () => {
@@ -95,7 +106,7 @@ test("runtime data preparation permits SQLite WAL and cache writes without chang
     writeFileSync(join(f.data, path), "written");
   }
   writeFileSync(engine, '{"updated":true}');
-  assert.deepEqual(readFileSync(f.log, "utf8").trim().split("\n"), ownershipCalls(f, ["bot.sqlite", "card-images", "duel-engine", "duel-reports", "ops-reports"]));
+  assert.deepEqual(traversal(f), ownershipCalls(f, ["bot.sqlite", "card-images", "duel-engine", "duel-reports", "ops-reports"]));
   assert.equal(statSync(f.data).mode & 0o777, 0o700);
   assert.equal(statSync(dbPath).mode & 0o777, 0o600);
 });
@@ -113,7 +124,7 @@ test("runtime data preparation includes private operations reports and preserves
   assert.equal(result.status, 0, result.stderr);
   files.forEach((path, i) => assert.equal(statSync(join(f.data, path)).mode & 0o777, modes[i], path));
   assert.equal(statSync(join(f.data, "ops-reports")).mode & 0o777, 0o700);
-  assert.deepEqual(readFileSync(f.log, "utf8").trim().split("\n"), ownershipCalls(f, ["bot.sqlite", "bot.sqlite-shm", "bot.sqlite-wal", "card-images", "duel-engine", "duel-reports", "ops-reports"]));
+  assert.deepEqual(traversal(f), ownershipCalls(f, ["bot.sqlite", "bot.sqlite-shm", "bot.sqlite-wal", "card-images", "duel-engine", "duel-reports", "ops-reports"]));
   writeFileSync(join(f.data, "ops-reports/new-report.json"), "new report");
 });
 
@@ -122,7 +133,7 @@ test("runtime data preparation creates private operations reports on a fresh dir
   const result = spawnSync("sh", [prepare.pathname, f.data], { env: f.env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(statSync(join(f.data, "ops-reports")).mode & 0o777, 0o700);
-  assert.deepEqual(readFileSync(f.log, "utf8").trim().split("\n"), ownershipCalls(f, ["card-images", "duel-engine", "duel-reports", "ops-reports"]));
+  assert.deepEqual(traversal(f), ownershipCalls(f, ["card-images", "duel-engine", "duel-reports", "ops-reports"]));
 });
 
 test("runtime data preparation is repeatable and leaves unrelated data alone", t => {
@@ -140,7 +151,7 @@ test("runtime data preparation is repeatable and leaves unrelated data alone", t
   assert.equal(statSync(privateDir).mode & 0o777, 0o700);
   assert.equal(readFileSync(join(privateDir, "bot.sqlite"), "utf8"), "previous");
   const expected = ownershipCalls(f, ["bot.sqlite", "bot.sqlite-shm", "bot.sqlite-wal", "card-images", "duel-engine", "duel-reports", "ops-reports"]);
-  assert.deepEqual(readFileSync(f.log, "utf8").trim().split("\n"), [...expected, ...expected]);
+  assert.deepEqual(traversal(f), [...expected, ...expected]);
 });
 
 for (const entry of ["data", "bot.sqlite", "bot.sqlite-wal", "bot.sqlite-shm", "card-images", "duel-engine", "duel-reports", "ops-reports"]) {
@@ -179,7 +190,7 @@ test("runtime data preparation requests physical traversal for directories conta
   assert.equal(statSync("/proc/version").gid, before.gid);
   assert.ok(lstatSync(join(images, "system")).isSymbolicLink());
   const expected = ownershipCalls(f, ["card-images", "duel-engine", "duel-reports", "ops-reports"]);
-  assert.deepEqual(readFileSync(f.log, "utf8").trim().split("\n"), [...expected, ...expected]);
+  assert.deepEqual(traversal(f), [...expected, ...expected]);
 });
 
 test("runtime data preparation refuses a symlinked data directory with trailing slashes", t => {
@@ -221,7 +232,7 @@ test("production carries the workflow revision's runtime helper through artifact
   const release = join(saved, "release");
   mkdirSync(release, { recursive: true });
   const env = { ...f.env, RUNNER_TEMP: saved, GITHUB_STEP_SUMMARY: join(f.dir, "summary.md"), GITHUB_ENV: join(f.dir, "env"), TEST_REMOTE_ENTRY: join(f.dir, "remote.sh"), TEST_SAVED_HELPER: join(saved, "prepare-runtime-data.sh"), TEST_DATA: f.data,
-    DEPLOY_COMMIT: "a".repeat(40), VM_PORT: "22", VM_USER: "root", VM_HOST: "localhost", DEPLOY_FORCE: "false", DEPLOY_ROLLBACK: "true", DEPLOY_WAIT_SECONDS: "0", DEPLOY_LIVE_ONLY: "false", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_test", GITHUB_EVENT_NAME: "workflow_dispatch" };
+    GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2", DEPLOY_COMMIT: "a".repeat(40), VM_PORT: "22", VM_USER: "root", VM_HOST: "localhost", DEPLOY_FORCE: "false", DEPLOY_ROLLBACK: "true", DEPLOY_WAIT_SECONDS: "0", DEPLOY_LIVE_ONLY: "false", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_test", GITHUB_EVENT_NAME: "workflow_dispatch" };
   const save = prepare.steps.find(step => step.name === "Save deployment activity guard");
   const preserved = spawnSync("sh", ["-ec", save.run], { cwd: root, env, encoding: "utf8" });
   assert.equal(preserved.status, 0, preserved.stderr);
@@ -258,13 +269,24 @@ case "$command" in
   *) exec sh -c "$command" ;;
 esac
 `);
-  writeFileSync(join(f.dir, "bin/scp"), '#!/bin/bash\nuntil [ "$1" = -P ]; do shift; done\nshift 2\ndestination=${!#}\ncp "${@:1:$#-1}" "${destination#*:}"\n');
+  writeFileSync(join(f.dir, "bin/scp"), '#!/bin/bash\nuntil [ "$1" = -P ]; do shift; done\nshift 2\ndestination=${!#}\nif [[ "$1" == *:/var/backups/yugioh-bot/confirmed.json ]]; then\n  [ -z "$FAIL_SCP" ] || exit 1\n  exec cp "$RUNNER_TEMP/vm.json" "$destination"\nfi\ncp "${@:1:$#-1}" "${destination#*:}"\n');
   for (const name of ["ssh", "scp"]) chmodSync(join(f.dir, `bin/${name}`), 0o755);
-  writeFileSync(env.TEST_REMOTE_ENTRY, 'set -eu\nhelper=$DEPLOY_RUNTIME_PREPARE\n[ -f "$helper" ]\ncmp "$helper" "$TEST_SAVED_HELPER"\ncmp "$DEPLOY_BUNDLE" "$RUNNER_TEMP/release/deploy-bundle.tar.gz"\nsh "$helper" "$TEST_DATA"\necho "$helper" > "$RUNNER_TEMP/received-helper"\n');
+  writeFileSync(env.TEST_REMOTE_ENTRY, 'set -eu\nhelper=$DEPLOY_RUNTIME_PREPARE\n[ -f "$helper" ]\ncmp "$helper" "$TEST_SAVED_HELPER"\ncmp "$DEPLOY_BUNDLE" "$RUNNER_TEMP/release/deploy-bundle.tar.gz"\nsh "$helper" "$TEST_DATA"\necho "$helper" > "$RUNNER_TEMP/received-helper"\necho "$DEPLOY_ATTEMPT" > "$RUNNER_TEMP/vm.json"\n');
   const ssh = deploy.steps.find(step => step.name === "Deploy over SSH");
   const result = spawnSync("bash", ["-ec", ssh.run], { cwd: f.dir, env, encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(existsSync(join(f.data, "ops-reports")), "the transferred helper runs on the older checkout");
+  const download = deploy.steps.find(step => step.id === "receipt");
+  assert.equal(download["continue-on-error"], true);
+  assert.ok(deploy.steps.indexOf(download) > deploy.steps.indexOf(ssh));
+  const transferReceipt = extra => spawnSync("bash", ["-ec", download.run], {
+    cwd: f.dir, env: { ...env, ...extra }, encoding: "utf8",
+  });
+  assert.equal(transferReceipt({ FAIL_SCP: "1" }).status, 1);
+  assert.equal(readFileSync(join(saved, "vm.json"), "utf8").trim(), "7.2");
+  assert.ok(!existsSync(join(release, "confirmed.json")));
+  assert.equal(transferReceipt({}).status, 0);
+  assert.equal(readFileSync(join(release, "confirmed.json"), "utf8").trim(), "7.2");
   const remoteHelper = readFileSync(join(saved, "received-helper"), "utf8").trim();
   assert.ok(!existsSync(join(remoteHelper, "..")), "the VM staging directory must be cleaned up");
 });

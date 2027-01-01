@@ -11,18 +11,25 @@ const workflow = name => parse(readFileSync(new URL(`../../.github/workflows/${n
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const sha = n => n.toString(16).padStart(40, '0');
 const cleanupNow = Date.parse('2026-11-08T05:17:00Z');
-const version = (id, tags, days = 30) => ({ id, name: `sha256:${sha(id)}`, created_at: new Date(cleanupNow - days * 86400000).toISOString(), metadata: { container: { tags } } });
+const version = (id, tags, days = 30) => ({ id, name: `sha256:${sha(id).padStart(64, "0")}`, created_at: new Date(cleanupNow - days * 86400000).toISOString(), metadata: { container: { tags } } });
 
-async function cleanup(versions, now = cleanupNow) {
+const receipt = version => ({ commit: sha(version.id), digests: Object.fromEntries(
+  ['duel', 'web', 'worker', 'ws', 'bot'].map(service => [service, version.name])) });
+
+async function cleanup(versions, now = cleanupNow, history = [receipt(version(999, []))]) {
   const deleted = [];
   const packages = [];
-  const script = workflow('ghcr-cleanup').jobs.cleanup.steps[0].with.script;
-  await new AsyncFunction('github', 'context', 'core', 'fetch', 'Date', script)({
-    paginate: async (_, { package_name }) => { packages.push(package_name); return structuredClone(versions); },
-    request: async (_, { package_name, package_version_id }) => deleted.push([package_name, package_version_id]),
-  }, { repo: { owner: 'example' } }, { info() {}, warning() {}, setFailed(message) { throw new Error(message); } },
-  async url => ({ ok: true, json: async () => url.includes('/token?') ? { token: 'fixture' } : {} }),
-  { now: () => now, parse: Date.parse });
+  const script = workflow('ghcr-cleanup').jobs.cleanup.steps.find(step => step.with?.script).with.script;
+  const dir = mkdtempSync(join(tmpdir(), 'cleanup-'));
+  writeFileSync(join(dir, 'confirmed.json'), JSON.stringify(history));
+  try {
+    await new AsyncFunction('github', 'context', 'core', 'fetch', 'Date', 'process', script)({
+      paginate: async (_, { package_name }) => { packages.push(package_name); return structuredClone(versions); },
+      request: async (_, { package_name, package_version_id }) => deleted.push([package_name, package_version_id]),
+    }, { repo: { owner: 'example' } }, { info() {}, warning() {}, setFailed(message) { throw new Error(message); } },
+    async url => ({ ok: true, json: async () => url.includes('/token?') ? { token: 'fixture' } : {} }),
+    { now: () => now, parse: Date.parse }, { env: { RUNNER_TEMP: dir } });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
   return { deleted: deleted.filter(([name]) => name === 'yugioh-bot-web').map(([, id]) => id), deletedByPackage: deleted, packages };
 }
 
@@ -62,8 +69,8 @@ test('unused SHA builds cannot evict the ten healthy release rollback targets', 
   const releases = Array.from({ length: 11 }, (_, i) => version(i + 1, [sha(i + 1), `release-${sha(i + 1)}`], 50 - i));
   const unused = Array.from({ length: 20 }, (_, i) => version(100 + i, [sha(100 + i)], 10));
   const result = await cleanup([...releases, ...unused, version(200, [sha(200)], 1), version(201, [], 1), version(202, []),
-    version(203, ['production', `release-${sha(203)}`]), version(204, ['owner-backup']), version(205, ['nextcache']), version(206, ['buildcache'])]);
-  assert.deepEqual(result.deleted.sort((a, b) => a - b), [1, 2, ...unused.map(v => v.id), 202]);
+    version(203, ['production', `release-${sha(203)}`]), version(204, ['owner-backup']), version(205, ['nextcache']), version(206, ['buildcache'])], cleanupNow, releases.slice(-10).map(receipt));
+  assert.deepEqual(result.deleted.sort((a, b) => a - b), [1, ...unused.map(v => v.id), 202]);
   assert.ok(result.packages.includes('yugioh-bot-bot'));
 });
 
@@ -94,35 +101,15 @@ test('the production composite dry run has read-only permissions and no registry
 });
 
 
-test('rollback resolves healthy release tags and refuses missing tags for new releases', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'release-rollback-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, 'image-digests'));
-  const script = workflow('deploy').jobs.deploy.steps.find(step => step.name === 'Resolve retained rollback digests').run;
-  const output = JSON.stringify({ Descriptor: { digest: `sha256:${'a'.repeat(64)}`, platform: { os: 'linux', architecture: 'arm64' } } });
-  const prefix = `
-    docker() {
-      if [[ "$*" == *:release-* ]]; then
-        if [[ "$MISS_RELEASE" == 1 ]]; then return 1; fi
-      else
-        echo legacy-sha-used >> "$RUNNER_TEMP/legacy-calls"
-      fi
-      printf '%s' '${output}'
-    }
-    git() {
-      if [[ "$*" == *:Dockerfile ]]; then
-        if [[ "$OLD_REF" != 1 ]]; then echo 'FROM scratch AS web-sourcemaps'; fi
-      else echo '  bot:'; fi
-    }
-  `;
-  const run = extra => spawnSync('bash', ['-e', '-o', 'pipefail', '-c', prefix + script], {
-    encoding: 'utf8', env: { ...process.env, RUNNER_TEMP: dir, DEPLOY_COMMIT: sha(42), MISS_RELEASE: '0', OLD_REF: '0', ...extra },
-  });
-  const healthy = run({});
-  assert.equal(healthy.status, 0, healthy.stderr);
-  assert.equal(run({ MISS_RELEASE: '1' }).status, 1);
-  assert.equal(run({ MISS_RELEASE: '1', OLD_REF: '1' }).status, 0);
-  assert.equal(readFileSync(join(dir, 'legacy-calls'), 'utf8').trim().split('\n').length, 5);
+test('cleanup protects a recent reuse even without any successful retention writes', async () => {
+  const old = version(1, [], 90);
+  const newer = Array.from({ length: 12 }, (_, i) => version(i+2, [`release-${sha(i+2)}`], 30-i));
+  const history = [newer[11], newer[10], old, ...newer.slice(3,10)].map(receipt);
+  const result = await cleanup([old, ...newer], cleanupNow, history);
+  assert.deepEqual(result.deleted.sort(), [2, 3, 4]);
+  for (const bad of [[], [{}], [{ ...history[0], digests: { web: old.name } }]]) {
+    await assert.rejects(cleanup([old], cleanupNow, bad));
+  }
 });
 
 test('retain tags all healthy manifests with the release SHA after fresh health evidence', async t => {
@@ -133,16 +120,19 @@ test('retain tags all healthy manifests with the release SHA after fresh health 
   const body = '{"schemaVersion":2}';
   const digest = `sha256:${createHash('sha256').update(body).digest('hex')}`;
   const services = ['duel', 'web', 'worker', 'ws', 'bot'];
-  writeFileSync(join(release, 'confirmed-attempt'), '2');
-  writeFileSync(join(release, 'image-digests'), services.map(service => `${service} ${digest}`).join('\n'));
+  const current = { ...receipt({ id: 42, name: digest }), attempt: '7.2' };
+  writeFileSync(join(release, 'confirmed.json'), JSON.stringify([current]));
   const calls = [];
   const manifestReads = new Set();
   const script = workflow('deploy').jobs.retain.steps.find(step => step.with?.script).with.script;
-  await new AsyncFunction('context', 'core', 'fetch', 'process', script)(
-    { repo: { owner: 'Example' }, actor: 'fixture' }, { info() {} }, async (url, options = {}) => {
+  const retain = new AsyncFunction('context', 'core', 'fetch', 'process', script);
+  await assert.rejects(retain({ runId: 7 }, {}, assert.fail,
+    { env: { RUNNER_TEMP: dir, RUN_ATTEMPT: '3', DEPLOY_COMMIT: sha(42) } }), /this deployment attempt/);
+  await retain(
+    { repo: { owner: 'Example' }, actor: 'fixture', runId: 7 }, { info() {} }, async (url, options = {}) => {
       if (url.includes('/token?')) return { ok: true, json: async () => ({ token: 'fixture' }) };
       if (options.method === 'PUT') {
-        assert.equal(manifestReads.size, services.length * 2, 'read every manifest before updating tags');
+        assert.equal(manifestReads.size, services.length, 'read every manifest before updating tags');
         calls.push(url);
       } else {
         manifestReads.add(url);

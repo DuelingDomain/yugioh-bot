@@ -19,14 +19,14 @@ Shares group `deploy-production` with [Deploy](deploy.md). It waits for a runnin
 
 Deletes versions of `yugioh-bot-{duel,web,worker,ws,bot}` in GHCR. It keeps:
 
-- the newest 10 `release-<sha>` versions;
-- the newest 10 old plain-SHA versions made before 2026-10-21;
-- every version with a name tag such as `prod`, `prev` or a cache tag;
+- all digests from the last ten distinct healthy SHAs in the VM receipt, including old or untagged images reused recently
+- the newest 10 old plain-SHA versions made before 2026-10-21
+- every version with a name tag such as `production`, `production-prev` or a cache tag
 - anything younger than 7 days.
 
 ## Depends on
 
-Job permission `packages: write` (Actions token). The packages must be public. If a kept manifest cannot be read, the job stops and deletes nothing.
+The production VM SSH secrets used by Deploy allow a pinned read of `/var/backups/yugioh-bot/confirmed.json`. Cleanup stops before deletion if it cannot read a valid receipt. Job permission `packages: write` (Actions token). The packages must be public. If a kept manifest cannot be read, the job stops and deletes nothing.
 
 ## Run it by hand
 
@@ -34,7 +34,7 @@ Job permission `packages: write` (Actions token). The packages must be public. I
 gh workflow run ghcr-cleanup.yml -R DuelingDomain/yugioh-bot
 ```
 
-Local checks: `node --test scripts/ci/ghcr-cleanup.test.mjs`.
+Local checks: `node --test scripts/ci/release-safety.test.mjs`.
 
 ## Check it worked
 
@@ -50,7 +50,7 @@ Open the run. The log lists the deleted versions per package.
 |---|---|
 | 403 or 404 on a package | Package is not public or not linked to the repo. Fix in package settings. |
 | Stops on a manifest | A retained version is damaged. Do not delete by hand. Ask the owner. |
-| Rollback tag missing later | The SHA was older than the 10 kept. Rebuild by deploying that SHA. |
+| Rollback tag missing later | Check the VM receipt. Recorded SHAs can roll back by digest even if a tag is missing. |
 
 Health: last scheduled run 10-18, success. The next run is due Sunday 10-25.
 

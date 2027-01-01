@@ -36,6 +36,7 @@ case "$1 $2" in
           *) printf '%s\\n' "$5" ;;
         esac ;;
       *'.Os'*) printf '%s\\n' "linux/\${TEST_ARCH:-arm64} \${TEST_REVISION:-${sha}}" ;;
+      *'dev.duelingdomain.inputs'*) echo "\${TEST_INPUTS:-}" ;;
       *'org.opencontainers.image.revision'*) printf '%s\\n' "\${TEST_CURRENT_REVISION:-}" ;;
       *) [ "\${TEST_PREV_EXISTS:-true}" = true ] ;;
     esac ;;
@@ -286,4 +287,43 @@ test('warm pulls one changed service at a time, stops on low disk, never tags, a
   const present = fixture(t);
   present.run('warm', sha, { ...base, TEST_PREV_EXISTS: 'true' });
   assert.ok(!present.commands().includes('pull '), 'an image that is already local is not pulled');
+});
+
+test('reused digests require main input labels or the exact healthy rollback receipt', t => {
+  const f = fixture(t);
+  const inputs = 'f'.repeat(64);
+  const env = { TEST_REVISION: 'b'.repeat(40), TEST_INPUTS: inputs, DEPLOY_SERVICES: 'web',
+    DEPLOY_IMAGE_INPUTS: 'web=' + inputs };
+  for (const mode of ['pull', 'promote']) {
+    assert.equal(f.run(mode, sha, env).status, 0);
+    for (const bad of [{ TEST_INPUTS: 'd'.repeat(64) }, { TEST_ARCH: 'amd64' },
+      { DEPLOY_IMAGE_INPUTS: 'ws=' + inputs }, { DEPLOY_ROLLBACK: 'true' }]) {
+      assert.notEqual(f.run(mode, sha, { ...env, ...bad }).status, 0);
+    }
+    const receipt = join(f.dir, 'receipt');
+    const rollback = { ...env, DEPLOY_ROLLBACK: 'true', DEPLOY_IMAGE_INPUTS: '', DEPLOY_CONFIRMED_REFS: receipt };
+    writeFileSync(receipt, 'web ' + digest);
+    assert.notEqual(f.run(mode, sha, rollback).status, 0);
+    writeFileSync(receipt, readFileSync(join(f.dir, 'image-digests')));
+    assert.equal(f.run(mode, sha, rollback).status, 0);
+  }
+});
+
+test('a same-revision replacement must match the whole receipt before pull or promotion', t => {
+  const f = fixture(t);
+  const receipt = join(f.dir, 'receipt');
+  const original = readFileSync(join(f.dir, 'image-digests'), 'utf8');
+  writeFileSync(receipt, original);
+  f.references(original.replace('web ' + digest, 'web sha256:' + 'c'.repeat(64)));
+  for (const mode of ['pull', 'promote']) {
+    assert.notEqual(f.run(mode, sha, { DEPLOY_ROLLBACK: 'true', DEPLOY_CONFIRMED_REFS: receipt }).status, 0);
+  }
+  assert.equal(f.commands(), '');
+});
+
+test('a same-SHA rebuild preserves the confirmed image even after :prev was pruned', t => {
+  const f = fixture(t);
+  const env = { TEST_CURRENT_REVISION: sha, TEST_PREV_EXISTS: 'false', DEPLOY_CONFIRMED_IMAGE: 'healthy' };
+  assert.equal(f.run('preserve', sha, env, ['healthy', 'yugioh-bot-web:prev']).status, 0);
+  assert.match(f.commands(), /tag healthy yugioh-bot-web:prev/);
 });

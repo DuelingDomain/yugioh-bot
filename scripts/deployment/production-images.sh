@@ -32,6 +32,12 @@ image_reference() {
 case "$operation" in
   pull|warm|promote)
     references=${3:?Release digest file is required}
+    if [ "${DEPLOY_ROLLBACK:-}" = true ] && [ "$operation" != warm ]; then
+      cmp -s "$references" "${DEPLOY_CONFIRMED_REFS:?Missing VM rollback receipt}" || {
+        echo 'Rollback digests differ from confirmed release.' >&2
+        exit 1
+      }
+    fi
     # Old releases have no bot image. The workflow requires its digest for releases with a bot service.
     if ! awk '$1 == "bot" { found=1 } END { exit !found }' "$references"; then
       services='duel web worker ws'
@@ -50,10 +56,18 @@ esac
 
 verify_image() {
   actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$1")
-  [ "$actual" = "linux/arm64 $commit" ] || {
-    echo "Image platform or revision does not match the release: $1" >&2
-    exit 1
-  }
+  [ "$actual" != "linux/arm64 $commit" ] || return 0
+  # Reuse preserves the original build revision. Rollback already checked the full receipt.
+  if printf '%s' "$actual" | grep -Eq '^linux/arm64 [0-9a-f]{40}$'; then
+    [ "${DEPLOY_ROLLBACK:-}" != true ] || return 0
+    expected=$(printf '%s\n' ${DEPLOY_IMAGE_INPUTS:-} | awk -F= -v name="$2" '$1 == name { print $2 }')
+    if [ "${#expected}" -eq 64 ] && printf '%s' "$expected" | grep -Eq '^[a-f0-9]{64}$' &&
+      [ "$(docker image inspect --format '{{index .Config.Labels "dev.duelingdomain.inputs"}}' "$1")" = "$expected" ]; then
+      return 0
+    fi
+  fi
+  echo "Image platform or revision does not match the release: $1" >&2
+  exit 1
 }
 
 free_disk_enough() {
@@ -130,7 +144,7 @@ case "$operation" in
     done
     [ "$pull_failed" -eq 0 ] || exit 1
     for service in $services; do
-      verify_image "$(image_reference "$service")"
+      verify_image "$(image_reference "$service")" "$service"
     done
     # Keep a SHA bookkeeping tag until this image leaves :latest and :prev.
     # Digest-only pulls have no tag, so scoped tag pruning could not find them later.
@@ -143,9 +157,8 @@ case "$operation" in
     previous=${4:?Previous image tag is required}
     revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")
     image_id=$(docker image inspect --format '{{.Id}}' "$image")
-    # A failed-health retry must not replace the good rollback image with itself.
-    if [ "$revision" = "$commit" ]; then exit 0; fi
-    # A different unconfirmed GHCR deploy must also retain the first-cutover image.
+    # A confirmed image can have the target SHA on a manual rebuild.
+    # Keep the known good :prev across failed retries, regardless of revision.
     if printf '%s' "$revision" | grep -Eq '^[0-9a-f]{40}$' &&
       [ "$image_id" != "${DEPLOY_CONFIRMED_IMAGE:-}" ] &&
       docker image inspect "$previous" >/dev/null 2>&1; then
@@ -156,7 +169,7 @@ case "$operation" in
     ;;
   promote)
     # A missing image must fail before any :latest tag changes.
-    for service in $services; do verify_image "$(image_reference "$service")"; done
+    for service in $services; do verify_image "$(image_reference "$service")" "$service"; done
     for service in $services; do
       docker tag "$(image_reference "$service")" "yugioh-bot-$service:latest"
     done

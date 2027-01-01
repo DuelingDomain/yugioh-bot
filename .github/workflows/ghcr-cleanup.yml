@@ -16,17 +16,51 @@ permissions:
 
 jobs:
   cleanup:
+    if: github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      deployment: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # Read directly from the serialized VM even when the post-deploy transfer failed.
+      # A missing or unreadable receipt stops cleanup before any registry request.
+      - name: Read confirmed VM releases
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_PORT: ${{ secrets.VM_PORT || '22' }}
+          VM_SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
+          VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          printf '%s\n' "$VM_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/key"
+          printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/hosts"
+          trap 'rm -f "$RUNNER_TEMP/key"' EXIT
+          scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$RUNNER_TEMP/hosts" -o GlobalKnownHostsFile=/dev/null \
+            -i "$RUNNER_TEMP/key" -P "$VM_PORT" "$VM_USER@$VM_HOST:/var/backups/yugioh-bot/confirmed.json" "$RUNNER_TEMP/confirmed.json"
+
       - name: Keep recent releases and rolling caches
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             const org = context.repo.owner;
             const sha = /^[0-9a-f]{40}$/;
+            const { readFile } = await import('node:fs/promises');
+            const receipts = JSON.parse(await readFile(`${process.env.RUNNER_TEMP}/confirmed.json`, 'utf8'));
+            if (!Array.isArray(receipts) || !receipts.length || receipts.length > 10) throw new Error('Missing confirmed releases');
+            const protectedImages = new Set();
+            for (const { commit, digests } of receipts) {
+              if (!sha.test(commit) || !['duel,web,worker,ws', 'bot,duel,web,worker,ws'].includes(Object.keys(digests).sort().join())) {
+                throw new Error('Incomplete release receipt');
+              }
+              for (const digest of Object.values(digests)) {
+                if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error('Malformed release digest');
+                protectedImages.add(digest);
+              }
+            }
             const release = /^release-[0-9a-f]{40}$/;
-            // Build-input tags let a later build reuse an image. They expire with the image and never protect it.
+            // Legacy input tags expire with the image.
             const inputs = /^inputs-[0-9a-f]{64}$/;
             // Fixed release-tag cutover date; preserve the legacy rollback window across later runs.
             const releaseTagCutover = Date.parse("2026-10-21T00:00:00Z");
@@ -44,14 +78,14 @@ jobs:
                 });
                 const tags = version => version.metadata.container.tags;
                 versions.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id);
-                const kept = new Set(versions.filter(version => tags(version).some(tag => release.test(tag))).slice(0, 10).map(version => version.id));
                 const legacyKept = new Set(versions.filter(version => Date.parse(version.created_at) < releaseTagCutover && tags(version).some(tag => sha.test(tag))).slice(0, 10).map(version => version.id));
                 const candidates = versions.filter(version => {
+                  if (protectedImages.has(version.name)) return false;
                   const names = tags(version);
                   if (names.length === 0) return Date.parse(version.created_at) < cutoff;
                   // Owner tags, production/previous and rolling caches protect the whole version.
                   if (names.some(tag => !sha.test(tag) && !release.test(tag) && !inputs.test(tag))) return false;
-                  if (names.some(tag => release.test(tag))) return !kept.has(version.id);
+                  if (names.some(tag => release.test(tag))) return Date.parse(version.created_at) < cutoff;
                   // Pre-cutover SHA versions may be healthy releases without release tags: keep the newest ten.
                   if (Date.parse(version.created_at) < releaseTagCutover) return !legacyKept.has(version.id);
                   // Failed/cancelled/unreleased builds have no rollback value, but allow in-flight deploys a week.

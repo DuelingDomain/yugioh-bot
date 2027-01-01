@@ -128,8 +128,13 @@ jobs:
         run: |
           cp scripts/deployment/check-prod-activity.py "$RUNNER_TEMP/check-prod-activity.py"
           cp scripts/deployment/production-images.sh "$RUNNER_TEMP/production-images.sh"
+          cp scripts/deployment/runtime-services.py "$RUNNER_TEMP/runtime-services.py"
           cp scripts/deployment/prepare-runtime-data.sh "$RUNNER_TEMP/prepare-runtime-data.sh"
           cp scripts/backup/dueling-backup "$RUNNER_TEMP/dueling-backup"
+
+      - name: Save artifact selector from workflow revision
+        if: github.event_name == 'workflow_run' && steps.superseded.outputs.skip != 'true'
+        run: cp scripts/ci/production-artifacts.mjs "$RUNNER_TEMP/production-artifacts.mjs"
 
       - name: Checkout deploy ref
         if: ${{ steps.superseded.outputs.skip != 'true' && env.VM_DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || github.workflow_sha != env.DEPLOY_REF) }}
@@ -176,20 +181,6 @@ jobs:
             exit 1
           fi
 
-      # Load extracted actions from this workflow revision, even for older manual refs.
-      - name: Checkout release build controls
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .release-controls
-          sparse-checkout: .github/actions
-          persist-credentials: false
-
-      - name: Prepare production bundle for manual release
-        if: steps.superseded.outputs.skip != 'true' && github.event_name == 'workflow_dispatch'
-        uses: ./.release-controls/.github/actions/prepare-production-bundle
-
       - name: Resolve tested production artifacts
         id: tested-artifacts
         if: github.event_name == 'workflow_run' && steps.superseded.outputs.skip != 'true'
@@ -197,19 +188,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TEST_RUN_ID: ${{ github.event.workflow_run.id }}
           TEST_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-        run: node scripts/ci/production-artifacts.mjs
+        continue-on-error: true
+        run: node "$RUNNER_TEMP/production-artifacts.mjs"
 
-      # Only manual releases produce a bundle here. Automatic releases pass the
-      # verified Test artifact IDs to deploy, where the bundle and images download together.
+      # An incomplete Test attempt takes the same full build path as a manual release.
+      # Load extracted actions from this workflow revision, even for older manual refs.
+      - name: Checkout release build controls
+        if: steps.superseded.outputs.skip != 'true' && steps.tested-artifacts.outcome != 'success'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-controls
+          sparse-checkout: .github/actions
+          persist-credentials: false
+
+      - name: Prepare production bundle for release build
+        if: steps.superseded.outputs.skip != 'true' && steps.tested-artifacts.outcome != 'success'
+        uses: ./.release-controls/.github/actions/prepare-production-bundle
+
       - name: Upload verified release controls and bundle
         if: ${{ steps.superseded.outputs.skip != 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: production-deploy-${{ env.DEPLOY_COMMIT }}
+          name: production-deploy-${{ env.DEPLOY_COMMIT }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/deploy-bundle.tar.gz
             ${{ runner.temp }}/check-prod-activity.py
             ${{ runner.temp }}/production-images.sh
+            ${{ runner.temp }}/runtime-services.py
             ${{ runner.temp }}/prepare-runtime-data.sh
             ${{ runner.temp }}/dueling-backup
           if-no-files-found: error
@@ -219,7 +225,7 @@ jobs:
 
   voice-assets:
     needs: prepare
-    if: github.event_name == 'workflow_dispatch' && needs.prepare.outputs.superseded != 'true' && needs.prepare.outputs.rollback != 'true'
+    if: (github.event_name == 'workflow_dispatch' || needs.prepare.outputs.bundle_artifact_id == '') && needs.prepare.outputs.superseded != 'true' && needs.prepare.outputs.rollback != 'true'
     uses: ./.github/workflows/prepare-voice-assets.yml
     with:
       ref: ${{ needs.prepare.outputs.commit }}
@@ -228,7 +234,7 @@ jobs:
   build:
     name: Build ARM64 ${{ matrix.service }} image
     needs: [prepare, voice-assets]
-    if: github.event_name == 'workflow_dispatch' && needs.prepare.outputs.superseded != 'true' && needs.prepare.outputs.rollback != 'true'
+    if: (github.event_name == 'workflow_dispatch' || needs.prepare.outputs.bundle_artifact_id == '') && needs.prepare.outputs.superseded != 'true' && needs.prepare.outputs.rollback != 'true'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -268,7 +274,6 @@ jobs:
 
       # Load extracted actions from this workflow revision, even for older manual refs.
       - name: Checkout release build controls
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.workflow_sha }}
@@ -292,7 +297,8 @@ jobs:
         with:
           service: ${{ matrix.service }}
           target: ${{ matrix.target }}
-          bundle-artifact: production-deploy-${{ needs.prepare.outputs.commit }}
+          artifact-suffix: -${{ github.run_attempt }}
+          bundle-artifact: production-deploy-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}
         env:
           NEXT_PUBLIC_POSTHOG_KEY: ${{ vars.NEXT_PUBLIC_POSTHOG_KEY }}
           NEXT_PUBLIC_SENTRY_DSN: ${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
@@ -306,13 +312,16 @@ jobs:
       !cancelled() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.superseded != 'true' &&
       (needs.build.result == 'success' ||
-      ((github.event_name == 'workflow_run' || needs.prepare.outputs.rollback == 'true') && needs.build.result == 'skipped')) &&
+      ((needs.prepare.outputs.bundle_artifact_id != '' || needs.prepare.outputs.rollback == 'true') && needs.build.result == 'skipped')) &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      receipt: ${{ steps.receipt.outcome }}
+      record: ${{ steps.record.outcome }}
     timeout-minutes: 180
     env:
       VM_HOST: ${{ secrets.VM_HOST }}
@@ -346,19 +355,19 @@ jobs:
       - name: Download verified release controls and bundle
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: production-deploy-${{ needs.prepare.outputs.commit }}
+          name: production-deploy-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release
 
       - name: Download runtime image digests
-        if: github.event_name == 'workflow_dispatch' && needs.prepare.outputs.rollback != 'true'
+        if: needs.build.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: production-image-*-${{ needs.prepare.outputs.commit }}
+          pattern: production-image-*-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}
           merge-multiple: true
           path: ${{ runner.temp }}/image-digests
 
       - name: Download tested production artifacts
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' && needs.prepare.outputs.bundle_artifact_id != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           artifact-ids: ${{ needs.prepare.outputs.bundle_artifact_id }},${{ needs.prepare.outputs.image_artifact_ids }}
@@ -367,58 +376,24 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ github.event.workflow_run.id }}
 
-      - name: Resolve retained rollback digests
-        if: needs.prepare.outputs.rollback == 'true'
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/image-digests"
-          for service in duel web worker ws bot; do
-            # Retained releases from before ADR 0006 have no bot image.
-            if [ "$service" = bot ] && ! git show "$DEPLOY_COMMIT:docker-compose.yml" | grep -q '^  bot:'; then continue; fi
-            image="ghcr.io/duelingdomain/yugioh-bot-$service"
-            if ! docker manifest inspect --verbose "$image:release-$DEPLOY_COMMIT" > "$RUNNER_TEMP/rollback-manifest.json"; then
-              # Old releases predate healthy release tags. New releases must never use a mutable build tag.
-              git show "$DEPLOY_COMMIT:Dockerfile" > "$RUNNER_TEMP/rollback-Dockerfile"
-              if grep -Eq '^FROM scratch AS web-sourcemaps$' "$RUNNER_TEMP/rollback-Dockerfile"; then
-                echo "Missing healthy release tag for $service; rollback refused." >&2
-                exit 1
-              fi
-              docker manifest inspect --verbose "$image:$DEPLOY_COMMIT" > "$RUNNER_TEMP/rollback-manifest.json"
-            fi
-            digest=$(python3 - "$RUNNER_TEMP/rollback-manifest.json" <<'PY'
-          import json,sys
-          with open(sys.argv[1]) as source:
-              value=json.load(source)
-          entries=value if isinstance(value,list) else [value]
-          matching=[item for item in entries if item.get("Descriptor",{}).get("platform",{}).get("os")=="linux"
-                    and item["Descriptor"]["platform"].get("architecture")=="arm64"]
-          if len(matching)==1:
-              print(matching[0]["Descriptor"]["digest"])
-          elif len(entries)==1:
-              print(entries[0]["Descriptor"]["digest"])
-          else:
-              sys.exit("Rollback image must have exactly one linux/arm64 manifest.")
-          PY
-            )
-            printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || exit 1
-            printf '%s %s\n' "$service" "$digest" > "$RUNNER_TEMP/image-digests/$service.digest"
-          done
-
       - name: Prepare deployment transfer
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+          if [ -f "$RUNNER_TEMP/image-digests/deploy-bundle.tar.gz" ]; then
             mv "$RUNNER_TEMP/image-digests/deploy-bundle.tar.gz" "$RUNNER_TEMP/release/"
           fi
           test -s "$RUNNER_TEMP/release/deploy-bundle.tar.gz"
           cp "$RUNNER_TEMP/release/check-prod-activity.py" "$RUNNER_TEMP/check-prod-activity.py"
           cp "$RUNNER_TEMP/release/production-images.sh" "$RUNNER_TEMP/production-images.sh"
+          cp "$RUNNER_TEMP/release/runtime-services.py" "$RUNNER_TEMP/runtime-services.py"
           cp "$RUNNER_TEMP/release/prepare-runtime-data.sh" "$RUNNER_TEMP/prepare-runtime-data.sh"
           cp "$RUNNER_TEMP/release/dueling-backup" "$RUNNER_TEMP/dueling-backup"
           : > "$RUNNER_TEMP/release/image-digests"
-          for service in duel web worker ws bot; do
-            if [ "$service" = bot ] && ! git show "$DEPLOY_COMMIT:docker-compose.yml" | grep -q '^  bot:'; then continue; fi
-            cat "$RUNNER_TEMP/image-digests/$service.digest" >> "$RUNNER_TEMP/release/image-digests"
-          done
+          if [ "$DEPLOY_ROLLBACK" != true ]; then
+            for service in duel web worker ws bot; do
+              if [ "$service" = bot ] && ! grep -q '^  bot:' docker-compose.yml; then continue; fi
+              cat "$RUNNER_TEMP/image-digests/$service.digest" >> "$RUNNER_TEMP/release/image-digests"
+            done
+          fi
           # Build-input hashes let the VM restart only the services whose images changed.
           # A rollback or an image from an older workflow has none, so the VM restarts everything.
           image_inputs=
@@ -470,6 +445,7 @@ jobs:
             *) echo "Set the production NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY repository variable." >&2; exit 1 ;;
           esac
           printf '%s' "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" | grep -Eq '^pk_live_[A-Za-z0-9_-]+$' || exit 1
+          [[ "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*\.[1-9][0-9]*$ ]] || exit 1
           # One SSH connection serves every call below. The pinned host keys still apply to it.
           mux_path=$(mktemp -u "$RUNNER_TEMP/vm-ssh.XXXXXX")
           ssh_opts=(-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -i ~/.ssh/vm_deploy_key
@@ -494,11 +470,12 @@ jobs:
           remote_guard="$remote_dir/check-prod-activity.py"
           remote_prepare="$remote_dir/prepare-runtime-data.sh"
           remote_images="$remote_dir/production-images.sh"
+          remote_services="$remote_dir/runtime-services.py"
           remote_backup="$remote_dir/dueling-backup"
           remote_refs="$remote_dir/image-digests"
           vm_scp \
             "$RUNNER_TEMP/check-prod-activity.py" "$RUNNER_TEMP/prepare-runtime-data.sh" \
-            "$RUNNER_TEMP/production-images.sh" "$RUNNER_TEMP/dueling-backup" \
+            "$RUNNER_TEMP/production-images.sh" "$RUNNER_TEMP/runtime-services.py" "$RUNNER_TEMP/dueling-backup" \
             "$RUNNER_TEMP/release/image-digests" "$VM_USER@$VM_HOST:$remote_dir/"
           # Start the layer download now. It overlaps the bundle transfer and the VM safety checks, and changes
           # no tag. It warms only services with a new build-input hash, one at a time, for at most 15 minutes.
@@ -508,7 +485,7 @@ jobs:
           echo "Deploy phase: engine archive transfer"
           vm_scp "$RUNNER_TEMP/release/deploy-bundle.tar.gz" "$VM_USER@$VM_HOST:$remote_bundle"
           vm_ssh \
-            "env DEPLOY_COMMIT='$DEPLOY_COMMIT' DEPLOY_BUNDLE='$remote_bundle' DEPLOY_GUARD='$remote_guard' DEPLOY_RUNTIME_PREPARE='$remote_prepare' DEPLOY_IMAGES='$remote_images' DEPLOY_BACKUP='$remote_backup' DEPLOY_IMAGE_REFS='$remote_refs' DEPLOY_FORCE='$DEPLOY_FORCE' DEPLOY_ROLLBACK='$DEPLOY_ROLLBACK' DEPLOY_WAIT_SECONDS='$DEPLOY_WAIT_SECONDS' DEPLOY_LIVE_ONLY='$DEPLOY_LIVE_ONLY' DEPLOY_SENTRY_RELEASE='$DEPLOY_SENTRY_RELEASE' DEPLOY_IMAGE_INPUTS='$DEPLOY_IMAGE_INPUTS' NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY='$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY' sh -s" <<'REMOTE'
+            "env DEPLOY_ATTEMPT='$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT' DEPLOY_COMMIT='$DEPLOY_COMMIT' DEPLOY_BUNDLE='$remote_bundle' DEPLOY_GUARD='$remote_guard' DEPLOY_RUNTIME_PREPARE='$remote_prepare' DEPLOY_IMAGES='$remote_images' DEPLOY_RUNTIME_SERVICES='$remote_services' DEPLOY_BACKUP='$remote_backup' DEPLOY_IMAGE_REFS='$remote_refs' DEPLOY_FORCE='$DEPLOY_FORCE' DEPLOY_ROLLBACK='$DEPLOY_ROLLBACK' DEPLOY_WAIT_SECONDS='$DEPLOY_WAIT_SECONDS' DEPLOY_LIVE_ONLY='$DEPLOY_LIVE_ONLY' DEPLOY_SENTRY_RELEASE='$DEPLOY_SENTRY_RELEASE' DEPLOY_IMAGE_INPUTS='$DEPLOY_IMAGE_INPUTS' NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY='$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY' sh -s" <<'REMOTE'
              set -eu
              bundle_src=
              installer=
@@ -575,40 +552,18 @@ jobs:
                exit 1
              fi
              rm -rf "$installer"
-             # Restart only the services whose build inputs changed. Every doubt means a full restart:
-             # a rollback, no recorded inputs, a changed duel (engine, bundle or schema work), or any kept
-             # container that is not running healthy on the confirmed image.
-             all_services="duel web worker ws bot"
-             deploy_services=
-             partial=0
-             for service in $all_services; do
-               awk -v service="$service" '$1 == service { found=1 } END { exit !found }' "$DEPLOY_IMAGE_REFS" && deploy_services="$deploy_services $service"
-             done
-             if [ "$DEPLOY_ROLLBACK" != true ] && [ -n "$DEPLOY_IMAGE_INPUTS" ] && [ -f data/production-image-inputs ] && [ -f data/production-image-ids ]; then
-               changed=
-               for service in $deploy_services; do
-                 new_hash=$(printf '%s\n' $DEPLOY_IMAGE_INPUTS | awk -F= -v service="$service" '$1 == service { print $2 }')
-                 old_hash=$(awk -v service="$service" '$1 == service { print $2 }' data/production-image-inputs)
-                 confirmed_id=$(awk -v service="$service" '$1 == service { print $2 }' data/production-image-ids)
-                 container=$(docker compose -f docker-compose.yml ps -q "$service" 2>/dev/null | head -n 1)
-                 keep=0
-                 if [ -n "$new_hash" ] && [ "$new_hash" = "$old_hash" ] && [ -n "$confirmed_id" ] && [ -n "$container" ] &&
-                   [ "$(docker inspect -f '{{.Image}}' "$container")" = "$confirmed_id" ] &&
-                   [ "$(docker inspect -f '{{.State.Status}} {{.RestartCount}} {{.State.Health.Status}}' "$container")" = "running 0 healthy" ]; then
-                   keep=1
-                 fi
-                 if [ "$keep" = 0 ]; then changed="$changed $service"; fi
-               done
-               case " $changed " in
-                 *" duel "*) ;;
-                 *) if [ -n "$changed" ]; then partial=1; deploy_services=${changed# }; fi ;;
-               esac
-             fi
-             echo "Services to restart: $deploy_services (partial=$partial)"
-             # Pull the release digests before backups, retagging or stopping any service.
-             # Public GHCR packages need no VM login. A pull failure leaves live tags unchanged.
+             # Verify every immutable target before touching the checkout or local live tags.
+             # A digest already present needs no download. Reuse does not change image IDs.
              echo "Deploy phase: verify and pull runtime images"
-             DEPLOY_SERVICES="$deploy_services" sh "$DEPLOY_IMAGES" pull "$DEPLOY_COMMIT" "$DEPLOY_IMAGE_REFS"
+             export DEPLOY_RECEIPT=/var/backups/yugioh-bot/confirmed.json
+             transfer=$(dirname "$DEPLOY_IMAGE_REFS")
+             rollback_release=$(python3 "$DEPLOY_RUNTIME_SERVICES" prepare)
+             if [ "$DEPLOY_ROLLBACK" = true ]; then
+               export DEPLOY_CONFIRMED_REFS="$transfer/rollback-digests"
+               cp "$DEPLOY_CONFIRMED_REFS" "$DEPLOY_IMAGE_REFS"
+               DEPLOY_SENTRY_RELEASE=$rollback_release
+             fi
+             sh "$DEPLOY_IMAGES" pull "$DEPLOY_COMMIT" "$DEPLOY_IMAGE_REFS"
              echo "Deploy phase: online backup and cutover preparation"
              # Preserve matching rollback code/env and the actual container image IDs before checkout/promotion.
              # Record the previous service set, including its bot image for PR 1 rollback.
@@ -623,10 +578,7 @@ jobs:
              : > "$release_dir/previous-image-digests.jsonl"
              : > "$release_dir/images.jsonl"
              preserve_previous_image() {
-               confirmed_image=
-               if [ -f data/production-image-ids ]; then
-                 confirmed_image=$(awk -v service="$1" '$1 == service { print $2 }' data/production-image-ids)
-               fi
+               confirmed_image=$(awk -v service="$1" '$1 == service { print $2 }' "$transfer/previous-ids")
                DEPLOY_CONFIRMED_IMAGE="$confirmed_image" sh "$DEPLOY_IMAGES" preserve "$DEPLOY_COMMIT" "$2" "$3"
              }
              for container in $(docker compose -f docker-compose.yml ps -aq); do
@@ -647,6 +599,19 @@ jobs:
                fi
              done
              DUELING_BACKUP_DIR="$release_dir/online" python3 scripts/backup/dueling-backup
+             # Restore checkout and :latest tags if any pre-cutover check aborts after git reset/promote.
+             restore_pre_cutover() {
+               prev_commit=$(cat "$release_dir/checkout-commit" 2>/dev/null || true)
+               if [ -n "$prev_commit" ]; then
+                 git reset --hard "$prev_commit" >/dev/null 2>&1 || true
+               fi
+               for svc in duel web worker ws bot; do
+                 if docker image inspect "yugioh-bot-$svc:prev" >/dev/null 2>&1; then
+                   docker tag "yugioh-bot-$svc:prev" "yugioh-bot-$svc:latest" >/dev/null 2>&1 || true
+                 fi
+               done
+             }
+             trap 'restore_pre_cutover; cleanup' EXIT
              git reset --hard "$DEPLOY_COMMIT"
              # AGPL source offer: pack the engine source of this commit. Caddy serves site/public/source/ on the
              # marketing domain. A failure keeps the previous zip online and must not stop the release.
@@ -654,7 +619,7 @@ jobs:
                || echo "WARNING: engine source zip not updated; see docs/deployment/vm-runbook.md" >&2
              export SENTRY_RELEASE="${DEPLOY_SENTRY_RELEASE:-$DEPLOY_COMMIT}"
              sh scripts/ensure-env-secrets.sh .env DUEL_INTERNAL_SECRET
-             DEPLOY_SERVICES="$deploy_services" sh "$DEPLOY_IMAGES" promote "$DEPLOY_COMMIT" "$DEPLOY_IMAGE_REFS"
+             sh "$DEPLOY_IMAGES" promote "$DEPLOY_COMMIT" "$DEPLOY_IMAGE_REFS"
              # Remove build definitions even from an older rollback checkout. Compose run has no --no-build option.
              # config resolves bind paths against /opt/yugioh-bot; keep the private runtime values in a 0600 temp file.
              runtime_compose=$(mktemp /tmp/yugidraft-runtime-compose.XXXXXX.json)
@@ -674,42 +639,44 @@ jobs:
                       "start_period": "5m0s", "start_interval": "5s",
                   }
           json.dump(config, sys.stdout)
-             ' > "$runtime_compose"
-             # Restore checkout and :latest tags if any pre-cutover check aborts after git reset/promote.
-             restore_pre_cutover() {
-               prev_commit=$(cat "$release_dir/checkout-commit" 2>/dev/null || true)
-               if [ -n "$prev_commit" ]; then
-                 git reset --hard "$prev_commit" >/dev/null 2>&1 || true
-               fi
-               for svc in $deploy_services; do
-                 if docker image inspect "yugioh-bot-$svc:prev" >/dev/null 2>&1; then
-                   docker tag "yugioh-bot-$svc:prev" "yugioh-bot-$svc:latest" >/dev/null 2>&1 || true
-                 fi
-               done
-             }
+             ' | python3 "$DEPLOY_RUNTIME_SERVICES" stamp > "$runtime_compose"
              # Re-read the generated model before any service stops. Never print private values.
              resolved_compose=$(mktemp /tmp/yugidraft-resolved-compose.XXXXXX.json)
              if ! docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot config --format json > "$resolved_compose" 2>/dev/null; then
-               restore_pre_cutover
                echo "Deploy stopped: runtime Compose configuration cannot be resolved." >&2
                exit 1
              fi
-             python3 - "$runtime_compose" "$resolved_compose" <<'PY' || { restore_pre_cutover; exit 1; }
+             python3 - "$runtime_compose" "$resolved_compose" <<'PY'
           import json,sys
           with open(sys.argv[1]) as before, open(sys.argv[2]) as after:
               if json.load(before) != json.load(after):
                   sys.exit("Deploy stopped: runtime Compose configuration changed after re-read; no service was stopped.")
           PY
              # Refuse a missing local worker image before stopping production.
-             docker image inspect yugioh-bot-worker:latest >/dev/null || { restore_pre_cutover; exit 1; }
+             docker image inspect yugioh-bot-worker:latest >/dev/null
+             partial=0
+             edge_service=caddy
+             deploy_services="duel web worker ws bot"
+             if [ "$DEPLOY_ROLLBACK" != true ] && [ -n "$DEPLOY_IMAGE_INPUTS" ]; then
+               changed=$(python3 "$DEPLOY_RUNTIME_SERVICES" plan "$resolved_compose")
+               case " $changed " in
+                 *" duel "*) ;; # Full drain and database migration path.
+                 *)
+                   partial=1
+                   deploy_services=$changed
+                   case " $changed " in *" caddy "*) ;; *) edge_service= ;; esac
+                   ;;
+               esac
+             fi
+             echo "Services to restart: $deploy_services (partial=$partial)"
              # Recheck after the pulls and promotion, immediately before any production service is stopped.
              # A game may have started since the first check. Refusal restores checkout/:latest and leaves production running.
              echo "Deploy phase: final gameplay guard"
              if ! check_prod_activity; then
-               restore_pre_cutover
                echo "Do not run compose up. Run Deploy again." >&2
                exit 1
              fi
+             trap cleanup EXIT
              # Retire the bot container before migration, including rollback to a release without it.
              echo "Deploy phase: stop writers"
              project=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["name"])' "$runtime_compose")
@@ -731,7 +698,6 @@ jobs:
                docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot stop $stop_services
              fi
              # Once schema work can begin, failure must leave traffic stopped. Never restart old binaries.
-             trap cleanup EXIT
              bot_service=$(python3 -c 'import json,sys; print("bot" if "bot" in json.load(open(sys.argv[1])).get("services", {}) else "")' "$runtime_compose")
              if [ "$partial" = 1 ]; then
                # Duel keeps running with the same engine, bundle and database schema: no drain, no
@@ -742,12 +708,16 @@ jobs:
                for service in web worker ws; do
                  case " $deploy_services " in *" $service "*) up_services="$up_services $service" ;; esac
                done
-               # Caddy is recreated as before, which refreshes its Caddyfile bind mount.
-               docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot rm -f -s $up_services caddy
+               # Refresh Caddy's bind mount only when its configuration changes.
+               if [ -n "$up_services$edge_service" ]; then
+                 docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot rm -f -s $up_services $edge_service
+               fi
                echo "Deploy phase: prepare runtime data"
                sh "$DEPLOY_RUNTIME_PREPARE" data
                echo "Deploy phase: start services"
-               docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot up -d --no-build --no-deps $up_services caddy $up_bot
+               if [ -n "$up_services$edge_service$up_bot" ]; then
+                 docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot up -d --no-build --no-deps --force-recreate $up_services $edge_service $up_bot
+               fi
              else
                echo "Deploy phase: drained database backup"
                DUELING_BACKUP_DIR="$release_dir/drained" python3 scripts/backup/dueling-backup
@@ -780,7 +750,8 @@ jobs:
              fi
              docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot ps
              docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot logs --tail=40
-             for service in duel ws worker; do
+             wait_service_health() {
+               service=$1
                echo "Deploy phase: wait for $service health"
                healthy=0
                # Duel can retry several startup DB phases. A ready service passes
@@ -803,6 +774,11 @@ jobs:
                  sleep "$remaining"
                done
                [ "$healthy" = 1 ] || { docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot logs --tail=60 "$service"; exit 1; }
+             }
+             health_pids=
+             for service in duel ws worker $bot_service; do
+               wait_service_health "$service" </dev/null &
+               health_pids="$health_pids $!"
              done
              # Anonymous login and sign-up checks, on the full and the partial path: no redirects, exact 200
              # for /sign-in, /sign-up, /waitlist and /api/auth/session, and an exact null session body.
@@ -811,7 +787,8 @@ jobs:
              # other failed check here, and fails the deploy.
              echo "Deploy phase: login flow smoke check"
              auth_ok=0
-             for _attempt in $(seq 1 36); do
+             auth_deadline=$(( $(date +%s) + 180 ))
+             while [ "$(date +%s)" -lt "$auth_deadline" ]; do
                if docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot exec -T web node -e '
                  const base = `http://${process.env.HOSTNAME}:3000`;
                  const get = path => fetch(`${base}${path}`, {redirect:"manual", signal: AbortSignal.timeout(10000)});
@@ -819,48 +796,25 @@ jobs:
                    .then(async responses => { if(responses.some(response => response.status !== 200) || (await responses[3].text()).trim() !== "null") process.exit(1); })
                    .catch(() => process.exit(1));
                ' </dev/null; then auth_ok=1; break; fi
-               sleep 5
+               sleep 2
              done
+             health_failed=0
+             for pid in $health_pids; do wait "$pid" || health_failed=1; done
+             [ "$health_failed" = 0 ] || exit 1
              [ "$auth_ok" = 1 ] || { docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot logs --tail=60 web; echo "The login, sign-up or waitlist check failed." >&2; exit 1; }
              echo "Deploy phase: final health and rollback records"
-             # The web container must also still run with no restarts (it has no Compose healthcheck).
-             web_state=$(docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$(docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot ps -q web)")
-             if [ "$web_state" != "running 0" ]; then
-               docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot logs --tail=60 web
-               echo "The web container is not running with zero restarts: $web_state" >&2
-               exit 1
-             fi
-             # Duel must still be healthy with no restarts after the other checks,
-             # immediately before confirming any images as good for rollback.
-             duel_state=$(docker inspect -f '{{.State.Status}} {{.RestartCount}} {{.State.Health.Status}}' "$(docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot ps -q duel)")
-             echo "duel container: $duel_state"
-             if [ "$duel_state" != "running 0 healthy" ]; then
-               docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot logs --tail=60 duel
-               echo "The duel container is not healthy with zero restarts." >&2
-               exit 1
-             fi
-             # Record success only after every health check passes. Retries keep the good :prev.
-             : > data/production-image-ids.tmp
-             for service in duel web worker ws $bot_service; do
-               container=$(docker compose -f "$runtime_compose" --project-directory /opt/yugioh-bot ps -q "$service")
-               # A bot outage must not fail a gameplay deploy or confirm a broken bot image.
-               if [ "$service" = bot ] && [ "$(docker inspect -f '{{.State.Health.Status}}' "$container")" != healthy ]; then
-                 echo "Bot has not passed its health check; use DISCORD_BOT_ENABLED=0 to disable it."
-                 continue
-               fi
-               image_id=$(docker inspect -f '{{.Image}}' "$container")
-               printf '%s %s\n' "$service" "$image_id" >> data/production-image-ids.tmp
-             done
-             mv data/production-image-ids.tmp data/production-image-ids
-             # The inputs behind the confirmed images. Without them the next deploy restarts everything.
-             if [ "$DEPLOY_ROLLBACK" != true ] && [ -n "$DEPLOY_IMAGE_INPUTS" ]; then
-               printf '%s\n' $DEPLOY_IMAGE_INPUTS | tr '=' ' ' > data/production-image-inputs.tmp
-               mv data/production-image-inputs.tmp data/production-image-inputs
+             # Take a fresh snapshot after all waits, including Caddy and optional bot.
+             python3 "$DEPLOY_RUNTIME_SERVICES" confirm "$resolved_compose"
+             # Confirmation is durable. Derived hints, cleanup and reporting cannot undo it.
+             set +e
+             if [ -n "$DEPLOY_IMAGE_INPUTS" ]; then
+               printf '%s\n' $DEPLOY_IMAGE_INPUTS | tr '=' ' ' > data/production-image-inputs.tmp &&
+                 mv data/production-image-inputs.tmp data/production-image-inputs
              else
                rm -f data/production-image-inputs
              fi
-             printf '%s\n' "$DEPLOY_COMMIT" > data/production-image-commit.tmp
-             mv data/production-image-commit.tmp data/production-image-commit
+             printf '%s\n' "$DEPLOY_COMMIT" > data/production-image-commit.tmp &&
+               mv data/production-image-commit.tmp data/production-image-commit
              # Everything is healthy and recorded: free the disk. Rollbacks pull from GHCR, so the local :prev
              # images, old SHA tags and old release DB copies are no longer needed. Never fails the deploy.
              # DEPLOY_BACKUP is the workflow revision's script; an older rollback checkout may lack the flag.
@@ -871,27 +825,38 @@ jobs:
              trap - EXIT
              echo "Production deployed SHA: $DEPLOY_COMMIT"
           REMOTE
-          # The backticks are literal Markdown for the Actions summary.
-          # shellcheck disable=SC2016
-          printf 'Production deployed SHA: `%s`\n' "$DEPLOY_COMMIT" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Production deployed SHA: `%s`\n' "$DEPLOY_COMMIT" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Fetch confirmed VM receipt
+        id: receipt
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          scp -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -i ~/.ssh/vm_deploy_key -P "$VM_PORT" "$VM_USER@$VM_HOST:/var/backups/yugioh-bot/confirmed.json" "$RUNNER_TEMP/confirmed.json" ||
+            { echo "::warning::Receipt transfer failed. Retention skipped. The VM receipt remains authoritative."; exit 1; }
+          mv "$RUNNER_TEMP/confirmed.json" "$RUNNER_TEMP/release/confirmed.json"
 
       - name: Record healthy deployment attempt
-        if: ${{ env.VM_DEPLOY_ENABLED == 'true' }}
+        continue-on-error: true
         run: |
-          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/release/confirmed-attempt"
+          # Preserve the resolved baseline for symbolic manual refs even if receipt SCP failed.
+          printf '%s\n' "$DEPLOY_COMMIT" > "$RUNNER_TEMP/release/deployed-sha"
           if [ "$DEPLOY_ROLLBACK" != true ]; then
             cp "$RUNNER_TEMP/image-digests/web-sourcemaps.tar.gz" "$RUNNER_TEMP/release/"
             printf '%s\n' "$DEPLOY_SENTRY_RELEASE" > "$RUNNER_TEMP/release/sentry-release"
           fi
 
       - name: Upload healthy deployment record
+        id: record
+        continue-on-error: true
         if: ${{ env.VM_DEPLOY_ENABLED == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: production-deployed-${{ env.DEPLOY_COMMIT }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/release/image-digests
-            ${{ runner.temp }}/release/confirmed-attempt
+            ${{ runner.temp }}/release/confirmed.json
+            ${{ runner.temp }}/release/deployed-sha
             ${{ runner.temp }}/release/web-sourcemaps.tar.gz
             ${{ runner.temp }}/release/sentry-release
           if-no-files-found: error
@@ -900,7 +865,7 @@ jobs:
   retain:
     name: Retain healthy production images in GHCR
     needs: [prepare, deploy]
-    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.receipt == 'success' && needs.deploy.outputs.record == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -922,31 +887,17 @@ jobs:
           script: |
             const { readFile } = await import('node:fs/promises');
             const release = `${process.env.RUNNER_TEMP}/deployed-release`;
-            let confirmedAttempt, imageDigests;
-            try {
-              confirmedAttempt = (await readFile(`${release}/confirmed-attempt`, 'utf8')).trim();
-              imageDigests = await readFile(`${release}/image-digests`, 'utf8');
-            } catch {
-              throw new Error('Missing healthy deployment record; no tags were changed.');
+            const [current, previous] = JSON.parse(await readFile(`${release}/confirmed.json`, 'utf8'));
+            if (current.commit !== process.env.DEPLOY_COMMIT || !/^[0-9a-f]{40}$/.test(current.commit) ||
+                current.attempt !== `${context.runId}.${process.env.RUN_ATTEMPT}`) {
+              throw new Error('Retention requires a confirmed receipt from this deployment attempt.');
             }
-            // A failed-job retry can follow a newer deploy. Require fresh health checks.
-            if (!/^[1-9][0-9]*$/.test(process.env.RUN_ATTEMPT || '') ||
-                confirmedAttempt !== process.env.RUN_ATTEMPT) {
-              throw new Error('Registry retention requires deploy health checks in the current run attempt. Dispatch a new Deploy run for the intended current release.');
-            }
-            if (!/^[0-9a-f]{40}$/.test(process.env.DEPLOY_COMMIT || '')) throw new Error('Invalid healthy release SHA.');
             const { createHash } = await import('node:crypto');
-            const services = ["duel", "web", "worker", "ws"];
-            if (imageDigests.split('\n').some(line => line.startsWith('bot '))) services.push('bot');
-            const digests = new Map();
-            for (const line of imageDigests.trim().split('\n')) {
-              const [service, digest, extra] = line.trim().split(/\s+/);
-              if (!services.includes(service) || !/^sha256:[0-9a-f]{64}$/.test(digest || '') || extra || digests.has(service)) {
-                throw new Error('Invalid deployed image digest list; no tags were changed.');
-              }
-              digests.set(service, digest);
+            const services = ['duel', 'web', 'worker', 'ws'];
+            if ('bot' in current.digests) services.push('bot');
+            for (const service of services) {
+              if (!/^sha256:[a-f0-9]{64}$/.test(current.digests[service])) throw new Error('Invalid receipt digest');
             }
-            if (digests.size !== services.length) throw new Error('Missing deployed image digests; no tags were changed.');
             const mediaTypes = [
               "application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
               "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"
@@ -963,24 +914,24 @@ jobs:
               if (!token) throw new Error(`Missing registry token for ${repository}`);
               const headers = { Authorization: `Bearer ${token}`, Accept: mediaTypes.join(', ') };
               const base = `https://ghcr.io/v2/${repository}/manifests/`;
-              const read = async (reference, optional = false) => {
+              const read = async reference => {
                 const manifest = await fetch(`${base}${reference}`, { headers });
-                if (optional && manifest.status === 404) return null;
                 if (!manifest.ok) throw new Error(`Cannot read ${repository} manifest ${reference}: HTTP ${manifest.status}`);
                 const type = (manifest.headers.get('content-type') || '').split(';')[0];
                 const body = await manifest.text();
                 const digest = `sha256:${createHash('sha256').update(body).digest('hex')}`;
-                if (!mediaTypes.includes(type) || (reference.startsWith('sha256:') && digest !== reference)) {
+                if (!mediaTypes.includes(type) || digest !== reference) {
                   throw new Error(`Invalid ${repository} manifest ${reference}`);
                 }
                 return { body, type, digest };
               };
-              const [current, next] = await Promise.all([read('production', true), read(digests.get(service))]);
-              return { repository, base, headers, current, next };
+              const prior = previous?.digests[service];
+              const [before, next] = await Promise.all([prior ? read(prior) : null, read(current.digests[service])]);
+              return { repository, base, headers, before, next };
             }));
             // Keep tag order within each repository and finish all writes before releasing
             // workflow concurrency. A failed write still fails the job.
-            const results = await Promise.allSettled(releases.map(async ({ repository, base, headers, current, next }) => {
+            const results = await Promise.allSettled(releases.map(async ({ repository, base, headers, before, next }) => {
               const tag = async (name, manifest) => {
                 // Copy the original manifest bytes: retain the digest without wrapping it in a new index.
                 const response = await fetch(`${base}${name}`, {
@@ -988,8 +939,7 @@ jobs:
                 });
                 if (!response.ok) throw new Error(`Cannot tag ${repository}:${name}: HTTP ${response.status}`);
               };
-              // An identical retry must keep the existing rollback digest.
-              if (current && current.digest !== next.digest) await tag('production-prev', current);
+              if (before) await tag('production-prev', before);
               await tag(`release-${process.env.DEPLOY_COMMIT}`, next);
               await tag('production', next);
               core.info(`${repository}:production retains ${next.digest}`);
@@ -1000,7 +950,7 @@ jobs:
   report-release:
     name: Report healthy release to Sentry
     needs: [prepare, deploy]
-    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.prepare.outputs.rollback != 'true' }}
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.record == 'success' && needs.prepare.outputs.rollback != 'true' }}
     runs-on: ubuntu-latest
     environment:
       name: production

@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+export const productionServices = ['duel', 'web', 'bot', 'worker', 'ws'];
+
 // Artifact IDs are immutable. Names include the producer attempt so a queued
 // Deploy cannot accidentally use a newer, still-unverified rerun's images.
 export function selectProductionArtifacts(artifacts, commit, verifiedAttempt) {
@@ -9,18 +11,15 @@ export function selectProductionArtifacts(artifacts, commit, verifiedAttempt) {
   if (!/^[0-9a-f]{40}$/.test(commit) || !Number.isSafeInteger(attempt) || attempt < 1) {
     throw new Error('Invalid verified production commit or Test attempt.');
   }
-  const services = ['duel', 'web', 'bot', 'worker', 'ws'];
   const find = prefix => {
-    const selected = artifacts.map(artifact => {
-      const match = new RegExp(`^${prefix}-${commit}-([1-9][0-9]*)$`).exec(artifact.name);
-      return { artifact, attempt: match ? Number(match[1]) : 0 };
-    }).filter(item => item.attempt > 0 && item.attempt <= attempt && !item.artifact.expired &&
-      Number.isSafeInteger(item.artifact.id) && item.artifact.id > 0)
-      .sort((a, b) => b.attempt - a.attempt)[0];
-    if (!selected) throw new Error(`Missing ${prefix} for verified Test attempt ${attempt}.`);
-    return selected.artifact.id;
+    const matches = artifacts.filter(a => a.name === `${prefix}-${commit}-${attempt}`);
+    const [artifact] = matches;
+    if (matches.length !== 1 || artifact.expired !== false || !Number.isSafeInteger(artifact.id) || artifact.id < 1) {
+      throw new Error(`Missing or ambiguous ${prefix} for verified Test attempt ${attempt}.`);
+    }
+    return artifact.id;
   };
-  return { bundle: find('production-bundle'), images: services.map(service => find(`production-image-${service}`)) };
+  return { bundle: find('production-bundle'), images: productionServices.map(service => find(`production-image-${service}`)) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -4,7 +4,7 @@ Workflow: `.github/workflows/deploy.yml`. Full guide: [VM runbook](../deployment
 
 ## Purpose
 
-Builds ARM64 images in Actions, pushes them to GHCR, then updates the production VM. The VM only pulls.
+Deploy consumes a complete artifact set from one successful main Test attempt or rebuilds that SHA in Actions. The VM only pulls.
 
 ## Schedule & triggers
 
@@ -17,15 +17,15 @@ Main push Test runs finish; only the newest pending push waits. Deploy uses grou
 
 ## What it changes
 
-- Images `yugioh-bot-{duel,web,worker,ws,bot}` in GHCR (tag `release-<sha>`; `prod` and `prev` move).
+- Images `yugioh-bot-{duel,web,worker,ws,bot}` in GHCR (tag `release-<sha>`; `production` and `production-prev` move).
 - `/opt/yugioh-bot` on the VM, the running containers, a database backup, and database migrations.
 - A Sentry release (if `SENTRY_AUTH_TOKEN` exists).
 
-Jobs: `prepare`, `build`, `deploy`, `retain`, `report-release`.
+Automatic jobs: `prepare`, `deploy`, `retain`, `report-release`, `indexnow`. Fallback builds and manual non-rollback runs also use `voice-assets` and `build`.
 
 ## Depends on
 
-`VM_HOST`, `VM_USER`, `VM_PORT`, `VM_SSH_KNOWN_HOSTS`, `VM_SSH_PRIVATE_KEY` (`production` environment). Optional `SENTRY_AUTH_TOKEN`. Public GHCR packages. Variable `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Docker on the VM.
+`VM_HOST`, `VM_USER`, `VM_PORT`, `VM_SSH_KNOWN_HOSTS`, `VM_SSH_PRIVATE_KEY` (`production` environment). Optional `SENTRY_AUTH_TOKEN`. Public GHCR packages. Variable `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Docker and curl on the VM.
 
 ## Run it by hand
 
@@ -35,7 +35,7 @@ R=DuelingDomain/yugioh-bot
 gh workflow run deploy.yml -R $R --ref main -f ref=main
 # Deploy during live games (engine preflight still runs)
 gh workflow run deploy.yml -R $R --ref main -f ref=main -f force=true
-# Roll back: SHA must be on main with a green push Test
+# Roll back: choose a confirmed main SHA from /var/backups/yugioh-bot/confirmed.json with a green push Test
 gh workflow run deploy.yml -R $R --ref main -f ref=<full-sha> -f rollback=true
 ```
 
@@ -62,7 +62,7 @@ On the VM: `docker compose -f docker-compose.yml ps`.
 | SSH step fails | Check the VM secrets and `VM_SSH_KNOWN_HOSTS`. |
 | Health check fails | Read the VM logs. Use the rollback command. |
 
-Health: green. Recent `skipped` runs are superseded runs.
+Partial deploys restart changed services only; unchanged web must still pass the login/session checks. Caddy is recreated only for changed configuration or a stopped container on this path. Bot health is required within 180 seconds when declared. The final HTTPS checks run through local Caddy after the parallel waits. The VM atomically records all confirmed digests before cleanup. A receipt transfer warning leaves the deploy healthy and skips tag updates. SQLite lock/startup failures remain deployment failures.
 
 ## Cost/limits
 

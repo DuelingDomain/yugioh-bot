@@ -117,12 +117,13 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    The cores and individual checksum/provenance sidecars are added to the deploy tarball, keeping the
    cached base bundle independent. See [the engine build details](../engine/core-pins.md#engine-files-and-image-build).
    Test uploads the verified tarball and each image digest as one-day artifacts with producer-attempt names.
-   Automatic Deploy selects immutable artifact IDs from the exact successful main push Test run,
-   commit and verified attempt; it does not rebuild. Missing, expired or wrong-commit artifacts fail closed.
+   Automatic Deploy requires exactly one unexpired bundle and one image record per service from the triggering
+   successful attempt. If lookup fails or the set is incomplete, Deploy prepares the bundle and rebuilds all
+   five images for that SHA. A deletion during download stops the release. Dispatch a fresh Deploy to retry.
    Prepare adds the workflow revision's guard/image helpers to a separate one-day release artifact.
    Manual non-rollback Deploy verifies a successful main push Test, then prepares the bundle and builds
    fresh images. Its composites come from the workflow revision even when the selected ref is older.
-   The matrix builds `duel-bundled`, `web`, `bot`, `worker` and `ws` for `linux/arm64` only, then pushes
+   The main matrix reuses immutable matching digests or publishes new `linux/arm64` builds under
    `ghcr.io/duelingdomain/yugioh-bot-<service>:<full commit SHA>`. The duel build uses the artifact as
    the named `engine` context. The build job has `packages: write` and `contents: read`, with
    no VM secrets. A separate job retains healthy release tags with only `packages: write`.
@@ -164,15 +165,14 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    Test image builds use their own run concurrency. `queue: max` keeps pending runs;
    an older run cannot replace a newer pending deploy. No job-level production group remains.
    See [GitHub workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-   After successful VM health checks, the retain job tags each healthy digest as `release-<full SHA>` and
-   advances `:production`/`:production-prev`. Weekly cleanup includes bot and keeps the newest ten
-   release-tagged versions, both production pointers, caches and owner tags. SHA-only versions created before
-   the fixed cutover `2026-10-21T00:00:00Z` keep the old newest-ten-SHA rule. Post-cutover unreleased SHA
-   versions and all untagged versions are deleted only after seven days. Retained manifest children are also protected.
-   Manual `rollback=true` skips the image matrix. It resolves `release-<SHA>` to a digest before SSH;
-   only older refs whose Dockerfile predates source-map export may fall back to a legacy SHA tag.
-   Release controls and digest artifacts expire after one day. After that, **Re-run failed jobs** can fail
-   because its artifacts are gone. Dispatch a new **Deploy** run for the same tested SHA.
+   After successful VM health checks, the VM atomically replaces `/var/backups/yugioh-bot/confirmed.json`
+   before pruning. The file holds the ten most recently confirmed distinct SHAs, newest first. Each entry
+   includes the deployment attempt, exact service digests, Docker IDs and Sentry release. A same-SHA rebuild
+   replaces its entire entry only on success. Preserve this file when replacing the VM.
+   A separate best-effort SCP step retrieves the receipt for retention. A transfer failure leaves the successful
+   SSH step visible to baseline selection. Tags can lag until the next successful retention job.
+   Deploy control and confirmation artifacts last one day. Dispatch a fresh run instead of retrying individual
+   Deploy jobs across attempts.
 4. The workflow SSHes into the VM and fetches the exact commit checked out on the runner. It also
    fetches `origin main` and checks that the deploy commit is an ancestor of `FETCH_HEAD` before preflight.
    The VM also requires `git merge-base --is-ancestor HEAD "$DEPLOY_COMMIT"` before the first activity wait, checkout or image change.
@@ -202,8 +202,10 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    `mktemp` paths and are removed on refusal or any other exit.
    After preflight, the helper checks free space on Docker's disk. It requires at least **6 GiB free**
    before the first pull. Low or unreadable space stops the deploy without downloading layers.
-   The VM pulls all four recorded digests with `--platform=linux/arm64`, then checks each image's
-   platform and revision label. Packages must be public; there is no GHCR login on the VM.
+   The VM resolves each digest locally or pulls it with `--platform=linux/arm64`. It checks
+   the platform and build revision. Reused images can have an earlier revision when the input
+   label matches main’s recomputed hash. Every rollback uses the exact digest list and Sentry release from
+   the VM receipt. No tag or revision label can authorize a rollback. Packages must be public.
    A failed pull leaves the checkout, local `:latest`/`:prev` tags and running services unchanged.
    To save time, the workflow starts `production-images.sh warm` in the background right after it uploads the
    helper scripts. It downloads only the services whose build-input hash changed, one at a time, and stops
@@ -214,10 +216,8 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    The workflow then saves matching checkout/deploy commits, image digests and actual container image IDs
    for duel/web/bot/WS/worker, protected env and a WAL-safe online backup under
    `/var/backups/yugioh-bot/pr2-<UTC timestamp>` (directory 0700, env 0600). It tags those image IDs
-   as `:prev` before updating the checkout. A retry skips this tag change when the running image already
-   has the target SHA. An unconfirmed GHCR image cannot replace an existing rollback image either.
-   `data/production-image-ids` records each running image ID only after all health checks pass. This keeps VM-built
-   `:prev` images through a failed first cutover, even if the next attempt selects a different SHA.
+   as `:prev` before updating the checkout, even on a same-SHA redeploy. An unconfirmed GHCR image
+   cannot replace an existing rollback image. Preservation compares IDs with the newest receipt.
    For a service with no container, its existing local `:latest` is saved with the same checks. The VM then updates the checkout, ensures the duel secret, and
    retags the pulled images as `yugioh-bot-<service>:latest`. Compose uses these explicit local names.
    No image is built on the VM. A private 0600 temporary Compose JSON file has all `build` fields
@@ -232,16 +232,20 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    any previous bot container is stopped by its project/service labels before migration.
    After image pulls and promotion, it checks gameplay again immediately before any prod service stop, waiting within
    the remaining automatic idle budget if a new game started.
-   A refusal there leaves prod containers running, but the checkout/images may already be updated.
+   A refusal leaves containers running. The exit trap attempts to restore the checkout and local tags.
    The job prints: **Do not run compose up. Run Deploy again.** Wait for downtime, then run the full workflow again.
    This is a snapshot guard, not an admission lock: the owner must prevent new games during the downtime window.
-   The VM records the build-input hash of each confirmed image (`data/production-image-inputs`). When the duel
-   inputs are unchanged and every other unchanged service runs healthy (zero restarts) on its confirmed image,
-   only the changed services restart: no drained backup, no idle-close pass, no migration check; duel stays up.
-   Any doubt (rollback, missing record, duel changed, unhealthy kept container) takes the full path below.
-   Both paths end with the same checks: duel/ws/worker healthy with zero restarts, then anonymous GET of `/sign-in`,
-   `/sign-up`, `/waitlist` and `/api/auth/session` (all exactly 200, session body `null`, retried for up to 3 minutes),
-   then web running with zero restarts. Any failure fails the deploy before images are confirmed.
+   The workflow hashes the resolved service configuration into a container label, including the Caddyfile
+   for Caddy. The restart plan compares that label, actual environment, running state, restart count and
+   Docker image ID. Application IDs must match both the target digest and the previous confirmation.
+   Rollback, missing image metadata or a changed duel service takes the full path. A Sentry release change
+   affects all services that consume that variable, including duel. Otherwise only changed services restart.
+   Parallel waits cover duel, WS, worker and any declared bot, plus anonymous GETs of `/sign-in`,
+   `/sign-up`, `/waitlist` and `/api/auth/session`. Bot gets up to 180 seconds, including in idle mode.
+   All services and Caddy must pass a final configuration, image and restart check. The VM then uses curl
+   with the production hostname and local TLS listener on port 443. Both `/healthz` and `/api/auth/session`
+   must return 200 with bodies `ok` and `null` respectively within ten seconds each. A failed check prevents
+   confirmation and leaves the previous receipt intact.
    The full path stops web/duel/worker and WS, captures a final drained backup, installs the engine bundle,
    runs `sh scripts/deployment/prepare-runtime-data.sh data`, and runs one migration with the new worker image before starting consumers. FK and integrity
    failures abort. The EXIT trap only cleans temporary files; after the coordinated stop, failure
@@ -276,15 +280,6 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    by the compiled host). Set `DUEL_BUNDLE_SRC_ON_START=/opt/duel-engine` only for a deliberate fresh-volume
    installation with drained duels; normal production starts should leave it unset. Container restarts
    do not replace, re-download or recompile the bundle.
-   After duel reports `running 0 healthy` (startup finished and the event loop answers),
-   WS/worker health checks (`running 0 healthy`),
-   and anonymous web auth checks (`/sign-in` 200 and `/api/auth/session` 200 with `null`), the workflow runs
-   image helper to remove only GHCR tags with 40 lowercase hexadecimal characters for the four services.
-   GHCR SHA bookkeeping tags remain while their image IDs match local `:latest` or `:prev`. Older SHA
-   tags are removed after those references move. All local tags remain, including owner safety tags. GHCR cache and owner tags
-   also remain. Tag removal uses no force. The helper then prunes dangling images with
-   `--filter label=org.opencontainers.image.source=https://github.com/DuelingDomain/yugioh-bot`.
-   All tagged images remain protected, including `:latest`, `:prev` and owner tags.
    Disk slimming (success only): after every check passes and the image IDs are recorded, the VM runs
    `production-images.sh drop-prev`. It untags the local `:prev` images, removes the old GHCR SHA tags and digest
    references that no longer match `:latest`, and prunes dangling images (no force; running images and
@@ -330,27 +325,13 @@ with Compose; the duel target needs the prepared named engine context described 
    No VM read token or login is needed. Keep the production `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` variable set.
    All release artifacts expire after one day. After expiry, dispatch a new **Deploy** run for that SHA;
    **Re-run failed jobs** cannot download expired artifacts.
-4. `.github/workflows/ghcr-cleanup.yml` runs each Sunday at 05:17 UTC. It has only `packages: write`.
-   It keeps the newest ten release-tagged versions per package. SHA-only versions created before the fixed
-   cutover `2026-10-21T00:00:00Z` keep the old newest-ten-SHA rule; newer SHA-only versions expire after
-   seven days. All `buildcache`, `depscache`, `nextcache`, production pointers and owner tags remain protected.
-   It removes untagged versions only after seven days.
-   It protects child manifests referenced by retained indexes. If a retained manifest cannot be read,
-   it stops that package before deletion and continues with the next package. Cache layers and
-   config blobs are never read at the manifest endpoint. Cleanup shares the production workflow queue to avoid build races.
-   After all deploy health checks pass, a runner job uses the job token to copy the old
-   `production` manifest to `production-prev`, then tags the deployed digest as `production`.
-   The job copies the original manifest bytes through the registry API to keep each digest.
-   A retry of the same digest keeps `production-prev`. The first deploy has no previous GHCR tag.
-   Both non-SHA tags protect their versions beyond the ten-release and seven-day limits.
-   This job has no VM secrets. It requires deploy health checks from the current run attempt.
-   Retrying only an old failed retention job fails before any registry request. This prevents
-   an old retry from moving the tags after a newer deploy. If retention fails, check the registry
-   error and dispatch a new Deploy run for the intended current release before cleanup.
-   Retrying only the failed retain job reports "Artifact not found"; dispatch a new Deploy instead.
-   Add a non-SHA recovery tag to any older registry version that must stay beyond ten releases.
-   Cache tags become public with their packages. They contain intermediate build layers and `.next/cache`.
-   The build has no secrets. Do not add build-time secrets or private data fetches to these public caches.
+4. `.github/workflows/ghcr-cleanup.yml` runs each Sunday at 05:17 UTC in the Deploy queue. It reads
+   the VM receipt via pinned SSH using the production environment secrets. Missing or invalid receipts
+   stop deletion. It protects all recorded digests regardless of creation date or tags, plus children
+   of retained indexes, production pointers, owner tags and old caches. See [cleanup](../runbooks/ghcr-cleanup.md).
+   Retention publishes `release-<SHA>` and `production` from the newest receipt entry and `production-prev`
+   from the preceding distinct SHA. It requires confirmation from this run and attempt. These pointers
+   aid inspection. Rollback and cleanup still use the VM file after a partial registry write.
 5. Before the first GHCR cutover, preserve all current VM-built images under a separate local repository:
 
    ```sh
@@ -372,9 +353,10 @@ with Compose; the duel target needs the prepared named engine context described 
 For a compatible release already in GHCR, dispatch **Deploy** from `main`, set `ref` to its full SHA,
 set `rollback=true`, and normally keep `force=false`. The selected SHA must be on main and have a
 successful main push Test. Prepare restores or builds its matching engine bundle; the image matrix
-is skipped. The runner resolves the old SHA to digests. The VM pulls those digests and performs the
-same guard, lock, preflight, backup, stop, migration and health checks. A missing SHA tag fails before
-any local tag or service change. Do not use this for incompatible schema or auth changes without
+is skipped. Inspect the VM with `sudo python3 -m json.tool /var/backups/yugioh-bot/confirmed.json`.
+Only SHAs in that file can use automatic image rollback. Releases from before receipt collection require
+verified matching backups and manual recovery. A missing digest or receipt fails before local tag or
+service changes. Do not use this for incompatible schema or auth changes without
 first restoring the matching database and protected runtime environment under the procedures below.
 
 Remote Duels ships with its reference reader in the same release, so the pre-release `:prev`
@@ -556,7 +538,7 @@ The digest comes from `packages/duel-server/domain-core/pins.json`. An exact hit
 a miss rebuilds from the sherpa commit in `kws-pins.json` in that digest-pinned emsdk image.
 There are no partial-key restores. Main push and manual Deploy producers save caches; PRs only read.
 An attempt-specific one-day artifact transfers models and KWS WASM to the ARM64 web image job.
-Automatic Deploy pulls the tested image digest and does not run this preparation again.
+Automatic Deploy repeats this preparation only for a full fallback build.
 The PR production dry run also builds/exports just the voice assembly stage after the bot image,
 reusing its dependency layer; it does not build Next.js or publish an image.
 

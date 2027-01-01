@@ -361,7 +361,7 @@ esac
         remote = self.controls["remote"]
         drop = remote.index('"$DEPLOY_IMAGES" drop-prev')
         prune = remote.index('"$DEPLOY_BACKUP" --prune-releases')
-        for record in ('mv data/production-image-ids.tmp data/production-image-ids',
+        for record in ('python3 "$DEPLOY_RUNTIME_SERVICES" confirm',
                        'mv data/production-image-commit.tmp data/production-image-commit'):
             self.assertLess(remote.index(record), drop)
         self.assertLess(drop, prune)
@@ -372,11 +372,171 @@ esac
         # Helpers are copied in the prepare job but sent to the VM by the deploy job on another runner.
         import re
         workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
-        staged = set(re.findall(r'cp scripts/[\w/.-]+ "\$RUNNER_TEMP/([\w.-]+)"', workflow))
+        staged = set(re.findall(r'cp scripts/(?:deployment|backup)/[\w/.-]+ "\$RUNNER_TEMP/([\w.-]+)"', workflow))
         self.assertIn("dueling-backup", staged)
         for name in staged:
             self.assertIn("${{ runner.temp }}/" + name, workflow, name + " missing from the release artifact")
             self.assertIn('cp "$RUNNER_TEMP/release/' + name + '" "$RUNNER_TEMP/' + name + '"', workflow, name + " not restored in the deploy job")
+
+    def test_runtime_plan_and_confirmation_use_live_config_health_and_target_ids(self):
+        helper = self.saved / "runtime-services.py"
+        compose = self.root / "runtime.json"
+        refs = self.root / "image-digests"
+        receipt = self.root / "confirmed.json"
+        self.env.update(DEPLOY_COMMIT="a"*40, SENTRY_RELEASE="b"*40, DEPLOY_RECEIPT=str(receipt),
+                        DEPLOY_ATTEMPT="7.2", DEPLOY_ROLLBACK="false")
+        services = ["duel", "web", "worker", "ws", "bot"]
+        refs.write_text("".join(f"{s} sha256:{i:064x}\n" for i, s in enumerate(services)))
+        self.command("curl", """
+case "$*" in
+  *"--max-time 10"*"--resolve site.test:443:127.0.0.1"*"/healthz")
+    printf 'ok\\n%s' "${EDGE_STATUS:-200}" ;;
+  *"/api/auth/session") [ -z "$HANG" ] || exit 28; printf 'null\\n200' ;;
+  *) exit 1 ;;
+esac
+""")
+        self.env["DEPLOY_IMAGE_REFS"] = str(refs)
+        source = {"name": "fixture", "services": {
+            s: {"image": s, "environment": {"SECRET": "old=secret"}, "mem_limit": "512m"}
+            for s in services + ["caddy"]}}
+        source["services"]["caddy"]["environment"]["SITE_DOMAIN"] = "site.test"
+        (self.root / "Caddyfile").write_text("old")
+        def invoke(mode, model=None):
+            result = subprocess.run(["python3", str(helper), mode, str(compose)],
+                input=json.dumps(model), cwd=self.root, env=self.env, text=True, capture_output=True, timeout=10)
+            if mode == "stamp":
+                self.assertEqual(result.returncode, 0, result.stderr)
+                compose.write_text(result.stdout)
+            else:
+                self.assertNotIn("secret", result.stdout + result.stderr)
+            return result
+
+        target = json.loads(invoke("stamp", source).stdout)
+        containers = {}
+        for name, spec in target["services"].items():
+            containers[name] = {"Image": "id-" + name, "RestartCount": 0,
+                "State": {"Status": "running", "Health": {"Status": "healthy"}},
+                "Config": {"Env": [k + "=" + v for k, v in spec["environment"].items()], "Labels": {
+                    **spec["labels"], "com.docker.compose.service": name}}}
+        self.command("docker", """
+case "$1" in
+  image)
+    name=${3##*yugioh-bot-}
+    name=${name%@*}
+    echo '[{"Id":"id-'"$name"'"}]' ;;
+  ps) echo fixture ;;
+  inspect) cat containers ;;
+  *) exit 3 ;;
+esac
+""")
+        def live():
+            (self.root / "containers").write_text(json.dumps(list(containers.values())))
+
+        live()
+        self.assertEqual(invoke("plan").stdout.split(), services)
+        result = invoke("confirm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        healthy = receipt.read_bytes()
+        self.env["DEPLOY_ATTEMPT"] = "7.3"
+        self.assertEqual(invoke("plan").stdout, "\n")
+        source["services"]["web"]["environment"]["SECRET"] = "new-secret"
+        source["services"]["worker"]["mem_limit"] = "1g"
+        source["services"]["caddy"]["environment"]["RTC_DOMAIN"] = "new.example"
+        invoke("stamp", source)
+        self.assertEqual(invoke("plan").stdout.split(), ["web", "worker", "caddy"])
+        compose.write_text(json.dumps(target))
+        (self.root / "Caddyfile").write_text("new")
+        # Even with the same env, a new bind-mounted file changes the desired stamp.
+        caddy = target["services"]["caddy"].copy()
+        caddy.pop("labels")
+        new = json.loads(invoke("stamp", {"services": {"caddy": caddy}}).stdout)
+        self.assertNotEqual(new["services"]["caddy"]["labels"], target["services"]["caddy"]["labels"])
+        compose.write_text(json.dumps(target))
+        # Simulate later failures after all background checks reported success.
+        for name, change in [
+            ("web", {"Image": "rebuilt-same-inputs"}),
+            ("duel", {"RestartCount": 1}), ("ws", {"RestartCount": 1}),
+            ("worker", {"State": {"Status": "running", "Health": {"Status": "unhealthy"}}}),
+            ("caddy", {"State": {"Status": "exited"}}),
+            ("web", {"Config": dict(containers["web"]["Config"], Env=["SECRET=stale-secret"])})
+        ]:
+            with self.subTest(service=name, failure=list(change)):
+                original = containers[name]
+                containers[name] = dict(original, **change)
+                live()
+                self.assertEqual(invoke("plan").stdout.strip(), name)
+                result = invoke("confirm")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(name, result.stderr)
+                self.assertEqual(receipt.read_bytes(), healthy)
+                containers[name] = original
+        bot = containers.pop("bot")
+        live()
+        self.assertNotEqual(invoke("confirm").returncode, 0)
+        containers["bot"] = bot
+        live()
+        for key, value in [("EDGE_STATUS", "502"), ("EDGE_STATUS", "302"), ("HANG", "1")]:
+            self.env[key] = value
+            self.assertNotEqual(invoke("confirm").returncode, 0)
+            del self.env[key]
+            self.assertEqual(receipt.read_bytes(), healthy)
+        self.env["DEPLOY_ROLLBACK"] = "true"
+        self.env["DEPLOY_COMMIT"] = "c"*40
+        self.assertNotEqual(invoke("prepare").returncode, 0)
+        self.env["DEPLOY_COMMIT"] = "a"*40
+        self.assertEqual(invoke("prepare").stdout.strip(), "b"*40)
+        self.assertEqual((self.root / "rollback-digests").read_bytes(), refs.read_bytes())
+        refs.write_text(refs.read_text().replace("0"*64, "f"*64))
+        self.assertEqual(invoke("confirm").returncode, 0)
+        current, = json.loads(receipt.read_bytes())
+        self.assertEqual(current["attempt"], "7.3")
+        self.assertEqual(current["digests"]["duel"], "sha256:" + "f"*64)
+        self.assertIn("bot", current["digests"])
+
+    def test_receipt_write_failure_and_reconfirmation_of_old_digests(self):
+        spec = importlib.util.spec_from_file_location("runtime", self.saved / "runtime-services.py")
+        runtime = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runtime)
+        path = self.root / "confirmed.json"
+        with patch.dict(os.environ, DEPLOY_RECEIPT=str(path), SENTRY_RELEASE="f"*40, DEPLOY_ATTEMPT="7.2"):
+            def deploy(n):
+                os.environ["DEPLOY_COMMIT"] = f"{n:040x}"
+                runtime.confirm({s: f"sha256:{n:064x}" for s in runtime.REQUIRED},
+                                {s: f"id-{n}" for s in runtime.REQUIRED})
+
+            for n in range(1, 11):
+                deploy(n)
+            previous = path.read_bytes()
+            with patch.object(runtime.os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    deploy(11)
+            self.assertEqual(path.read_bytes(), previous)
+            deploy(1)
+            deploy(11)
+            deploy(12)
+            receipts = runtime.history()
+            self.assertEqual([int(r["commit"], 16) for r in receipts], [12, 11, 1, 10, 9, 8, 7, 6, 5, 4])
+            self.assertEqual(receipts[2]["digests"]["web"], f"sha256:{1:064x}")
+
+    def test_bot_wait_retries_starting_and_times_out(self):
+        remote = self.controls["remote"]
+        wait = remote[remote.index("wait_service_health()"):remote.index("health_pids=")]
+        self.assertIn("for service in duel ws worker $bot_service", remote)
+        self.command("date", 'cat clock')
+        self.command("sleep", 'echo $(( $(cat clock) + 90 )) > clock')
+        self.command("docker", """
+case "$1" in
+  compose) echo bot ;;
+  inspect)
+    if [ "$(cat clock)" -ge "$READY" ]; then echo "running 0 healthy"; else echo "running 0 starting"; fi ;;
+esac
+""")
+        for ready, expected in [("90", 0), ("999", 1)]:
+            (self.root / "clock").write_text("0")
+            result = subprocess.run(["sh", "-ec", wait + "wait_service_health bot"], cwd=self.root,
+                env=dict(self.env, READY=ready), text=True, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, expected, result.stderr)
+            self.assertEqual(int((self.root / "clock").read_text()), 90 if expected == 0 else 180)
 
     def test_ownership_failure_leaves_consumers_stopped(self):
         for failed_preparation in (1, 2):
