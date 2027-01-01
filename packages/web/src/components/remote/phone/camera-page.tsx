@@ -32,10 +32,10 @@ const plainError = (error: string) => /failed to fetch|load failed|networkerror/
 /** The link token: in the fragment (`#pair=`, it never reaches a server), or in the older `?pair=`. */
 const pairFromUrl = () => new URLSearchParams(location.hash.slice(1)).get("pair") ?? new URL(location.href).searchParams.get("pair") ?? undefined;
 
-/** Who sees the video, and whether it is recorded. Shown before Start and while live. */
+/** Who sees the video, and whether it can be recorded. Shown before Start and while live. */
 function Notice({ recorded }: { recorded?: boolean }) {
   return <ul className={s.notice} data-testid="phone-notice">
-    {recorded === false ? null : <li className={s.noticeRec} data-testid="phone-recording-notice">{recorded ? "This game is recorded, with this video." : "This game may be recorded."}</li>}
+    {recorded === false ? null : <li className={s.noticeRec} data-testid="phone-recording-notice">This video can be recorded.</li>}
     <li>Players and spectators at this table see this video.</li>
     <li data-testid="phone-mat-only">Point your camera at your play mat, not your face.</li>
   </ul>;
@@ -90,7 +90,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
     play();
     document.addEventListener("visibilitychange", play);
     return () => { document.removeEventListener("visibilitychange", play); el.srcObject = null; };
-  }, [state.stream, state.waiting]);
+  }, [state.stream]);
 
   // The address follows the camera to the next table, so a reload stays there.
   useEffect(() => { if (state.slug && location.pathname !== `/duels/remote/${state.slug}/cam`) history.replaceState(null, "", `/duels/remote/${state.slug}/cam`); }, [state.slug]);
@@ -189,7 +189,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
         <video ref={video} autoPlay muted playsInline />
         {!state.stream ? <div className={s.rest}><b>{state.asking ? "Tap Allow" : waiting ? "Waiting" : "Starting the camera…"}</b></div> : null}
         {state.stream && !waiting ? <div className={s.guide} aria-hidden="true"><i /><i /><i /><i /></div> : null}
-        {live && state.recorded ? <span className={s.rec} data-testid="phone-recording"><i aria-hidden="true" />Recorded</span> : null}
+        {live && state.recorded ? <span className={s.rec} data-testid="phone-recording"><i aria-hidden="true" />Can be recorded</span> : null}
         {state.stream && !waiting ? <span className={s.frameLabel}>Fit your whole field in the frame</span> : null}
       </div>
 
