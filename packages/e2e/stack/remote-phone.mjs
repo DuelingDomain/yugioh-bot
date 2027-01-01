@@ -1,29 +1,18 @@
-// Isolated phone proof stack; reuses prepared vision assets read-only.
+// Isolated stack for the phone camera test.
 // Focused media stack: shared DB + actual ws + Next dev. No engine, worker or external auth.
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { resolve } from "node:path";
-import { mkdirSync, readdirSync, linkSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const directory = resolve(root, "packages/e2e/.stack-remote-phone");
-for (const port of [3436, 3437, 4437, 7890, 7891]) await new Promise((done, fail) => {
+// LIVEKIT_URL: a LiveKit server that is already running. Without it, Docker starts one on 7890-7892.
+for (const port of [3436, 3437, 4437, ...(process.env.LIVEKIT_URL ? [] : [7890, 7891])]) await new Promise((done, fail) => {
   const probe = createServer(); probe.once("error", fail);
   probe.listen(port, () => probe.close(done));
 });
 mkdirSync(directory, { recursive: true });
-// Reuse immutable prepared model/index bytes without rebuilding or writing to another worktree.
-// The worker MUST be bundled from this checkout, otherwise perf tests silently exercise old code.
-const sourceAssets=process.env.VISION_DATA_DIR ?? resolve(root,"data/vision");
-const assets=resolve(directory,"vision-assets");mkdirSync(assets,{recursive:true});
-for(const sub of ["models","ort",""]) {
-  const from=resolve(sourceAssets,sub),to=resolve(assets,sub);mkdirSync(to,{recursive:true});
-  for(const item of readdirSync(from,{withFileTypes:true}))if(item.isFile() && (sub || /^yugioh-.*\.(bin|json)$/.test(item.name))) {
-    try {linkSync(resolve(from,item.name),resolve(to,item.name));}catch(error){if(error.code!=="EEXIST")throw error;}
-  }
-}
-const {build}=await import("esbuild");
-await build({entryPoints:[resolve(root,"packages/vision/src/worker.ts")],outfile:resolve(assets,"worker.js"),bundle:true,format:"esm",platform:"browser",target:"es2022",minify:true,legalComments:"eof"});
 process.env.E2E_WEB_PORT = "3436";
 const { seedDatabase } = await import("./seed.mjs");
 const databasePath = resolve(directory, "phone.sqlite");
@@ -31,12 +20,14 @@ await seedDatabase({ databasePath });
 const secret = process.env.E2E_AUTH_SECRET;
 if (!secret || secret.length < 32) throw new Error("Use playwright.remote-phone.config.ts for throwaway auth");
 const env = {
-  ...process.env, DATABASE_PATH: databasePath, REMOTE_DUELS: "1", REMOTE_OPENING_ROLL: process.env.REMOTE_OPENING_ROLL ?? "0", REMOTE_CAMERA_GATE: process.env.REMOTE_CAMERA_GATE ?? "0",
+  ...process.env, DATABASE_PATH: databasePath, REMOTE_DUELS: "1", REMOTE_OPENING_ROLL: process.env.REMOTE_OPENING_ROLL ?? "0", REMOTE_CAMERA_GATE: process.env.REMOTE_CAMERA_GATE ?? "1",
+  // The phone camera is for the owner list only; the test names its owner here.
+  OWNER_USER_IDS: process.env.E2E_OWNER_USER_IDS ?? "",
   DISCORD_GUILD_ID: "900000000000000001", DOTENV_CONFIG_PATH: resolve(directory, "none.env"),
   WS_INTERNAL_SECRET: secret, WS_PORT: "3437", WS_INTERNAL_PORT: "4437",
   WS_INTERNAL_URL: "http://127.0.0.1:4437", WEB_URL: "http://localhost:3436", NEXT_PUBLIC_WS_URL: "http://localhost:3437",
   E2E_AUTH: "1", CLERK_SECRET_KEY: "", NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
-  VISION_DATA_DIR: assets, REMOTE_VOICE_USERS: "", REMOTE_VOICE_DIAGNOSTICS_USERS: "",
+  REMOTE_VOICE_USERS: "", REMOTE_VOICE_DIAGNOSTICS_USERS: "",
   LIVEKIT_URL: process.env.LIVEKIT_URL ?? "ws://127.0.0.1:7890",
   LIVEKIT_API_KEY: process.env.LIVEKIT_API_KEY ?? "devkey", LIVEKIT_API_SECRET: process.env.LIVEKIT_API_SECRET ?? "secret",
 };
@@ -60,4 +51,5 @@ if (!process.env.LIVEKIT_URL) {
 }
 run([resolve(root, "node_modules/tsx/dist/cli.mjs"), "src/server.ts"], resolve(root, "packages/ws"));
 // Direct Next CLI avoids leaving npm's grandchildren behind when Playwright terminates the stack.
-run([resolve(root, "node_modules/next/dist/bin/next"), "dev", "--webpack", "-p", "3436"], resolve(root, "packages/web"));
+// Turbopack, like the production build: the webpack dev server rejects a global rule in room.module.css.
+run([resolve(root, "node_modules/next/dist/bin/next"), "dev", "-p", "3436"], resolve(root, "packages/web"));

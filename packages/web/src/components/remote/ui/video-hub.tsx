@@ -45,6 +45,8 @@ type Hub = {
   /** False until the room's saved camera choice (phone, manual) has loaded. Do not start a camera before this is true. */
   rosterReady: boolean;
   phones: PhoneMember[];
+  /** The ended table whose phone waits for my seat to ask for it ("Use my phone again"). */
+  phoneBack?: string;
   phoneScan: PhoneScan | null;
   clearPhoneScan(note?: string): void;
   manual(seat: number): boolean;
@@ -148,7 +150,7 @@ const HIDDEN_ROSTER_MS = 5000;
 
 export function VideoHubProvider({ room, children }: { room: RemoteRoom; children: ReactNode }) {
   const solo = room.solo;
-  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
+  const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[];phoneBack?:string}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
     // A server or gateway failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
     if (response.status >= 500 || response.status === 429) throw new Error(`Camera roster unavailable (${response.status})`);
@@ -531,7 +533,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [priorsOf, privateDeckSeat]);
 
   const value = useMemo<Hub>(() => ({
-    solo, rosterReady, phones, phoneScan, manual, phoneMode, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
+    solo, rosterReady, phones, phoneBack: roster.data?.phoneBack, phoneScan, manual, phoneMode, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
     requestRescan: seat => controller && !localOnly ? controller.requestRescan(seat) : Promise.resolve<RescanResult>("unavailable"),
     receivePhone: async () => {
       await stopLocal(); receiveModeRef.current = "receive"; receiveAttempt.current = 1;
@@ -548,6 +550,6 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
     sourceFor, health, trafficStats: () => controller?.trafficStats() ?? Promise.resolve([]), setFrozen, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, tapMode,
     enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
-  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, phoneScan, manual, phoneMode, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
+  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, localOnly, phones, roster.data?.phoneBack, phoneScan, manual, phoneMode, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
   return <Ctx value={value}>{children}</Ctx>;
 }

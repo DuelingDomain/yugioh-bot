@@ -258,9 +258,25 @@ export async function followPhonePair(slug: string, deviceToken: unknown): Promi
   if (result?.state === "pair") await cleanupPhones(result.slug);
   return result;
 }
+/**
+ * The ended table whose phone still waits for this player. Somebody else moved them to `slug`, so the server does not know
+ * yet that they are back. Their "Use my phone again" press is a return to the lobby of that table. Null: nothing to ask.
+ */
+export function phoneWaitingAt(slug: string, userId: number, now = Date.now()): string | null {
+  if (!phoneCameraAllowed(userId)) return null;
+  const db = database();
+  const mode = seatMode(db, slug, userId);
+  if (mode !== undefined && mode !== "phone") return null;
+  const old = db.prepare(`SELECT p.* FROM remote_rematches r JOIN remote_tables t ON t.id=r.table_id JOIN remote_phone_pairs p ON p.slug=t.slug
+    WHERE r.new_slug=? AND p.user_id=? AND p.table_ended_at IS NOT NULL`).all(slug, userId) as Pair[];
+  return old.find(pair => {
+    // No target yet: the match ended, the next table is there and the player did not come back. A dead pair throws.
+    try { return followTarget(db, pair, now) === null; } catch { return false; }
+  })?.slug ?? null;
+}
 export function phoneRoster(room: RemoteRoom) {
   const rows = database().prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND revoked=0 AND device_expires_at>?").all(room.slug,Date.now()) as Pair[];
-  return rows.filter(p => room.seats.some(s => s.seat === p.seat && s.userId === p.user_id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at, kind:p.kind ?? "phone" }));
+  return rows.filter(p => room.seats.some(s => s.seat === p.seat && s.userId === p.user_id)).map(p => ({ id:p.id, seat:p.seat, userId:p.user_id, paired:!!p.used_at, mode:p.mode, expiresAt:p.expires_at, kind:p.kind ?? "phone", ...(p.follow_of ? { follow:true } : {}) }));
 }
 export function limitPhoneAttempts(request: Request, slug: string) {
   const db = database(); const now = Date.now();

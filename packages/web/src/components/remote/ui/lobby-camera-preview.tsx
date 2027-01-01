@@ -61,6 +61,8 @@ const PHONE_MODE: Mode = { value: "phone", label: "Phone", icon: <Smartphone siz
 type PhoneCode = { code: string; token: string; expiresAt: number };
 /** A phone code lives 5 minutes. Counted on this computer's clock, so a wrong clock cannot end a new code at once. */
 const PHONE_CODE_MS = 5 * 60_000;
+/** "Use my phone again": how long the button waits for the phone before it can be pressed again. */
+const PHONE_CALL_MS = 15_000;
 /** A card stays "found" for this long after the last frame that showed one, so a steady hand does not flicker. */
 const FOUND_HOLD_MS = 1800;
 const CHECK_EVERY_MS = 650;
@@ -650,7 +652,9 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
     finally { setBusy(false); }
   }, [api, hub, issuing, onPairChange]);
   // Choosing Phone makes the first code at once only if no code was already supplied/cached.
-  useEffect(() => { if (!asked.current && !phone?.paired) { asked.current = true; void issue(); } }, [issue, phone?.paired]);
+  // A phone that moves here from the last table has its link already: a new code would cancel it.
+  const coming = !!phone?.follow && !phone.paired;
+  useEffect(() => { if (!asked.current && !phone?.paired && !coming) { asked.current = true; void issue(); } }, [issue, phone?.paired, coming]);
   async function unpair() {
     setBusy(true); setError("");
     try {
@@ -704,7 +708,8 @@ function PhonePanel({ room, initialPair, onPairChange, issuing, autoDetect, onUn
         <p className={ui.hint} aria-hidden>{expired ? "Code expired. Get a new one." : `One use · expires in ${seconds} s`}</p>
       </> : null}
       <p className={ui.srOnly} role="status">{codeNote}</p>
-      {phone && !pair ? <p className={ui.hint}>A phone is linked to this seat but not connected. Get a new code to pair it.</p> : null}
+      {coming && !pair ? <p className={ui.hint} role="status">Your phone is moving to this table. Keep its camera page open.</p>
+        : phone && !pair ? <p className={ui.hint}>A phone is linked to this seat but not connected. Get a new code to pair it.</p> : null}
       <div className={s.actions}>
         <SheetButton size="sm" kind={pair && !expired ? "secondary" : "primary"} disabled={busy} onClick={() => void issue()} data-testid="pair-phone">{pair ? "New code" : "Show QR code"}</SheetButton>
         {pair && !busy ? <OutsideLink className={sheetButtonClass("secondary", "sm")} href={linkUrl} data-testid="phone-pair-url">Open link</OutsideLink> : null}
@@ -889,6 +894,21 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
       : { kind: "manual", camera: true, cardCheck: true });
   }, [onSetup, effectiveMode, webcamOn, webcamLocal, webcamRead, webcamSkipped, webcamRemembered, phoneOn, phoneRead, phoneSkipped]);
 
+  // Somebody else moved us to this lobby: the phone of the last table waits until its player asks for it.
+  const [calling, setCalling] = useState(false);
+  useEffect(() => { if (!calling) return; const timer = setTimeout(() => setCalling(false), PHONE_CALL_MS); return () => clearTimeout(timer); }, [calling]);
+  async function phoneAgain(from: string) {
+    setCalling(true); setError("");
+    try {
+      const response = await fetch(`/api/remote/${from}/lobby`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      if (!response.ok) throw new Error((await response.json()).error);
+      await hub.refreshPhones();
+    } catch (e) { setCalling(false); setError(e instanceof Error && e.message ? e.message : "Could not reach your phone"); }
+  }
+  const from = hub.phoneBack;
+  const again = phoneAllowed && !ended && !phonePairs.length && (from || calling)
+    ? <SheetButton size="sm" kind="primary" disabled={calling || busy} onClick={() => { if (from) void phoneAgain(from); }} data-testid="lobby-phone-again">{calling ? "Waiting for your phone…" : "Use my phone again"}</SheetButton> : null;
+
   const onUsePhone = phoneAllowed ? () => void choose("phone") : undefined;
   const modes = phoneAllowed ? <SheetSegmented label="Camera source" hideLabel value={effectiveMode} disabled={busy || ended}
     choices={[WEBCAM_MODE, PHONE_MODE]} onChange={value => void choose(value)} /> : null;
@@ -927,7 +947,7 @@ export default function LobbyCameraPreview({ room, mode, onModeChange, voiceReco
           </SeatTile>
           : <OtherSeatTile key={index} room={room} index={index} live={!!cameras?.live?.includes(index)} off={!!cameraOff?.includes(index)} />)}
       </SeatStage>
-      <CameraDock modes={modes} onSlots={setSlots} detection={detectionRow} device={<RecognitionSetting />} />
+      <CameraDock modes={modes} call={again} onSlots={setSlots} detection={detectionRow} device={<RecognitionSetting />} />
     </GreenroomContext.Provider>
     {error ? <p className={s.err} role="alert">{error}</p> : null}
     {tournament ? <TournamentCheck {...precheck} /> : null}

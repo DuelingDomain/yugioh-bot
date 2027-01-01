@@ -3,7 +3,7 @@ import { remoteAssert } from "@yugidraft/shared/remote";
 import { phoneCameraAllowed } from "@yugidraft/shared/access/owner-access";
 import { cameraSeats, cameraStates } from "@/lib/remote/camera-gate";
 import { setupViews } from "@/lib/remote/setup-help-server";
-import { issuePhone, phoneRoster, removePhones, cameraModes, setCameraMode, cleanupPhones, cameraDevicesEnabled, type PairKind } from "@/lib/remote/phone-server";
+import { issuePhone, phoneRoster, phoneWaitingAt, removePhones, cameraModes, setCameraMode, cleanupPhones, cameraDevicesEnabled, type PairKind } from "@/lib/remote/phone-server";
 export const runtime = "nodejs";
 async function handle(method:string, context:RemoteRouteContext, kind:PairKind = "phone") {
   const actor = await requireRemoteActor(); if (!actor.ok) return actor.response;
@@ -18,7 +18,8 @@ async function handle(method:string, context:RemoteRouteContext, kind:PairKind =
     // The setup status of each seat, for seated players; spectators read a shorter form from /cameras.
     const help = room.mySeat >= 0 ? setupViews(slug, room.status, room.seats.flatMap(s => s.userId === null ? [] : [{seat:s.seat,userId:s.userId,ready:s.ready,bot:s.bot}]),
       new Map(phones.map(p => [p.seat, p.id])), cameraStates(slug, cameraSeats(slug, actor.guildId)).off) : [];
-    return remoteJson({phones,modes:cameraModes(room),help,phoneCameraAllowed:room.mySeat >= 0 && phoneCameraAllowed(actor.userId)});
+    const phoneBack = room.status === "lobby" && room.mySeat >= 0 && !phones.some(p => p.seat === room.mySeat) ? phoneWaitingAt(slug, actor.userId) : null;
+    return remoteJson({phones,modes:cameraModes(room),help,phoneCameraAllowed:room.mySeat >= 0 && phoneCameraAllowed(actor.userId),...(phoneBack ? {phoneBack} : {})});
   } catch(e) { return remoteError(e); }
 }
 export const GET = (_request:Request,ctx:RemoteRouteContext) => handle("GET",ctx);
