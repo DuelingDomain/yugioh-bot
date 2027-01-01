@@ -26,7 +26,7 @@ import * as videoHub from '../src/components/remote/ui/video-hub';
 import { publishOwnMat, setAutoPiles } from '../src/lib/remote/auto-piles';
 import { clearZoneGrid, currentZoneGrid, publishFieldScan, publishZoneGrid, useGridPreference,writeGridPref } from '../src/lib/remote/zone-grid';
 import { createFieldCalibration, fieldZoneCells } from '@yugidraft/vision';
-import { useTokens } from '../src/components/remote/ui/token-ui';
+import * as tokenUi from '../src/components/remote/ui/token-ui';
 import { useLayers } from '../src/components/remote/ui/use-layers';
 import { createChangedZones } from '../src/lib/remote/changed-zones';
 import type { FieldTrack } from '@yugidraft/vision';
@@ -611,7 +611,7 @@ it.each(['generic','named'] as const)('the existing token dialog creates a %s to
     const [room,setRoom]=useState(tapRoom),current=useRef(room);current.current=room;
     const [queue]=useState(()=>createRoomMutationQueue(()=>current.current,async a=>{const next=applyTap(current.current,a);current.current=next;setRoom(next);return next;}));
     const layers=useLayers();
-    const tokens=useTokens({room,act:queue.action,live:true,extraZones:false,layers,info:()=>undefined});
+    const tokens=tokenUi.useTokens({room,act:queue.action,live:true,extraZones:false,layers,info:()=>undefined});
     return <><button type="button" onClick={()=>tokens.create(0)}>Zone menu token</button>{tokens.node}<output data-testid="token-board">{JSON.stringify(room.state.seats[0].twin)}</output></>;
   }
   render(<Tokens/>);fireEvent.click(screen.getByRole('button',{name:'Zone menu token'}));
@@ -1114,6 +1114,24 @@ describe('remote table Tap reads', () => {
     await waitFor(()=>expect(review).toHaveFocus());
     fireEvent.click(within(line).getByRole("button",{name:"Dismiss"}));
     expect(dismiss).toHaveBeenCalledOnce();
+  });
+
+  it("holds Review until the picked token zone and stats are confirmed", async () => {
+    const { rerender, post } = await setup(true);
+    const useTokens = tokenUi.useTokens;
+    let tokens!: ReturnType<typeof useTokens>;
+    vi.spyOn(tokenUi,'useTokens').mockImplementation(props => tokens = useTokens(props));
+    act(rerender);
+    act(() => { tokens.start({name:"Token", artId:73915052, atk:0, def:0, position:"attack", left:1, confirm:true}); });
+    act(() => { tokens.placeAt(1,"m3",undefined); });
+    fireEvent.change(screen.getByTestId("token-atk"), {target:{value:"1500"}});
+    const question = document.createElement("div");
+    question.dataset.noticePrompt = "Where did this card go?";
+    await act(async () => { document.querySelector("[data-notice-history]")!.append(question); });
+    expect(screen.queryByRole("button",{name:"Review"})).toBeNull();
+    fireEvent.click(screen.getByTestId("token-create"));
+    expect(await screen.findByRole("button",{name:"Review"})).toBeEnabled();
+    await waitFor(() => expect(post.mock.calls[0][0]).toMatchObject({seat:1,card:{slot:3,token:{atk:1500}}}));
   });
 
   it("shows connection loss once over an open drawer and clears it after five seconds", async () => {

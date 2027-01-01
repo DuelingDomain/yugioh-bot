@@ -312,7 +312,8 @@ export function useTokens({ act, room, live, extraZones, layers, info, toast, zo
   </>;
   /** A suggestion chip: starts placing tokens (the next click on a free Main Monster Zone). Stats that are not known are asked in the dialog that follows the zone. */
   const start = (template: TokenTemplate) => { if (!canPlace) return false; setPlacing(template.ask ? suggestStats(template) : template); return true; };
-  return { create, open, judge, drop, node, owns, placing: !!placing && canPlace, placeAt, openSlots, start };
+  const confirming = layers.layer === "token" && (view?.kind === "picked" || view?.kind === "nibiru");
+  return { create, open, judge, drop, node, owns, placing: !!placing && canPlace, placeAt, openSlots, start, confirming };
 }
 
 type ZoneButtonsProps = { mine: number; seats: { seat: number; name: string; free: ZoneKey[] }[]; onPlace: (seat: number, key: ZoneKey) => void };
