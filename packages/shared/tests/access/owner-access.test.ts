@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { migrate } from "../../src/db/index.js";
 import { seedIdentity } from "../helpers/identity.js";
-import { isOwnerUser, ownerUserIds, resolveOwnerPlayer } from "../../src/access/owner-access.js";
+import { isOwnerUser, ownerUserIds, phoneCameraAllowed, resolveOwnerPlayer } from "../../src/access/owner-access.js";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -24,6 +24,19 @@ describe("application owner IDs", () => {
   it.each([0, -1, 1.5, NaN, Infinity, 9007199254740992, "101", null, undefined])("denies a malformed user ID: %s", value => {
     vi.stubEnv("OWNER_USER_IDS", "101,9007199254740992");
     expect(isOwnerUser(value as number)).toBe(false);
+  });
+
+  it("can restrict phone access without changing owner permissions", () => {
+    vi.stubEnv("OWNER_USER_IDS", "101,102");
+    vi.stubEnv("PHONE_CAMERA_USER_IDS", "102, 103");
+    expect(phoneCameraAllowed(101)).toBe(false);
+    expect(isOwnerUser(101)).toBe(true);
+    expect(phoneCameraAllowed(102)).toBe(true);
+    expect(phoneCameraAllowed(103)).toBe(false);
+    vi.stubEnv("PHONE_CAMERA_USER_IDS", "");
+    expect(phoneCameraAllowed(102)).toBe(false);
+    vi.stubEnv("PHONE_CAMERA_USER_IDS", undefined);
+    expect(phoneCameraAllowed(102)).toBe(true);
   });
 
   it("checks revocation without a process restart", () => {

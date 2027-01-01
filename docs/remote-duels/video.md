@@ -70,7 +70,7 @@ On 2026-10-31 with Node 22.23.3, Docker Desktop under WSL2 and LiveKit 1.13.11:
 
 ## Phone camera runbook
 
-First release: only accounts on the owner list (`OWNER_USER_IDS`) see the phone option; the server refuses everybody else (`PHONE_CAMERA_NOT_ALLOWED`). `PHONE_CAMERA_OPEN_TO_ALL` in `packages/shared/src/access/owner-access.ts` opens it to all. Set `OWNER_USER_IDS` on web and ws.
+First release: only accounts on the owner list (`OWNER_USER_IDS`) see the phone option; the server refuses everybody else (`PHONE_CAMERA_NOT_ALLOWED`). `PHONE_CAMERA_OPEN_TO_ALL` in `packages/shared/src/access/owner-access.ts` opens it to all. Set `OWNER_USER_IDS` and `PHONE_CAMERA_USER_IDS` on web and ws. Compose requires an ID in both lists for phone access. An empty phone list disables pairing. Outside Compose, omitting the phone list allows all owners.
 
 In a table lobby choose **Phone** (or **Use your phone** on the no-camera screen), scan the QR with the phone, tap **Start camera**, allow the camera, then fit the mat in the frame. The PC needs no webcam. The phone sends video only. Zones are optional. **Scan mode** is hidden.
 

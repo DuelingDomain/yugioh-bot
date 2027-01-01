@@ -23,7 +23,10 @@ export const PHONE_CAMERA_OPEN_TO_ALL: boolean = false;
 
 /** Who may pair a phone as the table camera. First release: the owner list only. The webcam companion is not affected. */
 export function phoneCameraAllowed(userId: number): boolean {
-  return PHONE_CAMERA_OPEN_TO_ALL || isOwnerUser(userId);
+  if (PHONE_CAMERA_OPEN_TO_ALL) return true;
+  if (!isOwnerUser(userId)) return false;
+  const allowed = process.env.PHONE_CAMERA_USER_IDS;
+  return allowed === undefined || allowed.split(",").some(id => id.trim() === String(userId));
 }
 
 export interface OwnerPlayerActor {

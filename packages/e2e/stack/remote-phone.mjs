@@ -25,6 +25,7 @@ const env = {
   ...process.env, DATABASE_PATH: databasePath, REMOTE_DUELS: "1", REMOTE_OPENING_ROLL: process.env.REMOTE_OPENING_ROLL ?? "0", REMOTE_CAMERA_GATE: process.env.REMOTE_CAMERA_GATE ?? "1",
   // The phone camera is for the owner list only; the test names its owner here.
   OWNER_USER_IDS: process.env.E2E_OWNER_USER_IDS ?? "",
+  PHONE_CAMERA_USER_IDS: process.env.E2E_OWNER_USER_IDS ?? "",
   // The webcam companion link (`kind: "desktop"`) exists only when the Discord Activity is on.
   DISCORD_ACTIVITY_ENABLED: "1",
   DISCORD_GUILD_ID: "900000000000000001", DOTENV_CONFIG_PATH: resolve(directory, "none.env"),
