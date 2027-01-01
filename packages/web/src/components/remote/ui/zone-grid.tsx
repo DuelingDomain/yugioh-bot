@@ -1,6 +1,7 @@
 "use client";
 
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ownMatOf } from "@/lib/remote/auto-piles";
 import { turnCalibration, turnPoint } from "@/lib/remote/feed-rotation";
 import { useFieldProfile, percentile, PROFILE_SEGMENTS } from "@/lib/remote/field-profile";
 import { byAreaDesc, defaultSideFor, fieldGridCells, displayCalibration, projectCell, straddledZones, useZoneGrid, useFieldDebug, useFieldDebugEnabled, useFieldDeveloper, matCornersOf } from "@/lib/remote/zone-grid";
@@ -42,7 +43,8 @@ export function ZoneGridOverlay({ seat, box, visible=true, overlayOn=visible, ro
     const refresh=()=>{const next=readCalibration?.(seat);setRemoteCalibration(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);};
     refresh();const timer=setInterval(refresh,500);return()=>clearInterval(timer);
   },[own,seat,readCalibration]);
-  const calibration = own ? grid.calibration : remoteCalibration;
+  // Website Tap mode publishes the mat separately from the Auto-detect controls.
+  const calibration = own ? grid.calibration ?? ownMatOf(seat) : remoteCalibration;
   // Own feed: the shared rule (zones placed on the mat). Others: any grid the owner shares.
   const calibrated = own ? !!grid.placed : !!calibration;
   const gridFormat = spectator?.format ?? grid.format;

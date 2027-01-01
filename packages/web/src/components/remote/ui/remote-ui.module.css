@@ -588,7 +588,7 @@
 .bvoice:has(.bmic.listen) .meter i{background:var(--accent);opacity:1}
 .bvoff{flex:none;font:700 calc(11*var(--u))/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--ink3);border:1px dashed var(--line2);border-radius:999px;padding:5px 9px;white-space:nowrap}
 /* The voice details (mic status, what was heard, sample commands, a command waiting for Enter) float above the bar. A pending command opens it by itself. */
-.vpop{position:absolute;z-index:60;right:0;bottom:calc(100% + 14px);width:min(600px,calc(100vw - 24px));display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line2);border-radius:12px;background:var(--p2);box-shadow:0 14px 40px rgb(0 0 0/.65)}
+.vpop{position:absolute;z-index:60;left:50%;transform:translateX(-50%);bottom:calc(100% + 8px);width:min(600px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line2);border-radius:12px;background:var(--p2);box-shadow:0 14px 40px rgb(0 0 0/.65)}
 .bar .pass,.bar .pback{height:38px}
 .bar .pconfirm{bottom:calc(100% + 10px)}
 /* Own dice: the first-player prompt floats above the bar, like a pending confirm. */
@@ -662,7 +662,12 @@
   .bvbtn .bvl{display:none}
   .bover>.pback{align-self:stretch;justify-content:center;height:44px;padding:0 10px;font-size:calc(14*var(--u))}
   .bar>.pass{grid-area:pass;height:44px;padding:0 14px;font-size:calc(14*var(--u))}.bar>.pass>span:nth-last-child(-n+2){display:none}
-  .vpop{position:fixed;left:8px;right:8px;bottom:calc(var(--dockh,128px) + 8px);width:auto;max-height:60dvh;overflow:auto}
+  .vpop{max-height:60dvh;overflow:auto}
+  .vpop .vox{flex:none}
+  .vpop .prop{flex-wrap:wrap}
+  .vpop .prop .pb{flex:1 0 100%;flex-wrap:wrap}
+  .vpop .prop .btn{flex:auto;min-height:44px;height:auto;padding:6px;white-space:normal}
+  .vpop .prop kbd{display:none}
   .vpop .mctl,.vpop .msub{display:flex}
   .bar .pconfirm{left:0;right:0;transform:none;white-space:normal;flex-wrap:wrap}
   .ptrack{order:1}
@@ -730,7 +735,8 @@
 .hpop h2{margin:0 0 8px}.hrow{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:calc(13.5*var(--u))}
 .hrow small{color:var(--ink3)}
 .hpop p{margin:10px 0 0;color:var(--ink3);font-size:calc(12.5*var(--u));line-height:1.4}
-.hist{z-index:46;width:360px;max-width:calc(100vw - 16px);padding:10px;max-height:min(70vh,520px);overflow:auto}
+.hist{padding:10px}
+.pop.hist{z-index:46;width:360px;max-width:calc(100vw - 16px);max-height:min(70vh,520px);overflow:auto}
 .hist h2{margin:2px 2px 8px}
 .hist ol{list-style:none;margin:0;padding:0;display:grid;gap:5px}
 .hist li{border:1px solid var(--line);border-radius:8px;background:rgb(var(--shade-rgb,0 0 0)/.22)}
@@ -1131,7 +1137,7 @@
   .logd,.insp{width:min(94vw,392px)}
   .peek{top:calc(var(--hdr) + 6px);left:10px;right:10px;max-width:none}
   .hpop{left:8px;right:8px;width:auto}
-  .hist{left:8px!important;right:8px;width:auto;bottom:calc(var(--bar) + 16px)!important;top:auto!important}
+  .pop.hist{left:8px!important;right:8px;width:auto;bottom:calc(var(--bar) + 16px)!important;top:auto!important}
   .toasts{bottom:calc(var(--dockh,128px) + 10px);max-width:94vw}
   /* The Respond chip and the hand effect row sit at the same height: the toast goes above them. */
   .app[data-handui] .toasts{bottom:calc(var(--dockh,128px) + 64px)}
@@ -2451,6 +2457,10 @@
 .app[data-command-deck] .seatActions .fside { display:flex; flex-direction:column; width:100%; min-width:0; padding:8px 0 0; border:0; background:none; gap:8px; }
 .app[data-command-deck] .seatActions :is(.lp,.fboard) { display:none; }
 .app[data-command-deck] .seatActions .htlist { overflow:auto; }
+.app[data-command-deck] .seatActions .wclist { position:static; display:grid; gap:3px; width:100%; max-width:none; height:auto; max-height:160px; overflow:auto; clip-path:none; white-space:normal; padding:0; border:0; background:none; }
+.app[data-command-deck] .seatActions .wclist:empty { display:none; }
+.app[data-command-deck] .seatActions .wclist button { min-height:36px; border:1px solid var(--line); background:var(--p2); overflow-wrap:anywhere; }
+.app[data-command-deck] .seatActions .wclist button:is(:hover,:focus-visible) { border-color:var(--accent-hi); background:var(--accent-soft); }
 /* The panel is narrow: the four pile names stay whole. */
 .app[data-command-deck] .seatActions [data-testid^="wc-piles-"] { gap:6px; }
 .app[data-command-deck] .seatActions [data-testid^="wc-piles-"] button { padding:0 1px; }

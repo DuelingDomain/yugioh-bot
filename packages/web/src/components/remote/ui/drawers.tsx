@@ -88,7 +88,14 @@ export type HistoryItem = { id: string; label: string; reason?: string };
  * My last actions, newest first. Click an entry to undo it: the list stays open, and a refusal shows on that row until the next try.
  * An entry with a known block reason shows it at once and has no Undo.
  */
-export function HistoryPopover({ open, items, style, onUndo }: { open: boolean; items: HistoryItem[]; style: CSSProperties; onUndo: (id: string) => Promise<UndoResult> }) {
+type RecentActionsProps = { items: HistoryItem[]; onUndo: (id: string) => Promise<UndoResult> };
+type HistoryPopup = { open: boolean; style: CSSProperties };
+export function HistoryPopover({ open, style, ...props }: RecentActionsProps & HistoryPopup) {
+  return <RecentActions {...props} popup={{ open, style }} />;
+}
+
+export function RecentActions({ items, onUndo, popup }: RecentActionsProps & { popup?: HistoryPopup }) {
+  const open = popup?.open ?? true;
   const [busy, setBusy] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ id: string; reason: string } | null>(null);
   // Undone here, but the new list from the server is not drawn yet.
@@ -109,7 +116,8 @@ export function HistoryPopover({ open, items, style, onUndo }: { open: boolean; 
     if (!refocus.current || root.current?.contains(document.activeElement)) return;
     refocus.current = false; root.current?.focus({ preventScroll: true });
   }, [items, open]);
-  return <div ref={root} tabIndex={-1} className={`${s.pop} ${s.hist} ${open ? s.show : ""}`} data-layer="hist" role="dialog" aria-label="Recent actions" style={style} data-testid="history-popover" inert={!open}>
+  return <div ref={root} tabIndex={-1} className={popup ? `${s.pop} ${s.hist} ${open ? s.show : ""}` : s.hist}
+    data-layer={popup ? "hist" : undefined} role={popup ? "dialog" : "group"} aria-label="Recent actions" style={popup?.style} data-testid={popup ? "history-popover" : "recent-actions"} inert={!open}>
     <h2 className={s.cap}>Your last {items.length} {items.length === 1 ? "action" : "actions"}</h2>
     {items.length ? <ol>{items.map((item, index) => {
       const working = busy === item.id, undone = done === item.id, off = !!item.reason || undone;
