@@ -64,7 +64,7 @@ button.chip{cursor:pointer;font-family:inherit}
 .pilePrompt button{color:var(--ink);white-space:normal}
 .pilePrompt .pilePrimary{height:auto;min-height:34px;text-align:left;justify-content:flex-start;padding:4px 8px;background:var(--p2);border-color:var(--pen)}
 .pilePromptActions{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-.pilePrompt kbd{font:600 11px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;padding:2px 5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;color:var(--ink2);background:rgb(0 0 0/.25)}
+.pilePrompt kbd{font:600 11px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;padding:2px 5px;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;color:var(--ink2);background:rgb(var(--shade-rgb,0 0 0)/.25)}
 .pilePrompt .pileLater{border:0;background:none;color:var(--ink2);min-height:0;padding:3px;text-decoration:underline;font-size:12px}
 /* On-zone prompt: a gold "?" on the cell, the choices in a floating panel. */
 .zoneBadge.zoneBadge{position:absolute;top:-4px;right:-4px;z-index:15;display:grid;place-items:center;width:15px;height:15px;padding:0;border:0;border-radius:50%;background:var(--accent);color:var(--on-accent);font:800 11px/1 var(--font-duel-ui),"Sofia Sans Semi Condensed",system-ui,sans-serif;box-shadow:0 0 0 2px rgb(var(--ground-rgb)/.85);cursor:pointer;animation:attention 1.6s ease-in-out infinite}

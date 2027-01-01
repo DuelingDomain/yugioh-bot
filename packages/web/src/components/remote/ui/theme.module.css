@@ -53,6 +53,13 @@
   --warn: #f0b24f;
   --warn-rgb: 240 178 79;
 
+  /* Strongest text on a surface, text on a gold/turn fill, and the washes that lift or sink a surface */
+  --bright: #fff;
+  --on-turn: #1b1204;
+  --on-loss: #1b0604;
+  --tint-rgb: 255 255 255;
+  --shade-rgb: 0 0 0;
+
   --ease: cubic-bezier(.16, 1, .3, 1);
   color-scheme: dark;
 }
@@ -77,3 +84,44 @@
 }
 .sheet.sheet[data-outcome="win"] { --glow: var(--accent-rgb); }
 .page.page { background: radial-gradient(70% 60% at 52% 30%, rgb(var(--accent-rgb) / .12), transparent 72%), linear-gradient(180deg, var(--p0), var(--ground) 55%); }
+
+/* ---------- Colour themes (lib/remote/duelcam-theme.ts) ----------
+   duelcam-themes.css gives each theme its raw --dc-* values on <html>; here they replace the tokens above. */
+:global(html[data-duelcam-theme]) .theme {
+  --ground: var(--dc-ground); --ground-rgb: var(--dc-ground-rgb);
+  --p0: var(--dc-p0); --p0-rgb: var(--dc-p0-rgb); --p1: var(--dc-p1); --p1-rgb: var(--dc-p1-rgb);
+  --p2: var(--dc-p2); --p2-rgb: var(--dc-p2-rgb); --p3: var(--dc-p3); --p3-rgb: var(--dc-p3-rgb);
+  --border-rgb: var(--dc-border-rgb); --line: rgb(var(--dc-border-rgb) / .32); --line2: rgb(var(--dc-border-rgb) / .58);
+  --line3: var(--dc-solid-edge); --solid-edge: var(--dc-solid-edge);
+  --deck-ink: var(--dc-ink); --ink-rgb: var(--dc-ink-rgb); --ink2: var(--dc-ink2); --ink3: var(--dc-ink3);
+  --accent: var(--dc-accent); --accent-hover: var(--dc-accent-hover); --accent-hi: var(--dc-accent);
+  --accent-rgb: var(--dc-accent-rgb); --accent-soft: rgb(var(--dc-accent-rgb) / .12); --accent-line: var(--dc-accent);
+  --on-accent: var(--dc-on-accent); --pen: var(--dc-accent); --pen-ink: var(--dc-accent); --pen-deep: var(--dc-pen-deep);
+  --turn: var(--dc-turn); --turn-ink: var(--dc-turn); --turn-rgb: var(--dc-turn-rgb);
+  --loss: var(--dc-loss); --lossd: var(--dc-loss); --loss-rgb: var(--dc-loss-rgb);
+  --ok: var(--dc-ok); --ok-rgb: var(--dc-ok-rgb); --warn: var(--dc-warn); --warn-rgb: var(--dc-warn-rgb);
+  --bright: var(--dc-ink); --on-turn: var(--dc-on-accent); --on-loss: var(--dc-on-loss); --tint-rgb: var(--dc-ink-rgb); --shade-rgb: var(--dc-shade-rgb);
+  --corner: var(--dc-corner);
+  color-scheme: var(--dc-scheme);
+}
+/* The result title's own lavender and white steps follow the theme's text; Print Club is light, so its near-white words turn to ink. */
+:global(html[data-duelcam-theme]) .sheet.sheet, :global(html[data-duelcam-theme]) .sheet.sheet * { --title-2: var(--ink2); }
+:global(html[data-duelcam-theme="print"]) .sheet.sheet, :global(html[data-duelcam-theme="print"]) .sheet.sheet * {
+  --calm-1: var(--ink); --title-1: var(--ink); --title-2: var(--ink2);
+}
+/* Print Club only: parts that stay dark, because they are pictures of cards or lie straight on live video.
+   `composes: island from ".../theme.module.css"` keeps the default dark tokens inside them. */
+.island {}
+:global(html[data-duelcam-theme="print"]) .island {
+  --ground: #070b15; --ground-rgb: 7 11 21; --p0: #0a1120; --p0-rgb: 10 17 32; --p1: #0e1729; --p1-rgb: 14 23 41;
+  --p2: #132037; --p2-rgb: 19 32 55; --p3: #1c2b4a; --p3-rgb: 28 43 74;
+  --border-rgb: 148 163 214; --line: rgb(148 163 214 / .16); --line2: rgb(148 163 214 / .3); --line3: rgb(148 163 214 / .42);
+  --solid-edge: #2b3759; --deck-ink: #eceaf4; --ink: #eceaf4; --ink-rgb: 236 234 244; --ink2: #b8bccd; --ink3: #a3a8bd;
+  --accent: #6d52f5; --accent-hover: #7c5cff; --accent-hi: #9b7eff; --accent-rgb: 124 92 255;
+  --accent-soft: rgb(124 92 255 / .16); --accent-line: rgb(143 122 255 / .44); --on-accent: #fff;
+  --pen: #9b7eff; --pen-ink: #cbbfff; --pen-deep: #5b34d6; --turn: #e8b94f; --turn-ink: #f6dc9a; --turn-rgb: 232 185 79;
+  --loss: #ff8f84; --lossd: #e45a4d; --loss-rgb: 228 90 77; --ok: #4fd19b; --ok-rgb: 79 209 155; --warn: #f0b24f; --warn-rgb: 240 178 79;
+  --bright: #fff; --on-turn: #1b1204; --on-loss: #1b0604; --tint-rgb: 255 255 255; --shade-rgb: 0 0 0;
+  color-scheme: dark;
+}
+:where(:global(html[data-duelcam-theme="print"]) .island) { color: var(--ink); }

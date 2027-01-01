@@ -88,3 +88,17 @@
   .chip[data-on="true"] { transition: opacity 160ms; scale: 1; }
   .pairs { transition-duration: 160ms; transition-delay: 0s; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .stage { --ink-4: var(--dc-ink3); --pen-fill: var(--dc-accent); --gold: var(--dc-turn); --rule: rgb(var(--dc-border-rgb) / .58); }
+:global(html[data-duelcam-theme]) .tile { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .tile[data-me="true"], :global(html[data-duelcam-theme]) .tile[data-face="true"] { border-color: var(--dc-accent); outline-color: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .tile[data-first="true"] { border-color: var(--dc-turn); }
+:global(html[data-duelcam-theme]) .you { color: var(--dc-ink); }
+:global(html[data-duelcam-theme]) .chip { background: var(--dc-p2); }
+:global(html[data-duelcam-theme]) .chip[data-kind="tie"] { background: linear-gradient(rgb(var(--dc-turn-rgb) / .14), rgb(var(--dc-turn-rgb) / .14)), var(--dc-p2); }
+:global(html[data-duelcam-theme]) .chip[data-kind="rank"][data-first="true"] { color: var(--dc-on-accent); background: var(--dc-turn); }
+:global(html[data-duelcam-theme="print"]) .s0 { --seat-ink: #4a2fae; }
+:global(html[data-duelcam-theme="print"]) .s1 { --seat-ink: #155e8a; }
+:global(html[data-duelcam-theme="print"]) .s2 { --seat-ink: #3d6314; }
+:global(html[data-duelcam-theme="print"]) .s3 { --seat-ink: #97265f; }

@@ -86,3 +86,12 @@
   .grid, .grid[data-count] { grid-template-columns: minmax(0, 1fr); }
   .grid > [data-mine] { order: -1; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .tile { --line2: rgb(var(--dc-border-rgb) / .58); --pen: var(--dc-accent); --p0: var(--dc-p0); --p3: var(--dc-p3); --ink: var(--dc-ink); --ink2: var(--dc-ink2); --ink3: var(--dc-ink3); --gold: var(--dc-turn); --loss: var(--dc-loss); --lossd: var(--dc-loss); background: var(--dc-p1); border-color: rgb(var(--dc-border-rgb) / .58); }
+:global(html[data-duelcam-theme]) .tile[data-live="true"] { border-color: rgb(var(--dc-ok-rgb) / .6); }
+:global(html[data-duelcam-theme]) .tile[data-mine="true"] { border-color: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .icon { border-color: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .bar { background: var(--dc-p1); }
+:global(html[data-duelcam-theme]) .crown { color: var(--dc-turn); }
+:global(html[data-duelcam-theme]) .off.off { border-color: rgb(var(--dc-loss-rgb) / .7); color: var(--dc-loss); }

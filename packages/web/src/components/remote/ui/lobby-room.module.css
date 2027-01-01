@@ -55,3 +55,6 @@
 .tourneyChip:hover, .tourneyChip:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 
 .retention { margin: 0; }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .actions { background: var(--dc-p1); }

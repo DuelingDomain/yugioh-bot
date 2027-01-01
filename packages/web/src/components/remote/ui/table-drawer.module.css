@@ -130,7 +130,7 @@
 .peek img { display: block; width: 100%; height: auto; }
 .peekname { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; font-size: 13px; }
 .peekx { all: unset; cursor: pointer; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; }
-.peekx:hover { background: rgba(255,255,255,.1); }
+.peekx:hover { background: rgb(var(--tint-rgb,255 255 255)/.1); }
 @media (max-width: 900px) { .peek { right: 12px; top: auto; bottom: 12px; width: min(200px, 50vw); } }
 
 /* Admin tab while the table list loads. */

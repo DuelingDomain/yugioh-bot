@@ -81,6 +81,7 @@ import type { VoiceFinal } from "./voice/live-client";
 import { utteranceRecord, voiceCommands, type VoiceContext, type VoiceDecision, type VoiceMethod } from "@/lib/remote/voice-diagnostics";
 import { faceDownInFrame, tapMemoryFor, type TapSpot } from '@/lib/remote/tap-memory';
 import { VideoHubProvider, useVideoHub } from "./video-hub";
+import { useDuelcamThemeAccess } from "./duelcam-theme";
 import { cardReader, gpuLossReason, recognitionCpuReason, setHybridReaderEnabled, setReaderSwitchAllowed, forgetSavedCurrentReader, useRecognitionBackend } from "./recognition-backend";
 import { matOverlayOwnerOf, setMatOverlayOwner } from "@/lib/remote/mat-overlay-skins";
 import { isTransientError } from "@/lib/remote/outage";
@@ -203,6 +204,7 @@ export function RemoteTableScreen({ slug, tournament = null, watchAsAdmin = fals
   // The locked playmat overlays are the owner's too, also while watching. A refused read ends it, though the old room stays on screen.
   const skinOwner = matOverlayOwnerOf(room, !!ctl.loadError && !isTransientError(ctl.loadError));
   useLayoutEffect(() => { setMatOverlayOwner(skinOwner); return () => setMatOverlayOwner(false); }, [skinOwner]);
+  useDuelcamThemeAccess(room);
   // Only when the server's answer is about my own seat: a spectator's answer says nothing about who this is.
   const notOwner = !!room && room.mySeat >= 0 && !readerOwner;
   useEffect(() => { if (notOwner) forgetSavedCurrentReader(); }, [notOwner]);

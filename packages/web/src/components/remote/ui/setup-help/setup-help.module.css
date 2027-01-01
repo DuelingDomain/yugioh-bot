@@ -10,7 +10,7 @@
 @keyframes ring { 50% { box-shadow: 0 0 0 2px var(--duel-ground), 0 0 0 4px var(--duel-pen-ink), 0 0 8px rgb(155 126 255 / 0.3); } }
 
 .srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.kbd { margin-left: 0; padding: 3px 6px; border: 1px solid rgb(255 255 255 / 0.24); border-radius: 4px; background: rgb(0 0 0 / 0.2); font: 600 11px / 1 ui-monospace, monospace; }
+.kbd { margin-left: 0; padding: 3px 6px; border: 1px solid rgb(var(--tint-rgb,255 255 255)/0.24); border-radius: 4px; background: rgb(var(--shade-rgb,0 0 0)/0.2); font: 600 11px / 1 ui-monospace, monospace; }
 
 /* ---------- my own setup, above the camera ---------- */
 .coach { display: grid; flex: none; gap: 8px; min-width: 0; margin-bottom: 8px; padding: 12px 16px; border: 1px solid var(--duel-rule); border-top-color: var(--duel-rule-hi); border-radius: 12px;
@@ -67,3 +67,9 @@
 @media (prefers-reduced-motion: reduce) {
   .host[data-setup-next] :global(button) { animation: none; }
 }
+
+/* ---------- DuelCam colour themes only (lib/remote/duelcam-theme.ts); the default theme has no attribute. ---------- */
+:global(html[data-duelcam-theme]) .coach { background: linear-gradient(180deg, rgb(var(--dc-accent-rgb) / .14), var(--dc-p1) 70%); }
+:global(html[data-duelcam-theme]) .bar { background: rgb(var(--dc-ink-rgb) / .14); }
+:global(html[data-duelcam-theme]) .status[data-tone="wait"] { border-color: var(--dc-accent); }
+:global(html[data-duelcam-theme]) .status[data-tone="bad"] { background: rgb(var(--dc-loss-rgb) / .14); }
