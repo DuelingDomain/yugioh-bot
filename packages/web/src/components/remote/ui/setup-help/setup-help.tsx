@@ -20,7 +20,7 @@ import c from "./setup-help.module.css";
 export type SetupHelp = {
   room: RemoteRoom;
   /** Null until the camera step has reported, or when this person is not a seated player. */
-  mine: { now: SetupNow; view: SetupView | undefined; ready: boolean; manual: boolean; live: boolean; /** The camera is in this page, not on a webcam page. */ local: boolean } | null;
+  mine: { now: SetupNow; view: SetupView | undefined; ready: boolean; manual: boolean; live: boolean; /** The camera is in this page, not on a webcam page. */ local: boolean; /** The camera is the player's phone. */ phone: boolean } | null;
   views: SetupView[];
   /** This player finished the setup before (on this device): show the small version. */
   returning: boolean;
@@ -137,7 +137,7 @@ export function SetupHelpProvider({ room, setup, onCameraFault, children }: {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  const value: SetupHelp = { room, views: enabled ? views : [], returning, skip, mine: known ? { now, view, ready, manual, live, local: !!setup?.local } : null };
+  const value: SetupHelp = { room, views: enabled ? views : [], returning, skip, mine: known ? { now, view, ready, manual, live, local: !!setup?.local, phone: byPhone } : null };
   // The real button of the present step gets a ring (see the CSS): it is the one clear next action.
   return <Context.Provider value={value}>
     <div className={c.host} data-setup-next={known && !ready && (now.step === "open" || now.step === "ready") ? now.step : undefined}>{children}</div>

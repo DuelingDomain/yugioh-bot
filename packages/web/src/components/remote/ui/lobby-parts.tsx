@@ -7,7 +7,7 @@ import { cx, SheetButton } from "@/components/duel/sheet-ui";
 import ui from "@/components/duel/sheet-ui.module.css";
 import { isTypingTarget } from "@/lib/typing-target";
 import type { RoomController } from "./use-remote-room";
-import { NO_CAMERA_ENABLED, PHONE_CAMERA_ENABLED } from "./hidden-controls";
+import { NO_CAMERA_ENABLED } from "./hidden-controls";
 import { waitingForCameras } from "@/lib/remote/camera-wait";
 import LobbyCameraPreview, { type CameraMode } from "./lobby-camera-preview";
 import { useVideoHub } from "./video-hub";
@@ -23,7 +23,7 @@ export function CameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRo
 
 function ReadyCameraStep({ room, voiceRecognition, onSetup }: { room: RemoteRoom; voiceRecognition: boolean; onSetup: (setup: LobbySetup) => void }) {
   const hub = useVideoHub();
-  const [mode, setMode] = useState<CameraMode>(() => NO_CAMERA_ENABLED && hub.manual(room.mySeat) ? "manual" : PHONE_CAMERA_ENABLED && hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop" && item.paired) ? "phone" : "webcam");
+  const [mode, setMode] = useState<CameraMode>(() => NO_CAMERA_ENABLED && hub.manual(room.mySeat) ? "manual" : room.phoneCameraAllowed && hub.phones.some(item => item.seat === room.mySeat && item.kind !== "desktop") ? "phone" : "webcam");
   return <LobbyCameraPreview room={room} mode={mode} onModeChange={setMode} voiceRecognition={voiceRecognition} onSetup={onSetup} />;
 }
 
@@ -86,7 +86,7 @@ export function LobbyActions({ ctl, room, host, voice, blocked, cameraMissing = 
     </div>
     {after}
     {blocked ? <p className={r.startHint}>Fix the deck problems, or choose No deck, to get ready.</p>
-      : cameraMissing ? <p className={r.startHint}>{me?.ready ? "Your camera stopped. Reconnect it to stay ready." : PHONE_CAMERA_ENABLED ? "Connect a webcam or phone camera to get ready." : "Connect a webcam to get ready."}</p>
+      : cameraMissing ? <p className={r.startHint}>{me?.ready ? "Your camera stopped. Reconnect it to stay ready." : room.phoneCameraAllowed ? "Connect a webcam or phone camera to get ready." : "Connect a webcam to get ready."}</p>
       : !host ? <p className={r.startHint}>Waiting for the host to start the table.</p>
       : !canStart ? <p className={r.startHint} data-testid="start-hint">{cameraWait ? cameraWait
         : room.seats.length < room.seatCount ? "Waiting for every seat to fill and get ready." : "Waiting for every seat to get ready."}</p> : null}

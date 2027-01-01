@@ -20,7 +20,7 @@ export function SetupCoach() {
   const [open, setOpen] = useState<boolean | null>(null);
   if (!help || !mine) return null;
 
-  const { now, view, ready, manual, local } = mine;
+  const { now, view, ready, manual, local, phone } = mine;
   // Both steps done: the card goes and the cameras take its room. A camera problem brings it back; a Ready player only for a fault.
   if (ready ? !isHardProblem(now.problem) : now.step === "ready" && !now.problem) return null;
   const full = open ?? !help.returning;
@@ -35,7 +35,7 @@ export function SetupCoach() {
       <div className={c.text} role="status">
         <p className={c.eyebrow}>{manual ? "Setup" : "Camera setup"} · {phaseText(now.step)}{OPTIONAL_STEPS.has(now.step) ? " · Optional" : ""}</p>
         <h2 className={c.title}>{phaseTitle(now.step)}</h2>
-        <p className={c.lead} data-testid="setup-instruction">{ownText(now, view?.browser ?? null, local)}</p>
+        <p className={c.lead} data-testid="setup-instruction">{ownText(now, view?.browser ?? null, local, phone)}</p>
       </div>
       <div className={c.actions}>
         {next}
