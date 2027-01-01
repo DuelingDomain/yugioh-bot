@@ -19,10 +19,10 @@ const MARGIN = 8; const GAP = 14;
 type Placed = { left: number; top: number; side: "left" | "right" | "none"; arrow: number };
 
 /** Puts a popup of size w x h beside the card, inside the feed when it fits there, otherwise inside the window. */
-export function placePopup(at: PopAt, w: number, h: number, vw: number, vh: number): Placed {
-  const view: Rect = { left: MARGIN, top: MARGIN, right: vw - MARGIN, bottom: vh - MARGIN };
+export function placePopup(at: PopAt, w: number, h: number, vw: number, vh: number, inset = 0): Placed {
+  const view: Rect = { left: MARGIN, top: MARGIN + inset, right: vw - MARGIN, bottom: vh - MARGIN };
   const card = at.anchor;
-  if (!card) return { left: Math.max(MARGIN, (vw - w) / 2), top: Math.max(MARGIN, (vh - h) / 2), side: "none", arrow: 0 };
+  if (!card) return { left: Math.max(MARGIN, (vw - w) / 2), top: Math.max(view.top, (vh + inset - h) / 2), side: "none", arrow: 0 };
   const inside = (box: Rect) => ({ x: box.right - box.left >= w + MARGIN, y: box.bottom - box.top >= h + MARGIN });
   const tryBox = (box: Rect): Placed | null => {
     if (!inside(box).x) return null;
@@ -53,7 +53,7 @@ export function placePopup(at: PopAt, w: number, h: number, vw: number, vh: numb
   if (placed) return placed;
   // No room beside the card: cover the lower part of the window and keep the card visible above it. A popup taller than the room starts at the top edge, never above it.
   const floor = Math.min(vh - MARGIN, ...(at.avoid ?? []).filter(box => box.top > vh * 0.85).map(box => box.top - MARGIN));
-  return { left: Math.max(MARGIN, Math.min(vw - w - MARGIN, (card.left + card.right) / 2 - w / 2)), top: Math.max(MARGIN, floor - h), side: "none", arrow: 0 };
+  return { left: Math.max(MARGIN, Math.min(vw - w - MARGIN, (card.left + card.right) / 2 - w / 2)), top: Math.max(view.top, floor - h), side: "none", arrow: 0 };
 }
 
 /**
@@ -72,6 +72,7 @@ export function PopupFrame({ at, layer, label, busy, testid, className, dock, mo
   const key = `${at.anchor ? `${Math.round(at.anchor.left)},${Math.round(at.anchor.top)},${Math.round(at.anchor.right)},${Math.round(at.anchor.bottom)}` : "-"}|${at.feed ? `${Math.round(at.feed.left)},${Math.round(at.feed.top)},${Math.round(at.feed.right)},${Math.round(at.feed.bottom)}` : "-"}`;
   useLayoutEffect(() => {
     const node = box.current; if (!node || dock) return;
+    const notices = node.closest('[data-testid="remote-table"]')?.querySelector<HTMLElement>("[data-notice-bar]");
     const place = () => setPlaced(old => {
       // The zone menu and the card popup stay above the bottom bar, so it never covers Undo and the turn buttons.
       const rail = document.querySelector('[data-testid="rail"]')?.getBoundingClientRect();
@@ -79,14 +80,14 @@ export function PopupFrame({ at, layer, label, busy, testid, className, dock, mo
       if (rail) avoid.push(rail);
       const keepAboveRail = layer === "zone" || layer === "card";
       const floor = keepAboveRail && rail && rail.top > window.innerHeight / 2 ? Math.round(rail.top) - 4 : window.innerHeight;
-      const limit = Math.min(window.innerHeight, floor);
+      const limit = Math.min(window.innerHeight, floor), inset = notices?.offsetHeight ?? 0;
       // A popup that is too tall for the room above the bottom bar scrolls inside itself (read by `.cardPop`) instead of covering the bar.
-      if (keepAboveRail) node.style.setProperty("--popmax", `${limit - 2 * MARGIN}px`);
-      const next = placePopup({ ...at, avoid }, node.offsetWidth, node.offsetHeight, window.innerWidth, limit);
+      if (keepAboveRail) node.style.setProperty("--popmax", `${limit - inset - 2 * MARGIN}px`);
+      const next = placePopup({ ...at, avoid }, node.offsetWidth, node.offsetHeight, window.innerWidth, limit, inset);
       return old && old.left === next.left && old.top === next.top && old.side === next.side && old.arrow === next.arrow ? old : next;
     });
     place();
-    const observer = new ResizeObserver(place); observer.observe(node);
+    const observer = new ResizeObserver(place); observer.observe(node); if (notices) observer.observe(notices);
     window.addEventListener("resize", place);
     return () => { observer.disconnect(); window.removeEventListener("resize", place); };
     // `key` stands for the two boxes in `at`.

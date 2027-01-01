@@ -10,6 +10,7 @@ import { zonePlacement, zoneSet } from '../src/components/remote/ui/zone-placeme
 import { ZoneCardPicker } from '../src/components/remote/ui/zone-card-picker';
 import { FieldDepartureList, fieldDepartureMove, noteFieldPileArrival, useFieldDepartures, type FieldDepartureChoice, type PendingFieldDeparture } from '../src/components/remote/ui/field-departures';
 import { RecentDepartures } from '../src/components/remote/ui/recent-departures';
+import { placePopup } from '../src/components/remote/ui/popup';
 import { FieldWatcherUI } from '../src/components/remote/field-watcher-ui';
 import { InspectorBody, type CardActions } from '../src/components/remote/ui/card-view';
 import { PileViewer } from '../src/components/remote/ui/pile-viewer';
@@ -445,31 +446,37 @@ it('keeps a fan read of an ambiguous departure on the original refs', async () =
   expect([...result.current.items.values()].map(item => [item.ref, item.arrival])).toEqual([['first', undefined], ['second', undefined]]);
 });
 
+it('keeps a card dialog below the question and error and above the phase bar', () => {
+  const anchor={top:0,left:0,bottom:90,right:80};
+  const placed=placePopup({anchor,feed:null},330,480,960,600,84);
+  expect(placed.top).toBeGreaterThanOrEqual(84);
+  expect(placed.top+480).toBeLessThan(600);
+});
+
 it('several departures remain separately correctable after the toast window, with targeted Undo', () => {
   vi.useFakeTimers();let room=tapRoom();room.state.seats[0].twin=[monster('one'),{...monster('two'),slot:2}];
   for(const ref of ['one','two'])room=applyTap(room,{type:'twin.move',actorSeat:0,seat:0,cardRef:ref,zone:'hand',source:'auto'});
-  vi.stubGlobal('innerWidth',1200);vi.stubGlobal('innerHeight',900);
-  const feed=document.createElement('div'),toolbar=document.createElement('div');
-  feed.dataset.testid='feed-box-0';toolbar.dataset.feedToolbar='';feed.append(toolbar);document.body.append(feed);
-  vi.spyOn(feed,'getBoundingClientRect').mockReturnValue(new DOMRect(100,100,450,300));
-  vi.spyOn(toolbar,'getBoundingClientRect').mockReturnValue(new DOMRect(108,344,430,50));
   const action=vi.fn();
-  try {
-   render(<RecentDepartures room={room} seat={0} onAction={action}/>);act(()=>vi.advanceTimersByTime(6000));
-   expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
-   vi.stubGlobal('innerWidth',390);fireEvent.resize(window);
-   expect(screen.getByTestId('recent-departures').style.getPropertyValue('--dep-b')).toBe('564px');
+  const view=render(<RecentDepartures room={tapRoom()} seat={0} onAction={action}/>);
+  view.rerender(<RecentDepartures room={room} seat={0} onAction={action}/>);
+  expect(screen.getByTestId('recent-departures')).toHaveAttribute('data-notice-size','2');
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.queryByText(/left — choose where it went/)).toBeNull();
+  act(()=>vi.advanceTimersByTime(12000));
   fireEvent.click(screen.getByText('Left the field (2)'));const rows=screen.getAllByRole('group',{name:/left — choose where it went/});expect(rows).toHaveLength(2);
   fireEvent.click(within(rows[1]).getByRole('button',{name:'GY'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'twin.move',cardRef:'one',zone:'graveyard',confirmed:true,cam:expect.objectContaining({by:'player'})}));
   fireEvent.click(within(rows[0]).getByRole('button',{name:'Undo'}));expect(action).toHaveBeenLastCalledWith(expect.objectContaining({type:'undo',targetActionId:'action-2'}));
-  }finally{feed.remove();}
 });
 
 it('uncertainty stays on its zone when ignored, with explicit choices and no automatic acceptance', () => {
-  vi.useFakeTimers();const host=document.createElement('div'),field=document.createElement('div');field.dataset.testid='field-0';field.innerHTML='<div data-zone="m2"></div>';document.body.append(host,field);
+  vi.useFakeTimers();const host=document.createElement('div'),field=document.createElement('div');host.innerHTML='<span data-field-watcher-status-slot></span>';field.dataset.testid='field-0';field.innerHTML='<div data-zone="m2"></div>';document.body.append(host,field);
   const choose=vi.fn(),wrong=vi.fn(),reject=vi.fn();
   try { render(<FieldWatcherUI keepUnresolved zoneSeat={0} host={host} enabled onEnabledChange={()=>{}} statusLabel="Watching" calibrated calibrationDisabled={false} onCalibrate={()=>{}} prompts={[{id:'outline',zone:'M2',title:'Card here?',candidates:[{id:'46986414',label:'Dark Magician'}]}]} pending={false} onChoose={choose} onDismiss={()=>{}} onWrong={wrong} onNotACard={reject}/>);
+    const status=screen.getByTestId('field-watcher-status');
+    expect(status).toHaveTextContent('1 card needs you');
     fireEvent.click(screen.getByRole('button',{name:'Later'}));expect(screen.getByTestId('field-unresolved')).toHaveTextContent('Unresolved (1)');
+    expect(status).toHaveTextContent('Watching');
+    expect(status).not.toHaveAttribute('data-attention');
     act(()=>vi.advanceTimersByTime(30000));expect(choose).not.toHaveBeenCalled();const badge=screen.getByTestId('zone-uncertainty');expect(field).toContainElement(badge);expect(badge).toHaveAttribute('aria-expanded','false');
     const open=()=>{fireEvent.click(badge);return within(screen.getByTestId('zone-uncertainty-choices'));};
     fireEvent.click(open().getByRole('button',{name:'Wrong card'}));expect(wrong).toHaveBeenCalledWith('outline');expect(screen.queryByTestId('zone-uncertainty-choices')).toBeNull();
@@ -720,7 +727,9 @@ describe('remote table Tap reads', () => {
     if (preread) Object.defineProperty(video, "currentTime", { get: () => frozenAt ?? performance.now() / 1000 });
     fireEvent.loadedMetadata(video);
     if (preread && !departures) await waitFor(() => expect(peek).toHaveBeenCalled(), { timeout: 2500 });
-    return { area, drawImage, post, peek, unmount: view.unmount, takePaper: () => { paper = 'mat'; }, swapPaper: () => { paper = 'replacement'; },
+    return { area, drawImage, post, peek,
+      reconnect: () => { ctl = { ...ctl, reconnecting: true }; for (const listener of listeners) listener(); },
+      unmount: view.unmount, takePaper: () => { paper = 'mat'; }, swapPaper: () => { paper = 'replacement'; },
       returnPaper: () => { paper = 'front'; }, flipPaper: () => { paper = 'back'; }, coverWithHand: () => { paper = 'hand'; },
       freezeVideo: () => { frozenAt = video.currentTime; }, rerender: () => { ctl = { ...ctl }; for (const listener of listeners) listener(); }, turnOffCamera: () => {
         feedHub.cameraOn = false;
@@ -978,6 +987,8 @@ describe('remote table Tap reads', () => {
     await advance(20);
     takePaper();
     await advance(800);
+    expect(quietLine()).toBeNull();
+    fireEvent.click(screen.getByTestId('log-button'));
     expect(quietLine()).not.toBeNull();
     watcherProps.suppressTapDepartures = true;
     act(rerender);
@@ -1006,10 +1017,12 @@ describe('remote table Tap reads', () => {
     expect(post.mock.calls.some(([proposal]) => proposal.type === 'twin.place')).toBe(true);
     takePaper();
     await advance(800);
-    // The quiet line is a calm block in the Card notices panel, not a layer over the table.
+    expect(screen.queryByTestId('notice-prompt')).toBeNull();
+    expect(screen.queryByRole('group', {name:/left — choose where it went/})).toBeNull();
+    fireEvent.click(screen.getByTestId('log-button'));
     const quietLine = () => screen.queryByRole('group', {name:/left — choose where it went/});
     const chips = quietLine()!;
-    expect(chips.closest('[data-testid="notify-dock-0"]')).not.toBeNull();
+    expect(chips.closest('[data-notice-history]')).not.toBeNull();
     expect(chips).toHaveTextContent('left — choose where it went');
     // One quiet line: the destinations stay closed until the player opens it.
     expect(within(chips).queryByRole('button', {name:'Hand'})).toBeNull();
@@ -1073,13 +1086,58 @@ describe('remote table Tap reads', () => {
     expect(saved.state.undo?.actionId).toBe(saved.events[1].id);
   });
 
+  it("keeps a single announced decision above Settings and Info and restores Review focus", async () => {
+    const { area, rerender } = await setup(true);
+    const live = screen.getByRole("status", {name:"Card detection updates"});
+    expect(live).toBeEmptyDOMElement();
+    fireEvent.click(screen.getByTestId("log-button"));
+    fireEvent.click(screen.getByTestId("drawer-tab-settings"));
+    const dismiss = vi.fn();
+    vi.mocked(watcher.AutoFieldWatcher).mockImplementation(({dock}) => <FieldWatcherUI host={area} enabled
+      onEnabledChange={()=>{}} statusLabel="Watching" calibrated calibrationDisabled={false} onCalibrate={()=>{}}
+      prompts={[]} pending={false} onChoose={()=>{}} onDismiss={()=>{}} dock={dock}
+      decisions={[{key:"token",prompt:"Token in M2",node:<button data-notice-dismiss="" onClick={dismiss}>Dismiss</button>}]}/>);
+    act(rerender);
+    const line = await screen.findByTestId("notice-prompt");
+    expect(live).toContainElement(line);
+    expect(live).toHaveTextContent("Token in M2");
+    expect(screen.getAllByRole("status", {name:"Card detection updates"})).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("drawer-tab-info"));
+    expect(line).toBeVisible();
+    const review = within(line).getByRole("button",{name:"Review"});
+    review.focus();
+    fireEvent.click(review);
+    expect(screen.getByTestId("log-drawer")).toHaveAttribute("data-tab","log");
+    const close = screen.getByTestId("drawer-close");
+    close.focus();
+    fireEvent.click(close);
+    await waitFor(()=>expect(review).toHaveFocus());
+    fireEvent.click(within(line).getByRole("button",{name:"Dismiss"}));
+    expect(dismiss).toHaveBeenCalledOnce();
+  });
+
+  it("shows connection loss once over an open drawer and clears it after five seconds", async () => {
+    const { reconnect, rerender } = await setup(true);
+    fireEvent.click(screen.getByTestId("log-button"));
+    vi.useFakeTimers();
+    act(reconnect);
+    expect(screen.getByTestId("notice-failure")).toHaveTextContent("Reconnecting");
+    act(()=>vi.advanceTimersByTime(4900));
+    act(rerender);
+    expect(screen.getByTestId("notice-failure")).toBeVisible();
+    act(()=>vi.advanceTimersByTime(100));
+    expect(screen.queryByTestId("notice-failure")).toBeNull();
+    expect(screen.getByTestId("log-drawer")).toHaveAttribute("aria-hidden","false");
+  });
+
   it("reports the cause of a failed identify transaction", async () => {
     const { area, post } = await setup(true);
     const cause = new Error("Table write failed");
     post.mockRejectedValueOnce(cause);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     fireEvent.click(area, { clientX: 640, clientY: 360 });
-    await screen.findByText("The table did not accept this card. Nothing was placed.");
+    expect(await screen.findByTestId("notice-failure")).toHaveTextContent("The table did not accept this card. Nothing was placed.");
+    expect(screen.getByTestId("popover-name")).toBeVisible();
     expect(warn).toHaveBeenCalledWith(expect.any(String), cause);
   });
 
