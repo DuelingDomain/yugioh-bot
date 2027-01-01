@@ -91,6 +91,8 @@ type Hub = {
   setFrozen(seat: number, frozen: boolean): void;
   /** Read this before a wait (a permission check), and give it to `enableCamera`: a phone chosen in between then wins. */
   cameraPick(): number;
+  /** Call when the player asks for a phone, before the request: an open webcam start ends even if the roster is late. */
+  phonePicked(): void;
   enableCamera(pick?: number): Promise<void>;
   /** Leave manual or phone mode and start this device's webcam. */
   useWebcam(): Promise<void>;
@@ -124,7 +126,7 @@ const noop = async () => undefined;
 const OWNER_BUDGET_MS = 1500;
 /** Stay this far inside the caller's deadline, and skip the owner fallback when less than MIN_OWNER_MS is left. */
 const DEADLINE_MARGIN_MS = 150, MIN_OWNER_MS = 200;
-const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, phoneMode: () => false, cameraPick: () => 0, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, shareLobbyCamera: () => undefined, unrelayed: () => false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
+const Ctx = createContext<Hub>({ requestRescan: async () => "unavailable", setRescanHandler: () => undefined, rosterReady: true, phones: [], phoneScan: null, clearPhoneScan: () => undefined, manual: () => false, phoneMode: () => false, cameraPick: () => 0, phonePicked: () => undefined, refreshPhones: async () => undefined, receivePhone: noop, answerPhoneScan: () => undefined, solo: true, connection: "off", cameraOn: false, shareLobbyCamera: () => undefined, unrelayed: () => false, cpuConstrained: false, videoRate: 30, videoRateAvailable: false, setVideoRate: () => undefined, sendFailed: false, retryVideo: () => undefined, cpuStillLimited: async () => false, starting: false, error: "", devices: [], cameraId: "", micPublished: false,
   trackedAt:()=>undefined,trackedCards:()=>[],trackedBacks:()=>emptyBacks,subscribeFieldBacks:()=>()=>undefined,publishFieldTracks:()=>undefined,tapMode:()=>false,
   sourceFor: () => null, trafficStats: async () => [], peerVision: () => undefined, subscribePeerVision: () => () => undefined, health: () => ({ q: "off", label: "No feed", detail: "" }), setFrozen: () => undefined, enableCamera: noop, useWebcam: noop, disableCamera: noop, selectCamera: noop, setMic: () => undefined,
   read: async () => ({ guesses: [], reader: "none", frames: 0, note: "" }), askAi: async () => ({ status: "off", note: "" }), recordFeedback: async () => ({ ok: false, note: "" }),
@@ -160,8 +162,8 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   // The only read of this key: SWR sends a retry to one registration, and one without a fetcher would lose it.
   const roster = useSWR<{phones: PhoneMember[];modes:{seat:number;mode:string}[];help?:SetupView[]}>(room.status === "ended" ? null : `remote-phones:${room.slug}`, async () => {
     const response = await fetch(`/api/remote/${room.slug}/phone`, {cache:"no-store"});
-    // A server or gateway failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
-    if (response.status >= 500 || response.status === 429) throw new Error(`Camera roster unavailable (${response.status})`);
+    // A server, gateway or timeout failure keeps the last roster: an emptied one drops my camera, and a hidden tab does not poll again.
+    if (response.status >= 500 || response.status === 429 || (response.status === 408 && rosterSeen.current)) throw new Error(`Camera roster unavailable (${response.status})`);
     if (!response.ok) {
       // A first read that fails says nothing about the saved phone choice.
       if (phoneUser && !rosterSeen.current) throw new Error(`Camera roster unavailable (${response.status})`);
@@ -192,6 +194,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   // Moves when a phone takes my seat. A webcam start reads it first, and opens nothing once it has moved.
   const pick = useRef(0);
   const cameraPick = useCallback(() => pick.current, []);
+  const phonePicked = useCallback(() => { ++pick.current; }, []);
   // A companion link is a webcam, so it does not count.
   const phoneTaken = phones.some(p => p.seat === room.mySeat && p.kind !== "desktop");
   useEffect(() => { if (phoneTaken) ++pick.current; }, [phoneTaken]);
@@ -569,7 +572,7 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
   }, [priorsOf, privateDeckSeat]);
 
   const value = useMemo<Hub>(() => ({
-    solo, rosterReady, roster: roster.data, cameraPick, phones, phoneScan, manual, phoneMode, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
+    solo, rosterReady, roster: roster.data, cameraPick, phonePicked, phones, phoneScan, manual, phoneMode, refreshPhones: roster.mutate, cameraLock, setRescanHandler,
     requestRescan: seat => controller && !localOnly ? controller.requestRescan(seat) : Promise.resolve<RescanResult>("unavailable"),
     receivePhone: async () => {
       await stopLocal(); receiveModeRef.current = "receive"; receiveAttempt.current = 1;
@@ -586,6 +589,6 @@ export function VideoHubProvider({ room, children }: { room: RemoteRoom; childre
     peerVision: seat => seat === mySeat ? undefined : controller?.vision.get(seat), subscribePeerVision: listener => controller?.vision.subscribe(listener) ?? (() => undefined),
     sourceFor, health, trafficStats: () => controller?.trafficStats() ?? Promise.resolve([]), setFrozen, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, tapMode,
     enableCamera, useWebcam, disableCamera, selectCamera, setMic, read, askAi, recordFeedback, peek, peekMany, readBoard: board,
-  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, roster.data, cameraPick, localOnly, phones, phoneScan, manual, phoneMode, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
+  }), [mySeat, setRescanHandler, setVideoRate, retryVideo, cpuStillLimited, solo, rosterReady, roster.data, cameraPick, phonePicked, localOnly, phones, phoneScan, manual, phoneMode, roster.mutate, stopLocal, controller, local, snap, connected, captureLost, companionLost, starting, localError, localDevices, localCamera, micOn, sourceFor, tapMode, health, enableCamera, useWebcam, disableCamera, selectCamera, setMic, setFrozen, read, peek, peekMany, board, trackedAt, trackedCards, trackedBacks, subscribeFieldBacks, trackedCalibration, publishFieldTracks, cameraLock]);
   return <Ctx value={value}>{children}</Ctx>;
 }
