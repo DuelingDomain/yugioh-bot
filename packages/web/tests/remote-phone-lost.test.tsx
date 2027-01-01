@@ -8,6 +8,10 @@ import type { RemoteRoom } from "@yugidraft/shared/remote";
 const hub = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 vi.mock("../src/components/remote/ui/video-hub", () => ({ useVideoHub: () => hub.current }));
 import { PhoneLost } from "../src/components/remote/phone/phone-lost";
+import { usePhonePair } from "../src/components/remote/phone/pairing";
+
+// The real hub for the tests of the hub itself. Loaded here: on a busy machine the import alone can pass a test's time limit.
+const real = await vi.importActual<typeof import("../src/components/remote/ui/video-hub")>("../src/components/remote/ui/video-hub");
 
 const phone = { id: "first", seat: 0, userId: 101, paired: true, mode: "video", kind: "phone" as const };
 const room = { slug: "t", status: "active", mySeat: 0, seats: [], phoneCameraAllowed: true } as unknown as RemoteRoom;
@@ -70,7 +74,6 @@ it("offers no new QR without phoneCameraAllowed, and tells the others only whose
 });
 
 it("does not call the saved camera choice ready while the first roster read fails", async () => {
-  const real = await vi.importActual<typeof import("../src/components/remote/ui/video-hub")>("../src/components/remote/ui/video-hub");
   const fetch = vi.fn(async () => new Response(null, { status: 503 }));
   vi.stubGlobal("fetch", fetch);
   let latest!: ReturnType<typeof real.useVideoHub>;
@@ -87,11 +90,30 @@ it("does not call the saved camera choice ready while the first roster read fail
 });
 
 it("a player without phone access waits no longer than before: a failed first read counts as read", async () => {
-  const real = await vi.importActual<typeof import("../src/components/remote/ui/video-hub")>("../src/components/remote/ui/video-hub");
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
   let latest!: ReturnType<typeof real.useVideoHub>;
   function Probe() { latest = real.useVideoHub(); return null; }
   const { phoneCameraAllowed: _, ...normal } = room as RemoteRoom & { phoneCameraAllowed?: boolean };
   render(<real.VideoHubProvider room={{ ...(normal as RemoteRoom), slug: "normal", status: "lobby", solo: true }}><Probe /></real.VideoHubProvider>);
   await vi.waitFor(() => expect(latest.rosterReady).toBe(true));
+});
+
+it("asking for a phone ends an older webcam start, also when the roster read then fails", async () => {
+  const solo = { ...room, slug: "picked", status: "lobby", solo: true } as RemoteRoom;
+  const methods: string[] = [];
+  let down = false;
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+    methods.push(init?.method ?? "GET");
+    if (init?.method === "POST") { down = true; return Response.json({ code: "ABCD2345", token: "a.b", expiresAt: Date.now() + 300_000 }); }
+    return down ? new Response(null, { status: 503 }) : Response.json({ phones: [], modes: [] });
+  }));
+  let latest!: ReturnType<typeof real.useVideoHub>, pairing!: ReturnType<typeof usePhonePair>;
+  function Pair() { pairing = usePhonePair(solo); return null; }
+  function Probe() { latest = real.useVideoHub(); hub.current = latest as unknown as Record<string, unknown>; return <Pair />; }
+  render(<real.VideoHubProvider room={solo}><Probe /></real.VideoHubProvider>);
+  await vi.waitFor(() => expect(latest.rosterReady).toBe(true));
+  const older = latest.enableCamera, pick = latest.cameraPick(); // As the table holds them while the permission check runs.
+  await act(async () => { await pairing.issue(); });
+  await act(async () => { await older(pick); });
+  expect(methods).not.toContain("PATCH"); // The saved phone choice stays.
 });
