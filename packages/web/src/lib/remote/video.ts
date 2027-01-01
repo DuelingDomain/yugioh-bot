@@ -85,7 +85,7 @@ export class RemoteVideo {
   private epoch = 0;
   private starting = false;
   private closed = false;
-  private pagehide = () => { this.resubscribe.stop(); this.closeWs(); this.closeLink(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
+  private pagehide = () => { ++this.epoch; this.resubscribe.stop(); this.closeWs(); this.closeLink(); void this.voice.stop(); void this.room.disconnect().catch(error => this.fail(error)); };
   private fieldTracks=new FieldTrackCache();
   /** Rescan requests between seats. Data channel only: no game action, so baseSeq never moves. */
   private rescan: RescanChannel;
@@ -360,6 +360,11 @@ export class RemoteVideo {
     this.fieldTracks.clear(); this.vision.clear(); this.stopVisionTimer();
     this.channel?.close(); this.channel = undefined; this.spectatorReads?.close(); this.spectatorReads = undefined; this.scans.abort();
   }
+  /** A join that pagehide interrupted ends as Disconnected, so a page restored by Back can join again. */
+  private joinEnded(epoch: number) {
+    this.starting = false;
+    if (!this.closed && epoch !== this.epoch && this.snapshot.connection === ConnectionState.Connecting) this.patch({ connection: ConnectionState.Disconnected, feeds: [] });
+  }
   /** Receive-only table video over the relay: the same flow as `connect`, with no LiveKit room and no own camera publish. */
   private async connectWs() {
     if (this.closed || this.starting) return;
@@ -388,7 +393,7 @@ export class RemoteVideo {
     } catch (error) {
       this.closeWs();
       if (epoch === this.epoch) { this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false }); this.fail(error); }
-    } finally { this.starting = false; }
+    } finally { this.joinEnded(epoch); }
   }
   private async refreshDevices() {
     const devices = await Room.getLocalDevices("videoinput", false);
@@ -463,7 +468,7 @@ export class RemoteVideo {
     } catch (error) {
       await this.stopCamera(this.camera); this.camera = undefined; this.readyTrack = undefined; await this.voice.stop(); await this.room.disconnect();
       if (epoch === this.epoch) { this.patch({ connection: ConnectionState.Disconnected, feeds: [], microphone: false }); this.fail(error); }
-    } finally { this.starting = false; }
+    } finally { this.joinEnded(epoch); }
   }
   /** Open my webcam and publish it on the connected room. False: a newer step (stop, connect) replaced this one. */
   private async startCapture(deviceId: string, epoch: number, taken = this.pick()) {

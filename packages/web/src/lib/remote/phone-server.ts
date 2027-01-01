@@ -20,7 +20,7 @@ const RELAY_TRIES = 3, RELAY_TIMEOUT_MS = 600, RELAY_RETRY_MS = 100;
 const CONFIRM_LIMIT_MS = 5_000;
 /** `phone`: the QR / code camera page. `desktop`: the browser webcam companion that the DuelCam Activity opens (2-minute link, no code). */
 export type PairKind = "phone" | "desktop";
-type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; table_ended_at: number | null; follow_of: string | null; returned_to: string | null; consent_slug: string | null; unconfirmed: number | null };
+type Pair = { id: string; slug: string; guild_id: string; user_id: number; seat: number; expires_at: number; used_at: number | null; revoked: number; device_expires_at: number; mode: string; code_hash: string; cleanup_pending: number; kind: PairKind; device_id: string | null; desktop_from: string | null; table_ended_at: number | null; follow_of: string | null; returned_to: string | null; consent_slug: string | null; unconfirmed: number | null };
 /** The DuelCam colour themes are the site owner's only: the camera page is told so for the seat's player. */
 const themeAccess = (userId: number) => isOwnerUser(userId) ? { duelcamThemes: true } : {};
 /** The Activity opens the desktop companion with a short single-use link; Discord sees the full URL, so it must die fast. */
@@ -85,6 +85,8 @@ function database() {
   // Added columns are nullable or have a default, so older code keeps working. The check repeats under the write lock, so
   // two processes that start together do not add a column twice.
   const added = [["kind", "TEXT NOT NULL DEFAULT 'phone'"], ["device_id", "TEXT"],
+    // The previous pair of a moving webcam. Separate from phone follow tokens and rematch consent.
+    ["desktop_from", "TEXT"],
     // Follow to the next table. `table_ended_at`: this pair was live when its match ended. `follow_of`: the older pair that this link continues.
     ["table_ended_at", "INTEGER"], ["follow_of", "TEXT"],
     // The next table that this player asked for (Return to lobby, Join lobby). A Rematch vote is read from the vote itself.
@@ -245,15 +247,21 @@ export function markPhoneReturn(next: string, userId: number) {
     SELECT 1 FROM remote_tables o JOIN remote_rematches r ON r.table_id=o.id WHERE o.slug=remote_phone_pairs.slug AND r.new_slug=?)`)
     .run(next, userId, next);
 }
-/**
- * The pending pairs of this seat's camera: the ones at this table and their whole follow chain, so also the earlier
- * tables that a followed camera came from and the later ones that it went on to.
- */
-const seatPairs = (userId: number, slug: string) => database().prepare(`WITH RECURSIVE camera(id) AS (
+/** Follow only redeemed desktop moves backwards, by exact pair ID. Another camera on an earlier table stays live. */
+const withEarlierPairs = (seed: string) => `WITH RECURSIVE camera(id) AS (
+    ${seed}
+    UNION SELECT p.desktop_from FROM camera c JOIN remote_phone_pairs p ON p.id=c.id
+      WHERE p.used_at IS NOT NULL AND p.desktop_from IS NOT NULL)
+  SELECT id FROM camera`;
+const revokeOnly = (ids: string) => `UPDATE remote_phone_pairs SET revoked=1,unconfirmed=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END
+  WHERE revoked=0 AND id IN (${ids})`;
+const revokePairs = (seed: string) => revokeOnly(withEarlierPairs(seed));
+const pendingPairs = (seed: string) => `SELECT * FROM remote_phone_pairs WHERE cleanup_pending=1 AND id IN (${withEarlierPairs(seed)})`;
+/** Phone follows include both directions. Desktop moves include only the earlier pairs of this companion. */
+const seatPairs = (userId: number, slug: string) => database().prepare(pendingPairs(`
     SELECT id FROM remote_phone_pairs WHERE user_id=? AND slug=?
-    UNION SELECT p.id FROM camera c JOIN remote_phone_pairs own ON own.id=c.id
-      JOIN remote_phone_pairs p ON p.follow_of=own.id OR p.id=own.follow_of)
-  SELECT * FROM remote_phone_pairs WHERE cleanup_pending=1 AND id IN (SELECT id FROM camera)`).all(userId, slug) as Pair[];
+    UNION SELECT p.id FROM camera c JOIN remote_phone_pairs own ON own.id=c.id AND own.kind='phone'
+      JOIN remote_phone_pairs p ON p.follow_of=own.id OR p.id=own.follow_of`)).all(userId, slug) as Pair[];
 /**
  * After a player's own Revoke, camera choice, Stop or Forget is committed. The answer depends on `mine` only, also the
  * pairs that an earlier request revoked. Other pending pairs of the player are only started; the cleanup loop retries them.
@@ -296,7 +304,8 @@ export async function confirmRemoval(userId: number, slug: string) {
 /** The database part of a revoke; the caller holds the transaction. `phoneOnly`: a webcam companion stays. */
 function revokeSeatPhones(db: ReturnType<typeof database>, slug: string, userId: number, phoneOnly = false) {
   endFollows(db, userId, slug);
-  db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND (?=0 OR kind='phone') AND revoked=0")
+  // A table-end trigger may have revoked the destination already. Its earlier pairs still need this revoke.
+  db.prepare(revokePairs("SELECT id FROM remote_phone_pairs WHERE slug=? AND user_id=? AND (?=0 OR kind='phone')"))
     .run(slug, userId, phoneOnly ? 1 : 0);
 }
 export async function removePhones(slug:string,userId:number) {
@@ -324,7 +333,7 @@ export async function issuePhone(room: RemoteRoom, userId: number, options: Issu
 async function replacedCamera(userId: number, slug: string): Promise<{ earlierCamera?: "unconfirmed" }> {
   return await confirmRevoked(userId, seatPairs(userId, slug)) ? {} : { earlierCamera: "unconfirmed" };
 }
-type IssueOptions = { kind?: PairKind; deviceId?: string; allowDesktop?: boolean; follow?: { of: string; until: number; deviceExpiresAt: number } };
+type IssueOptions = { desktopFrom?: string; kind?: PairKind; deviceId?: string; allowDesktop?: boolean; follow?: { of: string; until: number; deviceExpiresAt: number } };
 /** The database part of `issuePhone`, with no `await`, so that a caller can hold one transaction around its checks and this. */
 function insertPair(room: RemoteRoom, userId: number, options: IssueOptions) {
   phoneConfig();
@@ -341,16 +350,19 @@ function insertPair(room: RemoteRoom, userId: number, options: IssueOptions) {
     // A follow link is never typed, so no 8-character code may match it.
     code_hash: hash(follow ? randomBytes(32).toString("hex") : code),
     expires_at: follow ? Math.min(now + REMOTE_PHONE_PAIR_TTL_MS, follow.until) : now + (kind === "desktop" ? DESKTOP_PAIR_TTL_MS : REMOTE_PHONE_PAIR_TTL_MS),
-    used_at: null, revoked: 0, device_expires_at: follow?.deviceExpiresAt ?? now + 12 * 60 * 60_000, mode: "video", cleanup_pending:0, kind, device_id: options.deviceId ?? null,
+    used_at: null, revoked: 0, device_expires_at: follow?.deviceExpiresAt ?? now + 12 * 60 * 60_000, mode: "video", cleanup_pending:0, kind, device_id: options.deviceId ?? null, desktop_from: options.desktopFrom ?? null,
     table_ended_at: null, follow_of: follow?.of ?? null, returned_to: null, consent_slug: follow ? room.slug : null, unconfirmed: null };
   db.transaction(()=>{
   if (!follow) endFollows(db, userId, room.slug);
-  db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE slug=? AND user_id=? AND revoked=0").run(room.slug,userId);
+  const replaced = "SELECT id FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0";
+  // A companion that moves here is still live at its earlier table until this link is used: revoke only the pair at this table.
+  if (options.desktopFrom) db.prepare(revokeOnly(replaced)).run(room.slug,userId);
+  else db.prepare(revokePairs(replaced)).run(room.slug,userId);
   db.prepare("DELETE FROM remote_phone_modes WHERE slug=? AND user_id=?").run(room.slug,userId);
   // The phone choice outlives an expired or unpaired QR, so a remembered webcam PC never takes the seat back by itself.
   if (kind === "phone") db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,'phone')").run(room.slug,userId,room.mySeat);
-  db.prepare(`INSERT INTO remote_phone_pairs(id,slug,guild_id,user_id,seat,code_hash,expires_at,device_expires_at,kind,device_id,follow_of,consent_slug) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id,p.slug,p.guild_id,userId,p.seat,p.code_hash,p.expires_at,p.device_expires_at,kind,p.device_id,p.follow_of,p.consent_slug);
+  db.prepare(`INSERT INTO remote_phone_pairs(id,slug,guild_id,user_id,seat,code_hash,expires_at,device_expires_at,kind,device_id,desktop_from,follow_of,consent_slug) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id,p.slug,p.guild_id,userId,p.seat,p.code_hash,p.expires_at,p.device_expires_at,kind,p.device_id,p.desktop_from,p.follow_of,p.consent_slug);
   }).immediate();
   // The desktop link carries only the token: no short code, nothing to type.
   const token = createRemotePhoneToken(follow ? "follow" : "pair", claimsFor(p,p.expires_at), secret());
@@ -616,9 +628,9 @@ function parseCredential(value: unknown) {
 function revokeDevicePairs(db: ReturnType<typeof database>, ids: string[]) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
-  const slugs = (db.prepare(`SELECT DISTINCT slug FROM remote_phone_pairs WHERE device_id IN (${marks}) AND revoked=0`).all(...ids) as { slug: string }[]).map(r => r.slug);
-  db.prepare(`UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END,unconfirmed=1 WHERE device_id IN (${marks}) AND revoked=0`).run(...ids);
-  return slugs;
+  const revoke = revokePairs(`SELECT id FROM remote_phone_pairs WHERE device_id IN (${marks})`);
+  const rows = db.prepare(`${revoke} RETURNING slug`).all(...ids) as { slug: string }[];
+  return [...new Set(rows.map(row => row.slug))];
 }
 /** The signed-in owner of a remembered PC, or an error. Expired and revoked credentials look the same. */
 function deviceFor(credential: unknown, now = Date.now()) {
@@ -719,7 +731,7 @@ async function claimSeatCamera(credential: unknown, liveToken?: unknown): Promis
   if (!wantsWebcam(db, seat.slug, device.user_id)) return { state: "busy", slug: seat.slug };
   // 30 s grace: a camera that just used its link is still joining the room. No grace when this PC's camera is live on
   // another table: it left this one, so only the room list counts and a quick switch back gets a new link at once.
-  return offerSeatCamera(db, { slug: seat.slug, userId: device.user_id, guildId: device.guild_id, now, deviceId: device.id,
+  return offerSeatCamera(db, { slug: seat.slug, userId: device.user_id, guildId: device.guild_id, now, deviceId: device.id, desktopFrom: live?.id,
     taken: current => current.device_id !== device.id, joinGraceMs: live ? 0 : 30_000,
     allowed: () => !!db.prepare("SELECT 1 FROM remote_camera_devices WHERE id=? AND revoked_at IS NULL AND expires_at>?").get(device.id, Date.now()) });
 }
@@ -728,7 +740,7 @@ async function claimSeatCamera(credential: unknown, liveToken?: unknown): Promis
  * `taken`: this pair belongs to another camera, which is never replaced. `allowed`: whoever asks may still have a link.
  */
 async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: string; userId: number; guildId: string; now: number;
-  deviceId?: string; taken: (current: Pair) => boolean; joinGraceMs: number; allowed: () => boolean }): Promise<CameraClaim> {
+  deviceId?: string; desktopFrom?: string; taken: (current: Pair) => boolean; joinGraceMs: number; allowed?: () => boolean }): Promise<CameraClaim> {
   const { slug, userId, guildId, now } = target;
   const currentPair = () => db.prepare("SELECT * FROM remote_phone_pairs WHERE slug=? AND user_id=? AND revoked=0 AND device_expires_at>?").get(slug, userId, now) as Pair | undefined;
   const current = currentPair();
@@ -742,17 +754,22 @@ async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: 
     if (present) return { state: "connected", slug };
   }
   // Two windows with one credential get the same unused link while it is valid (the token is a pure signature of the row).
-  if (current && !current.used_at && current.expires_at > now) return { state: "pair", slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
+  if (current && !current.used_at && current.expires_at > now) {
+    if (target.desktopFrom && current.desktop_from !== target.desktopFrom) return { state: "busy", slug };
+    return { state: "pair", slug, token: createRemotePhoneToken("pair", claimsFor(current, current.expires_at), secret()), expiresAt: current.expires_at };
+  }
   // The checks and the insert are one write transaction: another process can have saved No camera, ended the seat or
   // forgotten this PC.
   const pair = db.transaction(() => {
-    if (!target.allowed()) return "idle" as const;
+    if (target.allowed && !target.allowed()) return "idle" as const;
+    if (target.desktopFrom && !db.prepare(`SELECT 1 FROM remote_phone_pairs WHERE id=? AND user_id=? AND kind='desktop'
+      AND used_at IS NOT NULL AND revoked=0 AND device_id IS ?`).get(target.desktopFrom, userId, target.deviceId ?? null)) return "idle" as const;
     if (currentPair()?.id !== current?.id || !wantsWebcam(db, slug, userId)) return "busy" as const;
     let room: RemoteRoom;
     try { room = createRemoteDuelService(getDb()).get(slug, guildId, userId); } catch { return "idle" as const; }
     if (room.status === "ended" || room.mySeat === undefined || room.mySeat < 0 || room.state.seats[room.mySeat]?.accountDeleted) return "idle" as const;
     // The check-in behind `activitySeat` came from the Activity, so a solo or code-joined table gets the desktop link too.
-    return insertPair(room, userId, { kind: "desktop", deviceId: target.deviceId, allowDesktop: true });
+    return insertPair(room, userId, { kind: "desktop", deviceId: target.deviceId, desktopFrom: target.desktopFrom, allowDesktop: true });
   }).immediate();
   if (pair === "busy") return { state: "busy", slug };
   if (pair === "idle") return { state: "idle" };
@@ -777,9 +794,8 @@ async function followSeatCamera(liveToken: unknown): Promise<CameraClaim> {
   if (seat.slug === p.slug || !seat.viewedAt) return { state: "connected", slug: p.slug };
   if (!wantsWebcam(db, seat.slug, p.user_id)) return { state: "busy", slug: seat.slug };
   // No join grace: this tab is live on another table, so a pair here counts only while its camera is in the room.
-  return offerSeatCamera(db, { slug: seat.slug, userId: p.user_id, guildId: p.guild_id, now, deviceId: p.device_id ?? undefined,
-    taken: current => current.kind !== "desktop" || (!!current.device_id && current.device_id !== p.device_id), joinGraceMs: 0,
-    allowed: () => !!db.prepare("SELECT 1 FROM remote_phone_pairs WHERE id=? AND revoked=0").get(p.id) });
+  return offerSeatCamera(db, { slug: seat.slug, userId: p.user_id, guildId: p.guild_id, now, deviceId: p.device_id ?? undefined, desktopFrom: p.id,
+    taken: current => current.kind !== "desktop" || (!!current.device_id && current.device_id !== p.device_id), joinGraceMs: 0 });
 }
 /** The live camera pair behind a device token (the companion holds it after it connected). */
 function livePair(deviceToken: unknown): Pair {
@@ -800,7 +816,8 @@ export async function stopCameraPair(deviceToken: unknown) {
   remoteAssert(p.kind === "desktop", "Only the webcam companion stops this way.", 400, "CAMERA_STOP_DESKTOP_ONLY");
   // A repeat (the first answer was lost or was an error) changes no choice: it only asks for the confirmation again.
   db.transaction(() => {
-    if (!db.prepare("UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=1 WHERE id=? AND revoked=0").run(p.id).changes) return;
+    const revoked = db.prepare(`${revokePairs("SELECT id FROM remote_phone_pairs WHERE id=?")} RETURNING id`).pluck().all(p.id);
+    if (!revoked.includes(p.id)) return;
     db.prepare("INSERT INTO remote_phone_modes VALUES(?,?,?,'off') ON CONFLICT(slug,user_id) DO UPDATE SET seat=excluded.seat,mode='off'").run(p.slug, p.user_id, p.seat);
   }).immediate();
   await finishRevoke(p.user_id, seatPairs(p.user_id, p.slug));
@@ -844,10 +861,15 @@ export function limitCameraDeviceAttempts(request: Request) {
 /** "Forget this PC" from the companion itself: the credential goes; the camera it shows now stays until its table ends. */
 export async function forgetCameraDevice(credential: unknown) {
   const device = deviceFor(credential); const db = database();
-  db.transaction(() => {
+  const earlier = "SELECT desktop_from FROM remote_phone_pairs WHERE device_id=? AND used_at IS NOT NULL AND desktop_from IS NOT NULL";
+  const pending = db.transaction(() => {
     db.prepare("UPDATE remote_camera_devices SET revoked_at=? WHERE id=?").run(Date.now(), device.id);
+    db.prepare(revokePairs(earlier)).run(device.id);
+    const pairs = db.prepare(pendingPairs(earlier)).all(device.id) as Pair[];
     db.prepare("UPDATE remote_phone_pairs SET device_id=NULL WHERE device_id=?").run(device.id);
-  })();
+    return pairs;
+  }).immediate();
+  remoteAssert(await confirmRevoked(device.user_id, pending), "This PC is forgotten, but the earlier camera is not confirmed off yet.", 503, "PHONE_REVOKE_UNCONFIRMED");
 }
 /** The signed-in player's remembered PCs, for the revoke control. */
 export function listCameraDevices(userId: number) {
@@ -871,7 +893,7 @@ export async function revokeCameraDevices(userId: number, id?: string) {
     revokeDevicePairs(db, ids);
   }).immediate();
   // Every pair of those PCs that is still on its way out, also on a repeat or after a link that was just replaced.
-  await finishRevoke(userId, db.prepare(`SELECT * FROM remote_phone_pairs WHERE cleanup_pending=1 AND device_id IN
-    (SELECT id FROM remote_camera_devices WHERE user_id=?${id ? " AND id=?" : ""})`).all(...(id ? [userId, id] : [userId])) as Pair[]);
+  await finishRevoke(userId, db.prepare(pendingPairs(`SELECT id FROM remote_phone_pairs WHERE device_id IN
+    (SELECT id FROM remote_camera_devices WHERE user_id=?${id ? " AND id=?" : ""})`)).all(...(id ? [userId, id] : [userId])) as Pair[]);
   return ids.length;
 }
