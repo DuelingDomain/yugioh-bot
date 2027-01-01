@@ -70,24 +70,20 @@ On 2026-10-31 with Node 22.23.3, Docker Desktop under WSL2 and LiveKit 1.13.11:
 
 ## Phone camera runbook
 
-Use **Use phone as camera** in a table lobby or active table. Scan the QR on the phone, tap **Connect camera**, allow camera permission, then frame the mat. The desktop switches as soon as the signed phone track is accepted; a webcam on the desktop is unnecessary. Use **Scan mode** without a stand; choose a zone, tap **Scan card**, then choose the card on the desktop to announce/place it. **Re-pair phone**, **Revoke phone**, and **No camera (manual)** are available beside the seat camera controls.
+First release: only accounts on the owner list (`OWNER_USER_IDS`) see the phone option; the server refuses everybody else (`PHONE_CAMERA_NOT_ALLOWED`). `PHONE_CAMERA_OPEN_TO_ALL` in `packages/shared/src/access/owner-access.ts` opens it to all. Set `OWNER_USER_IDS` on web and ws.
 
-For an actual phone, serve the web app on an HTTPS origin reachable by both devices. A QR pointing to `localhost` on a development desktop is only usable in that same machine's browser; the phone needs the reachable HTTPS/tunnel origin. Use a matching WSS game socket and public LiveKit Cloud or correctly configured public ICE/TURN. The loopback-only dev LiveKit cannot carry a real phone's media merely by tunneling the web app. Keep this page foregrounded/unlocked, especially on iOS. Unsupported lens/torch/focus/wake capabilities are hidden or report a best-effort fallback. The framing/light/detail checks are advisory; there is no browser thermal sensor claim.
+In a table lobby choose **Phone** (or **Use your phone** on the no-camera screen), scan the QR with the phone, tap **Start camera**, allow the camera, then fit the mat in the frame. The PC needs no webcam. The phone sends video only. Zones are optional. **Scan mode** is hidden.
 
-Focused proof, from the phone worktree with Node 22 (web 3436, WS 3437, internal 4437; no engine or STT service):
+After a finished match the phone page waits up to 10 minutes. It moves to the next table with no new scan once its player accepts the Rematch, presses **Return to lobby** or presses **Join lobby**. A player who was moved to a new lobby without a press gets **Use my phone again** there. **Revoke phone**, choosing the webcam, **Leave** and **Quit match** end it.
+
+A real phone needs an HTTPS origin and a LiveKit server that both devices can reach. Keep the page open and the phone unlocked, especially on iPhone.
+
+The end-to-end check (Node 22; web 3436, ws 3437, internal 4437):
 
 ```sh
-npm ci
 npm run build --workspace=packages/shared
-# Reuse already prepared assets read-only, or prepare data/vision per its README.
-VISION_DATA_DIR=/path/to/prepared/data/vision \
-E2E_PHONE_FRAME=/path/to/prepared/data/vision/benchmark/photo-00.jpg \
-E2E_PHONE_SHOTS=/path/to/phone-shots \
-  npm exec --workspace=packages/e2e -- playwright test -c playwright.remote-phone.config.ts
+# Without LIVEKIT_URL the stack starts LiveKit in Docker on 7890-7892.
+E2E_PHONE_SHOTS=/path/to/shots npm exec --workspace=packages/e2e -- playwright test -c playwright.remote-phone.config.ts
 ```
 
-`photo-00.jpg` in the existing vision benchmark is Sacred Sword of Seven Stars (`45725480`), centered at `.5,.5`. The fake phone camera alternates sharp/blurred frames; the test checks the burst selects the highest sharpness score, uses real JPEG/data packets and real desktop inference. The phone context is signed out, at 390×844 with 4× CPU throttle; landscape 844×390 is also captured. The desktop denies camera calls. API tests cover expiry/replay, simultaneous redemption/issuance, scope and re-pair/leave/end revocation. Device source grants and active reconnection/removal are checked against this test's own ephemeral LiveKit room. The stack never starts/stops/reconfigures the existing media server or reserved ports. App processes stop by child PID.
-
-Artifacts and measured timings from this run are under the owner's requested `data/briefs/remote-duels/phone-shots/`, including `timings.json`. They measure a synthetic indexed-card fixture and mobile CPU emulation, not physical-phone accuracy, camera lens controls or thermal behavior. The default is still transfer + desktop recognition; optional phone inference/controller/STT remains follow-up work. See the [phone contract](contract.md#phone-field-cameras-and-handheld-scans) for the data path, bounds and pinned OSS revocation limitation.
-
-Phone proof on 2026-11-01: **6 e2e tests + 36 existing targeted web tests passed**, with shared build and web/e2e TypeScript checks. At 4× phone CPU throttle, 1080p burst selection/JPEG transfer took **976–1,660 ms**; scan-to-desktop-confirmation took **14.61 s cold**, then **3.52 / 3.91 s warm** on the indexed fixture. The three-context opponent click returned the real card name from the owner desktop, including its first cold read. A scan-only phone can reload/resume without a camera track; replacement while a confirmation is open clears the previous scan.
+It runs one flow with the camera gate on: pairing, the duel, a lost and returned phone page, Rematch, a lobby opened by the opponent, and a user off the list. The second player has no WebRTC, like a Discord Activity. It does not prove anything about a real phone (permissions, lock, rotation, heat). See the [phone contract](contract.md#phone-field-cameras-and-handheld-scans).
