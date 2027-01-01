@@ -17,10 +17,67 @@ MAX_UNVERIFIED_OLDER = 2
 CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
 
 
+def transfer():
+    """Validate the complete attempt before passing any values through SSH."""
+    root = Path(os.environ["RUNNER_TEMP"])
+    source = root / "image-digests"
+    refs, revisions, inputs = {}, {}, {}
+    sentry = os.environ["DEPLOY_COMMIT"]
+    if os.environ["DEPLOY_ROLLBACK"] != "true":
+        services = list(REQUIRED)
+        if re.search(r"^  bot:", Path("docker-compose.yml").read_text(), re.M):
+            services.append("bot")
+        for service in services:
+            for key, dest in (("digest", refs), ("revision", revisions), ("inputs", inputs)):
+                path = source / f"{service}.{key}"
+                if key == "inputs" and os.environ["TESTED_IMAGES"] != "true":
+                    continue
+                record = records(path)
+                if set(record) != {service}:
+                    sys.exit("Incorrect image record for " + service)
+                dest.update(record)
+        validate(refs)
+        sentry = (source / "sentry-release").read_text().strip()
+        validate_builds(refs, revisions, inputs, sentry)
+        if not inputs and set(revisions.values()) != {os.environ["DEPLOY_COMMIT"]}:
+            sys.exit("Unverified build revision")
+        maps = (source / "web-sourcemaps.tar.gz").read_bytes()
+        expected = f'{refs["web"]} {sentry} {hashlib.sha256(maps).hexdigest()}'
+        if not maps or (source / "web-maps.sha256").read_text().strip() != expected:
+            sys.exit("Web source maps do not match this image")
+    (root / "release/image-digests").write_text("".join(f"{s} {d}\n" for s, d in refs.items()))
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        print("DEPLOY_IMAGE_INPUTS=" + pairs(inputs), file=env)
+        print("DEPLOY_IMAGE_REVISIONS=" + pairs(revisions), file=env)
+        print("DEPLOY_SENTRY_RELEASE=" + sentry, file=env)
+
+
+def pairs(values):
+    return " ".join(f"{s}={v}" for s, v in values.items())
+
+
+def build_values(key):
+    return dict(item.split("=") for item in os.environ.get(key, "").split())
+
+
+def validate_builds(refs, revisions, inputs, sentry):
+    if revisions.keys() != refs.keys() or revisions["web"] != sentry or not all(
+            re.fullmatch("[a-f0-9]{40}", v) for v in revisions.values()):
+        sys.exit("Invalid build revisions or Sentry release")
+    if inputs and (inputs.keys() != refs.keys() or not all(
+            re.fullmatch("[a-f0-9]{64}", v) for v in inputs.values())):
+        sys.exit("Invalid build inputs")
+
+
 def stamp(model):
     # Seal the complete resolved service config, including non-env options
     # like memory limits. No environment values in logs or release records.
+    revisions = build_values("DEPLOY_IMAGE_REVISIONS")
     for name, service in model["services"].items():
+        # Compose interpolates a single web release. Assign each service its
+        # actual build before stamping, including on mixed-revision rollbacks.
+        if name in revisions:
+            service.setdefault("environment", {})["SENTRY_RELEASE"] = revisions[name]
         digest = hashlib.sha256(json.dumps(service, sort_keys=True).encode())
         if name == "caddy":
             digest.update(Path("Caddyfile").read_bytes())
@@ -108,6 +165,8 @@ def history():
             if not re.fullmatch("[a-f0-9]{40}", release[key]):
                 sys.exit("Invalid confirmed revision")
         validate(release["digests"])
+        if "revisions" in release:
+            validate_builds(release["digests"], release["revisions"], release.get("inputs"), release["sentry"])
         if release["ids"].keys() != release["digests"].keys():
             sys.exit("Incomplete confirmed IDs")
     return releases
@@ -300,6 +359,9 @@ def prepare():
             if release["commit"] == os.environ["DEPLOY_COMMIT"]:
                 refs = release["digests"]
                 (directory / "rollback-digests").write_text("".join(f"{s} {d}\n" for s, d in refs.items()))
+                # Older receipts have one shared Sentry release and no input proof.
+                (directory / "rollback-revisions").write_text(pairs(release.get("revisions", {})))
+                (directory / "rollback-inputs").write_text(pairs(release.get("inputs", {})))
                 print(release["sentry"])
                 return
         sys.exit("Rollback refused: no confirmed receipt for this SHA")
@@ -309,6 +371,11 @@ def confirm(refs, ids, project):
     commit = os.environ["DEPLOY_COMMIT"]
     release = dict(commit=commit, sentry=os.environ["SENTRY_RELEASE"], digests=refs,
                    ids=ids, project=project, attempt=os.environ["DEPLOY_ATTEMPT"])
+    revisions = build_values("DEPLOY_IMAGE_REVISIONS")
+    if revisions:
+        inputs = build_values("DEPLOY_IMAGE_INPUTS")
+        validate_builds(refs, revisions, inputs, release["sentry"])
+        release.update(revisions=revisions, inputs=inputs)
     # A successful same-SHA rebuild replaces the whole set in one rename.
     previous = [r for r in history() if r["commit"] != commit]
     write_history([release, *previous[:9]])
@@ -393,7 +460,9 @@ def check(mode, model, refs):
 
 if __name__ == "__main__":
     mode = sys.argv[1]
-    if mode == "stamp":
+    if mode == "transfer":
+        transfer()
+    elif mode == "stamp":
         json.dump(stamp(json.load(sys.stdin)), sys.stdout)
     elif mode == "preflight":
         preflight()

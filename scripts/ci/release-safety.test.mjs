@@ -76,8 +76,8 @@ test('unused SHA builds cannot evict the ten healthy release rollback targets', 
 
 test('image publication runs parallel to tests; the complete Test still gates deploy', () => {
   const job = workflow('test').jobs['production-images'];
-  // Images wait only for their two build inputs (engine bundle, pinned voice assets), never for test jobs.
-  assert.deepEqual(job.needs, ['production-bundle', 'production-voice-assets']);
+  // Selection supplies the verified deployment and PR evidence. Images never wait for test jobs.
+  assert.deepEqual(job.needs, ['changes', 'production-bundle', 'production-voice-assets']);
   const voice = workflow('prepare-voice-assets');
   assert.deepEqual(voice.permissions, { contents: 'read' });
   assert.doesNotMatch(JSON.stringify(voice), /secrets\./);
@@ -164,11 +164,11 @@ test('retain tags all healthy manifests with the release SHA after fresh health 
   assert.equal(calls.filter(url => url.endsWith('/production-prev')).length, 5);
 });
 
-test('Docker build exports exact private maps and strips maps plus inherited and new Turbopack cache', t => {
+test('Docker build exports exact maps and strips maps plus inherited and new Turbopack cache', t => {
   const dir = mkdtempSync(join(tmpdir(), 'release-cache-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const app = join(dir, 'app');
-  const cache = join(dir, 'cache');
+  const cache = join(app, 'packages/web/.next/cache');
   const bin = join(dir, 'bin');
   for (const path of [app, bin, join(cache, 'turbopack')]) mkdirSync(path, { recursive: true });
   writeFileSync(join(cache, 'turbopack', 'compressed-source'), 'private inherited sources');
@@ -182,8 +182,11 @@ test('Docker build exports exact private maps and strips maps plus inherited and
   `);
   chmodSync(join(bin, 'npm'), 0o755);
   const dockerfile = readFileSync(new URL('../../Dockerfile', import.meta.url), 'utf8');
-  const run = dockerfile.slice(dockerfile.indexOf('RUN --mount=type=bind,from=nextcache'), dockerfile.indexOf('# Only the builder-local'))
-    .replace(/^RUN /, '').replace(/--mount=\S+\s*/g, '').replaceAll('/tmp/nextcache', cache).replaceAll('/app', app).replaceAll('/sentry', join(dir, 'sentry'));
+  assert.match(dockerfile, /FROM deps AS shared-build/);
+  assert.match(dockerfile, /FROM shared-build AS web-source/);
+  assert.doesNotMatch(dockerfile, /from=nextcache|AS web-cache/);
+  const run = dockerfile.slice(dockerfile.indexOf('RUN mkdir -p packages/web/.next/cache'), dockerfile.indexOf('# Only the builder-local'))
+    .replace(/^RUN /, '').replaceAll('/app', app).replaceAll('/sentry', join(dir, 'sentry'));
   const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', run], {
     cwd: app, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SENTRY_GENERATE_SOURCEMAPS: '1' },
   });
@@ -193,4 +196,92 @@ test('Docker build exports exact private maps and strips maps plus inherited and
   const archive = spawnSync('tar', ['-tzf', join(dir, 'sentry', 'web-sourcemaps.tar.gz')], { encoding: 'utf8' });
   assert.equal(archive.status, 0, archive.stderr);
   assert.match(archive.stdout, /static\/app.js.map/);
+});
+
+test('confirmed receipt wins over a prebuild and preserves all five digests and original revisions', async t => {
+  const { candidate, reuse } = await import('./main-image.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'confirmed-images-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const inputs = 'b'.repeat(64);
+  const revision = sha(23);
+  const dir = join(root, 'deployed');
+  const pr = join(root, 'candidate');
+  mkdirSync(dir);
+  mkdirSync(pr);
+  const current = { ...receipt(version(42)), attempt: '12.2', sentry: revision, revisions: {}, inputs: {}, ids: {} };
+  const env = {
+    RUNNER_TEMP: root, INPUTS_HASH: inputs, GITHUB_STEP_SUMMARY: join(root, 'summary'),
+    DEPLOYMENT: JSON.stringify({ sha: current.commit, run: 12, attempt: 2, maps: 99 }),
+    PREBUILD: JSON.stringify({ revision: sha(99), run: 8, images: { web: 222 } }),
+  };
+  const write = () => writeFileSync(join(dir, 'confirmed.json'), JSON.stringify([current]));
+  const maps = (path, digest, release) => {
+    const contents = 'maps for ' + release;
+    const hash = createHash('sha256').update(contents).digest('hex');
+    writeFileSync(join(pr, 'web-sourcemaps.tar.gz'), contents);
+    writeFileSync(join(pr, 'sentry-release'), release);
+    writeFileSync(join(path, 'web-maps.sha256'), [digest, release, hash].join(' '));
+  };
+  const image = (rev, hash) => ({ os: 'linux', architecture: 'arm64', config: { Labels: {
+    'org.opencontainers.image.revision': rev, 'dev.duelingdomain.inputs': hash,
+    'dev.duelingdomain.sentry-release': rev,
+  } } });
+  const output = file => readFileSync(join(root, 'reused', file), 'utf8').trim();
+  const services = Object.keys(current.digests);
+  for (const [i, service] of services.entries()) {
+    current.inputs[service] = inputs;
+    current.revisions[service] = service === 'web' ? revision : sha(i + 1);
+    current.ids[service] = version(100 + i).name;
+    current.digests[service] = version(10 + i).name;
+  }
+  write();
+  maps(dir, current.digests.web, revision);
+  for (const service of services) {
+    env.SERVICE = service;
+    env.IMAGE = 'ghcr.io/duelingdomain/yugioh-bot-' + service;
+    assert.equal(reuse(env, ref => {
+      assert.equal(ref, env.IMAGE + '@' + current.digests[service]);
+      return image(current.revisions[service], inputs);
+    }), true);
+    for (const [key, value] of [['digest', current.digests[service]], ['revision', current.revisions[service]], ['inputs', inputs]]) {
+      assert.equal(output(service + '.' + key), service + ' ' + value);
+    }
+  }
+  assert.equal(output('sentry-release'), revision);
+  assert.equal(output('web-sourcemaps.tar.gz'), 'maps for ' + revision);
+  env.SERVICE = 'web';
+  env.IMAGE = 'ghcr.io/duelingdomain/yugioh-bot-web';
+  assert.equal(candidate({ ...env, DEPLOYMENT: JSON.stringify({ sha: current.commit, run: 12, attempt: 2 }) }), undefined);
+  assert.throws(() => reuse(env, () => { throw new Error('missing manifest'); }), /missing manifest/);
+  const valid = image(revision, inputs);
+  for (const bad of [image(sha(99), inputs), image(revision, 'c'.repeat(64)), { ...valid, architecture: 'amd64' },
+    { ...valid, os: 'windows' }, { config: {} }]) assert.equal(reuse(env, () => bad), false);
+  for (const [file, wrong] of [['sentry-release', sha(5)], ['web-sourcemaps.tar.gz', 'corrupt'], ['web-maps.sha256', 'wrong digest']]) {
+    writeFileSync(join(file === 'web-maps.sha256' ? dir : pr, file), wrong);
+    assert.equal(reuse(env, () => valid), false);
+    maps(dir, current.digests.web, revision);
+  }
+  for (const bad of [{ attempt: '12.1' }, { commit: sha(5) }, { revisions: undefined }, { inputs: {} }, { sentry: sha(5) }]) {
+    writeFileSync(join(dir, 'confirmed.json'), JSON.stringify([{ ...current, ...bad }, current]));
+    assert.throws(() => candidate(env), /confirmed/);
+  }
+  write();
+  env.INPUTS_HASH = 'f'.repeat(64);
+  assert.equal(candidate({ ...env, PREBUILD: '' }), undefined);
+  assert.equal(candidate(env).artifact, 222);
+  const digest = version(99).name;
+  const build = sha(99);
+  for (const [key, value] of Object.entries({ digest, inputs: env.INPUTS_HASH, revision: build })) {
+    writeFileSync(join(pr, 'web.' + key), 'web ' + value);
+  }
+  maps(pr, digest, build);
+  assert.equal(reuse(env, ref => {
+    assert.equal(ref, env.IMAGE + '@' + digest);
+    return image(build, env.INPUTS_HASH);
+  }), true);
+  assert.equal(output('sentry-release'), build);
+  assert.equal(output('web.digest'), 'web ' + digest);
+  assert.equal(reuse({ ...env, INPUTS_HASH: 'a'.repeat(64) }, assert.fail), false);
+  writeFileSync(join(pr, 'web.revision'), 'web ' + current.commit);
+  assert.equal(reuse(env, assert.fail), false);
 });

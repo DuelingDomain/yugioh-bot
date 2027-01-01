@@ -56,18 +56,32 @@ esac
 
 verify_image() {
   actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$1")
-  [ "$actual" != "linux/arm64 $commit" ] || return 0
-  # Reuse preserves the original build revision. Rollback already checked the full receipt.
-  if printf '%s' "$actual" | grep -Eq '^linux/arm64 [0-9a-f]{40}$'; then
-    [ "${DEPLOY_ROLLBACK:-}" != true ] || return 0
-    expected=$(printf '%s\n' ${DEPLOY_IMAGE_INPUTS:-} | awk -F= -v name="$2" '$1 == name { print $2 }')
-    if [ "${#expected}" -eq 64 ] && printf '%s' "$expected" | grep -Eq '^[a-f0-9]{64}$' &&
-      [ "$(docker image inspect --format '{{index .Config.Labels "dev.duelingdomain.inputs"}}' "$1")" = "$expected" ]; then
-      return 0
+  # The immutable digest is bound to a specific build revision, even when
+  # rebuilding the same SHA. Only legacy rollback has no per-service record.
+  if [ -z "${DEPLOY_IMAGE_REVISIONS:-}" ]; then
+    if [ "${DEPLOY_ROLLBACK:-}" = true ]; then
+      printf '%s' "$actual" | grep -Eq '^linux/arm64 [0-9a-f]{40}$' || exit 1
+      return
     fi
+    revision=$commit
+  else
+    revision=$(printf '%s\n' $DEPLOY_IMAGE_REVISIONS | awk -F= -v name="$2" '$1 == name { print $2 }')
   fi
-  echo "Image platform or revision does not match the release: $1" >&2
-  exit 1
+  if [ "$actual" != "linux/arm64 $revision" ] || ! printf '%s' "$revision" | grep -Eq '^[0-9a-f]{40}$'; then
+    echo "Image platform or revision does not match the release: $1" >&2
+    exit 1
+  fi
+  if [ -n "${DEPLOY_IMAGE_INPUTS:-}" ]; then
+    expected=$(printf '%s\n' $DEPLOY_IMAGE_INPUTS | awk -F= -v name="$2" '$1 == name { print $2 }')
+    printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$' &&
+      [ "$(docker image inspect --format '{{index .Config.Labels "dev.duelingdomain.inputs"}}' "$1")" = "$expected" ] || exit 1
+  elif [ "$revision" != "$commit" ]; then
+    echo "Missing build inputs for reused image: $1" >&2
+    exit 1
+  fi
+  if [ "$2" = web ] && [ -n "${DEPLOY_IMAGE_REVISIONS:-}" ]; then
+    [ "$(docker image inspect --format '{{index .Config.Labels "dev.duelingdomain.sentry-release"}}' "$1")" = "$revision" ] || exit 1
+  fi
 }
 
 free_disk_enough() {

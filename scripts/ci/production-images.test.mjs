@@ -36,6 +36,7 @@ case "$1 $2" in
           *) printf '%s\\n' "$5" ;;
         esac ;;
       *'.Os'*) printf '%s\\n' "linux/\${TEST_ARCH:-arm64} \${TEST_REVISION:-${sha}}" ;;
+      *'dev.duelingdomain.sentry-release'*) echo "\${TEST_SENTRY:-$TEST_REVISION}" ;;
       *'dev.duelingdomain.inputs'*) echo "\${TEST_INPUTS:-}" ;;
       *'org.opencontainers.image.revision'*) printf '%s\\n' "\${TEST_CURRENT_REVISION:-}" ;;
       *) [ "\${TEST_PREV_EXISTS:-true}" = true ] ;;
@@ -303,15 +304,16 @@ test('reused digests require main input labels or the exact healthy rollback rec
   const f = fixture(t);
   const inputs = 'f'.repeat(64);
   const env = { TEST_REVISION: 'b'.repeat(40), TEST_INPUTS: inputs, DEPLOY_SERVICES: 'web',
-    DEPLOY_IMAGE_INPUTS: 'web=' + inputs };
+    DEPLOY_IMAGE_INPUTS: 'web=' + inputs, DEPLOY_IMAGE_REVISIONS: 'web=' + 'b'.repeat(40) };
   for (const mode of ['pull', 'promote']) {
     assert.equal(f.run(mode, sha, env).status, 0);
     for (const bad of [{ TEST_INPUTS: 'd'.repeat(64) }, { TEST_ARCH: 'amd64' },
-      { DEPLOY_IMAGE_INPUTS: 'ws=' + inputs }, { DEPLOY_ROLLBACK: 'true' }]) {
+      { DEPLOY_IMAGE_INPUTS: 'ws=' + inputs }, { DEPLOY_IMAGE_REVISIONS: '' }, { TEST_SENTRY: sha },
+      { TEST_REVISION: sha }, { DEPLOY_IMAGE_REVISIONS: 'web=' + sha, TEST_REVISION: sha, TEST_INPUTS: '' }, { DEPLOY_ROLLBACK: 'true' }]) {
       assert.notEqual(f.run(mode, sha, { ...env, ...bad }).status, 0);
     }
     const receipt = join(f.dir, 'receipt');
-    const rollback = { ...env, DEPLOY_ROLLBACK: 'true', DEPLOY_IMAGE_INPUTS: '', DEPLOY_CONFIRMED_REFS: receipt };
+    const rollback = { ...env, DEPLOY_ROLLBACK: 'true', DEPLOY_IMAGE_INPUTS: '', DEPLOY_IMAGE_REVISIONS: '', DEPLOY_CONFIRMED_REFS: receipt };
     writeFileSync(receipt, 'web ' + digest);
     assert.notEqual(f.run(mode, sha, rollback).status, 0);
     writeFileSync(receipt, readFileSync(join(f.dir, 'image-digests')));

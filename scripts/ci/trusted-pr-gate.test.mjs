@@ -29,10 +29,11 @@ const run = (pull, overrides = {}) => ({
 const jobs = [{ name: "CI result", conclusion: "success", completed_at: beforeMerge }];
 
 function evaluate({ history = [commit(prHead, base), commit(head, base, prHead)], prs = [pr(7, head, prHead)], headPrs = prs,
-  runs = prs.map(pull => run(pull)), artifacts = [], proof, ciJobs = jobs, failedApi, baseline = base,
+  runs = prs.map(pull => run(pull)), artifacts = [], proof, ciJobs = jobs, failedApi, baseline = base, merge, mainTree = tree, mainDiff = diffHash,
   mergedFiles = [{ filename: testFile, previous_filename: oldPath }] } = {}) {
   const api = path => {
     if (failedApi && path.startsWith(failedApi)) throw new Error("GitHub API unavailable");
+    if (path.startsWith("git/commits/")) return [merge];
     if (path.startsWith("compare/") && path.endsWith("per_page=1")) return [{ status: "ahead", files: mergedFiles }];
     if (path.startsWith("compare/")) return [{ status: "ahead", total_commits: history.length, commits: history }];
     if (path.startsWith("commits/")) return [prs.filter(pull => pull.merge_commit_sha === path.split("/")[1])];
@@ -47,7 +48,7 @@ function evaluate({ history = [commit(prHead, base), commit(head, base, prHead)]
     if (path.startsWith("pulls/")) return [[{ filename: testFile, previous_filename: oldPath }]];
     assert.fail(`Unexpected API request: ${path}`);
   };
-  return resolveTrustedPrs({ api, downloadProof: () => proof, base: baseline, head, repoId: repository.id });
+  return resolveTrustedPrs({ api, downloadProof: () => proof, base: baseline, head, tree: mainTree, diffHash: mainDiff, repoId: repository.id });
 }
 
 test("green final head with a passing CI result uses the fast path without a recorded proof", () => {
@@ -130,4 +131,26 @@ test("every first-parent commit must be backed by a green same-repo PR", () => {
 
 test("a baseline reached only through a side parent uses the full path", () => {
   assert.equal(evaluate({ history: [commit(prHead, base), commit(head, earlierMerge, prHead)] }).trusted, false);
+});
+
+test("only a verified identical PR merge and attempt can supply prebuilt digests", () => {
+  const revision = "1".repeat(40);
+  const merge = { ...commit(revision, base, prHead), tree: { sha: tree } };
+  const ciJobs = [{ ...jobs[0], steps: [{ name: `Record tested merge ${revision}`, conclusion: "success" }] }];
+  const proof = { tree, parent: base, diffHash, attempt: "2" };
+  const record = { name: `pr-tested-tree-${tree}`, id: 42, expired: false };
+  const web = { name: `production-image-web-${revision}-2`, id: 43, expired: false };
+  const exact = extra => evaluate({ ciJobs, merge, proof, artifacts: [record, web], ...extra }).exact;
+  assert.deepEqual(exact(), { run: 70, revision, images: { web: 43 } });
+  for (const extra of [
+    { mainTree: head }, { mainDiff: "3".repeat(64) }, { proof: { ...proof, parent: head } },
+    { proof: { ...proof, attempt: "1" } }, { ciJobs: jobs }, { merge: { ...merge, tree: { sha: head } } },
+    { merge: { ...merge, parents: commit(revision, head, prHead).parents } },
+    { merge: { ...merge, parents: commit(revision, base, head).parents } },
+    { runs: [run(pr(7, head, prHead), { path: ".github/workflows/full-suite.yml" })] },
+    { runs: [run(pr(7, head, prHead), { head_repository: { id: 456 } })] },
+  ]) assert.equal(exact(extra), undefined);
+  for (const images of [[], [web, web], [{ ...web, expired: true }], [{ ...web, name: web.name.slice(0,-1) + "1" }]]) {
+    assert.deepEqual(exact({ artifacts: [record, ...images] }).images, {});
+  }
 });
