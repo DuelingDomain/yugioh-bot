@@ -15,6 +15,7 @@ vi.mock('../src/components/ui/themed-select',()=>({ThemedSelect:({label,value,ch
 it('defaults to hybrid (a saved current from before is ignored), keeps a later explicit choice and restarts once without changing processor mode',async()=>{
   localStorage.setItem('dd-remote-card-reader','current');
   const s=await import('../src/components/remote/ui/recognition-backend');
+  s.setReaderSwitchAllowed(true);
   s.setHybridReaderEnabled(true);
   expect(s.cardReader()).toBe('hybrid');expect(s.engineBackend()).toBe('auto');
   const reset=vi.fn(),stop=s.onRecognitionReset(reset);
@@ -23,12 +24,16 @@ it('defaults to hybrid (a saved current from before is ignored), keeps a later e
   expect(s.recognitionBackendNow()).toMatchObject({reader:'current',mode:'auto',generation:2,read:null});
   stop();vi.resetModules();
   const reloaded=await import('../src/components/remote/ui/recognition-backend');
+  // The owner flag arrives after the reader: the owner's Current choice then holds.
   reloaded.setHybridReaderEnabled(true);
+  expect(reloaded.cardReader()).toBe('hybrid');
+  reloaded.setReaderSwitchAllowed(true);
   expect(reloaded.cardReader()).toBe('current');
 });
 it.each(['hybrid','current'] as const)('query parameter forces %s independently of the stored choice',async reader=>{
   localStorage.setItem('dd-remote-card-reader',reader==='hybrid'?'current':'hybrid');history.replaceState(null,'',`/duels/remote/test?visionReader=${reader}`);
   const s=await import('../src/components/remote/ui/recognition-backend');
+  s.setReaderSwitchAllowed(true);
   s.setHybridReaderEnabled(true);
   expect(s.cardReader()).toBe(reader);
 });
@@ -55,6 +60,17 @@ it('ignores a saved or forced Hybrid choice until allowed, hides the switcher fo
   expect(s.cardReader()).toBe('current');
   expect(options()).toEqual(['Current','Current']);
   expect(localStorage.getItem('dd-remote-card-reader')).toBe('hybrid');
+});
+it('keeps everybody but the owner on Hybrid: no restart for an old Current choice or ?visionReader=current, and the choice is cleared',async()=>{
+  localStorage.setItem('dd-remote-card-reader','current');localStorage.setItem('dd-remote-card-reader-chosen','1');
+  history.replaceState(null,'','/duels/remote/test?visionReader=current');
+  const s=await import('../src/components/remote/ui/recognition-backend');
+  s.setHybridReaderEnabled(true);
+  const reset=vi.fn(),stop=s.onRecognitionReset(reset);
+  s.setReaderSwitchAllowed(false);s.forgetSavedCurrentReader();
+  expect(s.cardReader()).toBe('hybrid');expect(reset).not.toHaveBeenCalled();
+  expect(localStorage.getItem('dd-remote-card-reader')).toBeNull();expect(localStorage.getItem('dd-remote-card-reader-chosen')).toBeNull();
+  stop();
 });
 it('reader and five Set controls work together in both setting variants and a load failure is visible',async()=>{
   const {RecognitionSetting,RecognitionBadge,SetCardSettings}=await import('../src/components/remote/ui/recognition-setting');
@@ -98,7 +114,7 @@ it.each([false,true])('starts Current when Hybrid is denied or its catalog is un
     expect(create).toHaveBeenCalledOnce();expect(create.mock.calls[0][0].reader).toBe('current');
     expect(prepare).toHaveBeenCalledOnce();
     expect(loadHybridCatalog).toHaveBeenCalledTimes(allowed?1:0);
-    expect(state.recognitionBackendNow().readerNote).toBe(allowed?'Hybrid reader could not load. Using the current reader. Switch readers to retry.':'');
+    expect(state.recognitionBackendNow().readerNote).toBe(allowed?'Hybrid reader could not load. Using the current reader. Reload the page to try again.':'');
   }finally{disposeRecognizer();vi.doUnmock('@yugidraft/vision');}
 });
 it('read diagnostics survive the camera stamp, action validation and idempotent retry bytes',async()=>{
