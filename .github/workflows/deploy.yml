@@ -323,6 +323,7 @@ jobs:
       verified: ${{ steps.cutover.outputs.verified }}
       receipt: ${{ steps.receipt.outcome }}
       record: ${{ steps.record.outcome }}
+      maps: ${{ steps.maps.outcome }}
     timeout-minutes: 180
     env:
       VM_HOST: ${{ secrets.VM_HOST }}
@@ -378,6 +379,8 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
 
       - name: Prepare deployment transfer
+        env:
+          TESTED_IMAGES: ${{ needs.prepare.outputs.bundle_artifact_id != '' && 'true' || 'false' }}
         run: |
           if [ -f "$RUNNER_TEMP/image-digests/deploy-bundle.tar.gz" ]; then
             mv "$RUNNER_TEMP/image-digests/deploy-bundle.tar.gz" "$RUNNER_TEMP/release/"
@@ -388,31 +391,7 @@ jobs:
           cp "$RUNNER_TEMP/release/runtime-services.py" "$RUNNER_TEMP/runtime-services.py"
           cp "$RUNNER_TEMP/release/prepare-runtime-data.sh" "$RUNNER_TEMP/prepare-runtime-data.sh"
           cp "$RUNNER_TEMP/release/dueling-backup" "$RUNNER_TEMP/dueling-backup"
-          : > "$RUNNER_TEMP/release/image-digests"
-          if [ "$DEPLOY_ROLLBACK" != true ]; then
-            for service in duel web worker ws bot; do
-              if [ "$service" = bot ] && ! grep -q '^  bot:' docker-compose.yml; then continue; fi
-              cat "$RUNNER_TEMP/image-digests/$service.digest" >> "$RUNNER_TEMP/release/image-digests"
-            done
-          fi
-          # Build-input hashes let the VM restart only the services whose images changed.
-          # A rollback or an image from an older workflow has none, so the VM restarts everything.
-          image_inputs=
-          for service in duel web worker ws bot; do
-            [ -f "$RUNNER_TEMP/image-digests/$service.inputs" ] || continue
-            hash=$(awk -v service="$service" '$1 == service { print $2 }' "$RUNNER_TEMP/image-digests/$service.inputs")
-            printf '%s' "$hash" | grep -Eq '^[0-9a-f]{64}$' || { image_inputs=; break; }
-            image_inputs="$image_inputs $service=$hash"
-          done
-          echo "DEPLOY_IMAGE_INPUTS=${image_inputs# }" >> "$GITHUB_ENV"
-          # A reused web image carries the Sentry release of the commit that built it. Keep that value
-          # so runtime events and the uploaded source maps share one release.
-          sentry_release=$DEPLOY_COMMIT
-          if [ -f "$RUNNER_TEMP/image-digests/sentry-release" ]; then
-            candidate=$(cat "$RUNNER_TEMP/image-digests/sentry-release")
-            if printf '%s' "$candidate" | grep -Eq '^[0-9a-f]{40}$'; then sentry_release=$candidate; fi
-          fi
-          echo "DEPLOY_SENTRY_RELEASE=$sentry_release" >> "$GITHUB_ENV"
+          python3 "$RUNNER_TEMP/runtime-services.py" transfer
 
       - name: Configure SSH key
         if: ${{ env.VM_DEPLOY_ENABLED == 'true' }}
@@ -487,7 +466,7 @@ jobs:
           echo "Deploy phase: engine archive transfer"
           vm_scp "$RUNNER_TEMP/release/deploy-bundle.tar.gz" "$VM_USER@$VM_HOST:$remote_bundle"
           vm_ssh \
-            "env DEPLOY_ATTEMPT='$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT' DEPLOY_COMMIT='$DEPLOY_COMMIT' DEPLOY_BUNDLE='$remote_bundle' DEPLOY_GUARD='$remote_guard' DEPLOY_RUNTIME_PREPARE='$remote_prepare' DEPLOY_IMAGES='$remote_images' DEPLOY_RUNTIME_SERVICES='$remote_services' DEPLOY_BACKUP='$remote_backup' DEPLOY_IMAGE_REFS='$remote_refs' DEPLOY_FORCE='$DEPLOY_FORCE' DEPLOY_ROLLBACK='$DEPLOY_ROLLBACK' DEPLOY_WAIT_SECONDS='$DEPLOY_WAIT_SECONDS' DEPLOY_LIVE_ONLY='$DEPLOY_LIVE_ONLY' DEPLOY_SENTRY_RELEASE='$DEPLOY_SENTRY_RELEASE' DEPLOY_IMAGE_INPUTS='$DEPLOY_IMAGE_INPUTS' NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY='$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY' sh -s" <<'REMOTE'
+            "env DEPLOY_ATTEMPT='$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT' DEPLOY_COMMIT='$DEPLOY_COMMIT' DEPLOY_BUNDLE='$remote_bundle' DEPLOY_GUARD='$remote_guard' DEPLOY_RUNTIME_PREPARE='$remote_prepare' DEPLOY_IMAGES='$remote_images' DEPLOY_RUNTIME_SERVICES='$remote_services' DEPLOY_BACKUP='$remote_backup' DEPLOY_IMAGE_REFS='$remote_refs' DEPLOY_FORCE='$DEPLOY_FORCE' DEPLOY_ROLLBACK='$DEPLOY_ROLLBACK' DEPLOY_WAIT_SECONDS='$DEPLOY_WAIT_SECONDS' DEPLOY_LIVE_ONLY='$DEPLOY_LIVE_ONLY' DEPLOY_SENTRY_RELEASE='$DEPLOY_SENTRY_RELEASE' DEPLOY_IMAGE_REVISIONS='$DEPLOY_IMAGE_REVISIONS' DEPLOY_IMAGE_INPUTS='$DEPLOY_IMAGE_INPUTS' NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY='$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY' sh -s" <<'REMOTE'
              set -eu
              bundle_src=
              installer=
@@ -565,6 +544,8 @@ jobs:
                export DEPLOY_CONFIRMED_REFS="$transfer/rollback-digests"
                cp "$DEPLOY_CONFIRMED_REFS" "$DEPLOY_IMAGE_REFS"
                DEPLOY_SENTRY_RELEASE=$rollback_release
+               DEPLOY_IMAGE_REVISIONS=$(cat "$transfer/rollback-revisions")
+               DEPLOY_IMAGE_INPUTS=$(cat "$transfer/rollback-inputs")
              fi
              sh "$DEPLOY_IMAGES" pull "$DEPLOY_COMMIT" "$DEPLOY_IMAGE_REFS"
              echo "Deploy phase: online backup and cutover preparation"
@@ -900,7 +881,7 @@ jobs:
           # Preserve the resolved baseline for symbolic manual refs even if receipt SCP failed.
           printf '%s\n' "$DEPLOY_COMMIT" > "$RUNNER_TEMP/release/deployed-sha"
           if [ "$DEPLOY_ROLLBACK" != true ]; then
-            cp "$RUNNER_TEMP/image-digests/web-sourcemaps.tar.gz" "$RUNNER_TEMP/release/"
+            cp "$RUNNER_TEMP/image-digests/web-maps.sha256" "$RUNNER_TEMP/release/"
             printf '%s\n' "$DEPLOY_SENTRY_RELEASE" > "$RUNNER_TEMP/release/sentry-release"
           fi
 
@@ -914,10 +895,25 @@ jobs:
           path: |
             ${{ runner.temp }}/release/confirmed.json
             ${{ runner.temp }}/release/deployed-sha
-            ${{ runner.temp }}/release/web-sourcemaps.tar.gz
             ${{ runner.temp }}/release/sentry-release
+            ${{ runner.temp }}/release/web-maps.sha256
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+
+      # The four other image jobs and retention need only the small receipt.
+      - name: Preserve confirmed web maps for Sentry and the next Test
+        id: maps
+        if: env.DEPLOY_ROLLBACK != 'true' && steps.record.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: production-maps-${{ env.DEPLOY_COMMIT }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/image-digests/web-sourcemaps.tar.gz
+            ${{ runner.temp }}/image-digests/sentry-release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
   retain:
     name: Retain healthy production images in GHCR
@@ -1011,7 +1007,7 @@ jobs:
   report-release:
     name: Report healthy release to Sentry
     needs: [prepare, deploy]
-    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.record == 'success' && needs.prepare.outputs.rollback != 'true' }}
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.deploy.outputs.maps == 'success' && needs.prepare.outputs.rollback != 'true' }}
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -1040,7 +1036,7 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: production-deployed-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}
+          name: production-maps-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/deployed-release
       - name: Setup Node.js
         if: steps.config.outputs.configured == 'true'
@@ -1056,13 +1052,11 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
-          SENTRY_RELEASE: ${{ needs.prepare.outputs.commit }}
         run: |
           # A reused web image keeps the release its source maps were built for.
-          if [ -f "$RUNNER_TEMP/deployed-release/sentry-release" ]; then
-            candidate=$(cat "$RUNNER_TEMP/deployed-release/sentry-release")
-            if printf '%s' "$candidate" | grep -Eq '^[0-9a-f]{40}$'; then SENTRY_RELEASE=$candidate; fi
-          fi
+          SENTRY_RELEASE=$(cat "$RUNNER_TEMP/deployed-release/sentry-release")
+          [[ "$SENTRY_RELEASE" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          export SENTRY_RELEASE
           mkdir -p "$RUNNER_TEMP/sentry-maps"
           tar -C "$RUNNER_TEMP/sentry-maps" -xzf "$RUNNER_TEMP/deployed-release/web-sourcemaps.tar.gz"
           IFS=',' read -ra projects <<< "$SENTRY_PROJECT"

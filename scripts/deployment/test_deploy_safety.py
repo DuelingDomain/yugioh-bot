@@ -1,4 +1,5 @@
 """Local deploy safety checks. No SSH, Docker daemon or production files are used."""
+import hashlib
 import importlib.util
 import io
 import json
@@ -719,6 +720,97 @@ esac""")
         self.assertEqual([line for line in self.log.read_text().splitlines() if not line.startswith("chown ")],
                          ["stop old-bot", "rm old-bot"])
         self.assertTrue((self.root / "cutover-pending").exists())
+
+    def test_transfer_checks_build_revisions_and_matching_web_maps(self):
+        source = self.saved / "image-digests"
+        source.mkdir()
+        (self.saved / "release").mkdir()
+        (self.root / "docker-compose.yml").write_text("services:\n  bot:\n")
+        output = self.root / "environment"
+        refs = self.saved / "release/image-digests"
+        env = dict(self.env, DEPLOY_ROLLBACK="false", DEPLOY_COMMIT="e"*40, TESTED_IMAGES="true",
+                   GITHUB_ENV=str(output))
+
+        def transfer():
+            return subprocess.run(["python3", str(self.saved / "runtime-services.py"), "transfer"],
+                                  cwd=self.root, env=env, capture_output=True, text=True)
+
+        services = (*self.runtime().REQUIRED, "bot")
+        for i, name in enumerate(services):
+            (source / (name + ".digest")).write_text(f"{name} sha256:{i:064x}\n")
+            (source / (name + ".revision")).write_text(f"{name} {i:040x}\n")
+            (source / (name + ".inputs")).write_text(f"{name} {i:064x}\n")
+        maps = source / "web-sourcemaps.tar.gz"
+        maps.write_bytes(b"maps")
+        checksum = hashlib.sha256(maps.read_bytes()).hexdigest()
+        (source / "web-maps.sha256").write_text(f"sha256:{1:064x} {1:040x} {checksum}\n")
+        (source / "sentry-release").write_text(f"{1:040x}")
+        result = transfer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(refs.read_text(), "".join(f"{s} sha256:{i:064x}\n" for i, s in enumerate(services)))
+        self.assertIn(f"DEPLOY_SENTRY_RELEASE={1:040x}", output.read_text())
+        self.assertIn(f"DEPLOY_IMAGE_REVISIONS=duel={0:040x} web={1:040x}", output.read_text())
+        for name, bad in [("sentry-release", "f"*40), ("web-sourcemaps.tar.gz", "different"),
+                          ("web.digest", f"web sha256:{8:064x}"), ("worker.revision", "worker broken"),
+                          ("ws.inputs", "ws injected\nANOTHER_VAR=value")]:
+            path = source / name
+            before = path.read_bytes()
+            path.write_text(bad)
+            self.assertNotEqual(transfer().returncode, 0, name)
+            path.write_bytes(before)
+        env["TESTED_IMAGES"] = "false"
+        self.assertNotEqual(transfer().returncode, 0, "unhashed builds must be from the release commit")
+        for name in services:
+            (source / (name + ".revision")).write_text(f"{name} {1:040x}")
+            (source / (name + ".inputs")).unlink()
+        env["DEPLOY_COMMIT"] = f"{1:040x}"
+        self.assertEqual(transfer().returncode, 0)
+
+    def test_docs_and_web_only_plans_keep_unchanged_service_releases_and_rollback(self):
+        runtime = self.runtime()
+        services = (*runtime.REQUIRED, "bot")
+        revisions = {s: f"{n:040x}" for n, s in enumerate(services)}
+        inputs = {s: f"{n:064x}" for n, s in enumerate(services)}
+        refs = {s: f"sha256:{v}" for s, v in inputs.items()}
+        ids = {s: "id-" + s for s in services}
+        receipt = self.root / "confirmed.json"
+        env = dict(DEPLOY_COMMIT="a"*40, DEPLOY_ATTEMPT="22.1", DEPLOY_RECEIPT=str(receipt),
+                   DEPLOY_IMAGE_REFS=str(self.root / "refs"), DEPLOY_IMAGE_REVISIONS=runtime.pairs(revisions),
+                   DEPLOY_IMAGE_INPUTS=runtime.pairs(inputs), SENTRY_RELEASE=revisions["web"])
+
+        def model():
+            return runtime.stamp({"services": {
+                s: {"environment": {"SENTRY_RELEASE": os.environ["SENTRY_RELEASE"]}} for s in services}})
+
+        with patch.dict(os.environ, env):
+            original = model()
+            containers = {s: {"Image": ids[s], "RestartCount": 0,
+                "State": {"Status": "running", "Health": {"Status": "healthy"}},
+                "Config": {"Labels": original["services"][s]["labels"], "Env": ["SENTRY_RELEASE=" + revisions[s]]}}
+                for s in services}
+            runtime.confirm(refs, ids, "project")
+            first, = runtime.history()
+            self.assertEqual(first["revisions"], revisions)
+            self.assertEqual(first["inputs"], inputs)
+            os.environ["DEPLOY_COMMIT"] = "b"*40
+            for web_changed in [False, True]:
+                expected = ids.copy()
+                if web_changed:
+                    os.environ["SENTRY_RELEASE"] = "c"*40
+                    os.environ["DEPLOY_IMAGE_REVISIONS"] = runtime.pairs(dict(revisions, web="c"*40))
+                    expected["web"] = "rebuilt-web"
+                out = io.StringIO()
+                with patch.object(runtime, "snapshot", return_value=(expected, containers)), redirect_stdout(out):
+                    runtime.check("plan", model(), refs)
+                self.assertEqual(out.getvalue().split(), ["web"] if web_changed else [])
+            os.environ.update(DEPLOY_ROLLBACK="true", DEPLOY_COMMIT=first["commit"])
+            with redirect_stdout(io.StringIO()) as result:
+                runtime.prepare()
+            os.environ["SENTRY_RELEASE"] = result.getvalue().strip()
+            os.environ["DEPLOY_IMAGE_REVISIONS"] = (self.root / "rollback-revisions").read_text()
+            self.assertEqual((self.root / "rollback-inputs").read_text(), runtime.pairs(inputs))
+            self.assertEqual(runtime.records(self.root / "rollback-digests"), refs)
+            self.assertEqual(model(), original)
 
     def test_runtime_plan_and_confirmation_use_live_config_health_and_target_ids(self):
         helper = self.saved / "runtime-services.py"

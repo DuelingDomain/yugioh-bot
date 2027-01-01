@@ -177,7 +177,7 @@ test('slow jobs are required only for their selected inputs; main uses real prod
   docs.changes.outputs.docs_only = 'true';
   assert.equal(gate(docs, 'pull_request'), 0);
   // The dry run also waits for the pinned voice inputs, so a PR proves the voice image stage before main builds it.
-  for (const [flag, job, needs] of [['effects', 'effect-protocol', 'changes'], ['prod_build', 'production-dry-run', ['changes', 'production-voice-assets']]]) {
+  for (const [flag, job, needs] of [['effects', 'effect-protocol', 'changes'], ['prod_build', 'production-dry-run', ['changes', 'test-voice-assets']]]) {
     const results = gateJobs();
     results.changes.outputs[flag] = 'true';
     assert.notEqual(gate(results, 'pull_request'), 0, flag);
@@ -193,11 +193,12 @@ test('slow jobs are required only for their selected inputs; main uses real prod
   main['production-voice-assets'].result = 'success';
   assert.equal(gate(main, 'push'), 0);
   const voice = jobs['production-voice-assets'];
-  assert.equal(voice.needs, 'changes');
+  assert.equal(voice.needs, undefined);
   assert.match(voice.if, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && !inputs\.full_suite/);
-  assert.match(voice.if, /needs\.changes\.outputs\.prod_build == 'true'/);
-  assert.match(voice.if, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
-  assert.equal(voice.with['save-cache'], "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full_suite }}");
+  assert.match(jobs['test-voice-assets'].if, /needs\.changes\.outputs\.prod_build == 'true'/);
+  assert.match(jobs['test-voice-assets'].if, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+  assert.equal(voice.with['save-cache'], true);
+  assert.equal(jobs['test-voice-assets'].with['save-cache'], undefined);
   for (const job of ['production-bundle', 'production-images']) {
     main[job].result = 'skipped';
     assert.notEqual(gate(main, 'push'), 0, job);
@@ -295,7 +296,7 @@ test('nightly runs every selected suite and requires fuzz; scheduled/manual Test
   assert.notEqual(gate(gateJobs(), 'workflow_dispatch', true), 0);
   const report = jobs['ci-result'].steps.find(step => step.name === 'Report nightly failure');
   assert.equal(report.if, "failure() && github.event_name == 'schedule'");
-  assert.deepEqual(jobs['production-images'].needs, ['production-bundle', 'production-voice-assets']);
+  assert.deepEqual(jobs['production-images'].needs, ['changes', 'production-bundle', 'production-voice-assets']);
   assert.equal(jobs['production-images'].strategy['max-parallel'], undefined);
 });
 
@@ -314,16 +315,15 @@ test('production builds only run on main pushes and cannot deploy', () => {
 test('PR image prebuild is non-blocking, same-repo only and skipped for docs and test-only changes', () => {
   const job = jobs['image-prebuild'];
   assert.equal(job['continue-on-error'], true);
-  assert.deepEqual(job.needs, ['changes', 'production-voice-assets']);
+  assert.deepEqual(job.needs, ['changes', 'test-voice-assets']);
   assert.match(job.if, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
   assert.match(job.if, /docs_only != 'true'/);
   const build = job.steps.find(step => step.name === 'Build production image');
   assert.equal(build.with.service, 'web');
-  assert.equal(build.with['publish-artifacts'], 'false');
-  // PR builds never touch the shared main caches, skip only when main already built identical inputs,
-  // and otherwise overwrite their own inputs tag.
+  assert.equal(build.with['artifact-suffix'], '-${{ github.run_attempt }}');
+  // PR builds never write the shared main caches.
   assert.equal(build.with['write-caches'], 'false');
-  assert.equal(build.if, "steps.compare.outputs.build == 'true'");
+  assert.equal(build.if, "steps.compare.outputs.any == 'true'");
   assert.equal(job.steps.some(step => step.id === 'existing'), false);
   assert.equal(job.steps.find(step => step.id === 'inputs').env.IMAGE_SALT_EXTRA, 'target:web');
   assert.doesNotMatch(JSON.stringify(job), /VM_|ssh|deploy-production/);
@@ -331,7 +331,15 @@ test('PR image prebuild is non-blocking, same-repo only and skipped for docs and
   const main = jobs['production-images'].steps;
   assert.equal(main.find(step => step.id === 'inputs').env.IMAGE_SALT_EXTRA, 'target:${{ matrix.target }}');
   assert.equal(main.find(step => step.id === 'reuse').uses, './.github/actions/reuse-production-image');
-  assert.equal(main.find(step => step.name === 'Build production image').if, "steps.reuse.outputs.reused != 'true'");
+  const reuse = main.find(step => step.id === 'reuse');
+  assert.equal(reuse['continue-on-error'], true);
+  assert.match(reuse.if, /needs.changes.outputs.deployment != ''/);
+  for (const name of ['Build production image', 'Download pinned voice inputs for web', 'Unpack voice image inputs']) {
+    assert.match(main.find(step => step.name === name).if, /steps.reuse.outcome != 'success' \|\| steps.reuse.outputs.reused != 'true'/);
+  }
+  for (const step of [build, main.find(step => step.name === 'Build production image')]) {
+    assert.equal(step.with['skip-web-typecheck'], '${{ needs.changes.outputs.web_build }}');
+  }
 });
 
 test('small PR images share a builder and preserve each main image input hash', () => {
@@ -350,7 +358,7 @@ test('small PR images share a builder and preserve each main image input hash', 
     assert.equal(inputs.builder, '${{ steps.builder.outputs.name }}');
     assert.equal(inputs['inputs-hash'], '${{ steps.' + service + '.outputs.hash }}');
     assert.equal(inputs['write-caches'], 'false');
-    assert.equal(inputs['publish-artifacts'], 'false');
+    assert.equal(inputs['artifact-suffix'], '-${{ github.run_attempt }}');
     assert.equal(env.IMAGE, 'ghcr.io/duelingdomain/yugioh-bot-' + service);
     const hash = job.steps.find(step => step.id === service);
     assert.equal(hash.run, 'node scripts/ci/image-inputs.mjs');
@@ -384,7 +392,7 @@ test('duel prebuild uses the production bundle and hash path outside CI result',
     ...duel,
     'bundle-artifact': '${{ needs.duel-prebuild-inputs.outputs.artifact }}',
     'inputs-hash': '${{ needs.duel-prebuild-inputs.outputs.hash }}',
-    'publish-artifacts': 'false',
+    'artifact-suffix': '-${{ github.run_attempt }}',
     'write-caches': 'false',
   });
 });
@@ -397,28 +405,20 @@ test('duel prebuild skips the ARM64 runner only for matching main image inputs',
   const hash = 'b'.repeat(64);
   const inputs = jobs['duel-prebuild-inputs'];
   const compare = inputs.steps.find(step => step.id === 'compare');
-  assert.equal(inputs.steps.find(step => step.id === 'upload').if, "steps.compare.outputs.build == 'true'");
-  writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$MAIN_COMMIT"\n', { mode: 0o755 });
-  writeFileSync(join(dir, 'docker'), '#!/bin/sh\ntest "${6##*:}" = "$MAIN_COMMIT" && test -n "$MAIN_IMAGE" && printf "%s\\n" "$MAIN_IMAGE"\n', { mode: 0o755 });
+  assert.equal(inputs.steps.find(step => step.id === 'upload').if, "steps.compare.outputs.any == 'true'");
+  writeFileSync(join(dir, 'docker'), '#!/bin/sh\ntest "${6##*:}" = production && test -n "$MAIN_IMAGE" && printf "%s\\n" "$MAIN_IMAGE"\n', { mode: 0o755 });
   const image = (inputsHash, revision = commit, architecture = 'arm64') => JSON.stringify({
     os: 'linux', architecture, config: { Labels: { 'org.opencontainers.image.revision': revision, 'dev.duelingdomain.inputs': inputsHash } },
   });
-  for (const [mainImage, mainCommit, expected] of [
-    [image(hash), commit, ''],
-    [image('c'.repeat(64)), commit, 'build=true\n'],
-    [image(hash, 'd'.repeat(40)), commit, 'build=true\n'],
-    [image(hash, commit, 'amd64'), commit, 'build=true\n'],
-    ['', commit, 'build=true\n'],
-    [image(hash), '', 'build=true\n'],
+  for (const [mainImage, build] of [
+    [image(hash), false], [image('c'.repeat(64)), true], [image(hash, 'invalid'), true],
+    [image(hash, commit, 'amd64'), true], ['', true],
   ]) {
+    const expected = build ? 'duel=true\nany=true\n' : 'any=false\n';
     writeFileSync(output, '');
     const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', compare.run], {
-      env: {
-        ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: 'DuelingDomain/yugioh-bot',
-        IMAGE: 'ghcr.io/duelingdomain/yugioh-bot-duel', INPUTS_HASH: hash, MAIN_COMMIT: mainCommit, MAIN_IMAGE: mainImage,
-      },
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: output, HASHES: 'duel=' + hash, MAIN_IMAGE: mainImage },
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(output, 'utf8'), expected, mainImage);
@@ -548,7 +548,7 @@ test('Full Suite checks out only the confirmed Deploy attempt target and cannot 
       assert.equal(checkout.with.ref, '${{ inputs.ref }}', name);
     }
   }
-  assert.equal(jobs['production-voice-assets'].with.ref, ref);
+  assert.equal(jobs['test-voice-assets'].with.ref, ref);
   assert.equal(jobs['production-dry-run'].env.DEPLOY_COMMIT, ref);
   assert.match(testWorkflow.env.CI_FULL_SUITE, /inputs.full_suite/);
   assert.deepEqual(testWorkflow.on.schedule, [{ cron: '17 3 * * *' }]);
@@ -648,8 +648,35 @@ test('PR runs keep the merge ref parent for type-only edits, and a reused web im
   // A depth-1 PR checkout has no HEAD^1 for comparing runtime statements.
   const checkout = jobs.changes.steps.find(step => step.name === 'Checkout');
   assert.match(checkout.with['fetch-depth'], /'pull_request' && '2'/);
-  // A download by artifact id lands in a subfolder unless merged; the relabel step reads the maps at the top level.
   const action = parse(readFileSync(new URL('../../.github/actions/reuse-production-image/action.yml', import.meta.url), 'utf8'));
-  const maps = action.runs.steps.find(step => step.id === 'maps-download');
-  assert.equal(maps.with['merge-multiple'], true);
+  const downloads = action.runs.steps.filter(step => step.uses?.startsWith('actions/download-artifact@'));
+  assert.equal(downloads.length, 2);
+  for (const step of downloads) {
+    assert.equal(step.with['merge-multiple'], true);
+    assert.ok(step.with['artifact-ids'] && step.with['run-id']);
+  }
+  assert.match(action.outputs.reused.value, /steps.upload.outcome == 'success'/);
+  assert.doesNotMatch(JSON.stringify(action), /buildx build|--label|inputs-\$|docker\/setup-buildx/);
+});
+
+test('main keeps the required typecheck while the production image covers Next build', () => {
+  const web = jobs['unit-web-build'];
+  assert.equal(web.steps.find(s => s.name === 'Typecheck web').if, undefined);
+  assert.equal(web.steps.find(s => s.name.startsWith('Build web with')).if, "github.event_name != 'push' || inputs.full_suite");
+  const action = parse(readFileSync('.github/actions/build-production-image/action.yml', 'utf8'));
+  assert.equal(action.inputs['skip-web-typecheck'].default, 'false');
+  const builds = action.runs.steps.filter(step => ['web-sourcemaps', '${{ inputs.target }}'].includes(step.with?.target));
+  assert.equal(builds.length, 2);
+  assert.equal(builds[0].with['build-args'], builds[1].with['build-args']);
+  assert.match(builds[0].with['build-args'], /SKIP_NEXT_TYPECHECK=.*inputs.skip-web-typecheck/);
+  assert.match(builds[0].with.labels, /dev.duelingdomain.sentry-release=.*env.DEPLOY_COMMIT/);
+  assert.doesNotMatch(JSON.stringify(action), /nextcache|:inputs-/);
+  const deploy = workflow('deploy').jobs;
+  const maps = deploy.deploy.steps.find(s => s.id === 'maps');
+  const record = deploy.deploy.steps.find(s => s.id === 'record');
+  assert.doesNotMatch(record.with.path, /web-sourcemaps/);
+  assert.match(record.with.path, /web-maps.sha256/);
+  assert.match(maps.with.path, /web-sourcemaps/);
+  assert.equal(maps.with['retention-days'], record.with['retention-days']);
+  assert.match(deploy['report-release'].steps.find(s => s.name.startsWith('Download healthy')).with.name, /^production-maps-/);
 });

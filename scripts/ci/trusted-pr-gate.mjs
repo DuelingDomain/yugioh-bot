@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { changedPathHash } from "./changed-layers.mjs";
+import { productionServices } from "./production-artifacts.mjs";
 import { covers, readTreeProof } from "./reuse-pr-result.mjs";
 
 const isSha = sha => /^[0-9a-f]{40}$/.test(sha);
@@ -55,7 +56,7 @@ function matchesPullRequest(api, run, pr, repoId) {
   return matches.length === 1 && matches[0].number === pr.number;
 }
 
-function verifyPr(api, downloadProof, commit, pr, repoId) {
+function verifyPr(api, downloadProof, commit, pr, repoId, selection) {
   if (!repoMatches(pr.head?.repo, repoId)) throw new Error("Head is from a fork or its repository is unavailable.");
   const { sha, ref } = pr.head;
   if (commit.parents.length === 1 && sha === commit.sha) throw new Error("The PR head was pushed directly to main.");
@@ -86,9 +87,9 @@ function verifyPr(api, downloadProof, commit, pr, repoId) {
     throw new Error(`Test run ${run.id} has no passing CI result before merge.`);
   }
 
-  const proofs = collection(api(`${path}/artifacts?per_page=100`), "artifacts")
-    .filter(artifact => artifact.name.startsWith("pr-tested-tree-") && !artifact.expired);
-  if (!proofs.length) return `Test run ${run.id} passed CI result; no selection proof available.`;
+  const artifacts = collection(api(`${path}/artifacts?per_page=100`), "artifacts");
+  const proofs = artifacts.filter(artifact => artifact.name.startsWith("pr-tested-tree-") && !artifact.expired);
+  if (!proofs.length) return { message: `Test run ${run.id} passed CI result; no selection proof available.` };
   if (proofs.length !== 1 || !Number.isSafeInteger(proofs[0].id)) throw new Error("Ambiguous PR selection proof.");
   const proof = downloadProof(proofs[0].id);
   const prPaths = changedPaths(api(`pulls/${pr.number}/files?per_page=100`).flat(), 3000);
@@ -105,10 +106,28 @@ function verifyPr(api, downloadProof, commit, pr, repoId) {
   if ([...mergedPaths].some(file => !prPaths.has(file))) {
     throw new Error(`Main commit changes paths outside the PR selection proof from Test run ${run.id}.`);
   }
-  return `Test run ${run.id} passed CI result and its selection proof covers the merged paths.`;
+  const message = `Test run ${run.id} passed CI result and its selection proof covers the merged paths.`;
+  // A path proof is enough for engine smoke. Image and whole-test reuse require
+  // this exact integration on the deployed parent and the actual PR merge SHA.
+  if (!selection || !covers(proof, { ...selection, attempt: run.run_attempt })) return { message };
+  const recorded = results[0].steps?.find(step => step.conclusion === "success" &&
+    /^Record tested merge [a-f0-9]{40}$/.test(step.name));
+  if (!recorded) return { message };
+  const revision = recorded.name.slice(-40);
+  const [merge] = api(`git/commits/${revision}`, false);
+  if (merge?.sha !== revision || merge.tree?.sha !== tree || merge.parents?.length !== 2 ||
+      merge.parents[0].sha !== selection.parent || merge.parents[1].sha !== sha) return { message };
+  const images = {};
+  for (const service of productionServices) {
+    const name = `production-image-${service}-${revision}-${run.run_attempt}`;
+    const matches = artifacts.filter(a => a.name === name);
+    const [a] = matches;
+    if (matches.length === 1 && a.expired === false && Number.isSafeInteger(a.id) && a.id > 0) images[service] = a.id;
+  }
+  return { message, exact: { run: run.id, revision, images } };
 }
 
-export function resolveTrustedPrs({ api, downloadProof, base, head, repoId }) {
+export function resolveTrustedPrs({ api, downloadProof, base, head, repoId, tree, diffHash }) {
   if (!isSha(base) || !isSha(head) || base === head || !Number.isSafeInteger(repoId) || repoId < 1) {
     return { trusted: false, entries: ["No usable deployed baseline or repository metadata."] };
   }
@@ -121,6 +140,7 @@ export function resolveTrustedPrs({ api, downloadProof, base, head, repoId }) {
   }
 
   let trusted = true;
+  let exact;
   const entries = [];
   // Every integration on main needs its own PR. The side history belongs to
   // that PR, so its individual commits do not need separate Test runs.
@@ -135,13 +155,16 @@ export function resolveTrustedPrs({ api, downloadProof, base, head, repoId }) {
       }
       const pr = matches[0];
       subject = `PR #${pr.number} (${commit.sha.slice(0, 12)})`;
-      entries.push(`${subject} trusted: ${verifyPr(api, downloadProof, commit, pr, repoId)}`);
+      const selection = commits.length === 1 ? { tree, parent: base, diffHash } : undefined;
+      const verified = verifyPr(api, downloadProof, commit, pr, repoId, selection);
+      entries.push(`${subject} trusted: ${verified.message}`);
+      exact = verified.exact;
     } catch (error) {
       trusted = false;
       entries.push(`${subject} untrusted: ${error.message}`);
     }
   }
-  return { trusted, entries };
+  return { trusted, entries, exact };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -161,14 +184,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       throw new Error(`GitHub API lookup failed for ${path.split("?")[0]}.`);
     }
   };
-  const { trusted, entries } = resolveTrustedPrs({
+  const { trusted, entries, exact } = resolveTrustedPrs({
     api: (path, paginate = true) => {
       const result = JSON.parse(gh(path, paginate));
       return paginate ? result : [result];
     },
     downloadProof: id => readTreeProof(gh(`actions/artifacts/${id}/zip`)),
-    base: BASELINE, head: GITHUB_SHA, repoId: Number(GITHUB_REPOSITORY_ID),
+    tree: execFileSync("git", ["rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim(),
+    diffHash: DIFF_HASH, base: BASELINE, head: GITHUB_SHA, repoId: Number(GITHUB_REPOSITORY_ID),
   });
+  if (trusted && exact) {
+    appendFileSync(GITHUB_OUTPUT, `prebuild=${JSON.stringify(exact)}\n`);
+  }
   const fast = ENGINE_SELECTED === "true" && trusted && !!DIFF_HASH;
   const decision = !DIFF_HASH ? "Run the regular gate because the deployed-baseline diff is unavailable." :
     !trusted ? "Run the regular gate because some main commits lack trusted PR evidence." :

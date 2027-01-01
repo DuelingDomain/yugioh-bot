@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { selectProductionArtifacts } from './production-artifacts.mjs';
 const commit = 'a'.repeat(40);
-const names = ['production-bundle', ...['duel', 'web', 'bot', 'worker', 'ws'].map(service => `production-image-${service}`)];
+const names = ['production-bundle-v2', ...['duel', 'web', 'bot', 'worker', 'ws'].map(service => `production-image-${service}`)];
 const artifacts = (attempt, offset = 0) => names.map((name, i) => ({ id: offset + i + 1, name: `${name}-${commit}-${attempt}`, expired: false }));
 
 test('a queued successful attempt cannot consume images or bundle from a newer attempt', () => {
@@ -27,6 +27,9 @@ test('missing, expired, other-commit and newer-only artifacts fail closed', () =
   for (const values of [[], artifacts(1).slice(1), artifacts(2), artifacts(1).map(a => ({ ...a, expired: true })), artifacts(1).map(a => ({ ...a, name: a.name.replace(commit, 'b'.repeat(40)) }))]) {
     assert.throws(() => selectProductionArtifacts(values, commit, 1), /Missing/);
   }
+  const legacy = artifacts(1);
+  legacy[0].name = legacy[0].name.replace('-v2', '');
+  assert.throws(() => selectProductionArtifacts(legacy, commit, 1), /production-bundle-v2/);
   for (const attempt of [0, -1, NaN, 'bad']) assert.throws(() => selectProductionArtifacts(artifacts(1), commit, attempt), /Invalid/);
   assert.throws(() => selectProductionArtifacts(artifacts(1), 'bad', 1), /Invalid/);
 });

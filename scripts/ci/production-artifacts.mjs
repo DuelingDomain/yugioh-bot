@@ -19,7 +19,7 @@ export function selectProductionArtifacts(artifacts, commit, verifiedAttempt) {
     }
     return artifact.id;
   };
-  return { bundle: find('production-bundle'), images: productionServices.map(service => find(`production-image-${service}`)) };
+  return { bundle: find('production-bundle-v2'), images: productionServices.map(service => find(`production-image-${service}`)) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

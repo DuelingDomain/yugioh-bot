@@ -59,6 +59,8 @@ permissions:
   contents: read
 
 env:
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+  DOCKER_BUILD_SUMMARY: "false"
   CI_FULL_SUITE: ${{ inputs.full_suite && 'true' || 'false' }}
   # onnxruntime-node's install script downloads a CUDA package from nuget.org; CI uses the CPU
   # binaries bundled in the package; that download timed out in 6 runs in 3 days.
@@ -127,6 +129,8 @@ jobs:
       duel_unit_shards: ${{ steps.selection.outputs.duel_unit_shards || (steps.diff.outputs.scan != 'true' && steps.diff.outputs.duel_unit_shards) || '["1/2","2/2"]' }}
       engine_files: ${{ steps.selection.outputs.engine_files }}
       engine_web_files: ${{ steps.selection.outputs.engine_web_files }}
+      deployment: ${{ steps.baseline.outputs.deployment }}
+      prebuild: ${{ steps.trust.outcome == 'success' && steps.trust.outputs.prebuild || '' }}
       tree: ${{ steps.proof.outputs.tree }}
       parent: ${{ steps.proof.outputs.parent }}
       diff_hash: ${{ steps.diff.outputs.diff_hash }}
@@ -188,10 +192,8 @@ jobs:
           steps.diff.outputs.engine == 'false') ||
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          BASELINE: ${{ steps.baseline.outputs.base }}
-          DIFF_HASH: ${{ steps.diff.outputs.diff_hash }}
+          PREBUILD: ${{ steps.trust.outputs.prebuild }}
         run: node scripts/ci/reuse-pr-result.mjs
 
       - name: Restore dependencies for test selection
@@ -655,7 +657,10 @@ jobs:
         with:
           path: packages/web/tsconfig.tsbuildinfo
           key: ${{ steps.web-tsbuildinfo.outputs.cache-primary-key }}
+      # Main already requires a verified production web image. Keep the dummy
+      # build on PRs because their optional prebuild can fail or be skipped.
       - name: Restore Next.js build cache
+        if: github.event_name != 'push' || inputs.full_suite
         id: next-cache
         uses: actions/cache/restore@v4
         with:
@@ -663,13 +668,16 @@ jobs:
           key: next-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-${{ inputs.ref || github.sha }}
           restore-keys: next-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-
       - name: Build web with a dummy Clerk public key
+        if: github.event_name != 'push' || inputs.full_suite
         env:
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
           NEXT_BUILD_FS_CACHE: "1"
           SKIP_NEXT_TYPECHECK: "1"
         run: bash scripts/ci/build-web.sh
       - name: Save Next.js build cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.next-cache.outputs.cache-hit != 'true'
+        if: >-
+          steps.next-cache.outcome == 'success' && steps.next-cache.outputs.cache-hit != 'true' &&
+          github.ref == 'refs/heads/main' && (inputs.full_suite || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/save@v4
         with:
           path: packages/web/.next/cache
@@ -1203,7 +1211,7 @@ jobs:
         uses: ./.github/actions/prepare-production-bundle
       - name: Record production bundle artifact name
         id: bundle-name
-        run: echo "artifact=production-bundle-${{ github.sha }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
+        run: echo "artifact=production-bundle-v2-${{ github.sha }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - name: Upload production image bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -1214,22 +1222,28 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # Start pinned assets alongside selection and the engine bundle on main.
   production-voice-assets:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full_suite
+    uses: ./.github/workflows/prepare-voice-assets.yml
+    with:
+      ref: ${{ github.sha }}
+      save-cache: true
+
+  test-voice-assets:
     needs: changes
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full_suite) ||
-      needs.changes.outputs.prod_build == 'true' ||
+      ((github.event_name != 'push' || inputs.full_suite) && needs.changes.outputs.prod_build == 'true') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
       needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tests_only != 'true' && needs.changes.outputs.checks_only != 'true')
     uses: ./.github/workflows/prepare-voice-assets.yml
     with:
       ref: ${{ inputs.ref || github.sha }}
-      save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.full_suite }}
 
   production-images:
     name: Build ARM64 ${{ matrix.service }} image
     if: ${{ !inputs.full_suite && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [production-bundle, production-voice-assets]
+    needs: [changes, production-bundle, production-voice-assets]
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -1277,32 +1291,36 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
         run: node scripts/ci/image-inputs.mjs
-      # Same inputs as an image built earlier (often on the PR): stamp it with this commit instead of building.
-      - name: Reuse an image built from the same inputs
+      # A failed lookup, inspection or artifact upload must run the regular build.
+      - name: Reuse a verified image by digest
         id: reuse
+        if: needs.changes.outputs.deployment != ''
+        continue-on-error: true
         uses: ./.github/actions/reuse-production-image
         with:
           service: ${{ matrix.service }}
           inputs-hash: ${{ steps.inputs.outputs.hash }}
-          artifact-suffix: -${{ github.run_attempt }}
+          deployment: ${{ needs.changes.outputs.deployment }}
+          prebuild: ${{ needs.changes.outputs.prebuild }}
       - name: Download pinned voice inputs for web
-        if: steps.reuse.outputs.reused != 'true' && matrix.service == 'web' && needs.production-voice-assets.outputs.enabled == 'true'
+        if: (steps.reuse.outcome != 'success' || steps.reuse.outputs.reused != 'true') && matrix.service == 'web' && needs.production-voice-assets.outputs.enabled == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ${{ needs.production-voice-assets.outputs.artifact }}
           path: ${{ runner.temp }}/voice-inputs
       - name: Unpack voice image inputs
-        if: steps.reuse.outputs.reused != 'true' && matrix.service == 'web' && needs.production-voice-assets.outputs.enabled == 'true'
+        if: (steps.reuse.outcome != 'success' || steps.reuse.outputs.reused != 'true') && matrix.service == 'web' && needs.production-voice-assets.outputs.enabled == 'true'
         run: |
           mkdir -p data/voice-assets
           tar -C data/voice-assets -xzf "$RUNNER_TEMP/voice-inputs/voice-assets.tar.gz"
       - name: Build production image
-        if: steps.reuse.outputs.reused != 'true'
+        if: (steps.reuse.outcome != 'success' || steps.reuse.outputs.reused != 'true')
         uses: ./.github/actions/build-production-image
         with:
           service: ${{ matrix.service }}
           target: ${{ matrix.target }}
-          bundle-artifact: ${{ needs.production-bundle.outputs.artifact }}
+          bundle-artifact: "" # Already downloaded for hashing
+          skip-web-typecheck: ${{ needs.changes.outputs.web_build }}
           artifact-suffix: -${{ github.run_attempt }}
           inputs-hash: ${{ steps.inputs.outputs.hash }}
         env:
@@ -1311,11 +1329,12 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
 
-  # Builds the images a PR changes, so the merge to main only stamps them with the merge commit.
+  # The production tag is only a hint to skip optional work. Main selects by
+  # immutable artifact ID from the successful, identical PR Test attempt.
   # Skipped for forks (no package write access). A failure never blocks the PR: main then builds as before.
   image-prebuild:
     name: Prebuild ARM64 web image
-    needs: [changes, production-voice-assets]
+    needs: [changes, test-voice-assets]
     if: >-
       github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
       needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.tests_only != 'true' && needs.changes.outputs.checks_only != 'true'
@@ -1344,56 +1363,32 @@ jobs:
           SENTRY_ORG: ${{ vars.SENTRY_ORG }}
           SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
         run: node scripts/ci/image-inputs.mjs
-      - name: Compare with the latest successful main image
+      - name: Compare with the production image
         id: compare
         env:
-          GH_TOKEN: ${{ github.token }}
-          INPUTS_HASH: ${{ steps.inputs.outputs.hash }}
-        shell: bash
-        run: |
-          if main_commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha') &&
-             [[ "$main_commit" =~ ^[0-9a-f]{40}$ ]] &&
-             main_image=$(docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE:$main_commit" 2>/dev/null) &&
-             python3 -c '
-          import json, sys
-          image = json.load(sys.stdin)
-          labels = image.get("config", {}).get("Labels", {})
-          sys.exit(not (image.get("os") == "linux" and image.get("architecture") == "arm64"
-                        and labels.get("org.opencontainers.image.revision") == sys.argv[1]
-                        and labels.get("dev.duelingdomain.inputs") == sys.argv[2]))
-          ' "$main_commit" "$INPUTS_HASH" <<< "$main_image"; then
-            echo "The latest successful main web image already has these inputs."
-          else
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Log in to GHCR
-        if: steps.compare.outputs.build == 'true'
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          HASHES: web=${{ steps.inputs.outputs.hash }}
+        run: node scripts/ci/main-image.mjs hint
       - name: Download pinned voice inputs for web
-        if: steps.compare.outputs.build == 'true' && needs.production-voice-assets.outputs.enabled == 'true'
+        if: steps.compare.outputs.any == 'true' && needs.test-voice-assets.outputs.enabled == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.production-voice-assets.outputs.artifact }}
+          name: ${{ needs.test-voice-assets.outputs.artifact }}
           path: ${{ runner.temp }}/voice-inputs
       - name: Unpack voice image inputs
-        if: steps.compare.outputs.build == 'true' && needs.production-voice-assets.outputs.enabled == 'true'
+        if: steps.compare.outputs.any == 'true' && needs.test-voice-assets.outputs.enabled == 'true'
         run: |
           mkdir -p data/voice-assets
           tar -C data/voice-assets -xzf "$RUNNER_TEMP/voice-inputs/voice-assets.tar.gz"
-      # Always builds when inputs differ from main: the tag is overwritten, so a broken earlier push of this PR is never reused.
       - name: Build production image
-        if: steps.compare.outputs.build == 'true'
+        if: steps.compare.outputs.any == 'true'
         uses: ./.github/actions/build-production-image
         with:
           service: web
           target: web
+          skip-web-typecheck: ${{ needs.changes.outputs.web_build }}
           bundle-artifact: unused
           inputs-hash: ${{ steps.inputs.outputs.hash }}
-          publish-artifacts: 'false'
+          artifact-suffix: -${{ github.run_attempt }}
           write-caches: 'false'
         env:
           NEXT_PUBLIC_POSTHOG_KEY: ${{ vars.NEXT_PUBLIC_POSTHOG_KEY }}
@@ -1438,43 +1433,17 @@ jobs:
           IMAGE_SERVICE: bot
           IMAGE_SALT_EXTRA: target:bot
         run: node scripts/ci/image-inputs.mjs
-      - name: Compare with the latest successful main images
+      - name: Compare with the production images
         id: compare
         env:
-          GH_TOKEN: ${{ github.token }}
-          WS_HASH: ${{ steps.ws.outputs.hash }}
-          WORKER_HASH: ${{ steps.worker.outputs.hash }}
-          BOT_HASH: ${{ steps.bot.outputs.hash }}
-        shell: bash
-        run: |
-          main_commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha' 2>/dev/null || true)
-          any_build=false
-          check_service() {
-            local svc=$1 hash=$2
-            if [[ "$main_commit" =~ ^[0-9a-f]{40}$ ]] &&
-               main_image=$(docker buildx imagetools inspect --format '{{json .Image}}' "ghcr.io/duelingdomain/yugioh-bot-$svc:$main_commit" 2>/dev/null) &&
-               python3 -c '
-          import json, sys
-          image = json.load(sys.stdin)
-          labels = image.get("config", {}).get("Labels", {})
-          sys.exit(not (image.get("os") == "linux" and image.get("architecture") == "arm64"
-                        and labels.get("org.opencontainers.image.revision") == sys.argv[1]
-                        and labels.get("dev.duelingdomain.inputs") == sys.argv[2]))
-          ' "$main_commit" "$hash" <<< "$main_image"; then
-              echo "The latest successful main $svc image already has these inputs."
-            else
-              echo "${svc}=true" >> "$GITHUB_OUTPUT"
-              any_build=true
-            fi
-          }
-          check_service ws "$WS_HASH"
-          check_service worker "$WORKER_HASH"
-          check_service bot "$BOT_HASH"
-          echo "any=$any_build" >> "$GITHUB_OUTPUT"
+          HASHES: ws=${{ steps.ws.outputs.hash }} worker=${{ steps.worker.outputs.hash }} bot=${{ steps.bot.outputs.hash }}
+        run: node scripts/ci/main-image.mjs hint
       - name: Set up shared Docker Buildx
         id: builder
         if: steps.compare.outputs.any == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
       - name: Log in to GHCR
         id: login
         if: steps.compare.outputs.any == 'true'
@@ -1494,7 +1463,7 @@ jobs:
           builder: ${{ steps.builder.outputs.name }}
           bundle-artifact: unused
           inputs-hash: ${{ steps.ws.outputs.hash }}
-          publish-artifacts: 'false'
+          artifact-suffix: -${{ github.run_attempt }}
           write-caches: 'false'
       - name: Prebuild worker
         if: ${{ !cancelled() && steps.compare.outputs.worker == 'true' && steps.login.outcome == 'success' }}
@@ -1507,7 +1476,7 @@ jobs:
           builder: ${{ steps.builder.outputs.name }}
           bundle-artifact: unused
           inputs-hash: ${{ steps.worker.outputs.hash }}
-          publish-artifacts: 'false'
+          artifact-suffix: -${{ github.run_attempt }}
           write-caches: 'false'
       - name: Prebuild bot
         if: ${{ !cancelled() && steps.compare.outputs.bot == 'true' && steps.login.outcome == 'success' }}
@@ -1520,11 +1489,11 @@ jobs:
           builder: ${{ steps.builder.outputs.name }}
           bundle-artifact: unused
           inputs-hash: ${{ steps.bot.outputs.hash }}
-          publish-artifacts: 'false'
+          artifact-suffix: -${{ github.run_attempt }}
           write-caches: 'false'
 
   # Keep both jobs outside CI result. The x64 job uses the same bundle preparation as main
-  # and only requests an ARM64 runner when the latest main image has different inputs.
+  # and only requests an ARM64 runner on a production hint miss.
   duel-prebuild-inputs:
     name: Prepare duel prebuild inputs
     needs: changes
@@ -1557,31 +1526,14 @@ jobs:
           IMAGE_SALT_EXTRA: target:duel-bundled
           IMAGE_BUNDLE: ${{ runner.temp }}/deploy-bundle.tar.gz
         run: node scripts/ci/image-inputs.mjs
-      - name: Compare with the latest successful main image
+      - name: Compare with the production image
         id: compare
         env:
-          GH_TOKEN: ${{ github.token }}
-          INPUTS_HASH: ${{ steps.inputs.outputs.hash }}
-        shell: bash
-        run: |
-          if main_commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha') &&
-             [[ "$main_commit" =~ ^[0-9a-f]{40}$ ]] &&
-             main_image=$(docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE:$main_commit") &&
-             python3 -c '
-          import json, sys
-          image = json.load(sys.stdin)
-          labels = image.get("config", {}).get("Labels", {})
-          sys.exit(not (image.get("os") == "linux" and image.get("architecture") == "arm64"
-                        and labels.get("org.opencontainers.image.revision") == sys.argv[1]
-                        and labels.get("dev.duelingdomain.inputs") == sys.argv[2]))
-          ' "$main_commit" "$INPUTS_HASH" <<< "$main_image"; then
-            echo "The latest successful main duel image already has these inputs."
-          else
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          fi
+          HASHES: duel=${{ steps.inputs.outputs.hash }}
+        run: node scripts/ci/main-image.mjs hint
       - name: Upload verified duel prebuild bundle
         id: upload
-        if: steps.compare.outputs.build == 'true'
+        if: steps.compare.outputs.any == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ env.BUNDLE_ARTIFACT }}
@@ -1614,12 +1566,12 @@ jobs:
           target: duel-bundled
           bundle-artifact: ${{ needs.duel-prebuild-inputs.outputs.artifact }}
           inputs-hash: ${{ needs.duel-prebuild-inputs.outputs.hash }}
-          publish-artifacts: 'false'
+          artifact-suffix: -${{ github.run_attempt }}
           write-caches: 'false'
 
   production-dry-run:
     name: Production composites dry run (bundle, bot and voice assets)
-    needs: [changes, production-voice-assets]
+    needs: [changes, test-voice-assets]
     if: (github.event_name != 'push' || inputs.full_suite) && needs.changes.outputs.prod_build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -1648,13 +1600,13 @@ jobs:
           platform: linux/amd64
 
       - name: Download pinned voice inputs for stage smoke
-        if: needs.production-voice-assets.outputs.enabled == 'true'
+        if: needs.test-voice-assets.outputs.enabled == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.production-voice-assets.outputs.artifact }}
+          name: ${{ needs.test-voice-assets.outputs.artifact }}
           path: ${{ runner.temp }}/voice-inputs
       - name: Build only the voice assembly stage using the warm bot dependencies
-        if: needs.production-voice-assets.outputs.enabled == 'true'
+        if: needs.test-voice-assets.outputs.enabled == 'true'
         run: |
           mkdir -p data/voice-assets
           tar -C data/voice-assets -xzf "$RUNNER_TEMP/voice-inputs/voice-assets.tar.gz"
@@ -1667,7 +1619,7 @@ jobs:
     name: CI result
     if: always()
     # PR prebuilds only warm image reuse. The main image jobs still verify or build each image.
-    needs: [changes, core-build, cores, new-card-smoke-status-pending, new-card-smoke, new-card-smoke-report, new-card-smoke-status, effect-protocol, unit-web-build, unit-shared, small-checks, unit-duel, unit-web, ci-scripts, engine-smoke, engine-shards, engine-legacy-shards, engine-differential, native, nduel-nightly, production-bundle, production-voice-assets, production-images, production-dry-run]
+    needs: [changes, core-build, cores, new-card-smoke-status-pending, new-card-smoke, new-card-smoke-report, new-card-smoke-status, effect-protocol, unit-web-build, unit-shared, small-checks, unit-duel, unit-web, ci-scripts, engine-smoke, engine-shards, engine-legacy-shards, engine-differential, native, nduel-nightly, production-bundle, production-voice-assets, test-voice-assets, production-images, production-dry-run]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1719,7 +1671,7 @@ jobs:
           JS
       # Reuse is optional. A proof can only come from the successful PR gate
       # of this repository and binds the checked-out tree, base and selected paths.
-      - name: Write tested tree proof
+      - name: Record tested merge ${{ github.sha }}
         id: proof
         if: >-
           success() && github.event_name == 'pull_request' && needs.changes.outputs.tree != '' &&

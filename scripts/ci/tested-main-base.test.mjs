@@ -5,18 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { changedLayers } from "./changed-layers.mjs";
-import { deployedCommit, resolveTestedMainBase } from "./tested-main-base.mjs";
+import { deployedArtifact, latestDeployment, deployedCommit, resolveTestedMainBase } from "./tested-main-base.mjs";
 import { confirmedDeployment, productionSha, releaseIdle } from "./release-idle.mjs";
-import { findReusableRun } from "./reuse-pr-result.mjs";
 
 const base = "a".repeat(40);
 const head = "b".repeat(40);
 const workflowRevision = "c".repeat(40);
-const deployRun = { id: 10, run_attempt: 1, event: "workflow_run",
+const deployRun = { head_branch: "main", id: 10, run_attempt: 1, event: "workflow_run",
   display_title: `Deploy ${base} (Test success)`, head_sha: workflowRevision, status: "completed",
   updated_at: "2026-11-22T12:00:00Z" };
 const healthy = [{ name: "Deploy to Production VM",
-  steps: [{ name: "Deploy over SSH", conclusion: "success" }] }];
+  steps: [{ name: "Deploy over SSH", conclusion: "success", completed_at: deployRun.updated_at }] }];
 
 test("a superseded or failed Deploy cannot become a baseline", () => {
   for (const conclusion of ["skipped", "failure", "cancelled"]) {
@@ -42,9 +41,9 @@ test("baseline lookup uses the latest confirmed deployment and fetches only a ve
   const getBase = (status, manual = false, newerJobs = []) => {
     const newer = { ...deployRun, id: 11, status: "in_progress", display_title: `Deploy ${workflowRevision} (Test success)`,
       updated_at: "2026-11-22T12:10:00Z" };
-    const runs = [deployRun, manual ? { ...newer, event: "workflow_dispatch", display_title: "Deploy main" } : newer];
+    const runs = [manual ? { ...newer, event: "workflow_dispatch", display_title: "Deploy main" } : newer, deployRun];
     const replies = new Map([
-      ["actions/workflows/deploy.yml/runs?branch=main&per_page=20", { workflow_runs: runs }],
+      ["actions/workflows/deploy.yml/runs?per_page=100&page=1", { workflow_runs: runs }],
       ["actions/runs/11/attempts/1/jobs?per_page=100", { jobs: manual ? healthy : newerJobs }],
       ["actions/runs/11/artifacts?per_page=100", { artifacts: [] }],
       ["actions/runs/10/attempts/1/jobs?per_page=100", { jobs: healthy }],
@@ -60,33 +59,50 @@ test("baseline lookup uses the latest confirmed deployment and fetches only a ve
   };
   assert.deepEqual(getBase("ahead"), { result: base, fetched: [base] });
   assert.deepEqual(getBase("diverged"), { result: "", fetched: [] });
-  assert.deepEqual(getBase("ahead", true), { result: "", fetched: [] });
+  assert.throws(() => getBase("ahead", true), /Cannot identify/);
   assert.deepEqual(getBase("ahead", false, healthy), { result: workflowRevision, fetched: [workflowRevision] });
 });
 
-test("PR proof requires the same tree, deployed parent, changed paths and successful Test attempt", () => {
-  const selection = { tree: head, parent: base, diffHash: "d".repeat(64) };
-  const name = `pr-tested-tree-${head}`;
-  const artifact = { id: 8, name, workflow_run: { id: 9 } };
-  const run = { id: 9, path: ".github/workflows/test.yml", event: "pull_request", conclusion: "success",
-    head_repository: { id: 1 }, repository: { id: 1 }, run_attempt: 2 };
-  const proof = { ...selection, attempt: "2" };
-  const reuse = (source = run, signed = proof, entry = artifact) => findReusableRun(path => {
-    if (path === `actions/artifacts?name=${name}&per_page=20`) return { artifacts: [entry] };
-    assert.equal(path, "actions/runs/9");
-    return source;
-  }, id => {
-    assert.equal(id, 8);
-    return signed;
-  }, selection);
-  assert.equal(reuse(), 9);
-  for (const source of [
-    { ...run, path: ".github/workflows/full-suite.yml" }, { ...run, event: "push" },
-    { ...run, conclusion: "failure" }, { ...run, head_repository: { id: 2 } },
-    { ...run, run_attempt: 3 },
-  ]) assert.equal(reuse(source), undefined);
-  for (const key of Object.keys(selection)) assert.equal(reuse(run, { ...proof, [key]: workflowRevision }), undefined);
-  assert.equal(reuse(run, proof, { ...artifact, expired: true }), undefined);
+test("stops at runs too old for a rerun, also when log expiry refreshed their date", () => {
+  const latest = { ...deployRun, created_at: "2026-11-22T11:50:00Z" };
+  const expired = { ...deployRun, id: 9, event: "push", display_title: "Old push", created_at: "2026-08-24T12:00:00Z", updated_at: "2026-11-22T13:00:00Z" };
+  const deployment = latestDeployment(path => {
+    if (path.includes("/workflows/")) {
+      assert.match(path, /&page=1$/);
+      return { workflow_runs: [latest, ...Array(99).fill(expired)] };
+    }
+    assert.match(path, /runs\/10\//);
+    return { jobs: healthy };
+  });
+  assert.equal(deployment.run, 10);
+});
+
+test("reuse follows the SSH attempt, including after a reporting-only retry", () => {
+  const latest = { ...deployRun, run_attempt: 2 };
+  const previous = { ...deployRun, id: 8, updated_at: "2026-11-21T11:00:00Z" };
+  const deployment = latestDeployment(path => {
+    if (path.includes("workflows/deploy")) return { workflow_runs: [latest, previous] };
+    if (path.includes("runs/10/attempts/2")) return { jobs: [] };
+    if (path.includes("runs/10/attempts/1")) return { jobs: healthy };
+    assert.fail("Older completed run should not need another jobs call: " + path);
+  });
+  assert.deepEqual(deployment, { sha: base, run: 10, attempt: 1, time: deployRun.updated_at });
+  const valid = { id: 9, expired: false, name: `production-deployed-${base}-1`,
+    workflow_run: { id: 10, repository_id: 123, head_repository_id: 123 } };
+  const select = artifacts => deployedArtifact(path => {
+    assert.equal(path, "actions/runs/10/artifacts?per_page=100");
+    return { artifacts, total_count: artifacts.length };
+  }, deployment, 123);
+  const rerun = { ...valid, name: `production-deployed-${base}-2` };
+  assert.deepEqual(select([rerun, valid]), { sha: base, run: 10, attempt: 1, artifact: 9 });
+  const maps = { ...valid, name: `production-maps-${base}-1`, id: 11 };
+  assert.equal(select([valid, maps]).maps, 11);
+  assert.equal(select([valid, { ...maps, expired: true }]).maps, undefined);
+  assert.equal(select([valid, maps, maps]).maps, undefined);
+  for (const artifacts of [[], [rerun], [valid, valid], [{ ...valid, expired: true }],
+    [{ ...valid, workflow_run: { ...valid.workflow_run, head_repository_id: 321 } }]]) {
+    assert.throws(() => select(artifacts), /No unique/);
+  }
 });
 
 test("CI-only and docs-only main pushes use the same layers as PRs", () => {
@@ -131,7 +147,7 @@ test("rerunning a post-deploy job on an older release cannot regress the resolve
     created_at: "2026-11-22T13:00:00Z", updated_at: "2026-11-22T13:05:00Z",
   };
   const replies = new Map([
-    ["actions/workflows/deploy.yml/runs?branch=main&per_page=20", { workflow_runs: [older, newer] }],
+    ["actions/workflows/deploy.yml/runs?per_page=100&page=1", { workflow_runs: [older, newer] }],
     ["actions/runs/11/attempts/1/jobs?per_page=100", {
       jobs: [{ name: "Deploy to Production VM", steps: [{ name: "Deploy over SSH", conclusion: "success", completed_at: "2026-11-22T13:04:00Z" }] }],
     }],

@@ -1,122 +1,75 @@
 name: Reuse production image
-description: Reuse an ARM64 image already built from the same inputs, stamp it with this commit and record its digest
+description: Verify an immutable confirmed or exact-tree prebuilt image without modifying its config
 inputs:
   service:
     description: Runtime service name
     required: true
   inputs-hash:
-    description: Build-input hash from scripts/ci/image-inputs.mjs
+    description: Main build-input hash
     required: true
-  artifact-suffix:
-    description: Producer attempt suffix for Test artifacts
+  deployment:
+    description: Latest healthy Deploy run, attempt, commit and artifact ID
+    required: true
+  prebuild:
+    description: Verified PR merge revision and image artifact IDs
     default: ""
 outputs:
   reused:
-    description: "true when the image was reused and the digest artifact is uploaded; anything else means build normally"
-    value: ${{ steps.relabel.outputs.reused }}
+    description: True only after a verified digest has been published to this Test attempt
+    value: ${{ steps.upload.outcome == 'success' && steps.upload.outputs.artifact-id != '' }}
 runs:
   using: composite
   steps:
-    # Every step fails open: no usable image or maps means a normal build. Nothing here may fail the release.
-    - name: Set up Docker Buildx
-      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-    - name: Log in to GHCR
-      uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ github.token }}
-
-    - name: Find the image built from the same inputs
-      id: find
-      shell: bash
-      env:
-        INPUTS_HASH: ${{ inputs.inputs-hash }}
-      run: |
-        printf '%s' "$INPUTS_HASH" | grep -Eq '^[0-9a-f]{64}$' || exit 0
-        digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE:inputs-$INPUTS_HASH" 2>/dev/null |
-          python3 -c 'import json,sys; print(json.load(sys.stdin)["digest"])' 2>/dev/null) || { echo "No image for these inputs yet; build."; exit 0; }
-        printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || exit 0
-        # Verify architecture and inputs label match before reusing (prevents mismatched or tampered tags).
-        docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$digest" 2>/dev/null |
-          python3 -c '
-        import json, sys
-        image = json.load(sys.stdin)
-        labels = image.get("config", {}).get("Labels", {})
-        sys.exit(not (image.get("os") == "linux" and image.get("architecture") == "arm64"
-                      and labels.get("dev.duelingdomain.inputs") == sys.argv[1]))
-        ' "$INPUTS_HASH" || { echo "Candidate image metadata does not match inputs hash; build."; exit 0; }
-        echo "digest=$digest" >> "$GITHUB_OUTPUT"
-
-    - name: Find the web source maps of that image
-      id: maps
-      if: inputs.service == 'web' && steps.find.outputs.digest != ''
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-        INPUTS_HASH: ${{ inputs.inputs-hash }}
-      run: |
-        found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=web-maps-$INPUTS_HASH&per_page=5" \
-          --jq '[.artifacts[] | select(.expired == false)][0] | "\(.id) \(.workflow_run.id)"' 2>/dev/null) || exit 0
-        set -- $found
-        printf '%s' "${1:-}" | grep -Eq '^[1-9][0-9]*$' && printf '%s' "${2:-}" | grep -Eq '^[1-9][0-9]*$' || { echo "No source maps kept for these inputs; build."; exit 0; }
-        echo "artifact=$1" >> "$GITHUB_OUTPUT"
-        echo "run=$2" >> "$GITHUB_OUTPUT"
-
-    - name: Download the web source maps of that image
-      id: maps-download
-      if: steps.maps.outputs.artifact != ''
-      continue-on-error: true
+    - name: Download the confirmed deployment
       uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       with:
-        artifact-ids: ${{ steps.maps.outputs.artifact }}
-        # Without merge-multiple a download by id lands in a subfolder, and the relabel step cannot find the files.
-        merge-multiple: true
-        run-id: ${{ steps.maps.outputs.run }}
+        artifact-ids: ${{ fromJSON(inputs.deployment).artifact }}
+        run-id: ${{ fromJSON(inputs.deployment).run }}
         github-token: ${{ github.token }}
-        path: ${{ runner.temp }}/reused-maps
+        merge-multiple: true
+        path: ${{ runner.temp }}/deployed
 
-    - name: Stamp the reused image with this commit
-      id: relabel
-      if: steps.find.outputs.digest != '' && (inputs.service != 'web' || steps.maps-download.outcome == 'success')
+    - name: Select the confirmed digest or a changed service's PR artifact
+      id: select
       shell: bash
       env:
         SERVICE: ${{ inputs.service }}
         INPUTS_HASH: ${{ inputs.inputs-hash }}
-        FOUND_DIGEST: ${{ steps.find.outputs.digest }}
-      run: |
-        set -u
-        out="$RUNNER_TEMP/image-digests"
-        if [ "$SERVICE" = web ]; then
-          maps="$RUNNER_TEMP/reused-maps"
-          [ "$(cat "$maps/image-digest" 2>/dev/null)" = "$FOUND_DIGEST" ] || { echo "Kept maps belong to another image; build."; exit 0; }
-          release=$(cat "$maps/sentry-release")
-          printf '%s' "$release" | grep -Eq '^[0-9a-f]{40}$' && [ -s "$maps/web-sourcemaps.tar.gz" ] || { echo "Kept maps are incomplete; build."; exit 0; }
-        fi
-        # Only the image config changes (revision label), so no layer is rebuilt or pulled.
-        empty=$(mktemp -d)
-        printf 'FROM %s@%s\n' "$IMAGE" "$FOUND_DIGEST" |
-          docker buildx build --platform linux/arm64 --provenance=false --sbom=false --push \
-            --label "org.opencontainers.image.revision=$DEPLOY_COMMIT" --label "dev.duelingdomain.inputs=$INPUTS_HASH" \
-            -t "$IMAGE:$DEPLOY_COMMIT" --metadata-file "$RUNNER_TEMP/relabel.json" -f - "$empty" || { echo "Relabel failed; build."; exit 0; }
-        digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["containerimage.digest"])' "$RUNNER_TEMP/relabel.json" 2>/dev/null) || exit 0
-        printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || exit 0
-        mkdir -p "$out"
-        printf '%s %s\n' "$SERVICE" "$digest" > "$out/$SERVICE.digest"
-        printf '%s %s\n' "$SERVICE" "$INPUTS_HASH" > "$out/$SERVICE.inputs"
-        if [ "$SERVICE" = web ]; then
-          cp "$maps/web-sourcemaps.tar.gz" "$maps/sentry-release" "$out/"
-        fi
-        printf '%s@%s (reused %s)\n' "$IMAGE" "$digest" "$FOUND_DIGEST" >> "$GITHUB_STEP_SUMMARY"
-        echo "reused=true" >> "$GITHUB_OUTPUT"
+        DEPLOYMENT: ${{ inputs.deployment }}
+        PREBUILD: ${{ inputs.prebuild }}
+      run: node scripts/ci/main-image.mjs select
+
+    - name: Download confirmed maps or the exact PR prebuild
+      if: steps.select.outputs.artifact != ''
+      id: candidate
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ steps.select.outputs.artifact }}
+        run-id: ${{ steps.select.outputs.run }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
+        path: ${{ runner.temp }}/candidate
+
+    # Public GHCR packages only need the runner's built-in imagetools.
+    - name: Verify the digest, build revision, inputs and web maps
+      id: verify
+      if: steps.select.outputs.confirmed == 'true' || steps.candidate.outcome == 'success'
+      shell: bash
+      env:
+        SERVICE: ${{ inputs.service }}
+        INPUTS_HASH: ${{ inputs.inputs-hash }}
+        DEPLOYMENT: ${{ inputs.deployment }}
+        PREBUILD: ${{ inputs.prebuild }}
+      run: node scripts/ci/main-image.mjs verify
 
     - name: Upload runtime image digest
-      if: steps.relabel.outputs.reused == 'true'
+      id: upload
+      if: steps.verify.outputs.verified == 'true'
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
-        name: production-image-${{ inputs.service }}-${{ env.DEPLOY_COMMIT }}${{ inputs.artifact-suffix }}
-        path: ${{ runner.temp }}/image-digests/*
+        name: production-image-${{ inputs.service }}-${{ env.DEPLOY_COMMIT }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/reused/*
         if-no-files-found: error
+        compression-level: 0
         retention-days: 1
         overwrite: true

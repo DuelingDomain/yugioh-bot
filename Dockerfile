@@ -31,12 +31,17 @@ COPY . .
 RUN npx turbo run build --filter='!@yugioh-discord-bot/web' \
     && find /app -type f -name '*.map' -delete
 
-# Local Compose builds start with an empty Next cache. Actions overrides this
-# stage with a named docker-image context from the rolling GHCR nextcache tag.
-FROM node:22-bookworm-slim AS nextcache
-RUN mkdir /cache
+# Web only needs shared and vision. Service sources never enter this stage.
+FROM deps AS shared-build
+COPY tsconfig.json ./
+COPY packages/shared packages/shared
+RUN npm run build --workspace=packages/shared && find /app/packages/shared -type f -name '*.map' -delete
 
-FROM build AS web-build
+FROM shared-build AS web-source
+COPY packages/vision packages/vision
+COPY packages/web packages/web
+
+FROM web-source AS web-build
 # Turbo's strict env filter would drop an undeclared Clerk key.
 ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_Y2xlcmsuZXhhbXBsZS5jb20k
 ARG NEXT_PUBLIC_SENTRY_DSN=
@@ -46,13 +51,12 @@ ARG SENTRY_RELEASE=
 ARG SENTRY_ORG=
 ARG SENTRY_PROJECT=
 ARG SENTRY_GENERATE_SOURCEMAPS=0
+ARG SKIP_NEXT_TYPECHECK=0
 # No upload credentials in Test builds. Export exact maps privately, then remove
 # maps and Turbopack data before copying any public runtime/cache content.
-RUN --mount=type=bind,from=nextcache,source=/cache,target=/tmp/nextcache \
-    mkdir -p packages/web/.next/cache \
-    && cp -a /tmp/nextcache/. packages/web/.next/cache/ \
+RUN mkdir -p packages/web/.next/cache \
     && rm -rf packages/web/.next/cache/turbopack \
-    && NEXT_BUILD_FS_CACHE=0 SENTRY_GENERATE_SOURCEMAPS="$SENTRY_GENERATE_SOURCEMAPS" \
+    && SKIP_NEXT_TYPECHECK="$SKIP_NEXT_TYPECHECK" NEXT_BUILD_FS_CACHE=0 SENTRY_GENERATE_SOURCEMAPS="$SENTRY_GENERATE_SOURCEMAPS" \
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" \
     NEXT_PUBLIC_SENTRY_DSN="$NEXT_PUBLIC_SENTRY_DSN" \
     NEXT_PUBLIC_POSTHOG_KEY="$NEXT_PUBLIC_POSTHOG_KEY" \
@@ -72,9 +76,6 @@ RUN --mount=type=bind,from=nextcache,source=/cache,target=/tmp/nextcache \
 # intermediate layers to a public mode=max registry cache.
 FROM scratch AS web-sourcemaps
 COPY --from=web-build /sentry/ /
-
-FROM scratch AS web-cache
-COPY --from=web-build /app/packages/web/.next/cache/ /cache/
 
 FROM build AS runtime-deps
 RUN npm prune --omit=dev --ignore-scripts && npx patch-package --error-on-fail \
@@ -177,7 +178,7 @@ RUN DUEL_DATA_DIR=/opt/duel-engine node packages/duel-server/scripts/verify-depl
 # ── web ──────────────────────────────────────────────────────────────────────
 # Web delegates bridge discovery to the duel host. Filter before COPY so the
 # full tags and duel-only mechanic facts never enter the web runtime layer.
-FROM build AS web-runtime-data
+FROM shared-build AS web-runtime-data
 RUN mkdir /web-effects && cp -a packages/shared/data/effects/. /web-effects/ \
     && rm /web-effects/tags.jsonl.gz /web-effects/bridge-mechanic-facts.json
 
@@ -190,7 +191,10 @@ RUN mkdir /web-effects && cp -a packages/shared/data/effects/. /web-effects/ \
 # on every build while the runtime is unchanged, so deploys do not pull ~41 MB of
 # WASM again. (Copying only /app/vision-code would also write a fresh-mtime /app
 # entry into the layer.) The route hashes contents for its ETags.
-FROM build AS vision-code
+FROM shared-build AS vision-code
+COPY NOTICE ./
+COPY scripts/vision scripts/vision
+COPY packages/vision packages/vision
 RUN mkdir -p /stage/app \
     && VISION_DATA_DIR=/stage/app/vision-code npx tsx scripts/vision/prepare.ts --code-only \
     && test -s /stage/app/vision-code/worker.js && test -s /stage/app/vision-code/ort/ort-wasm-simd-threaded.wasm \
@@ -239,10 +243,10 @@ FROM node:22-bookworm-slim AS web
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=web-build /app/packages/web/.next/standalone ./
-COPY --from=build /app/packages/shared/package*.json packages/shared/
-COPY --from=build /app/packages/shared/dist packages/shared/dist
+COPY --from=web-source /app/packages/shared/package*.json packages/shared/
+COPY --from=web-source /app/packages/shared/dist packages/shared/dist
 COPY --from=web-runtime-data /web-effects packages/shared/data/effects
-COPY --from=build /app/packages/shared/data/staples/usage.json packages/shared/data/staples/usage.json
+COPY --from=web-source /app/packages/shared/data/staples/usage.json packages/shared/data/staples/usage.json
 # Root-owned and read-only to the node user. The vision-assets route reads it first (VISION_CODE_DIR).
 COPY --from=vision-code /stage/app /app
 COPY --from=vision-hybrid /stage/app /app

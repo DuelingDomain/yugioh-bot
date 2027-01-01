@@ -132,33 +132,27 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    Each image has a separate `:buildcache` registry cache. Non-web images use `mode=max`;
    web uses `mode=min` so its source-map build stage cannot enter public intermediate layers.
    Web also keeps a `mode=max` `:depscache` of its `deps` stage (apt, `npm ci`; source maps are deleted there).
-   Web imports a digest-pinned `:nextcache` image and exports only sanitized `.next/cache` after its build.
-   Docker sets `NEXT_BUILD_FS_CACHE=0`, removes inherited Turbopack data before building, and removes
-   and checks for Turbopack folders again before export. Source maps are removed in the same build layer.
-   Test may update this sanitized cache before the Test gate succeeds; it contains no Turbopack folder.
-   Only `unit-web-build` sets `NEXT_BUILD_FS_CACHE=1`. Actions Next/Turbo caches restore on PRs but
-   save only on main pushes. npm download caching starts only when the installed dependency cache misses.
-   A missing Next cache starts with an empty directory. Local Compose builds use the empty fallback
-   stage and still work. npm uses the existing manifest/lockfile dependency layer; no cache mount was
-   added because the Dockerfile has no syntax directive and cache mounts are not exported automatically.
-   Each build records its output digest in a one-day artifact. Production pulls `image@sha256:...`,
-   so a later build of the same SHA cannot change the images selected by this run.
-   Images are identified by their build inputs (`scripts/ci/image-inputs.mjs`: a hash of every tracked file
-   that can reach the image, plus the week number, the baked public build settings and, for duel, the bundle files).
-   A same-repo PR with app changes prebuilds `web`, `bot`, `ws` and `worker` (job `image-prebuild`, never blocking)
-   and tags them `inputs-<hash>`. The separate duel prebuild prepares and verifies the production engine tarball
-   and starts its ARM64 build only when the latest successful main image has no matching input hash. Both duel jobs
-   run outside `CI result`. PR and main hash the verified bundle contents, ignoring the two checkout-derived fields
-   in each multi-core `.SOURCE` file. On main, `production-images` finds the matching tag and stamps the image with the
-   merge commit (`.github/actions/reuse-production-image`, config-only, no layers move); otherwise it builds as before.
-   Reused web images keep their source maps in a 7-day private artifact `web-maps-<hash>`, never in the image.
-   The hash follows `.dockerignore` exactly: only root `*.md` and `packages/<name>/test(s)/` are left out, so nested
-   paths such as `packages/web/app/api/duels/test/` and `packages/vision/src/licenses/*.md` count. It also covers the
-   workflow build inputs (`test.yml`, `prepare-voice-assets.yml`, `domain-core/pins.json`) and the build target.
-   The PR prebuild always builds and overwrites its own `inputs-<hash>` tag, and it never writes the shared
-   `:depscache`, `:buildcache` or `:nextcache` (`write-caches: 'false'`); only main refreshes them.
-   To invalidate every stored image, raise `HASH_VERSION` in `image-inputs.mjs`. The weekly rotation also refreshes base images.
-   The reuse rule never skips tests: the image is stamped only inside the main run that passed Test.
+   Web builds from the dependency stage with shared, vision and web sources. Docker disables
+   the Next filesystem cache and strips maps and Turbopack data. When Test selects the web build,
+   a required job generates route types and checks TypeScript in parallel with image production.
+   Only main skips the duplicate dummy-key Next build. PR prebuilds remain optional.
+   Each main image artifact carries the digest, original build revision and service input hash.
+   Production pulls by digest. A new release SHA can therefore keep an existing image ID.
+   The hash covers tracked build inputs, the target, UTC week, baked settings and the verified duel
+   bundle where applicable. It ignores the checkout tag and deployedBy in the two multi-core sidecars.
+   Raise `HASH_VERSION` in `scripts/ci/image-inputs.mjs` to invalidate stored images.
+
+   Main selects the latest successful VM SSH step by completion time, including manual rollback and
+   earlier attempts of a reporting-only rerun. It reads only the newest entry in that attempt's
+   `production-deployed-<sha>-<attempt>` artifact and checks both the release SHA and attempt.
+   Matching inputs select the exact confirmed digest. No image is relabeled.
+   For changed inputs, an optional same-repository prebuild is eligible only when the trusted PR
+   gate verifies the tested merge tree, deployed parent, final PR head, changed paths and successful
+   Test attempt. The `:production` tag only helps PR jobs avoid unnecessary prebuilds.
+   Both paths check Linux ARM64, the original revision and the input label at the immutable digest.
+   Web also requires the baked Sentry release and matching map archive checksum. Missing or expired
+   evidence, unavailable images and failed checks trigger a regular build. The first release after
+   upgrading the workflow builds all five services. Main always publishes its own attempt artifacts.
    Runtime and cache build steps set `provenance: false` and `sbom: false` to avoid extra attestation manifests.
    All deployment actions are pinned to full commit SHAs, with version comments.
    Deploy workflow concurrency covers manual preparation/builds and all VM deployment work.
@@ -167,11 +161,12 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    See [GitHub workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
    After successful VM health checks, the VM atomically replaces `/var/backups/yugioh-bot/confirmed.json`
    before pruning. The file holds the ten most recently confirmed distinct SHAs, newest first. Each entry
-   includes the deployment attempt, Compose project, exact service digests, Docker IDs and Sentry release. A same-SHA rebuild
+   includes the deployment attempt, Compose project, exact service digests, Docker IDs and web Sentry release.
+   New receipts also store service build revisions and any verified input hashes. A same-SHA rebuild
    replaces its entire entry only on success. Preserve this file when replacing the VM.
    A separate best-effort SCP step retrieves the receipt for retention. A transfer failure leaves the successful
    SSH step visible to baseline selection. Tags can lag until the next successful retention job.
-   Deploy control and confirmation artifacts last one day. Dispatch a fresh run instead of retrying individual
+   Deploy controls last one day. Healthy deployment records and separately uploaded web maps last seven days. Dispatch a fresh run instead of retrying individual
    Deploy jobs across attempts.
 4. The workflow SSHes into the VM and fetches the exact commit checked out on the runner. It also
    fetches `origin main` and checks that the deploy commit is an ancestor of `FETCH_HEAD` before preflight.
@@ -215,8 +210,7 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    After preflight, the helper checks free space on Docker's disk. It requires at least **6 GiB free**
    before the first pull. Low or unreadable space stops the deploy without downloading layers.
    The VM resolves each digest locally or pulls it with `--platform=linux/arm64`. It checks
-   the platform and build revision. Reused images can have an earlier revision when the input
-   label matches main’s recomputed hash. Every rollback uses the exact digest list and Sentry release from
+   the platform and exact recorded build revision along with the input label on hashed builds. Every rollback uses the exact digest list and Sentry release from
    the VM receipt. No tag or revision label can authorize a rollback. Packages must be public.
    A failed pull leaves the checkout, local `:latest`/`:prev` tags and running services unchanged.
    To save time, the workflow starts `production-images.sh warm` in the background right after it uploads the
@@ -253,8 +247,8 @@ Deploy jobs run in the `production` GitHub Environment and require these GitHub 
    The workflow hashes the resolved service configuration into a container label, including the Caddyfile
    for Caddy. The restart plan compares that label, actual environment, running state, restart count and
    Docker image ID. Application IDs must match both the target digest and the previous confirmation.
-   Rollback, missing image metadata or a changed duel service takes the full path. A Sentry release change
-   affects all services that consume that variable, including duel. Otherwise only changed services restart.
+   Rollback, missing input metadata or a changed duel service takes the full path. Otherwise only
+   changed services restart. A web-only release leaves the duel revision and environment unchanged.
    Bare environment names match unset values. An explicit empty string remains distinct.
    A partial deployment to a target without the optional bot stops and removes the old bot in this
    Compose project. A running surplus bot blocks confirmation.
@@ -582,7 +576,19 @@ Setup order. Do the flags last, because only that step exposes the feature.
    - Copies of `worker.js`, `NOTICE` and `ort/` that the earlier procedure left in `data/vision` do no harm, because the image copy wins. Keep them while you may still roll back to an image from before the `vision-code` stage, which reads only the volume.
 6. Start LiveKit (a change to `services/livekit/livekit.prod.yaml` needs a restart of it): `docker compose --env-file /opt/yugioh-bot/.env -f services/livekit/docker-compose.prod.yml up -d`, then read its logs for the node IP. Do not run `config` on this file in a shared log, because it prints the secret.
 7. Set `RTC_DOMAIN=rtc.<domain>` after the DNS record works, then run `docker compose -f docker-compose.yml up -d --no-build --no-deps --force-recreate caddy`. Check: `docker compose -f docker-compose.yml exec caddy wget -qO- http://host.docker.internal:7880` prints `OK`. From a PC: `curl -s https://rtc.<domain>` prints `OK`, `nc -vz <VM IP> 7881` connects, and `nc -vz -w3 <VM IP> 7880` fails.
-8. Set `REMOTE_DUELS=1`, then run `SENTRY_RELEASE=$(cat data/production-image-commit) docker compose -f docker-compose.yml up -d --no-build --no-deps web ws`. Do not use `restart`: it does not read new environment values.
+8. Set `REMOTE_DUELS=1`. Recreate web and ws separately so each reads the new environment and keeps its own Sentry release.
+
+   ```sh
+   for service in web ws; do
+     release=$(python3 -c '
+   import json, sys
+   current = json.load(open("/var/backups/yugioh-bot/confirmed.json"))[0]
+   print(current.get("revisions", {}).get(sys.argv[1], current["sentry"]))
+   ' "$service") || exit 1
+     SENTRY_RELEASE="$release" docker compose -f docker-compose.yml up -d --no-build --no-deps "$service" || exit 1
+   done
+   ```
+
 9. Browser, listed user: on a table `crossOriginIsolated` is `true`, `/dev/vision-assets/worker.js` returns 200 and the session stays. Browser, other user: `/duels/remote` and `/dev/vision-assets/worker.js` return 404, and the admin console has no Vision view.
 
 Without TURN, a network that allows only ports 80 and 443 has no video and no card reading for that seat; manual play stays open. Each player can check this with `nc -vz <VM IP> 7881` before a test. Use the IP: with the proxy on, the name does not reach port 7881.
@@ -1009,9 +1015,9 @@ Recovery bypasses the waitlist only for a server-proven Discord ID already in `u
 
 Create the web and server projects in the Sentry EU region. Keep DSNs empty until those projects are ready; empty values use console reporting. Set `SENTRY_DSN` and `SENTRY_ENVIRONMENT` in the protected VM `.env`. Web, ws, duel and worker receive these values through Compose; an independently run bot uses the same server setup.
 
-Set repository variables `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_ORG` and `SENTRY_PROJECT` for source-map uploads. `SENTRY_PROJECT` accepts a comma-separated list; include the projects used by both the web server DSN and browser DSN when they differ. Set `SENTRY_AUTH_TOKEN` as a **production environment secret** with source-map upload access. Test and manual image builds receive no upload token and create no Sentry release. The web build generates exact maps with debug IDs, exports them locally to its one-day image-digest artifact, then removes all maps from application files. This repository is public; its Actions artifacts, including these source maps, are downloadable. Public web build caches use `mode=min`; `:nextcache` excludes maps and Turbopack data. After Test succeeds and VM health checks pass, Deploy transfers those exact maps through its healthy-deployment artifact. The `report-release` job uses the locked Sentry CLI to upload them, create/finalize the release and record its production deployment. Only that upload step receives `SENTRY_AUTH_TOKEN`; the token never enters a Docker build, VM or runtime environment. A reporting failure does not undo health checks or prevent the separate retain job from protecting healthy images. Older manual refs without source-map export skip map upload and Next cache publication.
+Set repository variables `NEXT_PUBLIC_SENTRY_DSN`, `SENTRY_ORG` and `SENTRY_PROJECT` for source-map uploads. `SENTRY_PROJECT` accepts a comma-separated list; include the projects used by both the web server DSN and browser DSN when they differ. Set `SENTRY_AUTH_TOKEN` as a **production environment secret** with source-map upload access. Test and manual image builds receive no upload token and create no Sentry release. The web build generates exact maps with debug IDs, exports them locally to its one-day image-digest artifact, then removes all maps from application files. This repository is public; its Actions artifacts, including these source maps, are downloadable. Public web build caches use `mode=min`. After VM health checks pass, Deploy publishes the exact maps in `production-maps-<sha>-<attempt>`. The small deployment record binds the map checksum to the web digest and release. The `report-release` job uses the locked Sentry CLI to upload them, create/finalize the release and record its production deployment. Only that upload step receives `SENTRY_AUTH_TOKEN`; the token never enters a Docker build, VM or runtime environment. A reporting failure does not undo health checks or prevent the separate retain job from protecting healthy images. Older manual refs without source-map export skip map upload.
 
-The production workflow sets `SENTRY_RELEASE` to the checked-out deploy SHA for the web build and every service. Application source maps are excluded from the Docker context. Dependency installation, non-web compilation and the web build each delete map files in the same Docker step that creates them, before any layer or public build cache is exported. Image builds have no upload token to persist. Browser reports use the exact public `/monitoring` tunnel. Reporting uses `sendDefaultPii: false`, a 0.05 trace sample rate and no replay; only application user IDs belong in identity. Request bodies, cookies, credentials and personal fields are redacted before sending.
+The production workflow sets each service’s `SENTRY_RELEASE` to its own build revision before hashing the resolved Compose configuration. Legacy rollback receipts retain their single shared release. Web reports and uploaded maps always use the revision baked into the web image. Application source maps are excluded from the Docker context. Dependency installation, non-web compilation and the web build each delete map files in the same Docker step that creates them, before any layer or public build cache is exported. Image builds have no upload token to persist. Browser reports use the exact public `/monitoring` tunnel. Reporting uses `sendDefaultPii: false`, a 0.05 trace sample rate and no replay; only application user IDs belong in identity. Request bodies, cookies, credentials and personal fields are redacted before sending.
 
 After deployment, check that the services start and drain normally. Confirm an unexpected error arrives in the configured EU project with the deployed release and readable web stack frames. Remote delivery and source-map upload require the owner's project configuration and cannot be checked with empty DSNs.
 
