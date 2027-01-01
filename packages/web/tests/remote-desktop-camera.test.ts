@@ -41,7 +41,7 @@ function activityTable(instance: string) {
   state.db!.prepare("insert into remote_instance_members(table_id,user_id,last_seen_at) select id,101,? from remote_tables where slug=?").run(Date.now(), slug);
   return slug;
 }
-const json = (path: string, method: string, body?: unknown) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+const json = (path: string, method: string, body?: unknown, headers?: Record<string, string>) => new Request(`http://localhost${path}`, { method, headers: { "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
 const ctx = (slug: string) => ({ params: Promise.resolve({ slug }) });
 
 it("a 2-minute desktop link connects with no code, works once, and a remembered PC joins the next table until it is forgotten", async () => {
@@ -59,6 +59,12 @@ it("a 2-minute desktop link connects with no code, works once, and a remembered 
   const redeem = (slug: string, body: Record<string, string>) => connect(json(`/api/remote/${slug}/phone/connect`, "POST", body), ctx(slug));
   // The page first shows whose seat and which table; the preview does not use up the link.
   expect(await (await redeem(first, { preview: link.token })).json()).toEqual({ table: first, seat: 0, name: "Yugi", kind: "desktop", trusted: false, recorded: false, duelcamThemes: true });
+  // The phone page does not take a webcam link; the link stays unused for the webcam page.
+  for (const body of [{ preview: link.token }, { pair: link.token }]) {
+    const refused = await connect(json(`/api/remote/${first}/phone/connect`, "POST", body, { "x-camera-page": "phone" }), ctx(first));
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).code).toBe("CAMERA_LINK_DESKTOP");
+  }
   const joined = await redeem(first, { pair: link.token });
   expect(joined.status).toBe(200);
   const camera = await joined.json();
@@ -157,25 +163,29 @@ it("forgetting a PC waits for the relay recheck of a camera link that was replac
     if (new URL(url).pathname !== "/internal/remote/video-revoked") return new Response(null, { status: 204 });
     const { slug } = JSON.parse(init.body);
     asked.push(slug);
-    await new Promise(resolve => setTimeout(resolve, 100)); // A slow relay.
+    await new Promise(resolve => setTimeout(resolve, 500)); // A slow relay.
     answered.push(slug);
     return new Response(null, { status: 204 });
   });
-  await pc.replace(); // The old camera is revoked; its cleanup runs on after this reply.
+  state.slowRemoval = 500;
+  const replaced = pc.replace(); // The old camera is revoked; its cleanup is on its way.
+  await vi.waitFor(() => expect(asked).toEqual([pc.slug]), { interval: 5 });
   expect(answered).toEqual([]);
   await forgetPcs(json("/api/remote/camera-devices", "DELETE"));
   expect(answered).toEqual([pc.slug]);
   // One cleanup for the one pair: Forget joined the work that was running.
   expect(asked).toEqual([pc.slug]);
   expect(state.removals).toBe(1);
+  await replaced;
 }, 20_000);
 
 /** The ws relay as the web app sees it: `down` answers 503, and every other answer is recorded. */
 function relay() {
-  const ws = { down: 0, answered: [] as string[] };
+  const ws = { down: 0, older: false, answered: [] as string[] };
   vi.stubEnv("WS_INTERNAL_URL", "http://ws.test");
   vi.stubGlobal("fetch", async (url: string, init: { body: string }) => {
     if (new URL(url).pathname !== "/internal/remote/video-revoked") return new Response(null, { status: 204 });
+    if (ws.older) return new Response("Not found", { status: 404 }); // A ws server from before this endpoint.
     if (ws.down > 0) { ws.down--; return new Response("down", { status: 503 }); }
     ws.answered.push(JSON.parse(init.body).slug);
     return new Response(null, { status: 204 });
@@ -203,6 +213,26 @@ it("Revoke answers success only after the relay confirmed it, also when an earli
   expect((await revoke()).status).toBe(200);
   expect(ws.answered).toContain(pc.slug);
 
+  // A new link over a live camera asks the same way and warns; the retry has its own route and keeps the new link.
+  const { POST: retry } = await import("../app/api/remote/[slug]/phone/confirm-removal/route");
+  const again = () => retry(json(`/api/remote/${pc.slug}/phone/confirm-removal`, "POST", {}), ctx(pc.slug));
+  const roster = async () => (await phone.GET(json(`/api/remote/${pc.slug}/phone`, "GET"), ctx(pc.slug))).json();
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  ws.down = 99;
+  expect(await (await pc.replace()).json()).toMatchObject({ token: expect.any(String), earlierCamera: "unconfirmed" });
+  expect((await roster()).unremoved).toMatchObject([{ slug: pc.slug }]);
+  expect((await again()).status).toBe(503);
+  ws.down = 0;
+  expect((await again()).status).toBe(200);
+  expect(await roster()).toMatchObject({ phones: [{ paired: false }] });
+  expect((await roster()).unremoved).toBeUndefined();
+
+  // An older ws server has no recheck: the same answer as before that endpoint.
+  await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
+  ws.older = true;
+  expect((await revoke()).status).toBe(200);
+  ws.older = false;
+
   // A video server that stalls holds the answer for 5 seconds at most; the removal goes on and clears its row.
   await pc.redeem(pc.slug, (await (await pc.replace()).json()).token);
   state.slowRemoval = 6_500;
@@ -225,6 +255,10 @@ it("Stop does not depend on another table's cleanup, and a repeat succeeds", asy
   const stop = () => device(json("/api/remote/camera-device", "POST", { action: "stop", device: camera.device }));
   expect((await stop()).status).toBe(200);
   expect((await stop()).status).toBe(200);
+  // The removal that still waits belongs to the first table: at the second one it is a warning that names the first.
+  const unremoved = async (slug: string) => (await (await phone.GET(json(`/api/remote/${slug}/phone`, "GET"), ctx(slug))).json()).unremoved;
+  expect(await unremoved(second)).toMatchObject([{ slug: pc.slug }]);
+  expect(await unremoved(pc.slug)).toMatchObject([{ slug: pc.slug }]);
   expect(state.db!.prepare("select cleanup_pending from remote_phone_pairs where slug=? and used_at is not null").pluck().all(pc.slug)).toEqual([1]);
 }, 20_000);
 

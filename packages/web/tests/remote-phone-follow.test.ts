@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { migrate } from "@yugidraft/shared/db";
-import { createRemoteDuelService } from "@yugidraft/shared/services";
+import { createRemoteDuelService, phonePairMayPublish } from "@yugidraft/shared/services";
 import { seedIdentity } from "../../shared/tests/helpers/identity";
 
 const state = vi.hoisted(() => ({ db: null as Database.Database | null, auth: vi.fn(), whileRoom: null as null | (() => Promise<unknown>), failRoom: "" }));
@@ -70,6 +70,18 @@ async function harness() {
 it("the owner's phone follows its player to the next table after a match, until revoke, leave or 10 minutes; others cannot pair", async () => {
   const { phone, remote, post, issue, table, end, nextTable, pairAt, paired } = await harness();
   const { GET: readRoom } = await import("../app/api/remote/[slug]/route");
+
+  // The ws server can start before web: its check works on the older table, and the shared migration adds the columns.
+  const older = table();
+  state.db!.exec(`ALTER TABLE remote_phone_pairs ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone';
+    CREATE TABLE remote_phone_modes (slug TEXT NOT NULL,user_id INTEGER NOT NULL,seat INTEGER NOT NULL,mode TEXT NOT NULL,PRIMARY KEY(slug,user_id));`);
+  state.db!.prepare("insert into remote_phone_pairs(id,slug,guild_id,user_id,seat,code_hash,expires_at,used_at,device_expires_at) values('older',?,?,101,0,'x',0,1,?)")
+    .run(older, GUILD, Date.now() + 60_000);
+  expect(phonePairMayPublish(state.db!, "older")).toBe(true);
+  migrate(state.db!);
+  expect(state.db!.prepare("select name from pragma_table_info('remote_phone_pairs') where name in ('follow_of','consent_slug','unconfirmed')").all()).toHaveLength(3);
+  expect(phonePairMayPublish(state.db!, "older")).toBe(true);
+  state.db!.exec("delete from remote_phone_pairs");
 
   // Only the owner list: another seated player gets no button and no link.
   signIn(202);

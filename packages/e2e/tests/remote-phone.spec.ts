@@ -226,7 +226,7 @@ test("the owner's phone is the table camera: gate, duel, lost and back, rematch 
       await expect(unconfirmed).toBeVisible({ timeout: 60_000 });
       await expect(a.getByTestId("lobby-phone-unpair")).toBeVisible();
       await shot(a, "9b-lobby-revoke-unconfirmed");
-      const again = a.waitForResponse(response => response.url().includes("/phone?pending=1"), { timeout: 30_000 });
+      const again = a.waitForResponse(response => response.url().endsWith("/phone/confirm-removal"), { timeout: 30_000 });
       await retry.click();
       expect((await again).status()).toBe(503);
       await expect(unconfirmed).toBeVisible();

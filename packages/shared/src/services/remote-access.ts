@@ -39,8 +39,10 @@ export function remoteSeatQuit(db: Database.Database, stateJson: string, seat: n
  */
 export function phonePairMayPublish(db: Database.Database, pairId: string, now = Date.now()): boolean {
   try {
+    // A pair table that nothing has upgraded yet has no follow columns, and so no follows.
+    const follows = (db.prepare("pragma table_info(remote_phone_pairs)").all() as { name: string }[]).some(c => c.name === "consent_slug");
     const p = db.prepare(`select p.user_id as userId, p.seat as seat, p.kind as kind, m.mode as mode, t.state_json as state,
-      p.follow_of is null or p.consent_slug is p.slug as consented from remote_phone_pairs p
+      ${follows ? "p.follow_of is null or p.consent_slug is p.slug" : "1"} as consented from remote_phone_pairs p
       join remote_tables t on t.slug=p.slug and t.guild_id=p.guild_id
       join remote_seats s on s.table_id=t.id and s.user_id=p.user_id and s.seat=p.seat
       left join remote_phone_modes m on m.slug=p.slug and m.user_id=p.user_id

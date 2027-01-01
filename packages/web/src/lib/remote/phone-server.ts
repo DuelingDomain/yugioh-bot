@@ -144,7 +144,9 @@ async function notifyVideoRevoked(slug: string, guildId: string): Promise<boolea
   const result = await signedTransport({ url, secret: key, purpose: "ws-broadcast", timeoutMs: RELAY_TIMEOUT_MS })
     .post("/internal/remote/video-revoked", JSON.stringify({ slug, guildId }));
   if (!result.ok) log("warn", "Remote video relay recheck unavailable", { status: result.status });
-  return result.ok;
+  // 404: a ws server from before this endpoint (web deployed first, or ws rolled back). As there, its heartbeat closes
+  // a revoked camera, so this is not an unconfirmed removal.
+  return result.ok || result.status === 404;
 }
 /** Steps in progress per pair, shared by every module instance of this web process (routes and the cleanup loop). */
 const running: Map<string, Promise<unknown>> = ((globalThis as { [runningKey]?: Map<string, Promise<unknown>> })[runningKey] ??= new Map());
@@ -251,27 +253,39 @@ const seatPairs = (userId: number, slug: string) => database().prepare(`WITH REC
  * pairs that an earlier request revoked. Other pending pairs of the player are only started; the cleanup loop retries them.
  */
 async function finishRevoke(userId: number, mine: Pair[]) {
+  remoteAssert(await confirmRevoked(userId, mine), "The camera is revoked, but the video server did not confirm it yet. Try again.", 503, "PHONE_REVOKE_UNCONFIRMED");
+}
+/** False: not confirmed within the limit. The rows stay marked `unconfirmed`, so the player keeps a warning. */
+async function confirmRevoked(userId: number, mine: Pair[]) {
   const mark = database().prepare("UPDATE remote_phone_pairs SET unconfirmed=1 WHERE id=? AND cleanup_pending=1");
   for (const p of mine) mark.run(p.id);
   const pending = database().prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1").all(userId) as Pair[];
   for (const p of pending) if (!mine.some(own => own.id === p.id)) void cleanupPair(p).catch(error => report(error, { tags: { operation: "phone-cleanup" } }));
   // At the limit the answer is "not confirmed"; the steps that still run go on and clear their own rows.
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const confirmed = await Promise.race([
+  return Promise.race([
     Promise.all(mine.map(confirmPair)).then(results => results.every(Boolean)),
     new Promise<false>(resolve => { timer = setTimeout(resolve, CONFIRM_LIMIT_MS, false); }),
   ]).finally(() => clearTimeout(timer));
-  remoteAssert(confirmed, "The camera is revoked, but the video server did not confirm it yet. Try again.", 503, "PHONE_REVOKE_UNCONFIRMED");
 }
-const unconfirmedPairs = (userId: number) => database()
-  .prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1 AND unconfirmed=1").all(userId) as Pair[];
-/** Cameras that the user removed and the video servers have not confirmed yet. A reloaded PC reads them here. */
-export function unremovedPhones(userId: number, seat: number) {
-  return unconfirmedPairs(userId).map(p => ({ id: p.id, seat, userId, paired: !!p.used_at, mode: p.mode, expiresAt: p.expires_at, kind: p.kind ?? "phone" }));
+/** The unconfirmed removals of this table's camera (its follow chain). Another table's camera is never in it. */
+const unconfirmedPairs = (userId: number, slug: string) => seatPairs(userId, slug).filter(p => p.unconfirmed);
+/**
+ * Cameras that the user removed and the video servers have not confirmed yet. A reloaded PC reads them here. `slug` says
+ * which table a row belongs to: this table for its own follow chain, else the other table, where it is only a warning.
+ */
+export function unremovedPhones(userId: number, slug: string, seat: number) {
+  const here = new Set(unconfirmedPairs(userId, slug).map(p => p.id));
+  const all = database().prepare("SELECT * FROM remote_phone_pairs WHERE user_id=? AND cleanup_pending=1 AND unconfirmed=1").all(userId) as Pair[];
+  return all.map(p => ({ id: p.id, slug: here.has(p.id) ? slug : p.slug, seat: here.has(p.id) ? seat : p.seat, userId,
+    paired: !!p.used_at, mode: p.mode, expiresAt: p.expires_at, kind: p.kind ?? "phone" }));
 }
-/** The retry of an unconfirmed removal: it asks the video servers again and revokes nothing new. */
-export async function confirmRemoval(userId: number) {
-  await finishRevoke(userId, unconfirmedPairs(userId));
+/**
+ * The retry of an unconfirmed removal: it asks the video servers again and revokes nothing new. The answer is about this
+ * table's camera; the removals of other tables are started again and do not change it.
+ */
+export async function confirmRemoval(userId: number, slug: string) {
+  await finishRevoke(userId, unconfirmedPairs(userId, slug));
 }
 /** The database part of a revoke; the caller holds the transaction. `phoneOnly`: a webcam companion stays. */
 function revokeSeatPhones(db: ReturnType<typeof database>, slug: string, userId: number, phoneOnly = false) {
@@ -298,7 +312,11 @@ const isDiscordTable = (slug: string) => !!database().prepare("SELECT 1 FROM rem
 export async function issuePhone(room: RemoteRoom, userId: number, options: IssueOptions = {}) {
   const pair = insertPair(room, userId, options);
   startCleanup(room.slug);
-  return pair;
+  return { ...pair, ...await replacedCamera(userId, room.slug) };
+}
+/** A new link can replace a camera: the same confirmation as Revoke. The link is given either way, with this warning. */
+async function replacedCamera(userId: number, slug: string): Promise<{ earlierCamera?: "unconfirmed" }> {
+  return await confirmRevoked(userId, seatPairs(userId, slug)) ? {} : { earlierCamera: "unconfirmed" };
 }
 type IssueOptions = { kind?: PairKind; deviceId?: string; allowDesktop?: boolean; follow?: { of: string; until: number; deviceExpiresAt: number } };
 /** The database part of `issuePhone`, with no `await`, so that a caller can hold one transaction around its checks and this. */
@@ -448,8 +466,12 @@ export function limitPhoneAttempts(request: Request, slug: string) {
   const row = db.prepare("SELECT count FROM remote_phone_attempts WHERE bucket=?").get(bucket) as { count:number };
   remoteAssert(row.count <= 30, "Wait before trying another pairing code", 429, "PHONE_RATE_LIMIT");
 }
+/** The phone page says what it is (header `x-camera-page: phone`): a webcam companion link does not open there. */
+function assertPageKind(p: Pair, phonePage: boolean) {
+  remoteAssert(!phonePage || p.kind !== "desktop", "This link opens the webcam page, not the phone page.", 409, "CAMERA_LINK_DESKTOP");
+}
 /** Returns null when the pair's owner is not on a rollout list; the phone has no session, so the check uses the stored owner. */
-export async function connectPhone(slug: string, body: Record<string, unknown>) {
+export async function connectPhone(slug: string, body: Record<string, unknown>, phonePage = false) {
   const db = database(); const now = Date.now(); let p: Pair | undefined;
   const device = typeof body.device === "string" ? verifyRemotePhoneToken("device",body.device,secret()) : null;
   if (device) {
@@ -457,6 +479,7 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
     if (!p || p.slug !== slug || JSON.stringify(claimsFor(p,p.device_expires_at)) !== JSON.stringify(device)) return invalid();
     if (!isRemoteDuelAccount(db, p.user_id) || phoneRefused(db, p)) return null;
     if (!phonePairMayPublish(db, p.id, now)) return invalid();
+    assertPageKind(p, phonePage);
   } else {
     const link = typeof body.pair === "string" ? linkClaims(body.pair) : null;
     // The checks and the redemption are one write transaction: a Revoke or a camera choice comes before or after, never between.
@@ -468,6 +491,7 @@ export async function connectPhone(slug: string, body: Record<string, unknown>) 
       if (!isRemoteDuelAccount(db, p.user_id) || phoneRefused(db, p)) return null;
       if (!phonePairMayPublish(db, p.id, now)) return invalid();
       assertFollowPair(db, p, now);
+      assertPageKind(p, phonePage); // Before the link is used, so the webcam page can still use it.
       const result = db.prepare("UPDATE remote_phone_pairs SET used_at=? WHERE id=? AND used_at IS NULL AND revoked=0 AND expires_at>?").run(now,p.id,now);
       if (result.changes !== 1) return invalid();
       const tableRow = db.prepare("SELECT source, discord_instance_id FROM remote_tables WHERE slug=?").get(slug) as { source?: string; discord_instance_id?: string | null } | undefined;
@@ -587,7 +611,7 @@ function revokeDevicePairs(db: ReturnType<typeof database>, ids: string[]) {
   if (!ids.length) return [];
   const marks = ids.map(() => "?").join(",");
   const slugs = (db.prepare(`SELECT DISTINCT slug FROM remote_phone_pairs WHERE device_id IN (${marks}) AND revoked=0`).all(...ids) as { slug: string }[]).map(r => r.slug);
-  db.prepare(`UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END WHERE device_id IN (${marks}) AND revoked=0`).run(...ids);
+  db.prepare(`UPDATE remote_phone_pairs SET revoked=1,cleanup_pending=CASE WHEN used_at IS NULL THEN 0 ELSE 1 END,unconfirmed=1 WHERE device_id IN (${marks}) AND revoked=0`).run(...ids);
   return slugs;
 }
 /** The signed-in owner of a remembered PC, or an error. Expired and revoked credentials look the same. */
@@ -623,7 +647,7 @@ export async function rememberCameraDevice(deviceToken: unknown, label: unknown)
   dropped.forEach(startCleanup); // The new credential reaches its PC also when the video server is down.
   return { credential: `${CAMERA_DEVICE_PREFIX}${id}.${key}`, id, label: name, expiresAt: now + CAMERA_DEVICE_TTL_MS };
 }
-export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number };
+export type CameraClaim = { state: "idle" } | { state: "connected" | "busy"; slug: string } | { state: "pair"; slug: string; token: string; expiresAt: number; earlierCamera?: "unconfirmed" };
 /** A remembered PC counts as open while it asks; it asks every 1.5 to 3 s and writes at most every 10 s. Server time only. */
 const DEVICE_OPEN_MS = 20_000;
 const hasTable = (db: ReturnType<typeof database>, name: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
@@ -720,7 +744,7 @@ async function offerSeatCamera(db: ReturnType<typeof database>, target: { slug: 
   if (pair === "busy") return { state: "busy", slug };
   if (pair === "idle") return { state: "idle" };
   startCleanup(slug);
-  return { state: "pair", slug, token: pair.token, expiresAt: pair.expiresAt };
+  return { state: "pair", slug, token: pair.token, expiresAt: pair.expiresAt, ...await replacedCamera(userId, slug) };
 }
 /**
  * The open companion tab follows its player to another table, also without "Remember this PC". Its only proof is the device
@@ -777,7 +801,7 @@ export async function startCameraDevice(credential: unknown): Promise<CameraClai
  * `recorded`: this camera picture may be recorded. True when the server switches could record the table now or later; a
  * Discord check-in does not prove that the same player records nothing on the website.
  */
-export function previewPair(slug: string, token: unknown, credential?: unknown) {
+export function previewPair(slug: string, token: unknown, credential?: unknown, phonePage = false) {
   const link = typeof token === "string" ? linkClaims(token) : null;
   const claims = link?.claims;
   const db = database();
@@ -786,6 +810,7 @@ export function previewPair(slug: string, token: unknown, credential?: unknown) 
     || !!p.follow_of !== link!.follow || phoneRefused(db, p) || !phonePairMayPublish(db, p.id)) return invalid();
   const room = member(p); if (!room) throw new Error("unreachable");
   assertFollowPair(db, p);
+  assertPageKind(p, phonePage);
   let trusted = false;
   if (credential !== undefined && cameraDevicesEnabled()) { try { trusted = deviceFor(credential).user_id === p.user_id; } catch { trusted = false; } }
   return { table: p.slug, seat: p.seat, name: room.seats.find(s => s.seat === p.seat)?.displayName ?? "A player", kind: p.kind ?? "phone", trusted, recorded: room.recordingEnabled === true || isRemoteRecordingPossible(), ...themeAccess(p.user_id) };
