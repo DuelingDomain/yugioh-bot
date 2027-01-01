@@ -1,22 +1,22 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 
 const media = vi.hoisted(() => ({ options: undefined as unknown, state: "connected", events: {} as Record<string, () => void>, sending: () => undefined as void,
-  joins: undefined as undefined | (() => Promise<void>), leaves: undefined as undefined | (() => Promise<void>), publish: async (_copy?: unknown) => undefined as void, others: new Map<string, { identity: string }>() }));
+  joins: undefined as undefined | (() => Promise<void>), connects: 0, publication: undefined as object | undefined, unpublish: async () => undefined as void, leaves: undefined as undefined | (() => Promise<void>), publish: async (_copy?: unknown) => undefined as void, others: new Map<string, { identity: string }>() }));
 vi.mock("livekit-client", () => ({
   Room: class {
     remoteParticipants = media.others;
     constructor(options: unknown) { media.options = options; }
     get state() { return media.state; }
     on(event: string, handler: () => void) { media.events[event] = handler; return this; }
-    async connect() { media.sending(); await media.joins?.(); media.state = "connected"; }
+    async connect() { media.connects++; media.sending(); await media.joins?.(); media.state = "connected"; }
     async disconnect() { await media.leaves?.(); media.state = "disconnected"; }
-    localParticipant = { publishTrack: (copy: unknown) => media.publish(copy), unpublishTrack: async () => undefined, getTrackPublication: () => undefined, publishData: async () => undefined };
+    localParticipant = { publishTrack: (copy: unknown) => media.publish(copy), unpublishTrack: () => media.unpublish(), getTrackPublication: () => media.publication, publishData: async () => undefined };
   },
   LocalVideoTrack: class { constructor(public mediaStreamTrack: MediaStreamTrack, _constraints?: unknown, public isUserProvided?: boolean) {} stop() { this.mediaStreamTrack.stop(); } },
-  RoomEvent: new Proxy({}, { get: (_, key) => String(key) }), ConnectionState: { Connected: "connected", Disconnected: "disconnected" }, Track: { Source: { Camera: "camera" } },
+  DisconnectReason: { DUPLICATE_IDENTITY: 2 }, RoomEvent: new Proxy({}, { get: (_, key) => String(key) }), ConnectionState: { Connected: "connected", Disconnected: "disconnected" }, Track: { Source: { Camera: "camera" } },
   VideoPreset: class {}, VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
 }));
 vi.mock("@/lib/remote/keep-alive", () => ({ holdWebLock: () => () => undefined, workerInterval: () => () => undefined }));
@@ -34,7 +34,7 @@ let answer: (url: string, body: Record<string, unknown>) => Response;
 const credentials = (device: string) => Response.json({ url: "ws://local", token: "t", device, userId: 1, seat: 0, guildId: "g", id: "p" });
 
 beforeEach(() => {
-  media.state = "connected"; media.sending = () => undefined; media.joins = undefined; media.leaves = undefined; media.publish = async () => undefined; media.others.clear(); requests.length = 0;
+  media.state = "connected"; media.sending = () => undefined; media.joins = undefined; media.leaves = undefined; media.publish = async () => undefined; media.connects = 0; media.publication = undefined; media.unpublish = async () => undefined; media.others.clear(); requests.length = 0;
   copies.length = 0;
   track = { contentHint: "", readyState: "live", muted: false, getSettings: () => ({ width: 1920, height: 1080 }), stop: vi.fn(),
     clone: () => { const copy = { contentHint: "", readyState: "live", muted: false, stop: vi.fn() }; copies.push(copy); return copy; } };
@@ -50,7 +50,7 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear(); location.hash = ""; });
+afterEach(() => { cleanup(); history.replaceState(null, "", "/"); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear(); location.hash = ""; });
 
 it("reads the link from the fragment and says who sees the video and that it is recorded, before Start", async () => {
   history.replaceState(null, "", "/duels/remote/mat/cam#pair=abc");
@@ -309,4 +309,126 @@ it("starts an ended camera again for the preview, the relay and LiveKit at once,
   expect(getUserMedia).toHaveBeenCalledTimes(2);
   expect(camera.getSnapshot().stream).toBeNull();
   camera.dispose();
+});
+
+/**
+ * One session, many orders. Each row brings the camera into a hard order of events; some end the session themselves, the rest
+ * end with Stop. After the end nothing may open a camera, publish or ask the server, whatever arrives late.
+ */
+type Fake = ReturnType<typeof fakeCamera>;
+function fakeCamera() {
+  const ends: (() => void)[] = [];
+  const camera = { contentHint: "", readyState: "live", muted: false, getSettings: () => ({}), stop: vi.fn(() => { camera.readyState = "ended"; }),
+    clone: () => ({ ...camera, stop: vi.fn() }), addEventListener: (_: string, listener: () => void) => { ends.push(listener); },
+    end: () => { camera.readyState = "ended"; ends.forEach(listener => listener()); } };
+  return camera;
+}
+const busy = () => Object.assign(new Error("Could not start video source"), { name: "NotReadableError" });
+const pass = (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000);
+const relays: { onclose?: (event: { code: number }) => void }[] = [];
+let relayUp = true;
+class Relay {
+  readyState = 1; onopen?: () => void; onmessage?: (event: { data: string }) => void; onclose?: (event: { code: number }) => void;
+  constructor() { relays.push(this); setTimeout(() => { if (relayUp) this.onopen?.(); }); }
+  send(data: unknown) { if (typeof data === "string") setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: "auth", ok: true }) })); }
+  close() {}
+}
+type Order = { opened: Fake[]; publish: Mock<(_copy?: unknown) => Promise<void>>; grant: () => Promise<MediaStream>; release: (() => void)[] };
+type Row = { name: string; desktop?: boolean; ends?: boolean; run: (camera: PhoneCamera, order: Order) => Promise<void> };
+const rows: Row[] = [
+  { name: "the relay replaces the phone", ends: true, async run(camera) {
+    await camera.connect("pair"); await pass(1);
+    relays.at(-1)!.onclose!({ code: 4409 }); await pass(1);
+    expect(camera.getSnapshot()).toMatchObject({ replaced: true, stream: null, active: false });
+  } },
+  { name: "Stop while a read restarts an ended camera over a slow unpublish", async run(camera, order) {
+    await camera.connect("pair"); await pass(1);
+    media.publication = {};
+    media.unpublish = () => new Promise<void>(resolve => { order.release.push(resolve); });
+    order.opened[0].readyState = "ended";
+    media.events.DataReceived(...[new TextEncoder().encode(JSON.stringify({ type: "capture", id: crypto.randomUUID(), x: .5, y: .5 })), undefined, undefined, "remote.phone.v1", undefined, "remote-user-1"] as unknown as []);
+    await pass(0);
+  } },
+  { name: "a duplicate identity while the camera question is open", desktop: true, async run(camera, order) {
+    let allow!: () => void;
+    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { allow = () => resolve(order.grant()); }));
+    const connecting = camera.connect("pair"); await pass(1);
+    media.state = "disconnected"; (media.events.Disconnected as (reason: number) => void)(2);
+    await pass(3.5); allow(); await connecting; await pass(5);
+    expect(media.connects).toBe(2);
+    // The relay goes away later: the duplicate is history, so LiveKit still comes back.
+    relayUp = false; relays.at(-1)!.onclose!({ code: 1011 });
+    media.state = "disconnected"; media.events.Disconnected(); await pass(5);
+    expect(media.connects).toBe(3);
+  } },
+  { name: "the desktop browser refuses play()", desktop: true, async run(camera) {
+    vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValue(new DOMException("refused", "NotAllowedError"));
+    const relay = vi.spyOn(WsVideoPublisher.prototype, "setStream");
+    await camera.connect("pair"); await pass(5);
+    expect(camera.getSnapshot().connection).not.toBe("connected");
+    expect(camera.getSnapshot().stream).toBeNull();
+    expect(relay.mock.calls.filter(([video]) => video)).toEqual([]);
+  } },
+  { name: "a camera ends and then stays busy: three automatic tries, then only the person", async run(camera, order) {
+    await camera.connect("pair"); await pass(1);
+    getUserMedia.mockImplementation(async () => { throw busy(); });
+    order.opened[0].end(); await pass(61);
+    expect(getUserMedia).toHaveBeenCalledTimes(4);
+    media.state = "disconnected"; window.dispatchEvent(new Event("online")); document.dispatchEvent(new Event("visibilitychange")); await pass(61);
+    expect(getUserMedia).toHaveBeenCalledTimes(4);
+    await camera.connect(); await pass(1);
+    expect(getUserMedia.mock.calls.length).toBeGreaterThan(4);
+  } },
+  { name: "the camera ends while it starts", async run(camera, order) {
+    vi.mocked(HTMLMediaElement.prototype.play).mockReturnValueOnce(new Promise(() => undefined));
+    const connecting = camera.connect("pair"); await pass(.5);
+    order.opened[0].end(); await pass(3); await connecting; await pass(1);
+    expect(order.opened).toHaveLength(2);
+    expect(camera.getSnapshot().stream!.getVideoTracks()[0]).toBe(order.opened[1]);
+  } },
+  { name: "a new link with no network waits longer each time", async run(camera) {
+    answer = () => { throw new TypeError("Failed to fetch"); };
+    void camera.connect("pair"); await pass(30);
+    expect(requests.length).toBeLessThanOrEqual(5);
+    expect(camera.getSnapshot().active).toBe(true);
+  } },
+];
+it.each(rows)("keeps one lifetime: $name", async row => {
+  vi.useFakeTimers(); vi.stubGlobal("WebSocket", Relay); relays.length = 0; relayUp = true;
+  answer = () => credentials("device");
+  const order: Order = { opened: [], publish: vi.fn(async () => undefined), release: [], grant: async () => {
+    const camera = fakeCamera(); order.opened.push(camera);
+    return { getVideoTracks: () => [camera], getTracks: () => [camera] } as unknown as MediaStream;
+  } };
+  getUserMedia.mockReset().mockImplementation(order.grant);
+  media.publish = order.publish;
+  const camera = new PhoneCamera("mat", { desktop: row.desktop });
+  await row.run(camera, order);
+  if (!row.ends) await camera.disconnect();
+  const done = () => [getUserMedia.mock.calls.length, order.publish.mock.calls.length, requests.length];
+  const before = done();
+  order.release.forEach(release => release());
+  media.state = "disconnected"; window.dispatchEvent(new Event("online")); document.dispatchEvent(new Event("visibilitychange"));
+  await pass(120);
+  expect(done()).toEqual(before);
+  expect(order.opened.every(opened => opened.readyState === "ended")).toBe(true);
+  expect(camera.getSnapshot().stream).toBeNull();
+  camera.dispose();
+});
+
+it("shows Stop while a busy camera is tried again, and Stop ends the tries", async () => {
+  vi.useFakeTimers(); vi.stubGlobal("WebSocket", Relay); relayUp = true;
+  history.replaceState(null, "", "/duels/remote/mat/cam#pair=abc");
+  answer = (_url, body) => body.preview ? Response.json({ table: "mat", seat: 0, name: "Yugi", kind: "phone", trusted: false }) : credentials("device");
+  getUserMedia.mockReset().mockRejectedValue(busy());
+  render(<PhoneCameraPage slug="mat" />);
+  await act(() => pass(1));
+  fireEvent.click(screen.getByTestId("phone-link-start"));
+  await act(() => pass(3));
+  expect(screen.getByTestId("phone-problem")).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("phone-stop"));
+  const asked = getUserMedia.mock.calls.length;
+  await act(() => pass(120));
+  expect(getUserMedia).toHaveBeenCalledTimes(asked);
+  expect(screen.queryByTestId("phone-stop")).toBeNull();
 });

@@ -105,7 +105,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
   // The address follows the camera to the next table, so a reload stays there.
   useEffect(() => { if (state.slug && location.pathname !== `/duels/remote/${state.slug}/cam`) history.replaceState(null, "", `/duels/remote/${state.slug}/cam`); }, [state.slug]);
   // A stopped or ended camera goes back to the code form.
-  useEffect(() => { if (state.ended) setOpened("code"); }, [state.ended]);
+  useEffect(() => { if (state.ended || state.replaced) setOpened("code"); }, [state.ended, state.replaced]);
 
   const paired = state.connection === "connected" || state.connection === "reconnecting" || state.connection === "Reconnecting…";
   // Only a refused link (401) is "expired"; another error keeps the link and offers Try again.
@@ -123,6 +123,8 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
     void camera?.connect(device ? undefined : linkToken.current, undefined, linkInfo?.recorded);
   };
   const stop = () => { setOpened("code"); setCode(""); void camera?.disconnect(); };
+  // On every screen while a session runs or retries.
+  const stopButton = <button type="button" className={s.secondary} data-testid="phone-stop" onClick={stop}>Stop camera</button>;
 
   // Setup status for the table: what this page sees, as one closed-list value.
   const [slow, setSlow] = useState(false);
@@ -164,6 +166,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
       <p>{problem === "denied" ? blockedHelp(navigator.userAgent, navigator.maxTouchPoints > 1) : PROBLEMS[problem].body}</p>
       <p>Then tap Try again.{problem === "denied" ? " If it stays blocked, reload this page." : ""}</p>
       <button className={s.primary} disabled={state.busy} data-testid="phone-camera-retry" onClick={retry}>Try again</button>
+      {state.active ? stopButton : null}
     </section> : null}
 
     {!problem && !session ? <section className={s.card}>
@@ -185,13 +188,14 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
           {linkInfo ? `Start camera for ${linkInfo.name}'s seat at table ${linkInfo.table}` : "Reading the link…"}</button>
       </> : null}
       {showForm ? <form className={s.pairForm} onSubmit={e => { e.preventDefault(); setOpened("code"); void camera?.connect(undefined, code.trim().toUpperCase() || undefined); }}>
-        <h2>{state.ended === "timeout" ? "No new game started" : state.ended === "removed" ? "This phone was disconnected" : opened === "expired" ? "This link ended" : "Connect to your PC"}</h2>
+        <h2>{state.replaced ? "Another camera took over" : state.ended === "timeout" ? "No new game started" : state.ended === "removed" ? "This phone was disconnected" : opened === "expired" ? "This link ended" : "Connect to your PC"}</h2>
         <p>{opened === "expired" || state.ended ? "Scan the new QR code on your PC, or type its code." : "Scan the QR code on your PC, or type its 8-character code."}</p>
         <label>Pairing code<input aria-label="Pairing code" autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false} maxLength={8} placeholder="ABCD2345" value={code} onChange={e => setCode(e.target.value.toUpperCase())} /></label>
         {state.error && !state.ended ? <p role="alert" className={s.error}>{plainError(state.error)}</p> : null}
         <button className={s.primary} disabled={!camera || state.busy} data-testid="phone-connect">{state.busy ? "Connecting…" : "Connect camera"}</button>
         <Notice />
       </form> : null}
+      {state.active ? stopButton : null}
     </section> : null}
 
     {session ? <section className={s.workspace}>
@@ -237,7 +241,7 @@ export function PhoneCameraPage({ slug }: { slug: string }) {
         </>}
         <p className={s.note} role="status" data-testid="phone-note">{note}</p>
         {state.wake || state.battery ? <p className={s.help}>{state.wake} {state.battery}</p> : null}
-        <button className={s.secondary} data-testid="phone-stop" onClick={stop}>Stop camera</button>
+        {stopButton}
       </div>
     </section> : null}
   </main>;
