@@ -357,7 +357,8 @@ function Table({ ctl, room, tournament, diagRef }: { ctl: RoomController; room: 
     if (!(fromLobby || cameraWanted(room.slug)) || hub.manual(mySeat) || hub.phoneMode?.(mySeat) || hub.phones.some(item => item.seat === mySeat) || hub.cameraOn) return;
     if (fromLobby) { void hub.enableCamera(); return; }
     // A reload: the camera was on in this tab, so it comes back by itself when the browser already allows it. Otherwise the Turn camera on button stays.
-    void cameraPermissionGranted().then(granted => { if (granted) void hub.enableCamera(); });
+    const pick = hub.cameraPick?.();
+    void cameraPermissionGranted().then(granted => { if (granted) void hub.enableCamera(pick); });
   }, [live, hub, room.slug, mySeat]);
   // A paired phone or companion is the camera then: a later reload must not open this page's webcam by itself.
   // The saved phone choice counts too: a QR that was revoked or never scanned leaves no pair behind.

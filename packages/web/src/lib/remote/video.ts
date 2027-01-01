@@ -111,6 +111,8 @@ export class RemoteVideo {
   /** Seats with a relay camera, and the phone identity each was announced with to the phone link. */
   private wsSeats = new Map<number, string | undefined>();
   constructor(private options: { slug: string; guildId: string; seat: number; members: VideoMember[]; recognize?: RecognizeRawFeed; ownerBusy?: () => boolean;
+    /** Moves when a phone takes this seat. A webcam start that saw an older value opens nothing. */
+    cameraPick?: () => number;
     readPhone?: (canvas: HTMLCanvasElement, point: {x:number;y:number}, signal: AbortSignal) => Promise<PhoneReading>;
     onPhoneScan?: (scan: PhoneScan | null) => void; onPhonePresence?: () => void;
     /** Another seat asked this client to Scan field. Answer `off` when Auto-detect is not watching. */ onRescan?: (from: number) => RescanReply }) {
@@ -407,14 +409,13 @@ export class RemoteVideo {
     return promise;
   }
   private receiveJoin?: Promise<void>;
-  /** Moves when the camera is given up (`suspendCamera`). A start still open then publishes nothing; the room stays. */
-  private captureEpoch = 0;
+  private pick() { return this.options.cameraPick?.() ?? 0; }
   async connect(deviceId = this.snapshot.cameraId, capture = true) {
     // Start may arrive before the lobby's receive-only join has finished.
     if (capture && this.receiveJoin) {
-      const epoch = this.epoch, taken = this.captureEpoch;
+      const epoch = this.epoch, taken = this.pick();
       await this.receiveJoin;
-      if (this.closed || this.epoch !== epoch || this.captureEpoch !== taken || this.camera) return;
+      if (this.closed || this.epoch !== epoch || this.pick() !== taken || this.camera) return;
     }
     if (this.starting) return;
     const join = this.joinRoom(deviceId, capture);
@@ -426,7 +427,7 @@ export class RemoteVideo {
     // No WebRTC (verified Discord Activity): receive the table over the relay. An own webcam is published by the camera companion there.
     if (this.wsMode) return this.connectWs();
     if (this.closed || this.starting) return;
-    this.starting = true; const epoch = ++this.epoch, taken = this.captureEpoch;
+    this.starting = true; const epoch = ++this.epoch, taken = this.pick();
     this.patch({ error: "", connection: ConnectionState.Connecting, captureLost: false });
     try {
       const previous = this.camera; this.camera = undefined; this.sharedFrom = undefined; this.readyTrack = undefined; this.preparing = undefined; this.cameraGone();
@@ -442,7 +443,7 @@ export class RemoteVideo {
       if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
       if (capture && !await this.startCapture(deviceId, epoch, taken)) {
         if (this.closed || epoch !== this.epoch) { await this.room.disconnect(); return; }
-        capture = false; // Only my camera was given up: go on and receive the table.
+        capture = false; // Only my camera gave way to a phone: go on and receive the table.
       }
       this.openChannels();
       this.patch({ connection: this.room.state, microphone: false, watching: !capture }); this.sync(); if (REMOTE_TABLE_TALK) void this.voice.start(); await this.refreshDevices();
@@ -452,26 +453,28 @@ export class RemoteVideo {
     } finally { this.starting = false; }
   }
   /** Open my webcam and publish it on the connected room. False: a newer step (stop, connect) replaced this one. */
-  private async startCapture(deviceId: string, epoch: number, taken = this.captureEpoch) {
-    const stale = () => this.closed || epoch !== this.epoch || taken !== this.captureEpoch;
+  private async startCapture(deviceId: string, epoch: number, taken = this.pick()) {
+    const stale = () => this.closed || epoch !== this.epoch || taken !== this.pick();
     const open = (id: string) => createLocalVideoTrack({ deviceId: id ? { exact: id } : undefined, facingMode: "environment", resolution: FIELD_CAMERA });
     // The picked camera can be unplugged since: then the default camera opens.
+    // A phone took the seat while the room connected: no webcam opens, not even for a moment.
+    if (taken !== this.pick()) return false;
     let camera: LocalVideoTrack | undefined;
     try {
-      camera = await open(deviceId).catch(error => { if (!deviceId || cameraBlocked(error)) throw error; return open(""); })
+      camera = await open(deviceId).catch(error => { if (!deviceId || cameraBlocked(error) || taken !== this.pick()) throw error; return open(""); })
         .catch(error => { throw new Error(cameraErrorMessage(error), { cause: error }); });
       if (stale()) { await this.stopCamera(camera); return false; }
       return await this.useCamera(camera, epoch, taken);
     } catch (error) {
-      // A camera that was given up cannot fail the table: its error does not count.
-      if (taken === this.captureEpoch) throw error;
+      // A webcam that gave way to a phone cannot fail the table: its error does not count.
+      if (taken === this.pick()) throw error;
       await this.stopCamera(camera);
       return false;
     }
   }
   /** Takes a new capture as this player's camera and publishes it. False: it was replaced or closed while it started, and is stopped. */
-  private async useCamera(camera: LocalVideoTrack, epoch: number, taken = this.captureEpoch): Promise<boolean> {
-    const stale = () => this.closed || epoch !== this.epoch || taken !== this.captureEpoch;
+  private async useCamera(camera: LocalVideoTrack, epoch: number, taken = this.pick()): Promise<boolean> {
+    const stale = () => this.closed || epoch !== this.epoch || taken !== this.pick();
     this.camera = camera;
     // SDK restarts (unmute, device change, foreground recovery) must release the old UVC controls first.
     // LiveKit's public restartTrack, unmute and foreground recovery all use this
@@ -845,7 +848,6 @@ export class RemoteVideo {
     return out;
   }
   async suspendCamera() {
-    ++this.captureEpoch;
     const camera = this.camera; this.camera = undefined; this.readyTrack = undefined; this.cameraGone();
     // Off for the players without WebRTC at once: the relay copy reads a clone, so it does not wait for the unpublish.
     this.link?.setCamera(undefined);
