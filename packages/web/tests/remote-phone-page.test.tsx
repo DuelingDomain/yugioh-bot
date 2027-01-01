@@ -3,14 +3,14 @@ import React from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const media = vi.hoisted(() => ({ options: undefined as unknown, state: "connected", events: {} as Record<string, () => void> }));
+const media = vi.hoisted(() => ({ options: undefined as unknown, state: "connected", events: {} as Record<string, () => void>, sending: () => undefined as void }));
 vi.mock("livekit-client", () => ({
   Room: class {
     remoteParticipants = new Map();
     constructor(options: unknown) { media.options = options; }
     get state() { return media.state; }
     on(event: string, handler: () => void) { media.events[event] = handler; return this; }
-    async connect() { media.state = "connected"; }
+    async connect() { media.sending(); media.state = "connected"; }
     async disconnect() { media.state = "disconnected"; }
     localParticipant = { publishTrack: async () => undefined, unpublishTrack: async () => undefined, getTrackPublication: () => undefined, publishData: async () => undefined };
   },
@@ -30,11 +30,11 @@ let answer: (url: string, body: Record<string, unknown>) => Response;
 const credentials = (device: string) => Response.json({ url: "ws://local", token: "t", device, userId: 1, seat: 0, guildId: "g", id: "p" });
 
 beforeEach(() => {
-  media.state = "connected"; requests.length = 0;
+  media.state = "connected"; media.sending = () => undefined; requests.length = 0;
   track = { contentHint: "", readyState: "live", muted: false, getSettings: () => ({ width: 1920, height: 1080 }), stop: vi.fn() };
   getUserMedia.mockReset().mockResolvedValue({ getVideoTracks: () => [track], getTracks: () => [track] });
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia, enumerateDevices: async () => [] } });
-  vi.stubGlobal("WebSocket", class { close() {} send() {} });
+  vi.stubGlobal("WebSocket", class { constructor() { media.sending(); } close() {} send() {} });
   vi.stubGlobal("createImageBitmap", async () => ({ close() {} }));
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -44,7 +44,7 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear(); location.hash = ""; });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); sessionStorage.clear(); location.hash = ""; });
 
 it("reads the link from the fragment and says who sees the video and that it is recorded, before Start", async () => {
   history.replaceState(null, "", "/duels/remote/mat/cam#pair=abc");
@@ -52,17 +52,19 @@ it("reads the link from the fragment and says who sees the video and that it is 
   render(<PhoneCameraPage slug="mat" />);
   await waitFor(() => expect(screen.getByTestId("phone-link-start")).toHaveTextContent("Start camera for Yugi's seat at table mat"));
   expect(requests[0].body).toEqual({ preview: "abc" });
-  expect(screen.getByTestId("phone-recording-notice")).toHaveTextContent("This game is recorded, with this video.");
+  expect(screen.getByTestId("phone-recording-notice")).toHaveTextContent("This video can be recorded.");
   expect(screen.getByTestId("phone-notice")).toHaveTextContent("Players and spectators at this table see this video.");
   expect(getUserMedia).not.toHaveBeenCalled();
 });
 
 it("keeps the camera when the table ends, moves to the next table with no new link, and stops when refused", async () => {
-  let ended = false, refused = false;
+  let ended = false, refused = false, lost = 1;
   answer = (url, body) => {
     if (body.preview) return Response.json({ table: "next", seat: 0, name: "Yugi", kind: "phone", trusted: false, recorded: false });
     if (body.follow) return refused ? Response.json({ error: "Removed" }, { status: 401 }) : Response.json({ state: "pair", slug: "next", token: "t2" });
     if (body.device && ended) return Response.json({ error: "Pairing expired" }, { status: 401 });
+    // The first redeem of the next link is lost on the network: the phone asks again.
+    if (body.pair && url.includes("/next/") && lost-- > 0) throw new TypeError("Failed to fetch");
     return credentials(url.includes("/next/") ? "device-next" : "device-old");
   };
   const camera = new PhoneCamera("old");
@@ -70,11 +72,15 @@ it("keeps the camera when the table ends, moves to the next table with no new li
   // The server takes the phone out of the room at table end; LiveKit must not stop the camera for that.
   expect(media.options).toMatchObject({ stopLocalTrackOnUnpublish: false });
 
+  // No picture goes to the new table while the page still says it waits, or before it has that table's notice.
+  const early: unknown[] = [];
+  media.sending = () => { const now = camera.getSnapshot(); if (now.waiting || now.recorded !== false) early.push(now); };
   ended = true; media.state = "disconnected"; window.dispatchEvent(new Event("online"));
-  await waitFor(() => expect(camera.getSnapshot().slug).toBe("next"));
+  await waitFor(() => expect(camera.getSnapshot().slug).toBe("next"), { timeout: 8000 });
   await waitFor(() => expect(camera.getSnapshot().waiting).toBe(false));
   expect(requests.find(request => request.body.follow)).toEqual({ url: "/api/remote/old/phone/connect", body: { follow: "device-old" } });
   expect(camera.getSnapshot().recorded).toBe(false);
+  expect(early).toEqual([]);
   expect(sessionStorage.getItem("remote-phone:next")).toBe("device-next");
   expect(sessionStorage.getItem("remote-phone:old")).toBeNull();
   expect(getUserMedia).toHaveBeenCalledTimes(1);
@@ -85,13 +91,57 @@ it("keeps the camera when the table ends, moves to the next table with no new li
   expect(track.stop).toHaveBeenCalled();
   expect(sessionStorage.getItem("remote-phone:next")).toBeNull();
   camera.dispose();
+}, 15_000);
+
+it("keeps asking after a reload while waiting, also when the next link is lost on the network", async () => {
+  sessionStorage.setItem("remote-phone:old", "device-old");
+  let lost = 1;
+  answer = (_url, body) => {
+    if (body.device) return Response.json({ error: "Pairing expired" }, { status: 401 });
+    if (body.follow) return Response.json({ state: "pair", slug: "next", token: "t2" });
+    if (body.preview) return Response.json({ recorded: true });
+    if (lost-- > 0) throw new TypeError("Failed to fetch");
+    return credentials("device-next");
+  };
+  media.state = "disconnected";
+  const camera = new PhoneCamera("old");
+  await camera.connect();
+  await waitFor(() => expect(camera.getSnapshot()).toMatchObject({ slug: "next", waiting: false, recorded: true }), { timeout: 8000 });
+  await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(1));
+  camera.dispose();
+}, 15_000);
+
+it("ends the wait after 10 minutes even when a follow request hangs", async () => {
+  answer = (_url, body) => body.device ? Response.json({ error: "Pairing expired" }, { status: 401 }) : credentials("device");
+  const camera = new PhoneCamera("mat");
+  await camera.connect("pair");
+  vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => String(init.body).includes("follow") ? new Promise(() => undefined) : Promise.resolve(Response.json({}, { status: 401 }))));
+  vi.useFakeTimers();
+  media.state = "disconnected"; window.dispatchEvent(new Event("online"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(camera.getSnapshot().waiting).toBe(true);
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(camera.getSnapshot()).toMatchObject({ waiting: false, ended: "timeout" });
+  expect(track.stop).toHaveBeenCalled();
+  camera.dispose();
 });
 
-it("starts the camera again when a lock left it muted", async () => {
+it("never retries a new link with an older pass, and never comes back in the hidden scan mode", async () => {
+  sessionStorage.setItem("remote-phone:mat", "older-seat"); sessionStorage.setItem("remote-phone:mat:mode", "scan");
+  answer = () => { throw new TypeError("Failed to fetch"); };
+  const camera = new PhoneCamera("mat");
+  expect(camera.getSnapshot().mode).toBe("video");
+  await camera.connect("new-link");
+  expect(sessionStorage.getItem("remote-phone:mat")).toBeNull();
+  camera.dispose();
+});
+
+it("starts the camera again when a lock left it muted, also when play() never ends", async () => {
   answer = () => credentials("device");
   const camera = new PhoneCamera("mat");
   await camera.connect("pair");
   track.muted = true;
+  vi.mocked(HTMLMediaElement.prototype.play).mockReturnValue(new Promise(() => undefined));
   document.dispatchEvent(new Event("visibilitychange"));
   await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2), { timeout: 4000 });
   camera.dispose();

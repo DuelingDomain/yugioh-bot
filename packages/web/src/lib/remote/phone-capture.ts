@@ -11,6 +11,8 @@ const WS_CHUNKS_PER_SECOND=80;
 /** After its table ends, the phone page keeps the camera and asks this long for the player's next table. */
 export const FOLLOW_MS=10*60_000;
 const FOLLOW_EVERY_MS=3000;
+/** No request of the follow (ask, preview, redeem) may hang longer than this. */
+const FOLLOW_REQUEST_MS=8000;
 const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 type Credentials={url:string;token:string;device:string;userId:number;seat:number;guildId:string;id:string};
 export type CameraCapabilities=MediaTrackCapabilities & {torch?:boolean;focusMode?:string[];exposureMode?:string[];focusDistance?:{min:number;max:number};exposureTime?:{min:number;max:number};zoom?:{min:number;max:number}};
@@ -20,7 +22,7 @@ export function cameraProblemOf(error:unknown):CameraProblem{const name=error in
 export type PhoneCameraState={connection:string;error:string;problem:CameraProblem;/** The server refused the pairing (401): the link or code is no longer valid. */ expired:boolean;ownerReady:boolean;mode:"video"|"scan";stream:MediaStream|null;devices:MediaDeviceInfo[];deviceId:string;caps:CameraCapabilities;note:string;busy:boolean;sharpness:number;light:number;resolution:string;wake:string;battery:string;/** The browser has the camera request open (it may be showing its permission question). */ asking?:boolean;
   /** Phone page: the table ended. The camera stays on, nothing is sent, and the page asks for the next table. */ waiting?:boolean;
   /** Why the wait ended with no next table: the time ran out, or the server refused (the phone was removed). */ ended?:"timeout"|"removed";
-  /** The table records this camera; undefined: not known. */ recorded?:boolean;
+  /** This camera picture could be recorded; undefined: not known. */ recorded?:boolean;
   /** The table the camera is on now, when it moved to another one. */ slug?:string};
 export const initialPhoneState:PhoneCameraState={connection:"Not paired",error:"",problem:"",expired:false,ownerReady:false,mode:"video",stream:null,devices:[],deviceId:"",caps:{},note:"",busy:false,sharpness:0,light:0,resolution:"",wake:"",battery:""};
 /** Small sampled center-crop meter; a framing hint, never a claim that a card was detected. */
@@ -38,7 +40,7 @@ export function frameQuality(source:CanvasImageSource,width:number,height:number
 }
 export class PhoneCamera {
   private room:Room;
-  private waitGeneration=0;private followToken="";private followUntil=0;private followTimer?:ReturnType<typeof setTimeout>;/** The wait whose request is open; 0: none. */ private following=0;
+  private waitGeneration=0;private followToken="";private followUntil=0;private followTimer?:ReturnType<typeof setTimeout>;/** The wait whose request is open; 0: none. */ private following=0;private followDeadline?:ReturnType<typeof setTimeout>;
   /** The camera started once in this session: a lock or another app can take it, and the page starts it again. */
   private started=false;private repairing=false;private renewalError="";
   private credentials?:Credentials;private camera?:LocalVideoTrack;private video?:HTMLVideoElement;
@@ -86,7 +88,7 @@ export class PhoneCamera {
     // The phone keeps its camera when the server removes it at table end (LiveKit stops local tracks by default).
     this.room=new Room({adaptiveStream:false,dynacast:false,...(options.desktop?{}:{stopLocalTrackOnUnpublish:false})});
     const recorded=sessionStorage.getItem(`${this.storageKey}:recorded`);
-    this.state={...initialPhoneState,deviceId:options.deviceId??"",recorded:recorded===null?undefined:recorded==="1",mode:sessionStorage.getItem(`${this.storageKey}:mode`)==="scan"?"scan":"video"};
+    this.state={...initialPhoneState,deviceId:options.deviceId??"",recorded:recorded===null?undefined:recorded==="1",mode:"video"};
     this.room.on(RoomEvent.DataReceived,(bytes,participant,_kind,topic,_encryption,identity)=>{
       const isOwner=participant?this.owner(participant):!!this.credentials && identity===`remote-user-${this.credentials.userId}`;
       if(topic!==PHONE_TOPIC || bytes.byteLength>12_000 || !isOwner) return;
@@ -193,7 +195,11 @@ export class PhoneCamera {
   /** `recorded`: what the link preview said about the table of this new link. */
   async connect(pair?:string,code?:string,recorded?:boolean){
     if(this.working || this.capturing || this.closed)return;const gen=++this.sessionGeneration;this.working=true;
-    this.stopFollow();if(pair||code)this.setRecorded(recorded);
+    this.stopFollow();
+    if(pair||code){
+      if(!this.options.desktop){if(this.renewal)clearInterval(this.renewal);if(this.retry)clearTimeout(this.retry);this.credentials=undefined;sessionStorage.removeItem(this.storageKey);}
+      this.setRecorded(recorded);
+    }
     this.patch({busy:true,error:"",problem:"",expired:false,ended:undefined,waiting:false,connection:"Pairing…"});
     try{
       // A fresh QR replaces a previous device capability; reloads resume with the stored scoped capability.
@@ -246,8 +252,8 @@ export class PhoneCamera {
    * preview); only the room changes. False: nothing moved (busy, stopped, or the new link did not work) and the camera stays
    * where it is. True: the camera belongs to the new table now; if its room is not joined yet, it keeps trying.
    */
-  async switchTable(nextSlug:string,pair:string):Promise<boolean>{
-    if(this.working || this.capturing || this.closed || !this.credentials)return false;
+  async switchTable(nextSlug:string,pair:string,recorded?:boolean):Promise<boolean>{
+    if(this.working || this.capturing || this.closed || (!this.credentials && !this.state.waiting))return false;
     const gen=++this.sessionGeneration;this.working=true;this.switching=true;const previous=this.credentials;
     const current=()=>!this.closed && gen===this.sessionGeneration;
     try{
@@ -257,18 +263,21 @@ export class PhoneCamera {
       // The new link first: the old room and its session stay untouched until the server accepts it.
       const abort=new AbortController();this.exchanges.add(abort);
       let c:Credentials;
+      const limit=setTimeout(()=>abort.abort(),FOLLOW_REQUEST_MS);
       try{
         const response=await fetch(`/api/remote/${encodeURIComponent(nextSlug)}/phone/connect`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({pair}),cache:"no-store",signal:abort.signal});
         if(!response.ok)return false;
         c=await response.json() as Credentials;
       }catch{return false;}
-      finally{this.exchanges.delete(abort);}
+      finally{clearTimeout(limit);this.exchanges.delete(abort);}
       if(!current())return false;
       sessionStorage.removeItem(this.storageKey);
       this.slug=nextSlug;this.storageKey=`remote-phone:${nextSlug}`;this.credentials=c;
       sessionStorage.setItem(this.storageKey,c.device);sessionStorage.setItem(`${this.storageKey}:mode`,this.state.mode);
       this.lkOwnerReady=false;this.wsOwnerReady=false;this.ownerVia=undefined;
       this.patch({ownerReady:false,error:"",problem:"",expired:false,note:"",slug:nextSlug});
+      // Before any picture goes to the new table: the page stops saying "nothing is sent" and shows that table's notice.
+      if(this.state.waiting){this.stopFollow();this.setRecorded(recorded);this.patch({waiting:false,connection:"Pairing…"});this.startSampling();}
       // The relay moves first and on its own: a LiveKit failure below does not stop the Discord video.
       if(this.wsPublisher)this.wsPublisher.switchSession(c.device,this.state.mode);else this.startWs(c);
       this.feedWs();
@@ -285,6 +294,7 @@ export class PhoneCamera {
         // `startCamera` does nothing while the track is live.
         if(this.state.mode==="video"){await this.startCamera();this.valid(gen);await this.publish();}
         await this.status();
+        if(!this.options.desktop)await this.acquireWake();
       }catch{
         // Half way into the new room (or disposed while connecting): leave it; a live switch retries below.
         await this.room.disconnect(this.closed).catch(()=>undefined);
@@ -328,12 +338,14 @@ export class PhoneCamera {
    * (iOS Safari). Play the video again; a camera that does not move after that starts again.
    */
   private async repair(){
-    if(this.repairing || this.closed || this.working || this.capturing || !this.credentials || this.state.mode!=="video")return;
+    // A reconnect does not block this: it would keep a muted camera, whose track still reads as live.
+    if(this.repairing || this.closed || (this.working && !this.reconnecting) || this.capturing || !this.credentials || this.state.mode!=="video")return;
     this.repairing=true;
     try{
       const camera=this.camera,video=this.video;
       if(camera?.mediaStreamTrack.readyState==="live" && video){
-        await video.play().catch(()=>undefined);
+        // Not awaited: on a stalled stream play() can stay open for ever.
+        void video.play()?.catch(()=>undefined);
         const at=video.currentTime;await pause(1500);
         if(this.closed || this.camera!==camera || document.visibilityState!=="visible")return;
         const track=camera.mediaStreamTrack;
@@ -361,16 +373,19 @@ export class PhoneCamera {
       if(camera && participant.getTrackPublication(Track.Source.Camera))await participant.unpublishTrack(camera,false).catch(()=>undefined);
       await this.room.disconnect(false);
     }).catch(()=>undefined);
+    this.stopSampling();
     this.followToken=device;this.followUntil=Date.now()+FOLLOW_MS;
+    // The limit holds also while a request hangs.
+    this.followDeadline=setTimeout(()=>void this.endWaiting("timeout"),FOLLOW_MS);
     void this.askNext(wait);
   }
-  private stopFollow(){++this.waitGeneration;if(this.followTimer)clearTimeout(this.followTimer);this.followTimer=undefined;}
+  private stopFollow(){++this.waitGeneration;if(this.followTimer)clearTimeout(this.followTimer);this.followTimer=undefined;if(this.followDeadline)clearTimeout(this.followDeadline);this.followDeadline=undefined;}
   private async askNext(wait:number){
     if(wait!==this.waitGeneration || this.closed || this.following===wait)return;
     if(this.followTimer)clearTimeout(this.followTimer);
     this.following=wait;let next=FOLLOW_EVERY_MS;
     try{
-      const answer=await followNextTable(this.slug,this.followToken);
+      const answer=await followNextTable(this.slug,this.followToken,AbortSignal.timeout(FOLLOW_REQUEST_MS));
       if(wait!==this.waitGeneration || this.closed)return;
       if(answer.state==="pair" && await this.moveTo(answer.slug,answer.token,wait))return;
     }catch(e){
@@ -383,20 +398,12 @@ export class PhoneCamera {
     if(Date.now()>=this.followUntil){await this.endWaiting("timeout");return;}
     this.followTimer=setTimeout(()=>void this.askNext(wait),next);
   }
-  /** True: the camera moved, or this wait is over. False: ask again. */
+  /** True: the camera moved, or this wait is over. False (also after a network error): ask again. */
   private async moveTo(slug:string,pair:string,wait:number):Promise<boolean>{
-    const preview=await previewLink(slug,pair).catch(()=>null);
+    const preview=await previewLink(slug,pair,AbortSignal.timeout(FOLLOW_REQUEST_MS)).catch(()=>null);
     if(wait!==this.waitGeneration || this.closed)return true;
-    if(this.credentials){
-      // The camera keeps running: only the room changes.
-      if(!await this.switchTable(slug,pair))return false;
-      this.stopFollow();this.setRecorded(preview?.recorded);this.patch({waiting:false});
-      return true;
-    }
-    // A reloaded page has no live camera to move: it starts on the new table.
-    this.slug=slug;this.storageKey=`remote-phone:${slug}`;this.patch({slug});
-    await this.connect(pair,undefined,preview?.recorded);
-    return true;
+    // The camera keeps running: only the room changes. A reloaded page has none yet, and starts one.
+    return await this.switchTable(slug,pair,preview?.recorded);
   }
   private async endWaiting(ended:"timeout"|"removed"){
     await this.disconnect();
@@ -431,29 +438,36 @@ export class PhoneCamera {
       if(!deviceId||!["NotFoundError","OverconstrainedError"].includes((e as Error).name))throw e;
       return navigator.mediaDevices.getUserMedia({video:{...any,...size},audio:false});}).finally(()=>this.patch({asking:false}));
     if(this.closed || !this.credentials || gen!==this.generation){stream.getTracks().forEach(t=>t.stop());return;}
-    const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";this.camera=new LocalVideoTrack(track,undefined,false);
-    this.video=document.createElement("video");this.video.muted=true;this.video.playsInline=true;this.video.setAttribute("aria-hidden","true");
+    const track=stream.getVideoTracks()[0];track.contentHint=this.options.desktop?"motion":"detail";const camera=new LocalVideoTrack(track,undefined,false);this.camera=camera;
+    const video=document.createElement("video");this.video=video;video.muted=true;video.playsInline=true;video.setAttribute("aria-hidden","true");
     // Attach visually off-screen so Firefox (which has no MediaStreamTrackProcessor and reads from this <video>)
     // never pauses decoding or drops frames on a detached element when the tab is behind Discord.
-    Object.assign(this.video.style,{position:"fixed",left:"-9999px",top:"0",width:"1px",height:"1px",opacity:"0.001",pointerEvents:"none"});
-    document.body?.appendChild(this.video);
-    // A phone can refuse to play the hidden element (Low Power Mode); that is not a blocked camera.
-    this.video.srcObject=stream;const playing=this.video.play();await (this.options.desktop?playing:playing?.catch(()=>undefined));
-    if(this.closed || gen!==this.generation){this.video.pause();this.video.srcObject=null;this.video.remove();this.video=undefined;stream.getTracks().forEach(t=>t.stop());return;}
+    Object.assign(video.style,{position:"fixed",left:"-9999px",top:"0",width:"1px",height:"1px",opacity:"0.001",pointerEvents:"none"});
+    document.body?.appendChild(video);
+    // A phone can refuse or never finish to play the hidden element (Low Power Mode); that is not a blocked camera.
+    video.srcObject=stream;const playing=video.play();await (this.options.desktop?playing:Promise.race([playing?.catch(()=>undefined),pause(1500)]));
+    if(this.closed || gen!==this.generation){video.pause();video.srcObject=null;video.remove();if(this.video===video)this.video=undefined;if(this.camera===camera)this.camera=undefined;stream.getTracks().forEach(t=>t.stop());return;}
     this.feedWs();this.started=true;
     // The system took the camera while the page is in front (a call, another app): start it again once.
     if(!this.options.desktop)track.addEventListener?.("ended",()=>{if(this.camera?.mediaStreamTrack===track && document.visibilityState==="visible")void this.repair();});
     const settings=track.getSettings();const caps=track.getCapabilities?.()??{};
     this.patch({stream,caps,deviceId:settings.deviceId??deviceId,resolution:`${settings.width??this.video.videoWidth} × ${settings.height??this.video.videoHeight}`,devices:(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput")});
-    if(this.ringTimer)clearInterval(this.ringTimer);
+    this.startSampling();
+  }
+  private stopSampling(){
+    if(this.meter)clearInterval(this.meter);this.meter=undefined;
+    if(this.ringTimer)clearInterval(this.ringTimer);this.ringTimer=undefined;
+    this.ring.splice(0).forEach(f=>f.bitmap.close());
+  }
+  /** Frame copies and the light and sharpness meters: phone page only, and not while it waits for a table. */
+  private startSampling(){
+    this.stopSampling();
     // The desktop copies no frames in the background (each copy stalls the main thread): `capture` takes one when a read asks.
-    if(!this.options.desktop){
-      void this.bufferFrame().catch(()=>undefined);
-      this.ringTimer=setInterval(()=>void this.bufferFrame().catch(()=>undefined),200);
-    }
-    if(this.meter)clearInterval(this.meter);
-    // Only the phone page shows the light and sharpness meters, and each sample is a canvas readback.
-    if(!this.options.desktop)this.meter=setInterval(()=>{if(this.video?.videoWidth)this.patch(frameQuality(this.video,this.video.videoWidth,this.video.videoHeight));},1200);
+    if(this.options.desktop || this.state.waiting || !this.video)return;
+    void this.bufferFrame().catch(()=>undefined);
+    this.ringTimer=setInterval(()=>void this.bufferFrame().catch(()=>undefined),200);
+    // Only the phone page shows the meters, and each sample is a canvas readback.
+    this.meter=setInterval(()=>{if(this.video?.videoWidth)this.patch(frameQuality(this.video,this.video.videoWidth,this.video.videoHeight));},1200);
   }
   /** Publish steps run one after the other, so the encoder fallback and a camera or mode change never publish twice. */
   private queued<T>(work:()=>Promise<T>):Promise<T>{const next=this.publishQueue.then(work);this.publishQueue=next.catch(()=>undefined);return next;}
@@ -507,9 +521,7 @@ export class PhoneCamera {
   }
   private async stopCamera(){
     this.stopEncoderWatch?.();this.stopEncoderWatch=undefined;
-    ++this.generation;if(this.meter)clearInterval(this.meter);this.meter=undefined;
-    if(this.ringTimer)clearInterval(this.ringTimer);this.ringTimer=undefined;
-    this.ring.splice(0).forEach(f=>f.bitmap.close());
+    ++this.generation;this.stopSampling();
     // First: the relay reads a clone of the track, and a live clone keeps the webcam on.
     this.wsPublisher?.setStream(null,this.state.mode);
     const camera=this.camera;this.camera=undefined;
