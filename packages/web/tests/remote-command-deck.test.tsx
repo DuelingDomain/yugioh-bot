@@ -514,6 +514,9 @@ describe("Command Deck integration in RemoteTableScreen", () => {
     expect(screen.queryByTestId("field-0")).toBeNull();
     expect(screen.queryByTestId("field-1")).toBeNull();
     expect(screen.getByTestId("seat-1")).toHaveAttribute("data-wc");
+    // The Activity popout tells my camera from the opponent's by this mark.
+    expect(screen.getByTestId("feed-0")).toHaveAttribute("data-pip-own", "true");
+    expect(screen.getByTestId("feed-1")).not.toHaveAttribute("data-pip-own");
 
     // Battle Phase with no attacker picked: the hint on the opponent's camera opens the damage entry.
     expect(screen.queryByTestId("lp-popover")).toBeNull();

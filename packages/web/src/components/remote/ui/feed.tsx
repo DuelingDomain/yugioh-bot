@@ -714,7 +714,7 @@ export function Feed({ seat, name, you, rotated = false, health, marks, reticles
         if (!onCardMenu || !source || event.shiftKey) return;
         const p = point(event.clientX, event.clientY); if (p) onCardMenu(seat, p, lastPointer.current === "mouse", { anchor: { left: event.clientX - 14, right: event.clientX + 14, top: event.clientY - 14, bottom: event.clientY + 14 }, feed: feedRect() });
       }}
-      data-testid={`feed-${seat}`} data-remote-seat={seat} data-pip-cam={seat} data-pip-name={name}
+      data-testid={`feed-${seat}`} data-remote-seat={seat} data-pip-cam={seat} data-pip-name={name} data-pip-own={you ? "true" : undefined}
       style={{ cursor: !source ? "default" : hover >= 0 || liveHover ? "pointer" : "crosshair" }}>
       {source ? <video ref={video} autoPlay playsInline muted aria-hidden="true" style={rotated ? { transform: "rotate(180deg)" } : undefined} data-rotated={rotated ? "true" : undefined} /> : veiled ? <HiddenFeed seat={seat} name={name} /> : <div className={s.nofeed}>
         <Icon name="cam" /><span>{emptyText}</span>{emptyAction}
