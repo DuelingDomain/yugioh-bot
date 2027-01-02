@@ -39,3 +39,20 @@ export function isCompactLayout(mode: number | null, smallViewport: boolean, fra
   if (mode === LAYOUT_MODE.FOCUSED) return false;
   return smallViewport;
 }
+
+/** A camera tile as the popout selection reads it: `cam` is data-pip-cam (a seat number or "lobby"), `own` the viewer's seat. */
+export type PipTile = { cam: string; own: boolean };
+
+/**
+ * Which camera tiles the popout shows. `shown` is in slot order (seat order) and `main`, when set, is the one tile that
+ * fills the whole frame: the lobby preview, the only camera (solo practice), or, for a player in a 1v1, the opponent.
+ * A 1v1 spectator and 3 or 4 player tables show every seat and have no main tile.
+ */
+export function selectPipTiles<T extends PipTile>(tiles: readonly T[]): { shown: T[]; main: T | null } {
+  const lobby = tiles.find(tile => tile.cam === "lobby");
+  if (lobby) return { shown: [lobby], main: lobby };
+  const seats = [...tiles].sort((a, b) => Number(a.cam) - Number(b.cam));
+  const others = seats.filter(tile => !tile.own);
+  if (seats.length === 2 && others.length === 1) return { shown: others, main: others[0] };
+  return { shown: seats, main: seats.length === 1 ? seats[0] : null };
+}

@@ -4,13 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { Events, type DiscordSDK } from "@discord/embedded-app-sdk";
 import { isTypingTarget } from "@/lib/typing-target";
-import { COMPACT_VIEWPORT_QUERY, fallbackAllowsCompact, isActivityTablePath, isCompactLayout } from "@/lib/activity/layout-mode";
+import { COMPACT_VIEWPORT_QUERY, fallbackAllowsCompact, isActivityTablePath, isCompactLayout, selectPipTiles } from "@/lib/activity/layout-mode";
 
 const PIP_ATTR = "data-activity-pip";
 /** Set on every ancestor of a shown tile (the CSS removes what would make it a containing block or clip it). */
 const ANC_ATTR = "data-pip-anc";
-/** The one lobby preview that fills the frame when more than one is mounted. */
+/** A tile the popout shows. Every other tile stays mounted and hidden. */
+const SHOW_ATTR = "data-pip-show";
+/** The one shown tile that fills the whole frame (see selectPipTiles). */
 const MAIN_ATTR = "data-pip-main";
+/** A shown tile's place in the grid, in seat order from 0. */
+const SLOT_ATTR = "data-pip-slot";
+/** On <html>: how many tiles are shown. The grid comes from this, not from the table's own layout attributes. */
+const COUNT_ATTR = "data-pip-count";
 /** No tile at all: the CSS shows one line. */
 const EMPTY_ATTR = "data-pip-empty";
 
@@ -70,29 +76,33 @@ export function ActivityPipMode({ sdk }: { sdk: DiscordSDK }) {
     // (push-to-talk V) is released.
     const block = (event: KeyboardEvent) => event.stopImmediatePropagation();
     window.addEventListener("keydown", block, true);
-    // Mark the tiles' ancestors and the main lobby preview from JS (no CSS :has()), again when the page changes.
+    // Mark the shown tiles and their ancestors from JS (no CSS :has()), again when the page changes.
     let frame = 0;
     const mark = () => {
       frame = 0;
-      const tiles = Array.from(document.querySelectorAll<HTMLElement>("[data-pip-cam]"));
-      const lobby = tiles.find(tile => tile.dataset.pipCam === "lobby");
-      const shown = tiles.filter(tile => tile.dataset.pipCam !== "lobby" || tile === lobby);
+      const tiles = Array.from(document.querySelectorAll<HTMLElement>("[data-pip-cam]"),
+        node => ({ node, cam: node.dataset.pipCam ?? "", own: node.dataset.pipOwn === "true" }));
+      const { shown, main } = selectPipTiles(tiles);
+      const slots = new Map<Element, string>(shown.map((tile, slot) => [tile.node, String(slot)]));
       const ancestors = new Set<Element>();
-      for (const tile of shown) for (let node = tile.parentElement; node; node = node.parentElement) ancestors.add(node);
+      for (const { node: tile } of shown) for (let node = tile.parentElement; node; node = node.parentElement) ancestors.add(node);
       for (const node of document.querySelectorAll(`[${ANC_ATTR}]`)) if (!ancestors.has(node)) node.removeAttribute(ANC_ATTR);
       for (const node of ancestors) if (!node.hasAttribute(ANC_ATTR)) node.setAttribute(ANC_ATTR, "");
-      for (const node of document.querySelectorAll(`[${MAIN_ATTR}]`)) if (node !== lobby) node.removeAttribute(MAIN_ATTR);
-      if (lobby && !lobby.hasAttribute(MAIN_ATTR)) lobby.setAttribute(MAIN_ATTR, "");
+      for (const node of document.querySelectorAll(`[${SHOW_ATTR}]`)) if (!slots.has(node)) { node.removeAttribute(SHOW_ATTR); node.removeAttribute(SLOT_ATTR); }
+      for (const [node, slot] of slots) { node.setAttribute(SHOW_ATTR, ""); node.setAttribute(SLOT_ATTR, slot); }
+      for (const node of document.querySelectorAll(`[${MAIN_ATTR}]`)) if (node !== main?.node) node.removeAttribute(MAIN_ATTR);
+      main?.node.setAttribute(MAIN_ATTR, "");
+      root.setAttribute(COUNT_ATTR, String(shown.length));
       if (shown.length) root.removeAttribute(EMPTY_ATTR); else root.setAttribute(EMPTY_ATTR, "");
     };
     mark();
     const observer = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(mark); });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pip-cam"] });
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-pip-cam", "data-pip-own"] });
     return () => {
       observer.disconnect(); cancelAnimationFrame(frame);
       window.removeEventListener("keydown", block, true);
-      for (const attr of [ANC_ATTR, MAIN_ATTR]) for (const node of document.querySelectorAll(`[${attr}]`)) node.removeAttribute(attr);
-      root.removeAttribute(EMPTY_ATTR); root.removeAttribute(PIP_ATTR);
+      for (const attr of [ANC_ATTR, SHOW_ATTR, SLOT_ATTR, MAIN_ATTR]) for (const node of document.querySelectorAll(`[${attr}]`)) node.removeAttribute(attr);
+      root.removeAttribute(COUNT_ATTR); root.removeAttribute(EMPTY_ATTR); root.removeAttribute(PIP_ATTR);
     };
   }, [compact]);
   return null;
